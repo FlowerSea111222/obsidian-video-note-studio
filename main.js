@@ -4017,6 +4017,10 @@ class DouyinFavGalleryModal extends Modal {
       if (list && list.length) {
         this.folders = list;
         this.fillFolderSel();
+        const cur = (this.statusEl && this.statusEl.textContent) || "";
+        if (/正在连接抖音收藏夹|正在连接抖音/.test(cur)) {
+          this.setStatus(`已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜收藏夹 ${list.length} 个｜勾选后点「生成笔记」`);
+        }
       }
     } finally {
       this.foldersLoading = false;
