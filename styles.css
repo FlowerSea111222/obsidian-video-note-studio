@@ -470,7 +470,16 @@
 .vns-fav-foot { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
 .vns-fav-selinfo { font-size: 12px; opacity: 0.7; }
 .vns-fav-empty { grid-column: 1 / -1; padding: 30px 0; text-align: center; opacity: 0.6; font-size: 13px; }
-.vns-fav-wvbox { position: absolute; left: 0; top: 0; width: 2px; height: 2px; opacity: 0.01; overflow: hidden; pointer-events: none; }
+.vns-fav-wvbox {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  width: 900px;
+  height: 700px;
+  opacity: 0.01;
+  pointer-events: none;
+  overflow: hidden;
+}
 .vns-fav-modal { width: min(1180px, 94vw); }
 .vns-fav-modal .modal-content { overflow-y: auto; max-height: 76vh; }
 .vns-fav-wvbox { border-radius: 6px; }

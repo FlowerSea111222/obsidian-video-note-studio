@@ -265,3 +265,28 @@ UI 上：选片界面顶栏多了一个「收藏夹」下拉（`全部收藏` + 
 
 已知限制：收藏夹一次性只取当前一屏（滚动抓到 14–35 条，取决于该夹的懒加载），
 没有做无限翻页；收藏夹列表也只取到当前可见的 10 个，没做滚动加载。
+
+### 8.11 收藏夹的坑：隐藏 webview 必须给足视口
+
+收藏夹列表是**虚拟滚动**（`ul[data-e2e="scroll-list"]`，只渲染视口内的 li）。
+一开始把用于出签的隐藏 webview 做成 2×2px（`.vns-fav-wvbox`），结果：
+`loadDouyinFolders()` 只读到 10 个收藏夹、滚动加载无效——因为视口只有 2px 高，虚拟列表根本不渲染更多行。
+
+改法：`.vns-fav-wvbox` 保持不可见但给真实尺寸：
+
+```css
+.vns-fav-wvbox {
+  position: absolute; left: -10000px; top: 0;
+  width: 900px; height: 700px;
+  opacity: 0.01; pointer-events: none; overflow: hidden;
+}
+```
+
+移到视口外而不是缩小，页面的 `window.innerHeight` 就是 700，虚拟列表正常加载。
+改完实测：模态里能读到 30 个收藏夹（单独可见窗口里能到 67 个），下拉框可选，
+选到第 21 个「创意」也能正确进入并载入 17 条。
+
+另一个改动：`loadDouyinFolderIds(wv, target)` 的 `target` 现在同时支持**收藏夹 id**（推荐）和下标。
+传 id 时会在注入脚本里按 React props 找对应 li、`scrollIntoView` 后再点封面区，
+这样列表滚动过也能点中，不再依赖「当前视口里的第 N 个」。
+模态里改传 id（`switchSource()` 用 `fid`）。

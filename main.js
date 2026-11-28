@@ -4013,7 +4013,13 @@ class DouyinFavGalleryModal extends Modal {
     try {
       const wv = await this.ensureFolderWv();
       if (!this.fwvOk) return;
-      const list = await this.plugin.loadDouyinFolders(wv);
+      await this.navWv(wv, this.plugin.douyinFolderUrl(), 3500);
+      let list = await this.plugin.loadDouyinFolders(wv);
+      if (!list || list.length < 3) {
+        await new Promise((r) => setTimeout(r, 4000));
+        const again = await this.plugin.loadDouyinFolders(wv);
+        if (again && again.length > (list || []).length) list = again;
+      }
       if (list && list.length) {
         this.folders = list;
         this.fillFolderSel();
@@ -4055,7 +4061,7 @@ class DouyinFavGalleryModal extends Modal {
       if (!this.fwvOk) { this.setStatus("没连上抖音：请点「连接抖音 / 登录」扫码后再选收藏夹"); return; }
       await this.navWv(wv, this.plugin.douyinFolderUrl(), 4000);
       this.setStatus(`正在读取「${this.sourceName}」里的视频…`);
-      const got = await this.plugin.loadDouyinFolderIds(wv, idx);
+      const got = await this.plugin.loadDouyinFolderIds(wv, fid);
       const ids = (got && got.ids) || [];
       if (!ids.length) {
         this.setStatus(`没读到「${this.sourceName}」里的视频${got && got.err ? `（${got.err}）` : ""}，可再选一次重试`);
@@ -5561,22 +5567,49 @@ class VideoNoteStudio extends Plugin {
         if (document.querySelectorAll('ul[data-e2e="scroll-list"] > li').length) break;
         await wait(1000);
       }
-      const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
-      const out = [];
-      for (const li of lis) {
-        const k = Object.keys(li).find((x) => x.indexOf('__reactFiber$') === 0);
-        let node = k ? li[k] : null;
-        for (let i = 0; i < 10 && node; i += 1) {
-          const p = node.memoizedProps;
-          const info = p && (p.itemInfo || p.data);
-          if (info && info.collectionFolderId) {
-            out.push({ id: String(info.collectionFolderId), name: String(info.collectionFolderName || '').replace(/\s+/g, ' ').trim(), total: Number(info.videoTotal || 0) });
-            break;
+      const collect = () => {
+        const map = new Map();
+        const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
+        for (const li of lis) {
+          const k = Object.keys(li).find((x) => x.indexOf('__reactFiber$') === 0);
+          let node = k ? li[k] : null;
+          for (let i = 0; i < 10 && node; i += 1) {
+            const p = node.memoizedProps;
+            const info = p && (p.itemInfo || p.data);
+            if (info && info.collectionFolderId) {
+              map.set(String(info.collectionFolderId), {
+                id: String(info.collectionFolderId),
+                name: String(info.collectionFolderName || '').replace(/\s+/g, ' ').trim(),
+                total: Number(info.videoTotal || 0)
+              });
+              break;
+            }
+            node = node.return;
           }
-          node = node.return;
+        }
+        return map;
+      };
+      let map = collect();
+      let idle = 0;
+      for (let round = 0; round < 12; round += 1) {
+        const before = map.size;
+        const ul = document.querySelector('ul[data-e2e="scroll-list"]');
+        const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
+        const last = lis[lis.length - 1];
+        if (last) { try { last.scrollIntoView({ block: 'end' }); } catch (e) {} }
+        if (ul) { ul.scrollTop = ul.scrollHeight; }
+        window.scrollBy(0, 1600);
+        await wait(1400);
+        map = collect();
+        if (map.size <= before) {
+          idle += 1;
+          if (idle >= 3) break;
+        } else {
+          idle = 0;
         }
       }
-      return JSON.stringify({ folders: out });
+      const folders = Array.from(map.values());
+      return JSON.stringify({ folders: folders, count: folders.length });
     })()`;
     try {
       const raw = await wv.executeJavaScript(js, true);
@@ -5589,7 +5622,10 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 点进第 index 个收藏夹，把网格里的视频 id 收集出来（含向下滚动） */
-  async loadDouyinFolderIds(wv, index) {
+  async loadDouyinFolderIds(wv, target) {
+    const isId = typeof target === "string" && /^\d{6,}$/.test(target);
+    const sel = isId ? `id` : `idx`;
+    const arg = isId ? `'${target}'` : String(Number(target) || 0);
     const js = `(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const seen = () => {
@@ -5604,13 +5640,40 @@ class VideoNoteStudio extends Plugin {
         }
         return s;
       };
+      const folderIdOf = (li) => {
+        const k = Object.keys(li).find((x) => x.indexOf('__reactFiber$') === 0);
+        let node = k ? li[k] : null;
+        for (let i = 0; i < 10 && node; i += 1) {
+          const p = node.memoizedProps;
+          const info = p && (p.itemInfo || p.data);
+          if (info && info.collectionFolderId) return String(info.collectionFolderId);
+          node = node.return;
+        }
+        return '';
+      };
       for (let i = 0; i < 25; i += 1) {
         if (document.querySelectorAll('ul[data-e2e="scroll-list"] > li').length) break;
         await wait(1000);
       }
-      const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
-      const li = lis[${index}];
+      const mode = '${sel}';
+      const want = ${arg};
+      let li = null;
+      if (mode === 'id') {
+        for (let round = 0; round < 12 && !li; round += 1) {
+          const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
+          for (const cand of lis) { if (folderIdOf(cand) === want) { li = cand; break; } }
+          if (li) break;
+          const last = lis[lis.length - 1];
+          if (last) { try { last.scrollIntoView({ block: 'end' }); } catch (e) {} }
+          window.scrollBy(0, 1400);
+          await wait(1200);
+        }
+      } else {
+        li = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'))[want];
+      }
       if (!li) return JSON.stringify({ err: 'no-folder' });
+      try { li.scrollIntoView({ block: 'center' }); } catch (e) {}
+      await wait(700);
       const el = li.querySelector('.pZnOIHUE') || li;
       const r = el.getBoundingClientRect();
       const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
