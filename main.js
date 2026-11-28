@@ -5315,6 +5315,8 @@ class VideoNoteStudio extends Plugin {
   }
 
   async handleVnsProtocol(params) {
+    if (params && params.cmd === "folderpage") { await this.runFolderPageProbe(); return; }
+    if (params && params.cmd === "folderapi") { await this.runFolderApiProbe(); return; }
     if (params && params.cmd === "favswitch") { await this.runFavSwitchSelftest(Number(params.i)); return; }
     if (params && params.cmd === "favopen") { await this.runFavOpenSelftest(Number(params.i)); return; }
     if (params && params.cmd === "favgen") { await this.runFavGenSelftest(Number(params.i)); return; }
@@ -5672,6 +5674,7 @@ class VideoNoteStudio extends Plugin {
         li = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'))[want];
       }
       if (!li) return JSON.stringify({ err: 'no-folder' });
+      try { performance.clearResourceTimings(); } catch (e) {}
       try { li.scrollIntoView({ block: 'center' }); } catch (e) {}
       await wait(700);
       const el = li.querySelector('.pZnOIHUE') || li;
@@ -5682,7 +5685,36 @@ class VideoNoteStudio extends Plugin {
       });
       let ids = seen();
       for (let i = 0; i < 20 && ids.size <= 12; i += 1) { await wait(1000); ids = seen(); }
-      for (let i = 0; i < 4; i += 1) { window.scrollBy(0, 1800); await wait(1600); ids = seen(); }
+      const findScroller = () => {
+        let el = document.querySelector('a[href*="/video/"]');
+        while (el && el !== document.body) {
+          const cs = getComputedStyle(el);
+          if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 80) return el;
+          el = el.parentElement;
+        }
+        return null;
+      };
+      const scroller = findScroller();
+      let idle = 0;
+      for (let round = 0; round < 60; round += 1) {
+        if (ids.size >= 80) break;
+        const before = ids.size;
+        if (scroller) {
+          scroller.scrollTop = scroller.scrollHeight;
+        } else {
+          window.scrollBy(0, 1200);
+        }
+        const last = document.querySelector('a[href*="/video/"]:last-of-type');
+        if (last) { try { last.scrollIntoView({ block: 'end' }); } catch (e) {} }
+        await wait(900);
+        ids = seen();
+        if (ids.size <= before) {
+          idle += 1;
+          if (idle >= 4) break;
+        } else {
+          idle = 0;
+        }
+      }
       return JSON.stringify({ ids: Array.from(ids), href: location.href, count: ids.size });
     })()`;
     try {
@@ -5690,6 +5722,74 @@ class VideoNoteStudio extends Plugin {
       return JSON.parse(raw || "{}");
     } catch (e) {
       return { err: String(e.message || e) };
+    }
+  }
+
+  /** 收藏夹内分页取列表：页面自己会调 /aweme/v1/web/collects/video/list/，复用它的参数 + 出签后翻页 */
+  async fetchDouyinFolderPage(wv, folderId, cursor, count) {
+    const js = `(async () => {
+      const fid = ${JSON.stringify(String(folderId))};
+      const cur = ${Number(cursor) || 0};
+      const cnt = ${Number(count) || 20};
+      const pick = () => {
+        const urls = (performance.getEntriesByType('resource') || []).map((e) => e.name)
+          .filter((u) => u.indexOf('/aweme/v1/web/collects/video/list/') >= 0);
+        return urls[urls.length - 1] || '';
+      };
+      let sample = pick();
+      if (!sample) {
+        let webid = '';
+        try { const si = JSON.parse(localStorage.getItem('SysInfo') || '{}'); if (si && si.webid) webid = String(si.webid); } catch (e) {}
+        const ck = (document.cookie || '').split('; ');
+        const uifid = ((ck.filter((x) => x.indexOf('UIFID=') === 0)[0] || '').slice(6));
+        const p = {
+          device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web', pc_client_type: '1',
+          pc_libra_divert: 'Windows', update_version_code: '170400', support_h265: '1', support_dash: '1',
+          version_code: '170400', version_name: '17.4.0', cookie_enabled: 'true',
+          screen_width: String(window.screen.width), screen_height: String(window.screen.height),
+          platform: 'PC', browser_name: 'Chrome', browser_language: 'zh-CN', engine_name: 'Blink',
+          browser_version: '130.0.0.0', engine_version: '130.0.0.0', os_name: 'Windows', os_version: '10',
+          cpu_core_num: '16', device_memory: '8', platform_version: 'Windows 10', downlink: '10'
+        };
+        if (webid) p.webid = webid;
+        if (uifid) p.uifid = uifid;
+        p.collects_id = fid;
+        p.cursor = String(cur);
+        p.count = String(cnt);
+        const qs = Object.keys(p).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(p[k])).join('&');
+        sample = 'https://www.douyin.com/aweme/v1/web/collects/video/list/?' + qs;
+      }
+      const u = new URL(sample);
+      u.searchParams.set('collects_id', fid);
+      u.searchParams.set('cursor', String(cur));
+      u.searchParams.set('count', String(cnt));
+      u.searchParams.delete('a_bogus');
+      u.searchParams.delete('X-Bogus');
+      let target = u.toString();
+      try {
+        const fn = window.use && window.use('webSignUrl');
+        if (fn) { const o = await fn(target); const signed = (o && o.url) || o; if (typeof signed === 'string') target = signed; }
+      } catch (e) {}
+      const r = await fetch(target, { credentials: 'include' });
+      const t = await r.text();
+      if (!t || t[0] !== '{') return JSON.stringify({ ok: false, status: r.status, head: t.slice(0, 120), sample: sample.slice(0, 700), target: target.slice(0, 700) });
+      const j = JSON.parse(t);
+      const list = j.aweme_list || j.awemeList || [];
+      return JSON.stringify({
+        ok: true,
+        status: r.status,
+        hasMore: !!j.has_more,
+        cursor: Number(j.cursor || 0),
+        total: Number(j.total || 0),
+        ids: list.map((a) => String(a.aweme_id || (a.aweme_info && a.aweme_info.aweme_id) || '')).filter(Boolean),
+        raw: list.length
+      });
+    })()`;
+    try {
+      const raw = await wv.executeJavaScript(js, true);
+      return JSON.parse(raw || "{}");
+    } catch (e) {
+      return { ok: false, err: String(e.message || e) };
     }
   }
 
@@ -5862,6 +5962,88 @@ class VideoNoteStudio extends Plugin {
     try {
       require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-favswitch-test.json"), JSON.stringify(out, null, 2));
     } catch (e) { /* ignore */ }
+  }
+
+
+  /** 探测：进入收藏夹后页面自己调了哪些接口（用于找可分页的列表 API） */
+  async runFolderApiProbe() {
+    const out = { at: new Date().toISOString(), codeVersion: "folderapi-1" };
+    const modal = new Modal(this.app);
+    const wv = document.createElement("webview");
+    wv.setAttribute("partition", DOUYIN_PARTITION);
+    wv.setAttribute("src", this.douyinFolderUrl());
+    wv.style.width = "100%";
+    wv.style.height = "100%";
+    modal.onOpen = () => {
+      modal.contentEl.addClass("vns-douyin-modal");
+      modal.contentEl.createEl("h3", { text: "收藏夹接口探测" });
+      const box = modal.contentEl.createDiv({ cls: "vns-douyin-frame" });
+      box.appendChild(wv);
+    };
+    modal.onClose = () => { try { wv.remove(); } catch (e) {} modal.contentEl.empty(); };
+    modal.open();
+    out.signer = await this.waitFavSigner(wv, 50000);
+    await new Promise((r) => setTimeout(r, 5000));
+    try {
+      await wv.executeJavaScript(`(() => { performance.clearResourceTimings(); return 1; })()`, true);
+    } catch (e) { /* ignore */ }
+    const got = await this.loadDouyinFolderIds(wv, 0);
+    out.ids = (got && got.ids || []).length;
+    await new Promise((r) => setTimeout(r, 6000));
+    try {
+      const raw = await wv.executeJavaScript(`(() => {
+        const urls = (performance.getEntriesByType('resource') || []).map((e) => e.name).filter((u) => u.indexOf('/aweme/v1/web/') >= 0);
+        const uniq = [];
+        for (const u of urls) { const k = u.split('?')[0]; if (!uniq.some((x) => x.split('?')[0] === k)) uniq.push(u); }
+        return JSON.stringify(uniq.map((u) => u.slice(0, 400)));
+      })()`, true);
+      out.apis = JSON.parse(raw || "[]");
+    } catch (e) { out.apiErr = String(e.message || e); }
+    try {
+      require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-folderapi.json"), JSON.stringify(out, null, 2));
+    } catch (e) { /* ignore */ }
+    try { modal.close(); } catch (e) { /* ignore */ }
+  }
+
+
+  /** 探测：收藏夹分页接口（collects/video/list）能否翻页 */
+  async runFolderPageProbe() {
+    const out = { at: new Date().toISOString(), codeVersion: "folderpage-1" };
+    const modal = new Modal(this.app);
+    const wv = document.createElement("webview");
+    wv.setAttribute("partition", DOUYIN_PARTITION);
+    wv.setAttribute("src", this.douyinFolderUrl());
+    wv.style.width = "100%";
+    wv.style.height = "100%";
+    modal.onOpen = () => {
+      modal.contentEl.addClass("vns-douyin-modal");
+      modal.contentEl.createEl("h3", { text: "收藏夹分页探测" });
+      const box = modal.contentEl.createDiv({ cls: "vns-douyin-frame" });
+      box.appendChild(wv);
+    };
+    modal.onClose = () => { try { wv.remove(); } catch (e) {} modal.contentEl.empty(); };
+    modal.open();
+    out.signer = await this.waitFavSigner(wv, 50000);
+    await new Promise((r) => setTimeout(r, 5000));
+    const folders = await this.loadDouyinFolders(wv);
+    const folder = folders[0];
+    out.folder = folder ? { name: folder.name, total: folder.total } : null;
+    if (folder) {
+      await this.loadDouyinFolderIds(wv, folder.id);
+      const p1 = await this.fetchDouyinFolderPage(wv, folder.id, 0, 20);
+      out.page1 = { ok: p1.ok, err: p1.err, status: p1.status, head: p1.head, raw: p1.raw, hasMore: p1.hasMore, cursor: p1.cursor, ids: (p1.ids || []).length };
+      if (p1.ok) {
+        const p2 = await this.fetchDouyinFolderPage(wv, folder.id, p1.cursor, 20);
+        out.page2 = { ok: p2.ok, err: p2.err, raw: p2.raw, hasMore: p2.hasMore, cursor: p2.cursor, ids: (p2.ids || []).length };
+        const set1 = new Set(p1.ids || []);
+        out.overlap = (p2.ids || []).filter((x) => set1.has(x)).length;
+        out.sampleIds = (p1.ids || []).slice(0, 3);
+      }
+    }
+    try {
+      require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-folderpage.json"), JSON.stringify(out, null, 2));
+    } catch (e) { /* ignore */ }
+    try { modal.close(); } catch (e) { /* ignore */ }
   }
 
   /** 自检：伪渲染设置页 + 检查关键方法存在，结果写临时文件 */
