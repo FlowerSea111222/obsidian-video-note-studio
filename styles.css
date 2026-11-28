@@ -502,3 +502,35 @@
 .vns-wv-ctl .vns-ctl-btn:hover { background: rgba(255, 255, 255, 0.16); }
 .vns-wv-vol { display: flex; align-items: center; gap: 4px; }
 .vns-wv-ctl .vns-ctl-vol-slider { width: 78px; accent-color: var(--interactive-accent); }
+
+/* 笔记正文里的抖音播放器 */
+.vns-note-player {
+  margin: 10px 0 14px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+}
+.vns-note-player .vns-note-stage { display: flex; justify-content: center; background: #000; }
+.vns-note-player video { width: 100%; max-height: 70vh; background: #000; display: block; }
+.vns-note-player .vns-note-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--background-secondary);
+  font-size: 12px;
+}
+.vns-note-player .vns-note-hint { flex: 1; opacity: 0.75; }
+.vns-note-player .vns-note-bar button { font-size: 12px; padding: 2px 8px; }
+
+/* 插件常驻的隐藏 webview（给笔记播放器取直链用） */
+.vns-hidden-wv {
+  position: fixed;
+  left: -12000px;
+  top: 0;
+  width: 900px;
+  height: 700px;
+  opacity: 0.01;
+  pointer-events: none;
+  z-index: -1;
+}

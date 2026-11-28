@@ -290,3 +290,27 @@ UI 上：选片界面顶栏多了一个「收藏夹」下拉（`全部收藏` + 
 传 id 时会在注入脚本里按 React props 找对应 li、`scrollIntoView` 后再点封面区，
 这样列表滚动过也能点中，不再依赖「当前视口里的第 N 个」。
 模态里改传 id（`switchSource()` 用 `fid`）。
+
+### 8.12 笔记正文里的播放器（解决抖音直链过期）
+
+抖音的 `play_addr` 直链带时效，写进笔记迟早失效——这正是「笔记里视频打不开」的原因。
+老版本重量模式把 mp4 存进 vault（`![[附件/<id>/video.mp4]]`），所以那些笔记能一直干净地播放。
+
+现在的做法：笔记正文放一个代码块，**渲染时再去取新鲜直链**，不存地址也就不存在过期。
+
+```vns-player
+https://www.douyin.com/video/<aweme_id>
+```
+
+实现要点：
+- `onload` 里 `this.registerMarkdownCodeBlockProcessor("vns-player", ...)` → `renderNotePlayer(src, el)`。
+- `renderNotePlayer` 解析出 aweme id，调 `resolveDouyinPlay(id)` 拿直链，塞进原生 `<video controls>`；
+  上方海报用 `video.cover`，下方按钮条：`刷新链接` / `打开抖音页`，并有状态提示。
+- `resolveDouyinPlay(id)`：常驻隐藏 webview（`.vns-hidden-wv`，屏幕外 900×700）里
+  `fetch('/aweme/v1/web/aweme/detail/?...&aweme_id=<id>', {credentials:'include'})`，
+  取 `bit_rate[].play_addr.url_list` + `play_addr` + `download_addr` 去重，返回最多 8 个候选。
+- `<video>` 的 `error` 事件会自动换下一个候选；全挂了就提示「点刷新链接重新取」。
+- 命令 `抖音笔记：为正文补播放器` → `upgradeDouyinNotes()`：扫描所有 frontmatter 带 `douyin_id` 的笔记，
+  没有 ```vns-player 的就在一级标题后插入（幂等）。首次跑了 19 篇（2 篇已有）。
+- 实测：旧笔记（frontmatter 只有 douyin_id/author/tags）插入后 `video.readyState=4`、`duration=1928s`、无 error。
+- 注意：隐藏 webview 也必须有真实尺寸（同 8.11 的坑），否则页面脚本不初始化、`window.use('webSignUrl')` 拿不到。

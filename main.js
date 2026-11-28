@@ -5022,6 +5022,9 @@ class VideoNoteStudio extends Plugin {
     this.pendingUrl = null;
 
     this.registerView(VIEW_TYPE_PLAYER, (leaf) => new VideoPlayerView(leaf, this));
+    this.registerMarkdownCodeBlockProcessor("vns-player", (source, el) => {
+      this.renderNotePlayer(String(source || "").trim(), el);
+    });
     this.registerObsidianProtocolHandler("vns", (params) => this.handleVnsProtocol(params));
     this.setupBiliReferer();
     this.bridgePath = this.resolveBridgePath();
@@ -5050,6 +5053,7 @@ class VideoNoteStudio extends Plugin {
     cmd("enrich-clippings", "补全 Clippings 里的视频剪藏", () => this.enrichClippings());
     cmd("write-habits", "生成使用习惯笔记", () => this.writeHabitNote());
     cmd("open-fav-gallery", "抖音收藏：打开选片界面", () => this.openFavGallery());
+    cmd("upgrade-douyin-notes", "抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
     cmd("sync-douyin-fav", "抖音：一键同步收藏（自动最近 N 条）", () => this.openFavSync());
     cmd("douyin-cookie", "抖音：打开页面抓取 Cookie", async () => {
       const r = await this.probeDouyinCookies();
@@ -5315,6 +5319,9 @@ class VideoNoteStudio extends Plugin {
   }
 
   async handleVnsProtocol(params) {
+    if (params && params.cmd === "upgrade") { const r = await this.upgradeDouyinNotes(); try { require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-upgrade.json"), JSON.stringify(r)); } catch (e) {} return; }
+    if (params && params.cmd === "playerdom") { await this.runPlayerDomProbe(); return; }
+    if (params && params.cmd === "playerprobe") { await this.runPlayerProbe(params.id); return; }
     if (params && params.cmd === "folderpage") { await this.runFolderPageProbe(); return; }
     if (params && params.cmd === "folderapi") { await this.runFolderApiProbe(); return; }
     if (params && params.cmd === "favswitch") { await this.runFavSwitchSelftest(Number(params.i)); return; }
@@ -5555,6 +5562,140 @@ class VideoNoteStudio extends Plugin {
     }, 14000);
   }
 
+
+  /** 笔记正文里的播放器：现取直链 + 原生 <video> 播放（干净的播放界面，不会过期） */
+  async renderNotePlayer(src, el) {
+    const wrap = el.createDiv({ cls: "vns-note-player" });
+    const stage = wrap.createDiv({ cls: "vns-note-stage" });
+    const video = stage.createEl("video", { attr: { controls: "controls", playsinline: "playsinline", preload: "metadata" } });
+    video.setAttribute("controls", "");
+    const bar = wrap.createDiv({ cls: "vns-note-bar" });
+    const hint = bar.createSpan({ cls: "vns-note-hint", text: "" });
+    const refresh = bar.createEl("button", { text: "刷新链接" });
+    const openBtn = bar.createEl("button", { text: "打开抖音页" });
+    if (/douyin\.com|iesdouyin\.com/.test(src)) {
+      openBtn.onclick = () => this.playVideoUrl(src);
+    } else {
+      openBtn.remove();
+    }
+
+    let lastUrls = [];
+    let tried = 0;
+    const load = async (silent) => {
+      hint.setText(silent ? "正在刷新播放地址…" : "正在获取播放地址…");
+      let r = {};
+      if (/douyin\.com|iesdouyin\.com/.test(src)) {
+        const m = src.match(/(?:video|note)\/(\d{6,})/);
+        const id = m ? m[1] : (src.match(/(\d{6,})/) || [])[1];
+        if (!id) { hint.setText("链接里没有作品 id"); return; }
+        r = await this.resolveDouyinPlay(id);
+        if (r && r.cover) video.setAttribute("poster", r.cover);
+      } else {
+        r = { urls: [src] };
+      }
+      if (!r || r.err || !(r.urls || []).length) {
+        hint.setText(`取不到播放地址${r && r.err ? `：${r.err}` : ""}（点「刷新链接」重试）`);
+        return;
+      }
+      lastUrls = r.urls || [];
+      video.src = lastUrls[0];
+      tried = 0;
+      hint.setText("已载入，可播放/暂停/拖动；链接失效时点「刷新链接」");
+      try { await video.play().catch(() => {}); } catch (e) { /* ignore */ }
+    };
+
+    video.addEventListener("error", () => {
+      if (tried < 2 && lastUrls.length > tried + 1) {
+        tried += 1;
+        video.src = lastUrls[tried];
+        return;
+      }
+      if (tried < 2) { tried += 1; load(true); return; }
+      hint.setText("播放失败：直链可能已过期，点「刷新链接」重新取");
+    });
+    refresh.onclick = () => { tried = 0; load(true); };
+    await load(false);
+  }
+
+  /** 给历史笔记补上正文播放器（只处理有 douyin_id 的笔记，幂等） */
+  async upgradeDouyinNotes() {
+    const files = this.app.vault.getMarkdownFiles();
+    let changed = 0;
+    let skipped = 0;
+    for (const f of files) {
+      const cache = this.app.metadataCache.getFileCache(f);
+      const fm = cache && cache.frontmatter;
+      const id = fm && (fm.douyin_id || fm.douyinId);
+      if (!id) continue;
+      let data = await this.app.vault.read(f);
+      if (data.indexOf("```vns-player") >= 0) { skipped += 1; continue; }
+      const url = `https://www.douyin.com/video/${String(id).replace(/^"|"$/g, "")}`;
+      const lines = data.split("\n");
+      let at = lines.findIndex((l) => l.startsWith("# "));
+      if (at < 0) {
+        at = lines.findIndex((l) => l.trim() === "---" && lines.indexOf(l) !== 0);
+        at = 0;
+      }
+      lines.splice(at + 1, 0, "", "```vns-player", url, "```");
+      await this.app.vault.modify(f, lines.join("\n"));
+      changed += 1;
+    }
+    new Notice(`已为 ${changed} 篇抖音笔记补上播放器${skipped ? `（${skipped} 篇已有）` : ""}`);
+    return { changed, skipped };
+  }
+
+  /** 常驻隐藏 webview：给笔记里的播放器现取抖音直链（放在屏幕外，但要给真实视口） */
+  async ensureHiddenWv() {
+    if (!this._hwv) {
+      const box = document.createElement("div");
+      box.className = "vns-hidden-wv";
+      document.body.appendChild(box);
+      const wv = document.createElement("webview");
+      wv.setAttribute("partition", DOUYIN_PARTITION);
+      wv.setAttribute("src", "https://www.douyin.com/user/self?showTab=favorite_collection");
+      wv.setAttribute("webpreferences", "backgroundThrottling=false");
+      wv.style.width = "100%";
+      wv.style.height = "100%";
+      box.appendChild(wv);
+      this._hwv = wv;
+      this._hwvBox = box;
+    }
+    if (this._hwvOk) return this._hwv;
+    this._hwvOk = await this.waitFavSigner(this._hwv, 60000);
+    return this._hwv;
+  }
+
+  /** 现取某个抖音作品的播放直链（新鲜，带签名），失败返回 {err} */
+  async resolveDouyinPlay(id) {
+    const wv = await this.ensureHiddenWv();
+    if (!this._hwvOk) return { err: "没连上抖音（请先在设置里扫码登录）" };
+    const js = `(async () => {
+      const P = 'device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1&pc_libra_divert=Windows&update_version_code=170400&version_code=170400&version_name=17.4.0&cookie_enabled=true&platform=PC';
+      try {
+        const r = await fetch('https://www.douyin.com/aweme/v1/web/aweme/detail/?' + P + '&aweme_id=' + ${JSON.stringify(String(id))}, { credentials: 'include' });
+        const t = await r.text();
+        const j = JSON.parse(t);
+        const d = j && j.aweme_detail;
+        if (!d) return JSON.stringify({ err: (j && (j.status_msg || j.filter_detail || 'no-detail')) || 'no-detail', status: r.status });
+        const v = d.video || {};
+        const urls = [];
+        for (const br of (v.bit_rate || [])) {
+          for (const u of (((br.play_addr || {}).url_list) || [])) if (u) urls.push(u);
+        }
+        for (const u of (((v.play_addr || {}).url_list) || [])) if (u) urls.push(u);
+        for (const u of (((v.download_addr || {}).url_list) || [])) if (u) urls.push(u);
+        const cover = (((v.cover || {}).url_list) || [])[0] || ((((v.dynamic_cover || {}).url_list) || [])[0]) || '';
+        const dur = Number(v.duration || 0);
+        return JSON.stringify({ urls: urls.slice(0, 8), cover: cover, dur: dur > 1000 ? Math.round(dur / 1000) : dur });
+      } catch (e) { return JSON.stringify({ err: String(e.message || e) }); }
+    })()`;
+    try {
+      const raw = await wv.executeJavaScript(js, true);
+      return JSON.parse(raw || "{}");
+    } catch (e) {
+      return { err: String(e.message || e) };
+    }
+  }
 
   /** 收藏夹 tab 的页面地址 */
   douyinFolderUrl() {
@@ -5916,6 +6057,10 @@ class VideoNoteStudio extends Plugin {
         const attach = this.app.vault.getAbstractFileByPath("抖音收藏/附件");
         out.hasAttachFolder = !!attach;
         out.head = out.head || "";
+        if (path) {
+          await this.app.workspace.openLinkText(path, "", false);
+          out.opened = true;
+        }
       } catch (e) { out.genErr = String(e.message || e); }
     }
     try {
@@ -6044,6 +6189,55 @@ class VideoNoteStudio extends Plugin {
       require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-folderpage.json"), JSON.stringify(out, null, 2));
     } catch (e) { /* ignore */ }
     try { modal.close(); } catch (e) { /* ignore */ }
+  }
+
+
+  /** 自测：笔记播放器取直链 */
+  async runPlayerProbe(id) {
+    const out = { at: new Date().toISOString(), codeVersion: "player-1", id: id || "7694208815356979121" };
+    try {
+      const r = await this.resolveDouyinPlay(out.id);
+      out.err = r && r.err;
+      out.dur = r && r.dur;
+      out.hasCover = !!(r && r.cover);
+      out.urlCount = (r && r.urls || []).length;
+      out.firstUrl = String(((r && r.urls) || [])[0] || "").slice(0, 160);
+    } catch (e) { out.err = String(e.message || e); }
+    try {
+      require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-player-probe.json"), JSON.stringify(out, null, 2));
+    } catch (e) { /* ignore */ }
+  }
+
+
+  /** 自检：读笔记里播放器的 DOM 状态 */
+  async runPlayerDomProbe() {
+    const out = { at: new Date().toISOString(), codeVersion: "playerdom-1" };
+    const leaf = this.app.workspace.getMostRecentLeaf();
+    out.leaf = leaf && leaf.view ? leaf.view.getViewType() : "";
+    const root = leaf && leaf.view && leaf.view.containerEl;
+    if (!root) { out.err = "no-leaf"; } else {
+      const players = Array.from(root.querySelectorAll(".vns-note-player"));
+      out.players = players.length;
+      out.videos = players.map((p) => {
+        const v = p.querySelector("video");
+        const hint = p.querySelector(".vns-note-hint");
+        return {
+          hasVideo: !!v,
+          srcLen: v ? String(v.src || "").length : 0,
+          srcHead: v ? String(v.src || "").slice(0, 90) : "",
+          ready: v ? v.readyState : -1,
+          dur: v ? Math.round(v.duration || 0) : -1,
+          err: v && v.error ? v.error.code : 0,
+          hint: hint ? hint.textContent : "",
+          poster: v ? String(v.getAttribute("poster") || "").slice(0, 60) : ""
+        };
+      });
+      const fences = Array.from(root.querySelectorAll("pre > code")).map((c) => String(c.textContent || "").slice(0, 40)).filter((t) => t.indexOf("vns-player") >= 0);
+      out.rawFences = fences.length;
+    }
+    try {
+      require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-player-dom.json"), JSON.stringify(out, null, 2));
+    } catch (e) { /* ignore */ }
   }
 
   /** 自检：伪渲染设置页 + 检查关键方法存在，结果写临时文件 */
@@ -6317,7 +6511,12 @@ class VideoNoteStudio extends Plugin {
     fm.push("---", "");
 
     const body = [`# ${extra.title}`, ""];
-    if (item.cover) body.push(`![封面](${item.cover})`, "");
+    if (item.type === "video") {
+      // 正文内嵌播放器：渲染时现取直链，避免抖音直链过期
+      body.push("```vns-player", url, "```", "");
+    } else if (item.cover) {
+      body.push(`![封面](${item.cover})`, "");
+    }
     if (item.type === "image" && item.imgs && item.imgs.length) {
       body.push(...item.imgs.slice(0, 9).map((u) => `![](${u})`), "");
     }
