@@ -2596,6 +2596,8 @@ const DEFAULT_SETTINGS = {
   favAttachFolder: "抖音收藏/附件",
   favMode: "light",
   favLightTranscribe: true, // 轻模式也给抖音视频做本地转录（字幕轨没有，时间戳只能转录出来）
+  favPrefetch: true,   // 打开收藏窗口后在后台预取最近用过的收藏夹第 1 页，下次点开秒出卡片
+  favPrefetchMax: 6,   // 一次预取几个夹（1-12），只取每个夹的第 1 页
   favLimit: 20,
   favPageDelayMin: 6,
   favPageDelayMax: 12,
@@ -4281,9 +4283,9 @@ class DouyinFavGalleryModal extends Modal {
     if (cache.folders && cache.folders.length && !this.folders.length) {
       this.folders = cache.folders.slice();
     }
-    // 未选择收藏夹（刚打开窗口）或收藏夹模式：都不预铺条目缓存，等用户选好后接口现读；
-    // 文件夹列表缓存（cache.folders）不受影响
-    if (this.source || !this.picked) return;
+    // 还没选收藏夹（刚打开窗口）就不铺条目；
+    // 选了之后（含收藏夹模式）先把上次的缓存铺上秒开，随后 loadPage 用接口第 1 页整体重建覆盖
+    if (!this.picked) return;
     const page = (cache.bySource && cache.bySource[this.source]) || null;
     if (!page || !Array.isArray(page.items) || !page.items.length) return;
     if (this.items.length) return;
@@ -4293,7 +4295,8 @@ class DouyinFavGalleryModal extends Modal {
     this.cursor = Number(page.cursor) || 0;
     this.hasMore = page.hasMore !== false;
     if (page.total) this.total = Number(page.total) || 0;
-    this.cachedAt = Number(cache.at) || 0;
+    this.cachedAt = Number(page.at) || Number(cache.at) || 0;
+    this._cacheShown = true;   // 当前界面是缓存铺的，刷新失败时要如实说明
   }
 
   onClose() {
@@ -4489,6 +4492,7 @@ class DouyinFavGalleryModal extends Modal {
           this.folders = apiList.folders;
           this.fillFolderSel();
           this.plugin.putFavCache({ folders: apiList.folders }).catch(() => {});
+          try { this.plugin.prefetchFavFolders(wv).catch(() => {}); } catch (e) { /* ignore */ }
           return;
         }
       } catch (e) { /* 接口失败走 DOM 扫描兜底 */ }
@@ -4512,6 +4516,7 @@ class DouyinFavGalleryModal extends Modal {
         this.folders = list;
         this.fillFolderSel();
         this.plugin.putFavCache({ folders: list }).catch(() => {});
+        try { this.plugin.prefetchFavFolders(wv).catch(() => {}); } catch (e) { /* ignore */ }
         const cur = (this.statusEl && this.statusEl.textContent) || "";
         if (/正在连接抖音|已连上抖音/.test(cur)) {
           this.setStatus(this.picked
@@ -4551,6 +4556,7 @@ class DouyinFavGalleryModal extends Modal {
     this.cursor = 0;
     this.hasMore = true;
     this.total = 0;
+    this._cacheShown = false;
     if (!fid) this.sourceName = "全部收藏";
     else {
       const folder = this.folders.find((f) => f.id === fid);
@@ -4558,6 +4564,7 @@ class DouyinFavGalleryModal extends Modal {
       if (folder && folder.total) this.total = Number(folder.total) || 0;
     }
     // 该分类有缓存就秒开，随后再刷新
+    try { this.plugin.touchFavRecent(fid); } catch (e) { /* ignore */ }
     try { this.applyCache(this.plugin.getFavCacheSync()); } catch (e) { /* ignore */ }
     this.renderGrid();
     if (this.moreBtn) { this.moreBtn.setText("加载更多"); this.moreBtn.disabled = false; }
@@ -4573,7 +4580,14 @@ class DouyinFavGalleryModal extends Modal {
     }
     if (!fid) { await this.loadPage(); return; }
     if (!this.folders.find((f) => f.id === fid)) { this.setStatus("收藏夹信息丢失，请点「刷新列表」重来"); return; }
-    this.setStatus(`正在读取「${this.sourceName}」…`);
+    if (this._cacheShown) {
+      // 缓存只当占位：仍然从接口第 1 页整体重建，避免旧顺序/已删的视频造成错位或空洞
+      this.cursor = 0;
+      this.hasMore = true;
+    }
+    this.setStatus(this.items.length
+      ? `已显示 ${this.items.length} 条缓存${this.total ? ` / 共 ${this.total} 条` : ""}，正在刷新…`
+      : `正在读取「${this.sourceName}」…`);
     await this.loadPage();
   }
 
@@ -4582,6 +4596,7 @@ class DouyinFavGalleryModal extends Modal {
     if (!this.picked) return;
     const inFolder = !!this.source;
     this.loading = true;
+    this.plugin._favLoadUntil = Date.now() + 20000;   // 预取看到这个就让路，别和前台抢请求
     this.moreBtn.setText("正在加载…");
     this.moreBtn.disabled = true;
     try {
@@ -4631,6 +4646,8 @@ class DouyinFavGalleryModal extends Modal {
         }
         if (inFolder && !this.items.length) {
           this.setStatus(`没能读到「${this.sourceName}」里的视频：${msg}。为避免把别的收藏夹混进来，不再从页面抓取——点「加载更多」重试，或先点「连接抖音 / 登录」后回到这里刷新。`);
+        } else if (inFolder && this._cacheShown && this.items.length) {
+          this.setStatus(`刷新「${this.sourceName}」失败：${msg}｜先显示上次的缓存（${Math.max(1, Math.round((Date.now() - (this.cachedAt || 0)) / 60000))} 分钟前），点「加载更多」重试`);
         }
         return;
       }
@@ -4652,16 +4669,18 @@ class DouyinFavGalleryModal extends Modal {
       this.setStatus(`${inFolder ? `「${this.sourceName}」` : ""}已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜勾选后点「生成笔记」`);
       this.renderGrid();
       // 落缓存：下次打开这个窗口直接铺出来（仅接口结果可入缓存；tap/DOM 兜底结果不可信，不落盘）
+      this._cacheShown = false;   // 已经是接口现读的数据，不再是缓存
       if (via === "api" || via === "fav") {
         this.plugin.putFavCache({
           source: this.source,
-          page: { items: this.items, cursor: this.cursor, hasMore: this.hasMore, total: this.total, at: Date.now() }
+          page: { items: this.items.slice(0, 40), cursor: Math.min(Number(this.cursor) || 0, 40), hasMore: this.hasMore, total: this.total, at: Date.now() }
         }).catch(() => {});
       }
       // 收藏夹模式：接口报的总数比已载入多就自动翻页拉满（打开一个夹就该看到夹里的全部视频）
       if (inFolder && via === "api" && this.hasMore && this.total && this.items.length < this.total) {
         for (let i = 0; i < 20 && this.hasMore && this.items.length < this.total; i++) {
           await new Promise((r) => setTimeout(r, 800));
+          this.plugin._favLoadUntil = Date.now() + 20000;
           let res2 = null;
           try {
             res2 = await this.plugin.apiDouyinFolderItems(this.fwv || this.wv, this.source, this.cursor, 20);
@@ -4676,7 +4695,7 @@ class DouyinFavGalleryModal extends Modal {
           this.renderGrid();
           this.plugin.putFavCache({
             source: this.source,
-            page: { items: this.items, cursor: this.cursor, hasMore: this.hasMore, total: this.total, at: Date.now() }
+            page: { items: this.items.slice(0, 40), cursor: Math.min(Number(this.cursor) || 0, 40), hasMore: this.hasMore, total: this.total, at: Date.now() }
           }).catch(() => {});
         }
       }
@@ -5008,6 +5027,8 @@ class VnsSettingTab extends PluginSettingTab {
         .onChange(async (v) => { this.plugin.settings.favMode = v; await this.plugin.saveSettings(); }));
     toggle("轻量模式也转录（生成时间戳）", "favLightTranscribe",
       "抖音没有字幕轨，时间戳只能靠本地转录。开着 = 轻量同步也会跑一次 Whisper（不下载视频文件，只下音频，慢一点）；关掉则轻量笔记只有概要，没有时间戳");
+    toggle("后台预取收藏夹首屏", "favPrefetch",
+      "打开抖音收藏窗口后，后台把最近用过的几个收藏夹的第 1 页（20 条）先拉进缓存：下次点开该分类，卡片秒出，再慢慢刷新。只取 6 个夹、请求间隔 1.5 秒，遇到风控自动停；关掉则完全现读");
     new Setting(containerEl).setName("每次同步条数").setDesc("一次最多转换多少条收藏（1-200），已转换过的会自动跳过")
       .addText((t) => t.setValue(String(this.plugin.settings.favLimit || 20))
         .onChange(async (v) => {
@@ -7352,7 +7373,8 @@ class VideoNoteStudio extends Plugin {
 
   async loadFavCache() {
     // v3：旧版缓存由点击自动化写入，可能把别的收藏夹（或全部收藏）内容错记到某夹名下，整体作废一次
-    const CACHE_V = 3;
+    // v4：v3 的收藏夹页也缓存了，但那是 0.9.13 串夹修复之前写进去的；本版开始「先铺缓存再刷新」会真的信它，再作废一次
+    const CACHE_V = 4;
     const empty = { v: CACHE_V, at: 0, folders: [], bySource: {} };
     try {
       const adapter = this.app.vault.adapter;
@@ -7364,7 +7386,8 @@ class VideoNoteStudio extends Plugin {
         v: CACHE_V,
         at: Number(data.at) || 0,
         folders: Array.isArray(data.folders) ? data.folders : [],
-        bySource: data.bySource && typeof data.bySource === "object" ? data.bySource : {}
+        bySource: data.bySource && typeof data.bySource === "object" ? data.bySource : {},
+        recent: Array.isArray(data.recent) ? data.recent.slice(0, 8) : []
       };
     } catch (e) { return empty; }
   }
@@ -7379,7 +7402,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 收藏缓存的内存副本，避免每次操作都读盘 */
   getFavCacheSync() {
-    if (!this._favCache || this._favCache.v !== 3) this._favCache = { v: 3, at: 0, folders: [], bySource: {} };
+    if (!this._favCache || this._favCache.v !== 4) this._favCache = { v: 4, at: 0, folders: [], bySource: {}, recent: [] };
     return this._favCache;
   }
 
@@ -7394,6 +7417,81 @@ class VideoNoteStudio extends Plugin {
     this._favCache = cache;
     clearTimeout(this._favCacheT);
     this._favCacheT = setTimeout(() => { this.saveFavCache(cache).catch(() => {}); }, 400);
+  }
+
+  /** 记一下「最近打开过的收藏夹」，预取时优先热这几个 */
+  touchFavRecent(fid) {
+    try {
+      const key = String(fid || "");
+      if (!key) return;
+      const cache = this.getFavCacheSync();
+      const list = Array.isArray(cache.recent) ? cache.recent.map((x) => String(x)).filter((x) => x !== key) : [];
+      cache.recent = [key, ...list].slice(0, 8);
+      this._favCache = cache;
+      clearTimeout(this._favCacheT);
+      this._favCacheT = setTimeout(() => { this.saveFavCache(cache).catch(() => {}); }, 1200);
+    } catch (e) { /* ignore */ }
+  }
+
+  /**
+   * 后台预取：把最近打开过的几个收藏夹的第 1 页先拉进缓存（打开收藏窗口时触发一次）。
+   * 串行、每个夹之间 1.5 秒、最多 favPrefetchMax 个；遇到风控立刻收手。
+   * 前台正在读（_favLoadUntil 未过期）时先让路，避免两股请求同时打抖音。
+   */
+  async prefetchFavFolders(wv, opts) {
+    opts = opts || {};
+    if (this.settings.favPrefetch === false) return { ok: true, skipped: "off" };
+    if (!wv) return { ok: false, skipped: "no-wv" };
+    if (this._favPrefetchBusy) return { ok: true, skipped: "busy" };
+    this._favPrefetchBusy = true;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const out = { tried: 0, done: 0, failed: 0, blocked: false };
+    try {
+      const maxN = Math.max(0, Math.min(12, Number(opts.max) || Number(this.settings.favPrefetchMax) || 6));
+      if (!maxN) return { ok: true, skipped: "off" };
+      for (let i = 0; i < 120 && Date.now() < Number(this._favLoadUntil || 0); i++) await sleep(500);
+      await sleep(opts.delay == null ? 2500 : Math.max(0, Number(opts.delay)));
+      const cache = this.getFavCacheSync();
+      const all = (Array.isArray(cache.folders) ? cache.folders : []).filter((f) => f && f.id !== undefined && String(f.id) !== "");
+      if (!all.length) return { ok: true, skipped: "no-folders" };
+      const recent = Array.isArray(cache.recent) ? cache.recent.map((x) => String(x)) : [];
+      const byId = new Map(all.map((f) => [String(f.id), f]));
+      const order = [];
+      for (const id of recent) { const f = byId.get(id); if (f && !order.includes(f)) order.push(f); }
+      const rest = all.filter((f) => !order.includes(f)).sort((a, b) => (Number(b.total) || 0) - (Number(a.total) || 0));
+      for (const f of rest) order.push(f);
+      for (const f of order) {
+        if (out.tried >= maxN || out.blocked) break;
+        const key = String(f.id);
+        if (opts.exclude !== undefined && String(opts.exclude) === key) continue;   // 用户正在看的那个夹交给前台
+        const page = cache.bySource ? cache.bySource[key] : null;
+        const have = (page && Array.isArray(page.items)) ? page.items.length : 0;
+        const total = Number(f.total || 0) || 0;
+        const covered = have >= Math.min(20, total || 20);
+        if (covered && page && Date.now() - (Number(page.at) || 0) < 30 * 60 * 1000) continue;   // 半小时内刚拉过，不重复
+        if (out.tried) await sleep(1500);
+        out.tried += 1;
+        const res = await this.apiDouyinFolderItems(wv, key, 0, 20).catch(() => null);
+        if (!res || !res.ok) {
+          out.failed += 1;
+          if (res && res.blocked) { out.blocked = true; break; }
+          continue;
+        }
+        const list = (res.items || []).filter((it) => it && it.id).slice(0, 40);
+        if (!list.length) continue;
+        await this.putFavCache({
+          source: key,
+          page: { items: list, cursor: Math.min(Number(res.cursor) || 0, list.length), hasMore: !!res.hasMore, total: Number(res.total) || total, at: Date.now() },
+        });
+        out.done += 1;
+      }
+      this.writeFavFolderProbe({ tag: "prefetch-done", at: new Date().toISOString(), ...out, max: maxN }).catch(() => {});
+      return { ok: true, ...out };
+    } catch (e) {
+      return { ok: false, err: String((e && e.message) || e).slice(0, 300) };
+    } finally {
+      this._favPrefetchBusy = false;
+    }
   }
 
   /* ---------- 抖音收藏：常驻隐藏 webview（关掉窗口也不重连） ---------- */
