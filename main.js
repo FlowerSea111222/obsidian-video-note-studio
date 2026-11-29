@@ -2591,7 +2591,7 @@ const DEFAULT_SETTINGS = {
   wvVolume: 1,
   douyinCookieHeader: "",
   douyinCookieAt: 0,
-  favFolder: "抖音收藏",
+  favFolder: "",   // 抖音收藏笔记的父目录；空 = 库根目录，收藏夹分类名直接作为一级目录
   favAttachFolder: "抖音收藏/附件",
   favMode: "light",
   favLimit: 20,
@@ -3987,7 +3987,11 @@ class DouyinFavSyncModal extends Modal {
     this.stopBtn = actions.createEl("button", { text: "停止" });
     this.stopBtn.onclick = () => { this.stopped = true; this.setStatus("已停止"); };
     this.openBtn = actions.createEl("button", { text: "打开收藏文件夹" });
-    this.openBtn.onclick = () => this.plugin.app.workspace.openLinkText(this.plugin.settings.favFolder || "抖音收藏", "", false);
+    this.openBtn.onclick = () => {
+      const dir = this.plugin.settings.favFolder || "";
+      if (dir) this.plugin.app.workspace.openLinkText(dir, "", false);
+      else new Notice("收藏笔记按分类放在库根目录（设置里可指定统一父目录）", 6000);
+    };
     this.logEl = wrap.createDiv({ cls: "vns-fav-log" });
 
     this.folderId = this.opts.folderId || "";
@@ -4837,9 +4841,9 @@ class VnsSettingTab extends PluginSettingTab {
         this.display();
       }));
     containerEl.createEl("h4", { text: "抖音收藏同步" });
-    new Setting(containerEl).setName("收藏笔记目录").setDesc("每一条收藏生成一篇笔记，放在这个目录")
-      .addText((t) => t.setPlaceholder("抖音收藏").setValue(this.plugin.settings.favFolder || "抖音收藏")
-        .onChange(async (v) => { this.plugin.settings.favFolder = v.trim() || "抖音收藏"; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName("收藏笔记目录").setDesc("留空：按抖音收藏夹分类各建一个目录，直接放在库根目录；填了则放进该目录，再按分类分开")
+      .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(this.plugin.settings.favFolder || "")
+        .onChange(async (v) => { this.plugin.settings.favFolder = v.trim(); await this.plugin.saveSettings(); }));
     new Setting(containerEl).setName("附件目录").setDesc("封面、配图、视频放这里（heavy 模式会下载视频）")
       .addText((t) => t.setPlaceholder("抖音收藏/附件").setValue(this.plugin.settings.favAttachFolder || "抖音收藏/附件")
         .onChange(async (v) => { this.plugin.settings.favAttachFolder = v.trim() || "抖音收藏/附件"; await this.plugin.saveSettings(); }));
@@ -5611,6 +5615,8 @@ class VideoNoteStudio extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    // 0.9.10 起收藏笔记按收藏夹分类直接落在库根目录，旧的默认目录「抖音收藏」按未设置处理
+    if (this.settings.favFolder === "抖音收藏") this.settings.favFolder = "";
     await this.applyBiliCookies();
   }
   async saveSettings() { await this.saveData(this.settings); }
@@ -7534,6 +7540,7 @@ class VideoNoteStudio extends Plugin {
     const url = `https://www.douyin.com/video/${item.id}`;
     const fm = ["---",
       `douyin_id: "${item.id}"`,
+      `source: "${url}"`,
       `author: "${String(item.author || "").replace(/"/g, "'")}"`,
       "tags:",
       "  - douyin"];
@@ -7541,23 +7548,10 @@ class VideoNoteStudio extends Plugin {
     fm.push("---", "");
 
     const body = [`# ${extra.title}`, ""];
-    // 视频不再保存原视频截图（封面图）；图文帖保留原图
-    if (item.type === "video") {
-      body.push(`[▶ 在抖音观看](${url})`, "");
-    } else if (item.type === "image" && item.imgs && item.imgs.length) {
+    // 链接已放进属性区 source，正文不再重复；视频不再保存截图，图文帖保留原图
+    if (item.type === "image" && item.imgs && item.imgs.length) {
       body.push(...item.imgs.slice(0, 9).map((u) => `![](${u})`), "");
     }
-
-    const meta = [];
-    if (item.author) meta.push(`作者 @${item.author}`);
-    if (item.time) meta.push(`发布于 ${new Date(item.time * 1000).toLocaleDateString()}`);
-    if (item.dur) meta.push(`时长 ${fmtTime(item.dur)}`);
-    const stat = [];
-    if (item.digg) stat.push(`👍 ${this.favNum(item.digg)}`);
-    if (item.comment) stat.push(`💬 ${this.favNum(item.comment)}`);
-    if (item.collect) stat.push(`⭐ ${this.favNum(item.collect)}`);
-    if (stat.length) meta.push(stat.join(" "));
-    body.push(`> [!note] 抖音收藏 ｜ ${meta.join(" ｜ ")}`, "");
 
     // 概要与要点：位置、顺序对齐 B 站笔记——先概要，再带时间戳的要点
     const sp = splitSummary(extra.summary || "");
@@ -7595,12 +7589,24 @@ class VideoNoteStudio extends Plugin {
     }).join("\n");
   }
 
+  /** 收藏夹分类名 → 安全的目录名（非法字符替换、空名兜底、限长） */
+  favCategoryDir(raw) {
+    let s = String(raw || "").replace(/[\u0000-\u001f]/g, "").trim();
+    // 路径分隔符与 Obsidian/Windows 不允许的字符一律换成短横线
+    s = s.replace(/[\\/:*?"<>|#^\[\]]/g, "-");
+    s = s.replace(/\s+/g, " ").replace(/-{2,}/g, "-").replace(/^[.\s-]+|[.\s-]+$/g, "").trim();
+    if (!s) s = "未分类";
+    if (s.length > 60) s = s.slice(0, 60).trim().replace(/[.\s-]+$/g, "") || "未分类";
+    return s;
+  }
+
   /** 单条收藏 → 一篇笔记 */
   async importFavItem(item, mode, opts) {
     opts = opts || {};
-    const baseFolder = this.settings.favFolder || "抖音收藏";
-    const sub = opts.subFolder ? normalizePath(String(opts.subFolder)).replace(/^\/+|\/+$/g, "") : "";
-    const folder = sub ? normalizePath(`${baseFolder}/${sub}`) : baseFolder;
+    // 按抖音收藏夹分类落盘：每个分类一个目录（默认直接在库根目录，可用设置指定父目录）
+    const parent = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
+    const cat = this.favCategoryDir(opts.subFolder || item.folderName || item.collectionName || item.collectFolderName || "");
+    const folder = parent ? normalizePath(`${parent}/${cat}`) : cat;
     const title = this.favTitle(item);
     const url = `https://www.douyin.com/video/${item.id}`;
     await ensureFolder(this.app, folder);
