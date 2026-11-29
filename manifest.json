@@ -1,9 +1,9 @@
 {
   "id": "video-note-studio",
   "name": "Video Note Studio",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "minAppVersion": "1.5.0",
-  "description": "独立播放器窗口播放链接/本地视频；B站、抖音、公众号、网盘、网页贴链接转笔记；抖音收藏按分类同步与选片、播放器暂停/音量；时间戳、AI 摘要、翻译、OCR、Canvas 拆解、拆书、使用习惯记录。",
+  "description": "独立播放器窗口播放链接/本地视频；B站、抖音、公众号、网盘、网页贴链接转笔记；抖音直链原生播放与收藏按分类同步选片；时间戳、AI 摘要、翻译、OCR、Canvas 拆解、拆书、使用习惯记录。",
   "author": "13793",
   "isDesktopOnly": true
 }
