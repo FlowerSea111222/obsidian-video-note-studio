@@ -2595,6 +2595,7 @@ const DEFAULT_SETTINGS = {
   favGuessFolder: true,   // 「全部收藏」里选中的视频，尽量反查它属于哪个收藏夹
   favAttachFolder: "抖音收藏/附件",
   favMode: "light",
+  favLightTranscribe: true, // 轻模式也给抖音视频做本地转录（字幕轨没有，时间戳只能转录出来）
   favLimit: 20,
   favPageDelayMin: 6,
   favPageDelayMax: 12,
@@ -4864,6 +4865,8 @@ class VnsSettingTab extends PluginSettingTab {
         .addOption("heavy", "重量：下载视频 + 转录")
         .setValue(this.plugin.settings.favMode || "light")
         .onChange(async (v) => { this.plugin.settings.favMode = v; await this.plugin.saveSettings(); }));
+    toggle("轻量模式也转录（生成时间戳）", "favLightTranscribe",
+      "抖音没有字幕轨，时间戳只能靠本地转录。开着 = 轻量同步也会跑一次 Whisper（不下载视频文件，只下音频，慢一点）；关掉则轻量笔记只有概要，没有时间戳");
     new Setting(containerEl).setName("每次同步条数").setDesc("一次最多转换多少条收藏（1-200），已转换过的会自动跳过")
       .addText((t) => t.setValue(String(this.plugin.settings.favLimit || 20))
         .onChange(async (v) => {
@@ -6191,6 +6194,20 @@ class VideoNoteStudio extends Plugin {
    *  3. 读不到时把诊断信息（tab 文本、资源请求、DOM 采样）写到 .vns/fav-folder-diag.json。
    */
   async loadDouyinFolders(wv) {
+    // 优先直连接口：/aweme/v1/web/collects/list/ 直接给收藏夹，不依赖页面 DOM/React 渲染
+    try {
+      const api = await this.apiDouyinFolders(wv);
+      if (api && api.ok && api.folders.length) {
+        this._favFolderDiag = { via: "api", count: api.folders.length, folders: api.folders.slice(0, 20) };
+        this.writeFavFolderProbe({
+          tag: "load-douyin-folders-api-ok", at: new Date().toISOString(),
+          count: api.folders.length, folders: api.folders.slice(0, 20),
+        }).catch(() => {});
+        return api.folders;
+      }
+      this._favFolderDiag = { via: "api-failed", err: (api && api.err) || "", blocked: !!(api && api.blocked) };
+    } catch (e) { console.debug("[vns] 接口读收藏夹失败，回退点页面", e.message); }
+    // 兜底：老办法，点页面 + 扫 React fiber
     const js = `(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const diag = { href: location.href, tabs: [], tabClicked: 0, li: 0, fiber: 0, globals: [], res: [], sample: '', note: '' };
@@ -7485,6 +7502,197 @@ class VideoNoteStudio extends Plugin {
     try { return JSON.parse(raw); } catch (e) { return { ok: false, err: `返回无法解析：${String(raw).slice(0, 120)}` }; }
   }
 
+
+  /** 在抖音页面里装一个通用签名请求器（window.__vnsApi），收藏夹相关接口都走它 */
+  async installDouyinApi(wv) {
+    const js = `(async () => {
+  const out = { ok: false };
+  try {
+    if (window.__vnsApi && window.__vnsApi.v === 1) { out.ok = true; out.installed = 'already'; return JSON.stringify(out); }
+    const fn0 = window.use && window.use('webSignUrl');
+    if (typeof fn0 !== 'function') { out.err = 'webSignUrl 不可用（页面可能没登录或未加载完）'; return JSON.stringify(out); }
+    const base = {
+      device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web',
+      publish_video_strategy_type: '2', pc_client_type: '1', pc_libra_divert: 'Windows',
+      update_version_code: '170400', support_h265: '1', support_dash: '1',
+      version_code: '170400', version_name: '17.4.0', cookie_enabled: 'true',
+      screen_width: String((window.screen && window.screen.width) || 1920),
+      screen_height: String((window.screen && window.screen.height) || 1080),
+      browser_language: navigator.language || 'zh-CN', browser_platform: 'Win32',
+      browser_name: 'Edge', browser_version: ((navigator.userAgent || '').match(/Edg\\/([\\d.]+)/) || [])[1] || '131.0.0.0',
+      browser_online: 'true', engine_name: 'Blink', engine_version: '131.0.0.0',
+      os_name: 'Windows', os_version: '10',
+      cpu_core_num: String(navigator.hardwareConcurrency || 8),
+      device_memory: String(navigator.deviceMemory || 8),
+      platform: 'PC', downlink: '10', effective_type: '4g', round_trip_time: '50'
+    };
+    window.__vnsApi = async function (path, extra) {
+      const o = { ok: false };
+      try {
+        const pick = (extra && extra.__pick) || '';
+        const p = Object.assign({}, base, extra || {});
+        delete p.__pick;
+        let webid = '';
+        try { const s = JSON.parse(localStorage.getItem('SysInfo') || '{}'); if (s && s.webid) webid = String(s.webid); } catch (e) {}
+        if (!webid) {
+          try {
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (!k || k.indexOf('__tea_cache_tokens_') !== 0) continue;
+              const v = JSON.parse(localStorage.getItem(k) || '{}');
+              if (v && v.user_unique_id) { webid = String(v.user_unique_id); break; }
+            }
+          } catch (e) {}
+        }
+        if (webid) p.webid = webid;
+        const ck = (document.cookie || '').split('; ');
+        const uifid = ((ck.filter(function (x) { return x.indexOf('UIFID=') === 0; })[0] || '').slice(6));
+        if (uifid) p.uifid = uifid;
+        const qs = Object.keys(p).map(function (k) { return k + '=' + encodeURIComponent(p[k]); }).join('&');
+        let url = 'https://www.douyin.com' + path + '?' + qs;
+        const fn = window.use && window.use('webSignUrl');
+        if (typeof fn === 'function') {
+          try {
+            const sg = await fn(url);
+            if (typeof sg === 'string' && sg) url = sg;
+            else if (sg && typeof sg.url === 'string' && sg.url) url = sg.url;
+            else o.signErr = 'sign-shape:' + JSON.stringify(sg && Object.keys(sg).slice(0, 5));
+          } catch (e) { o.signErr = String((e && e.message) || e); }
+        }
+        const r = await fetch(url, { credentials: 'include', headers: { 'x-secsdk-csrf-token': 'DOWNGRADE' } });
+        const t = await r.text();
+        o.status = r.status;
+        if (!t) { o.err = 'empty-body'; return o; }
+        let j = null;
+        try { j = JSON.parse(t); } catch (e) { o.err = 'body:' + String(t).slice(0, 160); return o; }
+        if (j && j.status_code && j.status_code !== 0) { o.err = 'code:' + j.status_code + ' ' + String(j.status_msg || ''); return o; }
+        if (pick === 'folders') {
+          o.folders = (j.collects_list || []).map(function (x) {
+            return {
+              id: String(x.collects_id_str || x.collects_id || ''),
+              name: String(x.collects_name || ''),
+              total: Number(x.total_number || x.aweme_count || 0) || 0
+            };
+          }).filter(function (x) { return x.id; });
+        } else if (pick === 'ids') {
+          o.ids = (j.aweme_list || []).map(function (x) { return String(x.aweme_id_str || x.aweme_id || ''); }).filter(Boolean);
+        } else {
+          o.json = j;
+        }
+        o.hasMore = !!(j.has_more || j.hasMore);
+        o.cursor = Number(j.max_cursor || j.cursor || 0) || 0;
+        o.total = Number(j.total || j.total_number || 0) || 0;
+        o.ok = true;
+      } catch (e) { o.err = String((e && e.message) || e); }
+      return o;
+    };
+    window.__vnsApi.v = 1;
+    out.ok = true;
+    out.installed = 'installed';
+  } catch (e) { out.err = String((e && e.message) || e); }
+  return JSON.stringify(out);
+})()`;
+    let raw = "";
+    try { raw = await wv.executeJavaScript(js, true); } catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
+    try { return JSON.parse(raw); } catch (e) { return { ok: false, err: String(raw).slice(0, 120) }; }
+  }
+
+  /** 调 window.__vnsApi（结果在抖音页面上下文里取） */
+  async callDouyinApi(wv, path, extra) {
+    const js = "(async () => { try { const r = await window.__vnsApi(" + JSON.stringify(path) + ", " + JSON.stringify(extra || {}) + "); return JSON.stringify(r); } catch (e) { return JSON.stringify({ ok: false, err: String((e && e.message) || e) }); } })()";
+    let raw = "";
+    try { raw = await wv.executeJavaScript(js, true); } catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
+    try { return JSON.parse(raw); } catch (e) { return { ok: false, err: String(raw).slice(0, 120) }; }
+  }
+
+  /** 收藏夹列表（接口 /aweme/v1/web/collects/list/，不再点页面猜 React 节点） */
+  async apiDouyinFolders(wv) {
+    const inst = await this.installDouyinApi(wv);
+    if (!inst || !inst.ok) return { ok: false, err: (inst && inst.err) || "签名器不可用" };
+    const folders = [];
+    let cursor = 0;
+    for (let page = 0; page < 8; page += 1) {
+      const res = await this.callDouyinApi(wv, "/aweme/v1/web/collects/list/", { cursor: String(cursor), count: "50", __pick: "folders" });
+      if (!res || !res.ok) return { ok: false, err: (res && (res.err || res.status)) || "请求失败", blocked: res && res.status === 403 };
+      for (const f of res.folders || []) if (f.id && !folders.some((x) => x.id === f.id)) folders.push(f);
+      const next = Number(res.cursor || 0);
+      if (!res.hasMore || !next || next === cursor) break;
+      cursor = next;
+    }
+    return { ok: true, folders };
+  }
+
+  /** 某个收藏夹的一页视频 id（接口 /aweme/v1/web/collects/video/list/?collects_id=...） */
+  async apiDouyinFolderPage(wv, folderId, cursor, count) {
+    const c = Math.max(0, parseInt(cursor, 10) || 0);
+    const n = Math.max(1, Math.min(50, parseInt(count, 10) || 20));
+    const res = await this.callDouyinApi(wv, "/aweme/v1/web/collects/video/list/", {
+      collects_id: String(folderId), cursor: String(c), count: String(n), __pick: "ids",
+    });
+    if (res && res.ok && Array.isArray(res.ids)) {
+      return { ok: true, ids: res.ids, hasMore: !!res.hasMore, cursor: Number(res.cursor || 0) };
+    }
+    return { ok: false, err: (res && (res.err || res.status)) || "请求失败", blocked: res && res.status === 403 };
+  }
+
+  /**
+   * 建「视频 → 收藏夹」归属表（接口方式，比点页面稳得多）。
+   * 结果写 .vns/fav-folder-map.json；30 分钟内复用，不重复全量翻页。
+   */
+  async mapFavFolders(wv, ids, opts) {
+    opts = opts || {};
+    const map = await this.loadFavFolderMap();
+    const want = (ids || []).map((x) => String(x || "")).filter(Boolean);
+    if (want.length && want.every((id) => map[id])) return { ok: true, map, cached: true };
+    if (this.settings.favGuessFolder === false) return { ok: true, map, skipped: "off" };
+    const fresh = this._favMapAt && Date.now() - this._favMapAt < 30 * 60 * 1000;
+    if (fresh && !opts.force) return { ok: true, map, cached: true };
+    if (this._favMapBusy) {
+      for (let i = 0; i < 90 && this._favMapBusy; i += 1) await new Promise((r) => setTimeout(r, 1000));
+      return { ok: true, map, waited: true };
+    }
+    this._favMapBusy = true;
+    try {
+      const list = await this.apiDouyinFolders(wv);
+      if (!list.ok || !list.folders.length) {
+        await this.writeFavFolderProbe({
+          tag: "map-folders-api-failed", at: new Date().toISOString(),
+          err: list.err || "", blocked: !!list.blocked, folders: (list.folders || []).length,
+        }).catch(() => {});
+        return { ok: false, map, err: list.err || "没有读到收藏夹", blocked: !!list.blocked };
+      }
+      this._favFolders = list.folders;
+      let pages = 0;
+      for (const f of list.folders) {
+        const fid = String(f.id || "");
+        const fname = String(f.name || "");
+        if (!fid || !fname) continue;
+        let cursor = 0;
+        for (let page = 0; page < 40; page += 1) {
+          const res = await this.apiDouyinFolderPage(wv, fid, cursor, 20);
+          pages += 1;
+          if (!res.ok) break;
+          for (const vid of res.ids) if (!map[vid]) map[vid] = fname;
+          const next = Number(res.cursor || 0);
+          if (!res.hasMore || !next || next === cursor) break;
+          cursor = next;
+        }
+        await this.saveFavFolderMap();
+        if (want.length && want.every((id) => map[id])) break;
+      }
+      this._favMapAt = Date.now();
+      await this.writeFavFolderProbe({
+        tag: "map-folders-ok", at: new Date().toISOString(),
+        folders: list.folders.length, pages, known: Object.keys(map).length,
+      }).catch(() => {});
+      return { ok: true, map, pages, folders: list.folders };
+    } catch (e) {
+      return { ok: false, map, err: String((e && e.message) || e) };
+    } finally {
+      this._favMapBusy = false;
+    }
+  }
+
   /** 收藏条目标题：取文案首行（去掉 @ 和话题），没有就用作者+ID */
   favTitle(item) {
     const first = String(item.desc || "").split("\n").map((s) => s.trim()).filter(Boolean)[0] || "";
@@ -7622,7 +7830,9 @@ class VideoNoteStudio extends Plugin {
       const adapter = this.app.vault.adapter;
       if (await adapter.exists(this.favFolderMapPath())) {
         const j = JSON.parse(await adapter.read(this.favFolderMapPath()));
-        if (j && j.map && typeof j.map === "object") Object.assign(map, j.map);
+        // v2 = 由收藏夹接口直接建的全量归属表；更早版本是点页面猜的，数据不可信，直接丢弃
+        if (j && j.v === 2 && j.map && typeof j.map === "object") Object.assign(map, j.map);
+        else if (j && j.map) console.debug("[vns] 旧版收藏夹归属缓存已忽略（不可信），将用接口重建");
       }
     } catch (e) { console.debug("[vns] 收藏夹归属缓存读取失败", e.message); }
     this._favFolderMap = map;
@@ -7634,7 +7844,7 @@ class VideoNoteStudio extends Plugin {
       const adapter = this.app.vault.adapter;
       if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
       const map = this._favFolderMap || {};
-      await adapter.write(this.favFolderMapPath(), JSON.stringify({ at: Date.now(), map }));
+      await adapter.write(this.favFolderMapPath(), JSON.stringify({ v: 2, at: Date.now(), map }));
     } catch (e) { console.debug("[vns] 收藏夹归属缓存写入失败", e.message); }
   }
 
@@ -7663,35 +7873,18 @@ class VideoNoteStudio extends Plugin {
       const name = (f && f.name) || "";
       if (name) { map[id] = name; await this.saveFavFolderMap(); return name; }
     }
-    if (this._favGuessBusy) return "";
-    this._favGuessBusy = true;
+    // 走收藏夹接口建全量归属表（缓存在 .vns/fav-folder-map.json）
     try {
       const { fwv } = this.getFavWebviews();
       const ok = await this.waitDouyinPage(fwv, 20000).catch(() => false);
       if (!ok) return "";
-      const list = await this.loadDouyinFolders(fwv).catch(() => []);
-      if (!Array.isArray(list) || !list.length) return "";
-      if (!this._favGuessScanned) this._favGuessScanned = new Set();
-      const scanned = this._favGuessScanned;
-      for (const f of list.slice(0, 12)) {
-        const fid = String((f && f.id) || "");
-        const fname = String((f && f.name) || "");
-        if (!fid || !fname || scanned.has(fid)) continue;
-        scanned.add(fid);
-        const got = await this.loadDouyinFolderIds(fwv, fid).catch(() => null);
-        const ids = (got && got.ids) || [];
-        await this.leaveDouyinFolder(fwv);
-        // 这一夹的结果记进缓存，后面别的视频再问就不用重扫
-        for (const x of ids) if (!map[String(x)]) map[String(x)] = fname;
-        await this.saveFavFolderMap();
-        if (ids.some((x) => String(x) === id)) return fname;
-      }
+      const got = await this.mapFavFolders(fwv, [id]);
+      const name = (got && got.map && got.map[id]) || "";
+      if (name) return name;
       return "";
     } catch (e) {
       console.debug("[vns] 收藏夹归属识别失败", e.message);
       return "";
-    } finally {
-      this._favGuessBusy = false;
     }
   }
 
@@ -7725,9 +7918,25 @@ class VideoNoteStudio extends Plugin {
     await ensureFolder(this.app, folder);
 
     let transcript = [];
-    if (mode === "heavy" && item.type === "video" && opts.transcribe && this.settings.asrEnabled) {
+    // 抖音没有字幕轨，时间戳只能来自本地转录：重模式走 opts.transcribe，轻模式按设置默认也转录
+    // 超过 30 分钟的视频不自动转录（Whisper 太慢），可改用重模式手动触发
+    const durOk = !item.dur || Number(item.dur) <= 1800;
+    const wantAsr =
+      item.type === "video" &&
+      durOk &&
+      this.settings.asrEnabled &&
+      (mode === "heavy" ? opts.transcribe !== false : this.settings.favLightTranscribe !== false);
+    if (wantAsr && mode !== "heavy") new Notice("正在本地转录音频，用于生成带时间戳的要点…");
+    if (wantAsr) {
       // 不落盘：把直链交给 asr_bridge，由它自己下载到临时目录再转录
       transcript = await this.localTranscript({ kind: "douyin", id: item.id, url, mediaUrl: item.play || "", duration: item.dur });
+      if (!transcript.length) {
+        await this.writeFavFolderProbe({
+          tag: "asr-empty", at: new Date().toISOString(), id: String(item.id || ""),
+          dur: item.dur || 0, play: String(item.play || "").slice(0, 60),
+          err: String(this.settings.lastAsrError || "").slice(0, 300),
+        }).catch(() => {});
+      }
     }
 
     let summary = "";
