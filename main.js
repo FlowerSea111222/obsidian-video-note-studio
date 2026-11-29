@@ -2584,6 +2584,7 @@ const DEFAULT_SETTINGS = {
   biliCookies: {},
   biliUser: null,
   douyinWebview: true,
+  douyinNative: true,
   webviewPages: true,
   douyinImmersive: true,
   douyinAspectFit: true,
@@ -2898,6 +2899,11 @@ class VideoPlayerView extends ItemView {
 
     if (link.kind === "douyin") {
       this.urlInput.value = link.url;
+      // 0.9.9：直链原生播放优先（秒开、键盘/倍速/音量天然可用）；失败或用户点「抖音原页」时回退内嵌原页
+      if (this.plugin.settings.douyinNative !== false) {
+        this.loadDouyinNative(link, startAt);
+        return;
+      }
       if (this.plugin.settings.douyinWebview !== false) {
         this.mountWebview(link, startAt);
         this.loadSummaryPanel().catch(() => {});
@@ -2940,6 +2946,98 @@ class VideoPlayerView extends ItemView {
     this.mountIframe(src);
     this.setStatus("就绪");
     this.loadSummaryPanel().catch(() => {});
+  }
+
+  /** 抖音：直链原生播放（0.9.9）；解析失败或用户点「抖音原页」时回退内嵌原页 */
+  async loadDouyinNative(link, startAt) {
+    const raw = String((link && link.url) || "");
+    const m = raw.match(/(?:video|note)\/(\d{6,})/);
+    const id = m ? m[1] : (raw.match(/(\d{6,})/) || [])[1];
+    this.douyinUrls = null;
+    this.douyinUrlIdx = 0;
+    if (!id) {
+      new Notice("抖音链接里没有作品 id，改用原页播放", 6000);
+      this.switchToDouyinWebview(startAt);
+      return;
+    }
+    this.setStatus("获取抖音直链…");
+    let r = {};
+    try { r = await this.plugin.resolveDouyinPlay(id); } catch (e) { r = { err: String((e && e.message) || e) }; }
+    const urls = ((r && r.urls) || []).filter(Boolean);
+    this.douyinUrls = urls.slice(0, 6);
+    this.douyinUrlIdx = 0;
+    if (!this.douyinUrls.length) {
+      console.debug("[vns] 抖音直链解析失败", r && r.err);
+      this.setStatus("直链失败，已切抖音原页");
+      new Notice(`抖音直链取不到${(r && r.err) ? `（${r.err}）` : ""}，已切到抖音原页播放`, 8000);
+      this.switchToDouyinWebview(startAt);
+      return;
+    }
+    this.mountNativePlayer(this.douyinUrls[0], {
+      startAt,
+      title: link.title,
+      poster: (r && r.cover) || "",
+      extraButtons: [{
+        label: "抖音原页",
+        title: "切到抖音原页（可看评论、点赞、作者主页）",
+        fn: () => this.switchToDouyinWebview(),
+      }],
+    });
+    this.setStatus("直链播放 · 点「抖音原页」可看评论");
+  }
+
+  /** 原生直链 → 抖音内嵌原页 */
+  switchToDouyinWebview(startAt) {
+    if (!this.link) return;
+    const t = typeof startAt === "number" ? startAt : (this.currentTime() || 0);
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    this.destroyPlayerChrome();
+    this.destroyWebviewControls();
+    this.hideQualityMenu();
+    if (this.iframeEl) { try { this.iframeEl.remove(); } catch (e) { /* ignore */ } this.iframeEl = null; }
+    if (this.videoEl) { try { this.videoEl.pause(); } catch (e) { /* ignore */ } }
+    this.videoEl = null;
+    this.audioEl = null;
+    this.douyinUrls = null;
+    this.stage.empty();
+    this.resetStageAspect();
+    this.mountWebview(this.link, t > 1 ? t : undefined);
+    this.loadSummaryPanel().catch(() => {});
+  }
+
+  /** 抖音内嵌原页 → 直链原生播放 */
+  async switchToDouyinNative(startAt) {
+    if (!this.link) return;
+    const t = typeof startAt === "number" ? startAt : (this.currentTime() || 0);
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    this.destroyWebviewControls();
+    this.hideQualityMenu();
+    if (this.webviewEl) { try { this.webviewEl.remove(); } catch (e) { /* ignore */ } this.webviewEl = null; }
+    this.webviewWarnEl = null;
+    this.stage.empty();
+    this.stage.removeClass("is-webview");
+    await this.loadDouyinNative(this.link, t > 1 ? t : undefined);
+  }
+
+  /** 抖音直链失效：换下一条；全部用完返回 false */
+  retryDouyinUrl() {
+    if (!(this.douyinUrls && this.douyinUrls.length)) return false;
+    if (this.douyinUrlIdx + 1 >= this.douyinUrls.length) return false;
+    this.douyinUrlIdx += 1;
+    const at = this.currentTime() || 0;
+    const base = this._nativeOpts || {};
+    this.mountNativePlayer(this.douyinUrls[this.douyinUrlIdx], {
+      startAt: at > 1 ? at : undefined,
+      title: this.link && this.link.title,
+      poster: base.poster || "",
+      extraButtons: base.extraButtons || [],
+    });
+    return true;
+  }
+
+  /** 当前音量（原生播放器；webview 模式返回 1 不影响） */
+  volumeNow() {
+    return this.videoEl ? this.videoEl.volume : 1;
   }
 
   /** B站：直链原生播放，失败自动回退 iframe */
@@ -3034,11 +3132,16 @@ class VideoPlayerView extends ItemView {
     this.webviewEl.addEventListener("dom-ready", () => {
       this.applyWebviewZoom(link.kind === "douyin" ? (this.plugin.settings.douyinZoom || 0.8) : 1);
       this.applySavedVolume();
+      this.installWebviewKeys();
+      setTimeout(() => this.installWebviewKeys(), 1200);
       setTimeout(() => this.applySavedVolume(), 2500);
       if (link.kind === "douyin" && this.plugin.settings.douyinImmersive !== false) {
         this.setImmersive(true, { remember: false });
       }
       this.onWebviewReady(link, startAt);
+    });
+    this.webviewEl.addEventListener("did-finish-load", () => {
+      this.installWebviewKeys();
     });
     this.webviewEl.addEventListener("did-navigate-in-page", () => {
       if (this.immersive) setTimeout(() => this.setImmersive(true, { remember: false }), 800);
@@ -3275,6 +3378,61 @@ class VideoPlayerView extends ItemView {
     return "const vids = Array.from(document.querySelectorAll('video')).filter((x) => x.videoWidth > 0 && x.videoHeight > 0).sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight)); const v = vids[0] || document.querySelector('video');";
   }
 
+  /**
+   * 把快捷键装进 webview 自己的页面里。
+   * 关键：焦点一旦落进 guest 页面，宿主的 keydown 收不到任何按键，
+   * 所以必须由页面内部监听（空格/←→/↑↓/M），宿主侧只作兜底。
+   */
+  installWebviewKeys() {
+    const js = `(() => {
+      if (window.__vnsKeyInstalled) return 'already';
+      window.__vnsKeyInstalled = true;
+      const pick = () => { ${this.webviewPickVideo()} return v || null; };
+      const onKey = (e) => {
+        const t = e.target;
+        const tag = t && t.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+        const k = e.key;
+        try {
+          if (k === ' ' || k === 'k' || k === 'K') {
+            const v = pick(); if (!v) return;
+            e.preventDefault(); e.stopPropagation();
+            if (v.paused) { v.muted = false; v.play().catch(() => {}); }
+            else { v.pause(); setTimeout(() => { try { if (v && !v.paused) v.pause(); } catch (err) {} }, 350); }
+            return;
+          }
+          if (k === 'ArrowLeft' || k === 'ArrowRight') {
+            const v = pick(); if (!v) return;
+            e.preventDefault(); e.stopPropagation();
+            const d = (v.duration && isFinite(v.duration)) ? v.duration : 1e9;
+            const to = (v.currentTime || 0) + (k === 'ArrowRight' ? 5 : -5);
+            v.currentTime = Math.max(0, Math.min(d, to));
+            return;
+          }
+          if (k === 'ArrowUp' || k === 'ArrowDown') {
+            const v = pick(); if (!v) return;
+            e.preventDefault(); e.stopPropagation();
+            const base = v.muted ? 0 : (v.volume || 0);
+            const nv = Math.min(1, Math.max(0, Math.round((base + (k === 'ArrowUp' ? 0.05 : -0.05)) * 100) / 100));
+            v.volume = nv;
+            if (nv > 0) v.muted = false;
+            window.__vnsUserVol = nv;
+            return;
+          }
+          if (k === 'm' || k === 'M') {
+            const v = pick(); if (!v) return;
+            e.preventDefault(); e.stopPropagation();
+            v.muted = !v.muted;
+          }
+        } catch (err) {}
+      };
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('keydown', onKey, true);
+      return 'ok';
+    })()`;
+    this.webviewExec(js).catch(() => {});
+  }
+
   webviewSeek(sec) {
     const s = Math.max(0, sec || 0);
     this.lastKnownTime = s;
@@ -3296,6 +3454,9 @@ class VideoPlayerView extends ItemView {
     this.wvBackBtn = mk("−5s", "后退 5 秒（←）", () => this.webviewSeek(Math.max(0, (this.lastKnownTime || 0) - 5)));
     this.wvPlayBtn = mk("⏸ 暂停", "播放 / 暂停（空格）", () => this.webviewTogglePlay());
     this.wvFwdBtn = mk("+5s", "前进 5 秒（→）", () => this.webviewSeek((this.lastKnownTime || 0) + 5));
+    if (this.link && this.link.kind === "douyin") {
+      mk("直链播放", "切回直链原生播放（更快，无评论区）", () => this.switchToDouyinNative());
+    }
     const volWrap = bar.createDiv({ cls: "vns-wv-vol" });
     this.wvMuteBtn = mk("🔊", "静音（M）", () => this.webviewToggleMute());
     this.wvVolSlider = volWrap.createEl("input", {
@@ -3357,7 +3518,10 @@ class VideoPlayerView extends ItemView {
 
   async syncWebviewState() {
     if (!this.webviewEl || !this.wvPlayBtn) return;
-    const raw = await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (!v) return ''; return JSON.stringify({ p: v.paused, m: v.muted, vol: v.volume, t: v.currentTime, d: v.duration }); })()`);
+    this._wvTick = (this._wvTick || 0) + 1;
+    // 页面重载/SPA 重渲染后快捷键会丢，定期补装（每 5 次轮询）
+    if (this._wvTick % 5 === 1) this.installWebviewKeys();
+    const raw = await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (!v) return ''; return JSON.stringify({ p: v.paused, m: v.muted, vol: v.volume, t: v.currentTime, d: v.duration, uv: (typeof window.__vnsUserVol === 'number' ? window.__vnsUserVol : -1) }); })()`);
     if (!raw) return;
     let st = null;
     try { st = JSON.parse(raw); } catch (e) { return; }
@@ -3368,6 +3532,12 @@ class VideoPlayerView extends ItemView {
     if (this.wvVolLabel) this.wvVolLabel.setText(`${Math.round((Number.isFinite(vol) ? vol : 0) * 100)}%`);
     if (this.wvVolSlider && document.activeElement !== this.wvVolSlider) {
       this.wvVolSlider.value = String(Math.round((Number.isFinite(vol) ? vol : 0) * 100));
+    }
+    // 用户是在页面里用 ↑↓ 调的音量：同步回设置，下次自动套用
+    if (typeof st.uv === "number" && st.uv >= 0 && Math.abs(Number(this.plugin.settings.wvVolume) - st.uv) > 0.02) {
+      this.plugin.settings.wvVolume = st.uv;
+      clearTimeout(this._wvVolSaveT);
+      this._wvVolSaveT = setTimeout(() => { this.plugin.saveSettings().catch(() => {}); }, 900);
     }
     // 换了个视频（时间归零）时把用户设定过的音量补回去
     if (typeof st.t === "number" && typeof this._wvLastT === "number" && st.t < 0.8 && this._wvLastT > 3) {
@@ -3420,11 +3590,15 @@ class VideoPlayerView extends ItemView {
   mountNativePlayer(videoSrc, opts) {
     opts = opts || {};
     this.destroyPlayerChrome();
+    // 重挂（换直链/换画质）时清掉上一份播放器 DOM，避免叠层
+    if (this.stage) this.stage.empty();
 
     const wrap = this.stage.createDiv({ cls: "vns-player" });
 
     this.videoEl = wrap.createEl("video", { cls: "vns-video", attr: { playsinline: "true", preload: "metadata" } });
     this.videoEl.src = videoSrc;
+    if (opts.poster) this.videoEl.setAttribute("poster", opts.poster);
+    this._nativeOpts = opts;
     if (opts.title) this.videoEl.title = opts.title;
 
     // DASH 音轨单独播放，与视频同步
@@ -3464,6 +3638,13 @@ class VideoPlayerView extends ItemView {
     if (opts.qualities && opts.qualities.length) {
       this.qualityBtn = mkBtn(row, "vns-ctl-quality", biliQualityLabel(opts.currentQn) || "画质", "切换画质", () => this.showQualityMenu(opts.qualities, opts.currentQn));
     }
+    // 附加按钮（如抖音「原页」）
+    if (opts.extraButtons && opts.extraButtons.length) {
+      for (const eb of opts.extraButtons) {
+        if (!eb || !eb.label || typeof eb.fn !== "function") continue;
+        mkBtn(row, "vns-ctl-extra", eb.label, eb.title || "", eb.fn);
+      }
+    }
     // 音量
     const volWrap = row.createDiv({ cls: "vns-ctl-vol" });
     this.muteBtn = mkBtn(volWrap, "vns-ctl-mute", "🔊", "静音", () => this.toggleMute());
@@ -3479,6 +3660,15 @@ class VideoPlayerView extends ItemView {
       this.setStatus("就绪");
     });
     this.videoEl.addEventListener("error", () => {
+      if (this.link && this.link.kind === "douyin" && this.douyinUrls) {
+        if (this.retryDouyinUrl()) { this.setStatus("换一条直链重试…"); return; }
+        if (this.plugin.settings.douyinNative !== false) {
+          new Notice("抖音直链失效，已切到抖音原页播放", 6000);
+          this.setStatus("直链失效，已切原页");
+          this.switchToDouyinWebview();
+          return;
+        }
+      }
       this.showPlayerMsg("视频加载失败（直链可能已过期），点此重试", () => {
         if (this.link && this.link.kind === "bilibili") this.loadBilibili(this.link, this.currentTime());
         else this.mountNativePlayer(videoSrc, opts);
@@ -3515,10 +3705,17 @@ class VideoPlayerView extends ItemView {
       if (ev.key === " ") { ev.preventDefault(); this.togglePlay(); }
       else if (ev.key === "ArrowRight") { ev.preventDefault(); this.seek(this.currentTime() + 5); }
       else if (ev.key === "ArrowLeft") { ev.preventDefault(); this.seek(this.currentTime() - 5); }
+      else if (ev.key === "ArrowUp") { ev.preventDefault(); this.setVolume(this.volumeNow() + 0.05); }
+      else if (ev.key === "ArrowDown") { ev.preventDefault(); this.setVolume(this.volumeNow() - 0.05); }
+      else if (ev.key === "m" || ev.key === "M") { ev.preventDefault(); this.toggleMute(); }
+      else if (ev.key === "k" || ev.key === "K") { ev.preventDefault(); this.togglePlay(); }
       else if (ev.key === "f") { this.toggleFullscreen(wrap); }
     });
 
-    this.setVolume(Number(this.volSlider.value) / 100);
+    const v0 = (this.link && this.link.kind === "douyin" && typeof this.plugin.settings.wvVolume === "number")
+      ? this.plugin.settings.wvVolume : 1;
+    this.volSlider.value = String(Math.round(v0 * 100));
+    this.setVolume(v0);
     if (opts.autoplay) { this.videoEl.play().catch(() => {}); }
     this.timer = setInterval(() => this.tick(), 500);
     this.renderProgress();
@@ -3569,6 +3766,13 @@ class VideoPlayerView extends ItemView {
     const vol = Math.min(1, Math.max(0, v));
     if (this.videoEl) this.videoEl.volume = vol;
     if (this.audioEl) this.audioEl.volume = vol;
+    if (this.volSlider) this.volSlider.value = String(Math.round(vol * 100));
+    if (this.muteBtn && this.videoEl) this.muteBtn.setText(this.videoEl.muted ? "🔇" : "🔊");
+    if (this.link && this.link.kind === "douyin") {
+      this.plugin.settings.wvVolume = vol;
+      clearTimeout(this._volSaveT);
+      this._volSaveT = setTimeout(() => this.plugin.saveSettings().catch(() => {}), 800);
+    }
   }
 
   cycleRate() {
@@ -3808,13 +4012,29 @@ class DouyinFavSyncModal extends Modal {
       this.setStatus("正在读取收藏夹分类…");
       const ok = await p.waitFavSigner(this.wv, 45000);
       if (!ok) { this.setStatus("没连上抖音：请先在下方窗口登录"); return; }
-      await this.navWv(this.wv, p.douyinFolderUrl(), 4000);
-      const list = await p.loadDouyinFolders(this.wv);
+      // 停在收藏页读：loadDouyinFolders 会自己点「收藏夹」tab。
+      // （直接导航到 showSubTab 深链很容易掉进抖音「验证码中间页」，那是之前分类一直读不到的主因）
+      let list = await p.loadDouyinFolders(this.wv);
+      if (!list || !list.length) {
+        await new Promise((r) => setTimeout(r, 4000));
+        list = await p.loadDouyinFolders(this.wv);
+      }
+      if (!list || !list.length) {
+        this.setStatus("收藏夹没读到，换一种方式再试…");
+        await this.navWv(this.wv, p.douyinFolderUrl(), 4000);
+        list = await p.loadDouyinFolders(this.wv);
+        await this.navWv(this.wv, "https://www.douyin.com/user/self?showTab=favorite_collection", 2500);
+      }
       this.folders = Array.isArray(list) ? list : [];
       this.fillFolderSel();
       const hit = this.folders.find((f) => f.id === this.folderId);
       if (hit) this.folderName = hit.name || this.folderName;
-      this.setStatus(`读到 ${this.folders.length} 个分类｜选分类后点「开始同步」`);
+      if (this.folders.length) {
+        this.setStatus(`读到 ${this.folders.length} 个分类｜选分类后点「开始同步」`);
+      } else {
+        try { await p.probeDouyinFolders(this.wv, "sync-modal-empty"); } catch (e) { /* ignore */ }
+        this.setStatus("没读到收藏夹分类｜诊断已写入 .vns/fav-folder-probe.json");
+      }
       this.log(`📂 分类：${this.folders.map((f) => `${f.name}(${f.total})`).join(" / ") || "（无）"}`);
       await this.navWv(this.wv, "https://www.douyin.com/user/self?showTab=favorite_collection", 2500);
     } finally {
@@ -4003,13 +4223,40 @@ class DouyinFavGalleryModal extends Modal {
     try { this.modalEl.addClass("vns-fav-modal"); } catch (e) { /* ignore */ }
     try { this.titleEl.setText("抖音收藏 · 选片生成笔记"); } catch (e) { /* ignore */ }
     try { this.index = await this.plugin.loadFavIndex(); } catch (e) { this.index = {}; }
+    // 先把上次的缓存铺出来，窗口立刻有内容，再在后台连抖音刷新
+    try {
+      const cache = this.plugin.getFavCacheSync();
+      if (!cache.at) {
+        const disk = await this.plugin.loadFavCache();
+        this.plugin._favCache = disk;
+      }
+      this.applyCache(this.plugin.getFavCacheSync());
+    } catch (e) { /* ignore */ }
     this.render();
+    try { this.renderGrid(); } catch (e) { /* ignore */ }
     this.connect().catch((e) => this.setStatus(`初始化失败：${e.message}`));
   }
 
+  /** 把缓存里的条目/收藏夹铺到界面上（不联网） */
+  applyCache(cache) {
+    if (!cache) return;
+    if (cache.folders && cache.folders.length && !this.folders.length) {
+      this.folders = cache.folders.slice();
+    }
+    const page = (cache.bySource && cache.bySource[this.source]) || null;
+    if (!page || !Array.isArray(page.items) || !page.items.length) return;
+    if (this.items.length) return;
+    this.items = page.items.slice();
+    this.byId.clear();
+    for (const it of this.items) if (it && it.id) this.byId.set(it.id, it);
+    this.cursor = Number(page.cursor) || 0;
+    this.hasMore = page.hasMore !== false;
+    if (page.total) this.total = Number(page.total) || 0;
+    this.cachedAt = Number(cache.at) || 0;
+  }
+
   onClose() {
-    try { if (this.wv) this.wv.remove(); } catch (e) { /* ignore */ }
-    try { if (this.fwv) this.fwv.remove(); } catch (e) { /* ignore */ }
+    // 常驻 webview 一直挂在插件的隐藏宿主里，不随窗口销毁（下次打开直接就绪）
     this.wv = null;
     this.fwv = null;
     this.fwvOk = false;
@@ -4101,20 +4348,31 @@ class DouyinFavGalleryModal extends Modal {
 
   /* ---------- 连接与分页 ---------- */
   async connect() {
-    if (!this.wvBox) return;
-    if (!this.wv) {
-      this.wv = document.createElement("webview");
-      this.wv.setAttribute("partition", DOUYIN_PARTITION);
-      this.wv.setAttribute("src", "https://www.douyin.com/user/self?showTab=favorite_collection");
-      this.wv.setAttribute("webpreferences", "backgroundThrottling=false");
-      this.wv.style.width = "100%";
-      this.wv.style.height = "100%";
-      this.wvBox.appendChild(this.wv);
+    // 复用插件里常驻的抖音页（挂在隐藏宿主里，不塞进本窗口，避免关窗被销毁）
+    try {
+      const got = this.plugin.getFavWebviews();
+      this.wv = got.wv;
+      this.fwv = got.fwv;
+      this.fwvOk = !!this.plugin._favFwvOk;
+    } catch (e) { /* ignore */ }
+    if (this.plugin._favSignerOk) {
+      this.ready = true;
+      if (this.items.length) {
+        this.setStatus(`已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}（刷新中）｜勾选后点「生成笔记」`);
+      }
+      if (!this.items.length || (this.hasMore && Date.now() - (this.cachedAt || 0) > 5 * 60 * 1000)) await this.loadPage();
+      this.loadFolderList().catch(() => {});
+      return;
     }
-    this.setStatus("正在连接抖音（首次需要登录，点上方「连接抖音 / 登录」）…");
+    const cachedHint = this.items.length && this.cachedAt
+      ? `（已显示 ${this.items.length} 条缓存，约 ${Math.max(1, Math.round((Date.now() - this.cachedAt) / 60000))} 分钟前）`
+      : "";
+    this.setStatus(`正在连接抖音${cachedHint}…`);
+    if (!this.wv) return;
     const ok = await this.plugin.waitFavSigner(this.wv, 45000);
+    this.plugin._favSignerOk = ok;
     if (!ok) {
-      this.setStatus("没连上：请在「连接抖音 / 登录」的窗口里扫码登录，然后回来点「刷新列表」");
+      this.setStatus(`没连上：请在「连接抖音 / 登录」的窗口里扫码登录，然后回来点「刷新列表」${cachedHint}`);
       return;
     }
     this.ready = true;
@@ -4135,17 +4393,22 @@ class DouyinFavGalleryModal extends Modal {
 
   async ensureFolderWv() {
     if (!this.fwv) {
-      this.fwv = document.createElement("webview");
-      this.fwv.setAttribute("partition", DOUYIN_PARTITION);
-      this.fwv.setAttribute("src", this.plugin.douyinFolderUrl());
-      this.fwv.setAttribute("webpreferences", "backgroundThrottling=false");
-      this.fwv.style.width = "100%";
-      this.fwv.style.height = "100%";
-      this.wvBox.appendChild(this.fwv);
+      try { this.fwv = this.plugin.getFavWebviews().fwv; } catch (e) { /* ignore */ }
     }
+    if (!this.fwv) return null;
     if (this.fwvOk) return this.fwv;
-    this.setStatus("正在连接抖音收藏夹…");
-    this.fwvOk = await this.plugin.waitFavSigner(this.fwv, 45000);
+    if (this.plugin._favFwvOk) { this.fwvOk = true; return this.fwv; }
+    this.setStatus("正在连接抖音收藏夹页…");
+    // 读收藏夹只用 DOM/React 扫描，不需要 webSignUrl；只要页面真的渲染出来了就能读。
+    let ready = await this.plugin.waitDouyinPage(this.fwv, 30000);
+    if (!ready) ready = await this.plugin.waitFavSigner(this.fwv, 12000);
+    if (!ready) {
+      try { await this.plugin.probeDouyinFolders(this.fwv, "gallery-fwv-not-ready"); } catch (e) { /* ignore */ }
+      this.setStatus("收藏夹页没打开（可能遇到抖音验证页），可点「刷新列表」重试");
+      return this.fwv;
+    }
+    this.fwvOk = true;
+    this.plugin._favFwvOk = true;
     return this.fwv;
   }
 
@@ -4164,17 +4427,30 @@ class DouyinFavGalleryModal extends Modal {
     this.foldersLoading = true;
     try {
       const wv = await this.ensureFolderWv();
-      if (!this.fwvOk) return;
-      await this.navWv(wv, this.plugin.douyinFolderUrl(), 3500);
+      if (!wv || !this.fwvOk) {
+        try { await this.plugin.probeDouyinFolders(this.fwv || wv, "gallery-fwv-unready"); } catch (e) { /* ignore */ }
+        return;
+      }
+      // 就停在普通收藏页：loadDouyinFolders 会自己点「收藏夹」tab。
+      // （不再默认导航到 showSubTab 深链，深链容易掉进验证码中间页）
       let list = await this.plugin.loadDouyinFolders(wv);
-      if (!list || list.length < 3) {
+      if (!list || !list.length) {
         await new Promise((r) => setTimeout(r, 4000));
-        const again = await this.plugin.loadDouyinFolders(wv);
-        if (again && again.length > (list || []).length) list = again;
+        list = await this.plugin.loadDouyinFolders(wv);
+      }
+      if (!list || !list.length) {
+        // 兜底：部分账号只有深链才会渲染收藏夹，试一次再回来
+        await this.navWv(wv, this.plugin.douyinFolderUrl(), 3500);
+        list = await this.plugin.loadDouyinFolders(wv);
+        await this.navWv(wv, "https://www.douyin.com/user/self?showTab=favorite_collection", 2000);
+      }
+      if (!list || !list.length) {
+        try { await this.plugin.probeDouyinFolders(wv, "gallery-empty-after-fallback"); } catch (e) { /* ignore */ }
       }
       if (list && list.length) {
         this.folders = list;
         this.fillFolderSel();
+        this.plugin.putFavCache({ folders: list }).catch(() => {});
         const cur = (this.statusEl && this.statusEl.textContent) || "";
         if (/正在连接抖音收藏夹|正在连接抖音/.test(cur)) {
           this.setStatus(`已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜收藏夹 ${list.length} 个｜勾选后点「生成笔记」`);
@@ -4194,33 +4470,22 @@ class DouyinFavGalleryModal extends Modal {
     this.byId.clear();
     this.cursor = 0;
     this.hasMore = true;
+    this.total = 0;
+    if (!fid) this.sourceName = "全部收藏";
+    else {
+      const folder = this.folders.find((f) => f.id === fid);
+      this.sourceName = folder ? (folder.name || "收藏夹") : "收藏夹";
+      if (folder && folder.total) this.total = Number(folder.total) || 0;
+    }
+    // 该分类有缓存就秒开，随后再刷新
+    try { this.applyCache(this.plugin.getFavCacheSync()); } catch (e) { /* ignore */ }
     this.renderGrid();
     if (this.moreBtn) { this.moreBtn.setText("加载更多"); this.moreBtn.disabled = false; }
-    if (!fid) {
-      this.sourceName = "全部收藏";
-      this.loadPage();
-      return;
-    }
-    const idx = this.folders.findIndex((f) => f.id === fid);
-    const folder = idx >= 0 ? this.folders[idx] : null;
-    this.sourceName = folder ? (folder.name || "收藏夹") : "收藏夹";
-    if (idx < 0) { this.setStatus("收藏夹信息丢失，请点「刷新列表」重来"); return; }
-    this.total = Number((folder && folder.total) || 0);
-    if (this.loading) return;
-    this.loading = true;
-    this.setStatus(`正在连接「${this.sourceName}」…`);
-    try {
-      const wv = await this.ensureFolderWv();
-      if (!this.fwvOk) { this.setStatus("没连上抖音：请点「连接抖音 / 登录」扫码后再选收藏夹"); return; }
-      await this.navWv(wv, this.plugin.douyinFolderUrl(), 2500);
-      this.loading = false;
-      this.setStatus(`正在读取「${this.sourceName}」…`);
-      await this.loadPage();
-    } catch (e) {
-      this.setStatus(`读取收藏夹失败：${e.message}`);
-    } finally {
-      this.loading = false;
-    }
+    if (!this.ready) return;
+    if (!fid) { await this.loadPage(); return; }
+    if (!this.folders.find((f) => f.id === fid)) { this.setStatus("收藏夹信息丢失，请点「刷新列表」重来"); return; }
+    this.setStatus(`正在读取「${this.sourceName}」…`);
+    await this.loadPage();
   }
 
   async loadPage() {
@@ -4257,6 +4522,11 @@ class DouyinFavGalleryModal extends Modal {
       this.hasMore = !!res.hasMore;
       this.setStatus(`${inFolder ? `「${this.sourceName}」` : ""}已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜勾选后点「生成笔记」`);
       this.renderGrid();
+      // 落缓存：下次打开这个窗口直接铺出来
+      this.plugin.putFavCache({
+        source: this.source,
+        page: { items: this.items, cursor: this.cursor, hasMore: this.hasMore, total: this.total, at: Date.now() }
+      }).catch(() => {});
       if (inFolder && !this.items.length && this.cursor === 0) await this.loadFolderViaDom(this.source);
     } finally {
       this.loading = false;
@@ -4540,7 +4810,9 @@ class VnsSettingTab extends PluginSettingTab {
 
     containerEl.createEl("h3", { text: "抖音" });
     toggle("抖音使用内嵌浏览器播放", "douyinWebview",
-      "用 Electron webview 打开抖音官方播放页（iframe 会被 X-Frame-Options 和反嵌脚本挡住）。关闭后只能生成笔记，不能内嵌播放");
+      "用 Electron webview 打开抖音官方播放页（iframe 会被 X-Frame-Options 和反嵌脚本挡住）。关闭后只能生成笔记，不能内嵌播放");
+    toggle("抖音用直链原生播放（更快）", "douyinNative",
+      "直接解析抖音视频直链，用原生播放器播放：秒开，键盘/倍速/音量/全屏都可靠，但没有评论区。直链失效会自动回退内嵌原页；播放器上也有「抖音原页」按钮可随时切过去");
     toggle("网页用内嵌浏览器打开", "webviewPages",
       "普通网页 / 公众号 / 网盘链接改用 webview 打开，能播出被 iframe 拦死的网页视频；关掉则退回 iframe 或提示");
     toggle("抖音默认沉浸（只留视频）", "douyinImmersive",
@@ -5242,6 +5514,8 @@ class VideoNoteStudio extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.rebuildIndex();
       this.maybeAutoSyncFavorites();
+      // 稍等启动稳定后预热收藏页：等用户真去点选片时，页面已经登录好了
+      setTimeout(() => { try { this.warmFavWebviews(); } catch (e) { /* ignore */ } }, 8000);
     });
     this.registerInterval(window.setInterval(() => this.maybeTimerSync(), 60 * 1000));
     this.registerEvent(this.app.vault.on("rename", (f, old) => this.reindexFile(f, old)));
@@ -5250,6 +5524,15 @@ class VideoNoteStudio extends Plugin {
   onunload() {
     // 官方指南：不要在 onunload 里 detachLeavesOfType——用户更新插件时 leaf 会被原地重建
     if (this._habitTimer) clearTimeout(this._habitTimer);
+    try { if (this._favCacheT) clearTimeout(this._favCacheT); } catch (e) { /* ignore */ }
+    try {
+      if (this._favHost && this._favHost.isConnected) this._favHost.remove();
+    } catch (e) { /* ignore */ }
+    this._favHost = null;
+    this._favWv = null;
+    this._favFwv = null;
+    this._favSignerOk = false;
+    this._favFwvOk = false;
   }
 
   resolveBridgePath() {
@@ -5881,66 +6164,235 @@ class VideoNoteStudio extends Plugin {
     return "https://www.douyin.com/user/self?showTab=favorite_collection&showSubTab=favorite_folder";
   }
 
-  /** ===== 收藏夹：读收藏夹列表（React props）===== */
+  /** ===== 收藏夹：读收藏夹列表（tab 点击 + React props 深度扫描）===== */
+  /**
+   * 抖音的「收藏夹」不是独立 URL，showSubTab 参数经常失效，必须点 tab。
+   * 因此这里做三件事：
+   *  1. 自己找「收藏夹」tab 并点一下；
+   *  2. 用通用深度扫描在 React props 里找任意层级带 collectionFolderId 的对象
+   *     （原来只扫 ul[data-e2e=scroll-list] > li 的祖先链，DOM 一改版就全空）；
+   *  3. 读不到时把诊断信息（tab 文本、资源请求、DOM 采样）写到 .vns/fav-folder-diag.json。
+   */
   async loadDouyinFolders(wv) {
     const js = `(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      for (let i = 0; i < 25; i += 1) {
-        if (document.querySelectorAll('ul[data-e2e="scroll-list"] > li').length) break;
-        await wait(1000);
+      const diag = { href: location.href, tabs: [], tabClicked: 0, li: 0, fiber: 0, globals: [], res: [], sample: '', note: '' };
+      try {
+
+      for (let i = 0; i < 20; i += 1) {
+        if (document.body && document.body.querySelector('a, span, div')) break;
+        await wait(500);
       }
-      const collect = () => {
-        const map = new Map();
-        const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
-        for (const li of lis) {
-          const k = Object.keys(li).find((x) => x.indexOf('__reactFiber$') === 0);
-          let node = k ? li[k] : null;
-          for (let i = 0; i < 10 && node; i += 1) {
-            const p = node.memoizedProps;
-            const info = p && (p.itemInfo || p.data);
-            if (info && info.collectionFolderId) {
-              map.set(String(info.collectionFolderId), {
-                id: String(info.collectionFolderId),
-                name: String(info.collectionFolderName || '').replace(/\s+/g, ' ').trim(),
-                total: Number(info.videoTotal || 0)
-              });
-              break;
-            }
+      await wait(800);
+
+      const map = new Map();
+      const put = (obj) => {
+        const id = obj.collectionFolderId || obj.collectFolderId;
+        if (!id) return false;
+        const key = String(id);
+        if (!/^[0-9]{4,}$/.test(key)) return false;
+        const name = obj.collectionFolderName || obj.collectFolderName || obj.folderName || obj.collectName || obj.name || '';
+        const total = Number(obj.videoTotal || obj.awemeCount || obj.itemTotal || obj.total || 0) || 0;
+        const prev = map.get(key);
+        const clean = String(name).replace(/\\s+/g, ' ').trim();
+        if (!prev || (!prev.name && clean)) {
+          map.set(key, { id: key, name: clean || (prev && prev.name) || '', total: total || (prev && prev.total) || 0 });
+        }
+        return true;
+      };
+      const SKIP = { return: 1, child: 1, sibling: 1, stateNode: 1, alternate: 1, memoizedState: 1, updateQueue: 1, _owner: 1, ref: 1 };
+      const walk = (val, depth) => {
+        if (!val || typeof val !== 'object' || depth > 5) return;
+        if (Array.isArray(val)) {
+          for (let i = 0; i < val.length && i < 200; i += 1) walk(val[i], depth + 1);
+          return;
+        }
+        let hit = false;
+        try { hit = put(val); } catch (e) {}
+        if (hit) return;
+        let keys = [];
+        try { keys = Object.keys(val); } catch (e) { return; }
+        for (const k of keys) {
+          if (SKIP[k]) continue;
+          let v2 = null;
+          try { v2 = val[k]; } catch (e) { continue; }
+          if (v2 && typeof v2 === 'object') walk(v2, depth + 1);
+        }
+      };
+      const scanDom = () => {
+        let li = 0;
+        const els = document.querySelectorAll('*');
+        for (let i = 0; i < els.length; i += 1) {
+          const el = els[i];
+          if (el.tagName === 'LI') li += 1;
+          let pk = null;
+          try { pk = Object.keys(el).find((x) => x.indexOf('__reactProps$') === 0); } catch (e) {}
+          if (pk) { try { walk(el[pk], 0); } catch (e) {} }
+          if (map.size) continue;
+          let fk = null;
+          try { fk = Object.keys(el).find((x) => x.indexOf('__reactFiber$') === 0); } catch (e) {}
+          if (!fk) continue;
+          let node = el[fk];
+          for (let d = 0; d < 8 && node; d += 1) {
+            try { walk(node.memoizedProps, 0); } catch (e) {}
             node = node.return;
           }
         }
-        return map;
+        diag.li = li;
+        diag.fiber = map.size;
       };
-      let map = collect();
-      let idle = 0;
-      for (let round = 0; round < 12; round += 1) {
-        const before = map.size;
-        const ul = document.querySelector('ul[data-e2e="scroll-list"]');
-        const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
-        const last = lis[lis.length - 1];
-        if (last) { try { last.scrollIntoView({ block: 'end' }); } catch (e) {} }
-        if (ul) { ul.scrollTop = ul.scrollHeight; }
-        window.scrollBy(0, 1600);
-        await wait(1400);
-        map = collect();
-        if (map.size <= before) {
-          idle += 1;
-          if (idle >= 3) break;
-        } else {
-          idle = 0;
+
+      scanDom();
+
+      diag.title = document.title || '';
+      diag.hasUse = typeof (window.use && window.use('webSignUrl')) === 'function';
+      diag.captcha = /验证码|captcha/i.test(diag.title) || !!document.querySelector('#captcha_container,.captcha_verify_container,.captcha-verify-container');
+
+      if (!map.size) {
+        // 找「收藏夹」tab：叶子文本全等优先，其次 role=tab / data-e2e 里带 favorite、或文本包含「收藏夹」
+        const pick = new Set();
+        const addCands = (nodes) => {
+          for (const el of nodes) {
+            if (!el || !el.isConnected) continue;
+            pick.add(el);
+            // 一起点它最近的、看起来可点的祖先（真 tab 通常挂在外层）
+            let up = el.parentElement;
+            for (let d = 0; d < 3 && up; d += 1) { pick.add(up); up = up.parentElement; }
+          }
+        };
+        addCands(Array.from(document.querySelectorAll('span, div, a, p')).filter((el) => {
+          if (el.children && el.children.length) return false;
+          const t = (el.textContent || '').replace(/\\s+/g, '').trim();
+          return t === '收藏夹' || t.indexOf('收藏夹') === 0;
+        }));
+        addCands(Array.from(document.querySelectorAll('[role="tab"], [data-e2e*="favorite"], [data-e2e*="collect"]')).filter((el) => {
+          const t = (el.textContent || '').replace(/\\s+/g, '').trim();
+          return t && t.length <= 12 && /收藏夹|合集|收藏/.test(t);
+        }));
+        const cands = Array.from(pick).slice(0, 12);
+        diag.tabs = cands.slice(0, 8).map((el) => (el.textContent || '').trim().slice(0, 20));
+        const resStart = performance.getEntriesByType('resource').length;
+        let tries = 0;
+        for (const el of cands) {
+          if ((el.textContent || '').indexOf('收藏夹') < 0) continue;
+          if (tries >= 6) break;
+          tries += 1;
+          try {
+            const a = el.closest ? el.closest('a') : null;
+            const guard = (ev) => { try { ev.preventDefault(); } catch (e) {} };
+            if (a) a.addEventListener('click', guard, true);
+            const fire = (t, type) => {
+              try {
+                const C = type.indexOf('pointer') === 0 ? (window.PointerEvent || window.MouseEvent) : window.MouseEvent;
+                t.dispatchEvent(new C(type, { bubbles: true, cancelable: true, view: window, button: 0, pointerType: 'mouse' }));
+              } catch (e) {}
+            };
+            try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+            fire(el, 'pointerdown'); fire(el, 'mousedown'); fire(el, 'pointerup'); fire(el, 'mouseup');
+            try { el.click(); } catch (e) {}
+            diag.tabClicked += 1;
+            if (a) setTimeout(() => { try { a.removeEventListener('click', guard, true); } catch (e) {} }, 3000);
+          } catch (e) {}
+          await wait(900);
+          if (map.size) break;
+        }
+        if (diag.tabClicked) {
+          diag.hrefAfter = location.href;
+          await wait(2200);
+          scanDom();
+          try {
+            const all = performance.getEntriesByType('resource').map((r) => r.name);
+            diag.resAfter = all.slice(resStart).filter((u) => /collect|favor|folder/i.test(u)).slice(-8).map((u) => u.slice(0, 240));
+          } catch (e) {}
+          if (!map.size) {
+            try {
+              diag.emptyNotice = /暂无收藏夹/.test(document.body.innerText || '');
+              const pn = document.querySelector('[data-e2e="user-favorite-list"], [data-e2e="scroll-list"]');
+              diag.panelHtml = pn ? String(pn.outerHTML || '').slice(0, 1200) : '';
+            } catch (e) {}
+          }
         }
       }
-      const folders = Array.from(map.values());
-      return JSON.stringify({ folders: folders, count: folders.length });
+
+      if (!map.size) {
+        for (const g of ['__INITIAL_STATE__', '_ROUTER_DATA', '__NEXT_DATA__', '__NUXT__']) {
+          if (window[g]) { diag.globals.push(g); try { walk(window[g], 0); } catch (e) {}
+          }
+        }
+      }
+
+      // 最后一招：页面自己请求过收藏夹列表接口，拿到那个 URL 用凭据重放一次，直接从 JSON 里挖
+      if (!map.size) {
+        try {
+          const urls = performance.getEntriesByType('resource').map((r) => r.name)
+            .filter((u) => /folder|collect|favor/i.test(u) && new RegExp("aweme/|api|web/").test(u));
+          for (const u of urls.slice(-6).reverse()) {
+            try {
+              const r = await fetch(u, { credentials: 'include' });
+              if (!r || !r.ok) continue;
+              const j = await r.json();
+              walk(j, 0);
+              if (map.size) { diag.note = 'via-api:' + u.slice(0, 160); break; }
+            } catch (e) { /* 下一个 */ }
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      for (let round = 0; round < 6 && !map.size; round += 1) {
+        const lis = document.querySelectorAll('ul[data-e2e="scroll-list"] > li, [data-e2e="scroll-list"] li');
+        const last = lis[lis.length - 1];
+        if (last) { try { last.scrollIntoView({ block: 'end' }); } catch (e) {} }
+        window.scrollBy(0, 1600);
+        await wait(1300);
+        scanDom();
+      }
+
+      if (!map.size) {
+        try {
+          const res = performance.getEntriesByType('resource').map((r) => r.name).filter((u) => /collect|favor|folder/i.test(u));
+          diag.res = res.slice(-8).map((u) => u.slice(0, 220));
+          diag.sample = (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 300);
+        } catch (e) {}
+      }
+
+      return JSON.stringify({ folders: Array.from(map.values()), diag: diag });
+      } catch (err) {
+        try { diag.err = String((err && err.stack) || err).slice(0, 700); } catch (e) {}
+        return JSON.stringify({ folders: [], diag: diag, err: diag.err || 'unknown' });
+      }
     })()`;
     try {
       const raw = await wv.executeJavaScript(js, true);
       const j = JSON.parse(raw || "{}");
-      return j.folders || [];
+      const folders = Array.isArray(j.folders) ? j.folders : [];
+      this._favFolderDiag = j.diag || null;
+      if (!folders.length && this._favFolderDiag) {
+        console.debug("[vns] 收藏夹为空，诊断：", JSON.stringify(this._favFolderDiag).slice(0, 800));
+        this.writeFavFolderDiag(j.diag).catch(() => {});
+      }
+      // 成败都留一份诊断：成功时能看到实际命中的 tab/接口，方便以后加固
+      this.writeFavFolderProbe({
+        tag: folders.length ? "load-douyin-folders-ok" : "load-douyin-folders-empty",
+        at: new Date().toISOString(),
+        count: folders.length,
+        folders: folders.slice(0, 20),
+        diag: this._favFolderDiag,
+      }).catch(() => {});
+      return folders;
     } catch (e) {
       console.debug("[vns] 读收藏夹失败", e.message);
+      this.writeFavFolderProbe({ tag: "load-douyin-folders-error", at: new Date().toISOString(), error: String((e && e.message) || e) }).catch(() => {});
       return [];
     }
+  }
+
+  /** 收藏夹读取失败时的诊断落地，方便用户把文件发回来 */
+  async writeFavFolderDiag(diag) {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
+      await adapter.write(".vns/fav-folder-diag.json", JSON.stringify({ at: new Date().toISOString(), diag }, null, 2));
+    } catch (e) { /* ignore */ }
   }
 
   /** 点进第 index 个收藏夹，把网格里的视频 id 收集出来（含向下滚动） */
@@ -6046,63 +6498,108 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 收藏夹内分页取列表：页面自己会调 /aweme/v1/web/collects/video/list/，复用它的参数 + 出签后翻页 */
-  async fetchDouyinFolderPage(wv, folderId, cursor, count) {
-    const js = `(async () => {
-      const fid = ${JSON.stringify(String(folderId))};
-      const cur = ${Number(cursor) || 0};
-      const cnt = ${Number(count) || 20};
-      const pick = () => {
-        const urls = (performance.getEntriesByType('resource') || []).map((e) => e.name)
-          .filter((u) => u.indexOf('/aweme/v1/web/collects/video/list/') >= 0);
-        return urls[urls.length - 1] || '';
+  /**
+   * 在抖音页面里装一个网络探针：包一层 fetch / XMLHttpRequest，
+   * 把页面自己发出的 aweme 列表响应（收藏夹视频、收藏视频…）记到 window.__vnsTap。
+   * 这样就不用猜接口地址了——页面怎么拉，我们就怎么拿。
+   */
+  async installDouyinTap(wv) {
+    const js = `(() => {
+      if (window.__vnsTap && window.__vnsTap.v === 2) return 'already';
+      const T = { v: 2, fid: '', urls: [], items: [], hasMore: true, at: 0 };
+      window.__vnsTap = T;
+      const absorb = (u, text) => {
+        if (!text || text.indexOf('aweme_list') < 0) return;
+        try { T.urls.push(String(u).slice(0, 300)); if (T.urls.length > 40) T.urls.shift(); } catch (e) {}
+        try {
+          const j = JSON.parse(text);
+          const list = j.aweme_list || [];
+          const seen = {};
+          for (const x of T.items) { if (x && x.aweme_id) seen[String(x.aweme_id)] = 1; }
+          for (const raw of list) {
+            const it = raw && raw.aweme_info ? raw.aweme_info : raw;
+            const id = String((it && it.aweme_id) || '');
+            if (!id || seen[id]) continue;
+            seen[id] = 1;
+            T.items.push(it);
+          }
+          if (typeof j.has_more !== 'undefined') T.hasMore = !!j.has_more;
+          T.at = Date.now();
+        } catch (e) {}
       };
-      let sample = pick();
-      if (!sample) {
-        let webid = '';
-        try { const si = JSON.parse(localStorage.getItem('SysInfo') || '{}'); if (si && si.webid) webid = String(si.webid); } catch (e) {}
-        const ck = (document.cookie || '').split('; ');
-        const uifid = ((ck.filter((x) => x.indexOf('UIFID=') === 0)[0] || '').slice(6));
-        const p = {
-          device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web', pc_client_type: '1',
-          pc_libra_divert: 'Windows', update_version_code: '170400', support_h265: '1', support_dash: '1',
-          version_code: '170400', version_name: '17.4.0', cookie_enabled: 'true',
-          screen_width: String(window.screen.width), screen_height: String(window.screen.height),
-          platform: 'PC', browser_name: 'Chrome', browser_language: 'zh-CN', engine_name: 'Blink',
-          browser_version: '130.0.0.0', engine_version: '130.0.0.0', os_name: 'Windows', os_version: '10',
-          cpu_core_num: '16', device_memory: '8', platform_version: 'Windows 10', downlink: '10'
-        };
-        if (webid) p.webid = webid;
-        if (uifid) p.uifid = uifid;
-        p.collects_id = fid;
-        p.cursor = String(cur);
-        p.count = String(cnt);
-        const qs = Object.keys(p).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(p[k])).join('&');
-        sample = 'https://www.douyin.com/aweme/v1/web/collects/video/list/?' + qs;
-      }
-      const u = new URL(sample);
-      u.searchParams.set('collects_id', fid);
-      u.searchParams.set('cursor', String(cur));
-      u.searchParams.set('count', String(cnt));
-      u.searchParams.delete('a_bogus');
-      u.searchParams.delete('X-Bogus');
-      let target = u.toString();
       try {
-        const fn = window.use && window.use('webSignUrl');
-        if (fn) { const o = await fn(target); const signed = (o && o.url) || o; if (typeof signed === 'string') target = signed; }
+        const of = window.fetch;
+        if (typeof of === 'function' && !of.__vnsTap) {
+          const nf = function () {
+            const p = of.apply(this, arguments);
+            try {
+              const a0 = arguments[0];
+              const u = String((a0 && (a0.url || a0)) || '');
+              if (u.indexOf('/aweme/v1/web/') >= 0 && p && p.then) {
+                p.then((r) => { try { r.clone().text().then((t) => absorb(u, t)).catch(() => {}); } catch (e) {} }).catch(() => {});
+              }
+            } catch (e) {}
+            return p;
+          };
+          nf.__vnsTap = 1;
+          window.fetch = nf;
+        }
       } catch (e) {}
-      const r = await fetch(target, { credentials: 'include' });
-      const t = await r.text();
-      if (!t || t[0] !== '{') return JSON.stringify({ ok: false, status: r.status, head: t.slice(0, 120), sample: sample.slice(0, 700), target: target.slice(0, 700) });
-      const j = JSON.parse(t);
-      const raw = j.aweme_list || j.awemeList || [];
-      const list = raw.map((a) => (a && a.aweme_info) ? a.aweme_info : a).filter(Boolean);
-      const items = list.map((it) => {
+      try {
+        const P = XMLHttpRequest.prototype;
+        if (!P.__vnsTapOpen) {
+          const XO = P.open;
+          P.open = function (m, u) { try { this.__vnsUrl = u; } catch (e) {} return XO.apply(this, arguments); };
+          P.__vnsTapOpen = 1;
+        }
+        if (!P.__vnsTapSend) {
+          const XS = P.send;
+          P.send = function () {
+            try {
+              this.addEventListener('load', () => {
+                try {
+                  const u = String(this.__vnsUrl || this.responseURL || '');
+                  if (u.indexOf('/aweme/v1/web/') >= 0) absorb(u, this.responseText);
+                } catch (e) {}
+              });
+            } catch (e) {}
+            return XS.apply(this, arguments);
+          };
+          P.__vnsTapSend = 1;
+        }
+      } catch (e) {}
+      return 'installed';
+    })()`;
+    try { return await wv.executeJavaScript(js, true); } catch (e) { return "err:" + String((e && e.message) || e); }
+  }
+
+  /**
+   * 读某个收藏夹（分类）里的视频。
+   * 不再猜接口：点开分类卡片 → 探针自动吸收页面真实请求 → 需要更多就滚动触发下一页。
+   * 返回 { ok, items, ids, cursor, hasMore, total, seen, urls, err }
+   */
+  async fetchDouyinFolderPage(wv, folderId, cursor, count) {
+    const fid = String(folderId || "");
+    const cur = Math.max(0, parseInt(cursor, 10) || 0);
+    const cnt = Math.max(1, Math.min(20, parseInt(count, 10) || 20));
+    await this.installDouyinTap(wv);
+    const js = `(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const fid = ${JSON.stringify(fid)};
+      const cur = ${cur};
+      const cnt = ${cnt};
+      const out = { ok: false, tap: true };
+      const T = window.__vnsTap;
+      if (!T) { out.err = 'tap-missing'; return JSON.stringify(out); }
+      if (!T.items) T.items = [];
+      if (!T.urls) T.urls = [];
+      const mapIt = (it) => {
         const v = it.video || {};
         const cover = (((v.cover || {}).url_list) || [])[0] || ((((v.origin_cover || {}).url_list) || [])[0]) || '';
         const play = (((v.play_addr || {}).url_list) || [])[0] || '';
         const br = ((v.bit_rate || [])[0] || {});
         const playHi = ((((br.play_addr || {}).url_list) || [])[0]) || play;
-        const imgs = (it.images || []).map((im) => (((im.url_list) || [])[0] || '')).filter(Boolean);
+        const imgs = (it.images || []).map((im) => ((im.url_list) || [])[0] || '').filter((x) => !!x);
         const dur = Number(v.duration || 0);
         const stat = it.statistics || {};
         return {
@@ -6111,29 +6608,178 @@ class VideoNoteStudio extends Plugin {
           author: String(((it.author || {}).nickname) || ''),
           time: Number(it.create_time || 0),
           dur: Math.round(dur > 1000 ? dur / 1000 : dur),
-          cover,
+          cover: cover,
           play: playHi,
-          imgs,
+          imgs: imgs,
           type: imgs.length ? 'image' : 'video',
           digg: Number(stat.digg_count || 0),
           comment: Number(stat.comment_count || 0),
           collect: Number(stat.collect_count || 0)
         };
-      }).filter((x) => x && x.id);
-      return JSON.stringify({
-        ok: true,
-        status: r.status,
-        hasMore: !!j.has_more,
-        cursor: Number(j.cursor || 0),
-        total: Number(j.total || 0),
-        ids: items.map((x) => x.id),
-        items,
-        raw: list.length
-      });
+      };
+      const folderIdOf = (li) => {
+        const k = Object.keys(li).filter((x) => x.indexOf('__reactFiber$') === 0)[0];
+        let node = k ? li[k] : null;
+        for (let i = 0; i < 10 && node; i += 1) {
+          const p = node.memoizedProps;
+          const info = p && (p.itemInfo || p.data);
+          if (info && info.collectionFolderId) return String(info.collectionFolderId);
+          node = node.return;
+        }
+        return '';
+      };
+      const isGrid = () => {
+        const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
+        for (const c of lis) { if (folderIdOf(c)) return true; }
+        return false;
+      };
+      const tabCands = () => {
+        const stack = [];
+        const push = (e) => { if (e && e.isConnected && stack.indexOf(e) < 0) stack.push(e); };
+        for (const e of Array.from(document.querySelectorAll('span,div,a,p,li'))) {
+          const t = (e.textContent || '').trim();
+          if (t && t.length <= 6 && t.indexOf('收藏夹') === 0) push(e);
+        }
+        for (const e of Array.from(document.querySelectorAll('[role="tab"],[data-e2e*="favorite"],[data-e2e*="collect"]'))) {
+          const t = (e.textContent || '').trim();
+          if (t && t.length <= 12 && t.indexOf('收藏夹') >= 0) push(e);
+        }
+        return stack;
+      };
+      const clickFavTab = async () => {
+        const cands = tabCands();
+        out.tabCands = cands.length;
+        out.tabTexts = cands.slice(0, 8).map((e) => (e.textContent || '').trim().slice(0, 12));
+        let n = 0;
+        for (const el of cands.slice(0, 6)) {
+          try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+          await wait(250);
+          const r = el.getBoundingClientRect();
+          const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+          for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+            try { el.dispatchEvent(new (t.indexOf('pointer') === 0 ? PointerEvent : MouseEvent)(t, o)); } catch (e) {}
+          }
+          n += 1;
+          await wait(1000);
+          if (isGrid()) break;
+        }
+        out.tabClicked = n;
+        await wait(1200);
+        return n;
+      };
+      const openFolder = async () => {
+        let triedTab = false;
+        let backed = false;
+        for (let round = 0; round < 22; round += 1) {
+          const lis = Array.from(document.querySelectorAll('ul[data-e2e="scroll-list"] > li'));
+          let li = null;
+          for (const c of lis) { if (folderIdOf(c) === fid) { li = c; break; } }
+          if (!li) {
+            if (!triedTab) {
+              triedTab = true;
+              const n = await clickFavTab();
+              if (n > 0) continue;
+            }
+            const inside = !isGrid() && document.querySelectorAll('a[href*="/video/"]').length > 6;
+            if (!backed && inside) {
+              backed = true;
+              out.backed = true;
+              try { history.back(); } catch (e) {}
+              await wait(1800);
+              continue;
+            }
+            const last = lis[lis.length - 1];
+            if (last) { try { last.scrollIntoView({ block: 'end' }); } catch (e) {} }
+            try { window.scrollBy(0, 1400); } catch (e) {}
+            await wait(1200);
+            continue;
+          }
+          if (li) {
+            try { li.scrollIntoView({ block: 'center' }); } catch (e) {}
+            await wait(500);
+            const el = li.querySelector('.pZnOIHUE') || li;
+            const r = el.getBoundingClientRect();
+            const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+            const guard = (ev) => { try { const a = ev.target && ev.target.closest ? ev.target.closest('a') : null; if (a) ev.preventDefault(); } catch (e) {} };
+            document.addEventListener('click', guard, true);
+            for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+              try { el.dispatchEvent(new (t.indexOf('pointer') === 0 ? PointerEvent : MouseEvent)(t, o)); } catch (e) {}
+            }
+            await wait(700);
+            document.removeEventListener('click', guard, true);
+            out.opened = true;
+            try { out.hrefAfter = location.href; } catch (e) {}
+            return true;
+          }
+          const last = lis[lis.length - 1];
+          if (last) { try { last.scrollIntoView({ block: 'end' }); } catch (e) {} }
+          try { window.scrollBy(0, 1400); } catch (e) {}
+          await wait(1200);
+        }
+        out.err = 'no-folder-card';
+        out.urls = T.urls.slice(-8);
+        return false;
+      };
+      if (String(T.fid || '') !== fid) {
+        T.fid = fid;
+        T.items = [];
+        T.urls = [];
+        T.hasMore = true;
+      }
+      if (!T.items.length) {
+        const ok = await openFolder();
+        if (!ok) return JSON.stringify(out);
+        for (let i = 0; i < 14 && !T.items.length; i += 1) await wait(700);
+      }
+      const scroller = () => {
+        let el = document.querySelector('a[href*="/video/"]');
+        while (el && el !== document.body) {
+          const cs = getComputedStyle(el);
+          if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 40) return el;
+          el = el.parentElement;
+        }
+        return null;
+      };
+      const wantEnd = cur + cnt;
+      for (let round = 0; round < 5 && T.items.length < wantEnd && T.hasMore !== false; round += 1) {
+        const s = scroller();
+        if (s) { try { s.scrollBy(0, Math.round(s.clientHeight * 0.9)); } catch (e) {} }
+        try { window.scrollBy(0, Math.round(window.innerHeight * 0.8)); } catch (e) {}
+        await wait(1700);
+      }
+      const all = T.items || [];
+      const slice = all.slice(cur, cur + cnt).map(mapIt).filter((x) => x && x.id);
+      out.seen = all.length;
+      out.items = slice;
+      out.ids = slice.map((x) => x.id);
+      out.cursor = cur + slice.length;
+      out.hasMore = T.hasMore !== false || (cur + slice.length) < all.length;
+      out.total = all.length;
+      out.urls = T.urls.slice(-6);
+      if (slice.length) out.ok = true;
+      else out.err = all.length ? 'no-more' : 'tap-empty';
+      return JSON.stringify(out);
     })()`;
     try {
       const raw = await wv.executeJavaScript(js, true);
-      return JSON.parse(raw || "{}");
+      const j = JSON.parse(raw || "{}");
+      if (!j.ok && j.err) {
+        try {
+          await this.writeFavFolderProbe({
+            tag: "folder-page-" + j.err,
+            at: new Date().toISOString(),
+            folderId: fid,
+            cursor: cur,
+            count: cnt,
+            opened: !!j.opened,
+            backed: !!j.backed,
+            hrefAfter: j.hrefAfter || "",
+            seen: j.seen || 0,
+            urls: j.urls || []
+          });
+        } catch (e) { /* 诊断失败不影响主流程 */ }
+      }
+      return j;
     } catch (e) {
       return { ok: false, err: String(e.message || e) };
     }
@@ -6489,10 +7135,105 @@ class VideoNoteStudio extends Plugin {
     } catch (e) { console.debug("[vns] 收藏索引保存失败", e.message); }
   }
 
+  /* ---------- 抖音收藏：本地缓存（打开即显示，后台再刷新） ---------- */
+  favCachePath() { return ".vns/douyin-fav-cache.json"; }
+
+  async loadFavCache() {
+    const empty = { at: 0, folders: [], bySource: {} };
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(this.favCachePath()))) return empty;
+      const data = JSON.parse((await adapter.read(this.favCachePath())) || "{}");
+      if (!data || typeof data !== "object") return empty;
+      return {
+        at: Number(data.at) || 0,
+        folders: Array.isArray(data.folders) ? data.folders : [],
+        bySource: data.bySource && typeof data.bySource === "object" ? data.bySource : {}
+      };
+    } catch (e) { return empty; }
+  }
+
+  async saveFavCache(cache) {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
+      await adapter.write(this.favCachePath(), JSON.stringify(cache));
+    } catch (e) { console.debug("[vns] 收藏缓存保存失败", e.message); }
+  }
+
+  /** 收藏缓存的内存副本，避免每次操作都读盘 */
+  getFavCacheSync() {
+    if (!this._favCache) this._favCache = { at: 0, folders: [], bySource: {} };
+    return this._favCache;
+  }
+
+  async putFavCache(part) {
+    const cache = this.getFavCacheSync();
+    if (part.folders) cache.folders = part.folders;
+    if (part.source !== undefined && part.page) {
+      cache.bySource[part.source] = part.page;
+    }
+    cache.at = Date.now();
+    this._favCache = cache;
+    clearTimeout(this._favCacheT);
+    this._favCacheT = setTimeout(() => { this.saveFavCache(cache).catch(() => {}); }, 400);
+  }
+
+  /* ---------- 抖音收藏：常驻隐藏 webview（关掉窗口也不重连） ---------- */
+  getFavHost() {
+    let host = this._favHost;
+    if (host && host.isConnected) return host;
+    host = document.createElement("div");
+    host.className = "vns-fav-wv-host";
+    // 必须真正渲染（display:none 会让抖音页面不加载），所以挪到屏幕外
+    host.style.cssText = "position:fixed;left:-12000px;top:0;width:1100px;height:760px;opacity:0;pointer-events:none;z-index:-1;overflow:hidden;";
+    document.body.appendChild(host);
+    this._favHost = host;
+    return host;
+  }
+
+  /** 复用常驻的两个抖音 webview：wv=全部收藏，fwv=收藏夹分类页 */
+  getFavWebviews() {
+    const host = this.getFavHost();
+    const mk = (src) => {
+      const wv = document.createElement("webview");
+      wv.setAttribute("partition", DOUYIN_PARTITION);
+      wv.setAttribute("src", src);
+      wv.setAttribute("webpreferences", "backgroundThrottling=false");
+      wv.style.cssText = "width:1100px;height:700px;";
+      host.appendChild(wv);
+      return wv;
+    };
+    if (!this._favWv || !this._favWv.isConnected) {
+      this._favWv = mk("https://www.douyin.com/user/self?showTab=favorite_collection");
+      this._favSignerOk = false;
+    }
+    if (!this._favFwv || !this._favFwv.isConnected) {
+      // 注意：不要直接开 showSubTab=favorite_folder —— 抖音对直接深链常返回「验证码中间页」，
+      // 那样这个 webview 永远等不到可用页面，收藏夹分类就一直读不到。
+      // 统一先开普通收藏页，再由 loadDouyinFolders 自己点「收藏夹」tab。
+      this._favFwv = mk("https://www.douyin.com/user/self?showTab=favorite_collection");
+      this._favFwvOk = false;
+    }
+    return { wv: this._favWv, fwv: this._favFwv, host };
+  }
+
+  /** 预热：插件启动后悄悄把收藏页挂起来并读一次缓存，之后打开窗口几乎瞬开 */
+  warmFavWebviews() {
+    if (this._favWarm) return;
+    this._favWarm = true;
+    this.loadFavCache().then((c) => { if (c && c.at) this._favCache = c; }).catch(() => {});
+    const { wv, fwv } = this.getFavWebviews();
+    this.waitFavSigner(wv, 60000).then((ok) => { this._favSignerOk = ok; }).catch(() => {});
+    // 收藏夹页也一起预热（只等页面渲染，不要求 webSignUrl），这样打开选片窗不用再等
+    this.waitDouyinPage(fwv, 60000).then((ok) => { if (ok) this._favFwvOk = true; }).catch(() => {});
+  }
+
   openFavSync(opts) { new DouyinFavSyncModal(this.app, this, opts || {}).open(); }
 
   /** 打开「抖音收藏」卡片墙：自己挑片生成笔记 */
   async openFavGallery() {
+    this.warmFavWebviews();
     if (this._galleryModal) { try { this._galleryModal.close(); } catch (e) { /* ignore */ } }
     const modal = new DouyinFavGalleryModal(this.app, this);
     this._galleryModal = modal;
@@ -6554,6 +7295,90 @@ class VideoNoteStudio extends Plugin {
     setTimeout(() => {
       try { this.openFavSync(); } catch (e) { console.debug("[vns] 自动同步收藏失败", e.message); }
     }, 8000);
+  }
+
+  /** 页面是否真的渲染出来了（不是验证码页、正文有内容） */
+  async waitDouyinPage(wv, timeoutMs) {
+    const deadline = Date.now() + (timeoutMs || 30000);
+    while (Date.now() < deadline) {
+      try {
+        const raw = await wv.executeJavaScript(`(function(){
+  var t = document.title || '';
+  var b = document.body ? document.body.innerText.length : 0;
+  var cap = /验证码|captcha/i.test(t) || !!document.querySelector('#captcha_container,.captcha_verify_container,.captcha-verify-container');
+  return JSON.stringify({ t: t, b: b, cap: cap });
+})()`, true);
+        const j = JSON.parse(String(raw || "{}"));
+        if (!j.cap && j.b > 150) return true;
+      } catch (e) { /* 页面还没就绪 */ }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    return false;
+  }
+
+  /** 把抖音收藏页/收藏夹页的真实状态写进 .vns/fav-folder-probe.json（排查用） */
+  async probeDouyinFolders(wv, tag) {
+    if (!wv) return null;
+    let st = null;
+    try {
+      const raw = await wv.executeJavaScript(`(function(){
+  var out = {};
+  try {
+    out.href = location.href;
+    out.title = document.title;
+    out.hasUse = typeof (window.use && window.use('webSignUrl')) === 'function';
+    out.captcha = /验证码|captcha/i.test(out.title) || !!document.querySelector('#captcha_container,.captcha_verify_container,.captcha-verify-container');
+    var txt = document.body ? document.body.innerText : '';
+    out.bodyLen = txt.length;
+    out.sample = txt.replace(/\\s+/g, ' ').slice(0, 700);
+    out.dfe = Array.from(new Set(Array.prototype.map.call(document.querySelectorAll('[data-e2e]'), function(e){ return e.getAttribute('data-e2e'); }))).slice(0, 60);
+    var shorts = [];
+    Array.prototype.forEach.call(document.querySelectorAll('span,div,a,li,p'), function(e){
+      if (e.children && e.children.length) return;
+      var t = (e.textContent || '').trim();
+      if (t && t.length <= 8 && /收藏|合集|夹/.test(t)) shorts.push(t);
+    });
+    out.shortTexts = Array.from(new Set(shorts)).slice(0, 30);
+    var tabs = [];
+    Array.prototype.forEach.call(document.querySelectorAll('[role="tab"],[data-e2e*="favorite"],[data-e2e*="collect"]'), function(e){
+      var t = (e.textContent || '').trim().slice(0, 24);
+      if (t) tabs.push(t);
+    });
+    out.tabs = Array.from(new Set(tabs)).slice(0, 20);
+    var res = [];
+    try {
+      performance.getEntriesByType('resource').forEach(function(r){
+        var u = r.name || '';
+        if (/collect|favor|folder/i.test(u) && /\\/aweme\\/|api|web\\//i.test(u)) res.push(u.slice(0, 300));
+      });
+    } catch (e2) {}
+    out.res = Array.from(new Set(res)).slice(-25);
+    out.li = document.querySelectorAll('li').length;
+    out.cookieNames = (document.cookie || '').split('; ').map(function(x){ return x.split('=')[0]; }).filter(Boolean).slice(0, 40);
+  } catch (e) { out.err = String((e && e.message) || e); }
+  return JSON.stringify(out);
+})()`, true);
+      st = JSON.parse(String(raw || "{}"));
+    } catch (e) {
+      st = { err: String((e && e.message) || e) };
+    }
+    await this.writeFavFolderProbe({ tag, at: new Date().toISOString(), state: st }).catch(() => {});
+    return st;
+  }
+
+  /** 追加写诊断（保留最近 6 次，方便一次性回传） */
+  async writeFavFolderProbe(entry) {
+    const path = ".vns/fav-folder-probe.json";
+    let hist = [];
+    try {
+      const txt = await this.app.vault.adapter.read(path);
+      const j = JSON.parse(txt);
+      if (j && Array.isArray(j.history)) hist = j.history;
+    } catch (e) { /* 首次写 */ }
+    hist.push(entry);
+    if (hist.length > 6) hist = hist.slice(-6);
+    try { await this.app.vault.adapter.mkdir(".vns"); } catch (e) { /* 已存在 */ }
+    await this.app.vault.adapter.write(path, JSON.stringify({ version: this.manifest.version, history: hist }, null, 2));
   }
 
   /** 等页面里的 window.use('webSignUrl') 可用（抖音内部出签接口） */
@@ -6716,13 +7541,10 @@ class VideoNoteStudio extends Plugin {
     fm.push("---", "");
 
     const body = [`# ${extra.title}`, ""];
+    // 视频不再保存原视频截图（封面图）；图文帖保留原图
     if (item.type === "video") {
-      // 正文内嵌播放器：渲染时现取直链，避免抖音直链过期
-      body.push("```vns-player", url, "```", "");
-    } else if (item.cover) {
-      body.push(`![封面](${item.cover})`, "");
-    }
-    if (item.type === "image" && item.imgs && item.imgs.length) {
+      body.push(`[▶ 在抖音观看](${url})`, "");
+    } else if (item.type === "image" && item.imgs && item.imgs.length) {
       body.push(...item.imgs.slice(0, 9).map((u) => `![](${u})`), "");
     }
 
@@ -6737,19 +7559,40 @@ class VideoNoteStudio extends Plugin {
     if (stat.length) meta.push(stat.join(" "));
     body.push(`> [!note] 抖音收藏 ｜ ${meta.join(" ｜ ")}`, "");
 
+    // 概要与要点：位置、顺序对齐 B 站笔记——先概要，再带时间戳的要点
+    const sp = splitSummary(extra.summary || "");
+    const hasSummary = Boolean(sp.overview || sp.points);
+    if (sp.overview) body.push("## 概要", "", sp.overview.trim(), "");
+    if (sp.points) body.push("## 要点", "", this.tagFavPoints(sp.points, url), "");
     if (item.desc) body.push("## 文案", "", String(item.desc).trim().slice(0, 4000), "");
-    if (extra.summary) {
-      const sp = splitSummary(extra.summary);
-      if (sp.points) body.push("## 要点", "", sp.points.trim(), "");
-    }
+
     if (extra.transcript && extra.transcript.length) {
-      body.push(`> [!quote]- 视频逐字稿（${extra.transcript.length} 段，点击时间戳跳转播放）`);
+      // 没有概要/要点时不折叠，保证正文能看出讲了什么
+      body.push(`> [!quote]${hasSummary ? "-" : ""} 视频逐字稿（${extra.transcript.length} 段，点击时间戳在播放器里定位）`);
       for (const [t, s2] of extra.transcript) {
         body.push(`> - [${fmtTime(t)}](obsidian://vns?u=${encodeURIComponent(url)}&t=${Math.floor(t)}) ${s2}`);
       }
       body.push("");
     }
     return fm.join("\n") + body.join("\n");
+  }
+
+  /** 把要点行首的 [mm:ss] 换成可点击的播放定位链接（模型未给时间戳时原样保留） */
+  tagFavPoints(text, url) {
+    const toSec = (s) => {
+      const p = String(s).replace(/：/g, ":").split(":").map((x) => parseInt(x, 10));
+      if (p.some((x) => !Number.isFinite(x))) return null;
+      if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
+      if (p.length === 2) return p[0] * 60 + p[1];
+      return null;
+    };
+    return String(text || "").split("\n").map((line) => {
+      const m = line.match(/^\s*[-*+]\s*\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*(.*)$/);
+      if (!m) return line;
+      const t = toSec(m[1]);
+      if (t === null) return line;
+      return `- [${m[1]}](obsidian://vns?u=${encodeURIComponent(url)}&t=${t}) ${m[2]}`;
+    }).join("\n");
   }
 
   /** 单条收藏 → 一篇笔记 */
@@ -6769,9 +7612,14 @@ class VideoNoteStudio extends Plugin {
     }
 
     let summary = "";
-    const bodyText = transcript.length ? transcript.map((x) => x[1]).join("\n") : String(item.desc || "");
+    // 带时间标记交给模型，要点里才能给出真实时间戳
+    const bodyText = transcript.length
+      ? transcript.map((x) => `[${fmtTime(x[0])}] ${x[1]}`).join("\n")
+      : String(item.desc || "");
     if (opts.summarize && this.hasLlm() && bodyText.trim().length > 40) {
-      try { summary = await this.summarize({ title, author: item.author }, bodyText); } catch (e) { console.debug("[vns] 收藏摘要失败", e.message); }
+      try {
+        summary = await this.summarize({ title, author: item.author }, bodyText, { withTimestamps: transcript.length > 0 });
+      } catch (e) { console.debug("[vns] 收藏摘要失败", e.message); }
     }
 
     const md = this.buildFavNote(item, { title, transcript, summary });
@@ -7431,11 +8279,15 @@ class VideoNoteStudio extends Plugin {
   }
 
   /* ---------- 模型能力 ---------- */
-  async summarize(meta, text) {
-    const head = `标题：${meta.title}\n来源：${meta.author || "未知"}\n\n正文/转录：\n${text.slice(0, 12000)}`;
+  async summarize(meta, text, opts) {
+    opts = opts || {};
+    const head = `标题：${meta.title}\n来源：${meta.author || "未知"}\n\n正文/转录：\n${text.slice(0, 20000)}`;
+    const ask = opts.withTimestamps
+      ? `\n\n转录每行前面的 [mm:ss] 是真实时间。请输出两节：\n## 概要\n3-5 句，说清这个视频到底讲了什么（主题、结论、能解决什么问题），让人不看视频也能明白。\n## 要点\n5-8 条，每条 1-2 句，具体到观点/步骤/数字/结论，禁止写「介绍了…」这类空话；每条必须以 [mm:ss] 开头，时间只能取自转录里出现过的时间标记，不要编造。`
+      : `\n\n请输出两节：\n## 概要\n2-4 句，说清这段内容到底在讲什么。\n## 要点\n3-7 条，每条具体到观点/步骤/结论，禁止写「介绍了…」。`;
     return chat(this.settings, [
       { role: "system", content: "你是严谨的中文笔记助手。只依据给定内容，不编造。输出 Markdown，始终使用简体中文，不要使用繁体字。" },
-      { role: "user", content: `${head}\n\n请输出两节：\n## 概要\n2-4 句，说清这段内容到底在讲什么。\n## 要点\n3-7 条，每条具体到观点/步骤/结论，禁止写「介绍了…」。` },
+      { role: "user", content: head + ask },
     ]);
   }
 
