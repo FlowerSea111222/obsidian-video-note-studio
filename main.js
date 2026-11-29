@@ -2598,6 +2598,9 @@ const DEFAULT_SETTINGS = {
   favLightTranscribe: true, // 轻模式也给抖音视频做本地转录（字幕轨没有，时间戳只能转录出来）
   favPrefetch: true,   // 打开收藏窗口后在后台预取最近用过的收藏夹第 1 页，下次点开秒出卡片
   favPrefetchMax: 6,   // 一次预取几个夹（1-12），只取每个夹的第 1 页
+  favApiShortcut: true,   // 直连接口失败过一次后 10 分钟内直接走兜底，不再每次先等签名器
+  favCoverCache: true,   // 收藏卡片封面下载到本地缓存目录，第二次打开秒出图
+  favCacheDir: ".vns",   // 收藏缓存目录（库内相对路径）；封面存 <该目录>/covers/
   favLimit: 20,
   favPageDelayMin: 6,
   favPageDelayMax: 12,
@@ -4348,7 +4351,8 @@ class DouyinFavGalleryModal extends Modal {
       if (this.folderSel) this.folderSel.value = "";
       this.renderGrid();
       if (this.moreBtn) { this.moreBtn.setText("加载更多"); this.moreBtn.disabled = false; }
-      this.loadPage();
+      this.plugin._favApiDownUntil = 0;   // 手动刷新 = 强制重试直连
+      this.loadPage({ force: true });
     };
 
     this.genBtn = tools.createEl("button", { cls: "mod-cta", text: "生成笔记" });
@@ -4591,7 +4595,8 @@ class DouyinFavGalleryModal extends Modal {
     await this.loadPage();
   }
 
-  async loadPage() {
+  async loadPage(opts) {
+    opts = opts || {};
     if (!this.ready || this.loading || !this.hasMore) return;
     if (!this.picked) return;
     const inFolder = !!this.source;
@@ -4603,9 +4608,16 @@ class DouyinFavGalleryModal extends Modal {
       let res;
       let via = "";
       if (inFolder) {
+        // 直连失败过一次 → 10 分钟内直接走兜底：签名器等待每次 30 秒起步，比兜底还慢
+        const apiDown = this.plugin.settings.favApiShortcut !== false &&
+          Number(this.plugin._favApiDownUntil || 0) > Date.now() && !opts.force;
+        const wv2 = this.fwv || this.wv;
+        if (apiDown) {
+          res = { ok: false, err: "api-down" };
+          this.setStatus("直连上次没通，这次直接走兜底（更快）…");
+        } else {
         // 优先直连接口（/collects/video/list/，与收藏夹归属表同一通道，实测可用）；
         // 点击自动化（点开收藏夹卡片抓 aweme_list）仅作兜底——抖音改版后 React/DOM 选择器易失效。
-        const wv2 = this.fwv || this.wv;
         res = await this.plugin.apiDouyinFolderItems(wv2, this.source, this.cursor, 20)
           .catch((e) => ({ ok: false, err: String((e && e.message) || e) }));
         if (res && res.ok) via = "api";
@@ -4625,6 +4637,9 @@ class DouyinFavGalleryModal extends Modal {
             }
           } catch (e) { /* 解析失败就走原兜底 */ }
         }
+        }
+        if (via === "api") this.plugin._favApiDownUntil = 0;
+        else if (!apiDown) this.plugin._favApiDownUntil = Date.now() + 10 * 60 * 1000;
         if ((!res || !res.ok)) {
           const tap = await this.plugin.fetchDouyinFolderPage(wv2, this.source, this.cursor, 20, { totalHint: this.total });
           if (tap && tap.ok) { res = tap; via = "tap"; }
@@ -4642,7 +4657,7 @@ class DouyinFavGalleryModal extends Modal {
           this.loading = false;
           this.moreBtn.setText("加载更多");
           this.moreBtn.disabled = false;
-          return this.loadPage();
+          return this.loadPage(opts);
         }
         if (inFolder && !this.items.length) {
           this.setStatus(`没能读到「${this.sourceName}」里的视频：${msg}。为避免把别的收藏夹混进来，不再从页面抓取——点「加载更多」重试，或先点「连接抖音 / 登录」后回到这里刷新。`);
@@ -4670,12 +4685,14 @@ class DouyinFavGalleryModal extends Modal {
       if (inFolder && via === "tap" && this.total && this.items.length < this.total) this.hasMore = true;
       this.setStatus(`${inFolder ? `「${this.sourceName}」` : ""}已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜勾选后点「生成笔记」`);
       this.renderGrid();
-      // 落缓存：下次打开这个窗口直接铺出来（仅接口结果可入缓存；tap/DOM 兜底结果不可信，不落盘）
-      this._cacheShown = false;   // 已经是接口现读的数据，不再是缓存
-      if (via === "api" || via === "fav") {
+      // 落缓存：下次打开这个窗口直接铺出来。tap 结果也落盘——v0.9.15 起每条响应都按
+      // collects_id 校验过归属，串夹风险已消除；不落盘就会让同一个夹每次打开都重走最慢路径。
+      this._cacheShown = false;   // 已经是现读的数据，不再是缓存
+      if (via === "api" || via === "fav" || (via === "tap" && inFolder && this.items.length)) {
+        const keep = Math.min(this.items.length, 100);
         this.plugin.putFavCache({
           source: this.source,
-          page: { items: this.items.slice(0, 40), cursor: Math.min(Number(this.cursor) || 0, 40), hasMore: this.hasMore, total: this.total, at: Date.now() }
+          page: { items: this.items.slice(0, keep), cursor: Math.min(Number(this.cursor) || 0, keep), hasMore: this.hasMore, total: this.total, at: Date.now() }
         }).catch(() => {});
       }
       // 收藏夹模式：接口报的总数比已载入多就自动翻页拉满（打开一个夹就该看到夹里的全部视频）
@@ -4695,9 +4712,10 @@ class DouyinFavGalleryModal extends Modal {
           this.hasMore = !!res2.hasMore;
           this.setStatus(`「${this.sourceName}」已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}（自动翻页中…）｜勾选后点「生成笔记」`);
           this.renderGrid();
+          const keepAuto = Math.min(this.items.length, 100);
           this.plugin.putFavCache({
             source: this.source,
-            page: { items: this.items.slice(0, 40), cursor: Math.min(Number(this.cursor) || 0, 40), hasMore: this.hasMore, total: this.total, at: Date.now() }
+            page: { items: this.items.slice(0, keepAuto), cursor: Math.min(Number(this.cursor) || 0, keepAuto), hasMore: this.hasMore, total: this.total, at: Date.now() }
           }).catch(() => {});
         }
       }
@@ -4800,6 +4818,7 @@ class DouyinFavGalleryModal extends Modal {
     if (!this.gridEl) return;
     const list = this.visibleItems();
     this.gridEl.empty();
+    this.plugin._coverImgs = new Map();   // 本次渲染的封面 img，下载完成后原地换热图（不重排）
     if (!list.length) {
       this.gridEl.createDiv({ cls: "vns-fav-empty", text: this.items.length ? "没有符合筛选条件的收藏" : (this.picked ? "这个收藏夹还没载入内容，稍等或点「刷新列表」" : "先在上方选择一个收藏夹（或选「全部收藏」）") });
     }
@@ -4820,10 +4839,21 @@ class DouyinFavGalleryModal extends Modal {
       };
       check.onclick = (ev) => ev.stopPropagation();
       thumb.onclick = () => { this.openItem(item); };
-      const src = this.coverFor(item);
+      const localCover = this.plugin.coverLocalPath(item.id);
+      const src = localCover ? this.app.vault.adapter.getResourcePath(localCover) : this.coverFor(item);
       if (src) {
         const img = thumb.createEl("img", { attr: { loading: "lazy", src: src, alt: "" } });
-        img.onerror = () => { img.remove(); thumb.addClass("is-broken"); };
+        let triedRemote = false;
+        img.onerror = () => {
+          if (localCover && !triedRemote) {
+            const remote = this.coverFor(item);
+            if (remote) { triedRemote = true; img.src = remote; return; }
+          }
+          img.remove(); thumb.addClass("is-broken");
+        };
+        if (!localCover && this.plugin.settings.favCoverCache !== false) {
+          this.plugin._coverImgs.set(String(item.id), img);   // 落盘后原地换成本地图
+        }
       } else {
         thumb.addClass("is-broken");
       }
@@ -4847,6 +4877,7 @@ class DouyinFavGalleryModal extends Modal {
       const openLink = acts.createEl("button", { cls: "is-ghost", text: "打开" });
       openLink.onclick = () => this.plugin.playVideoUrl(`https://www.douyin.com/video/${item.id}`);
     }
+    if (list.length && this.plugin.settings.favCoverCache !== false) this.plugin.prefetchCovers(this.items).catch(() => {});
     const doneCount = this.items.filter((it) => !!this.index[it.id]).length;
     this.countEl.setText(`${this.items.length} 条 · 已生成 ${doneCount}`);
     for (const chip of Array.from(this.chipsEl.children)) {
@@ -5029,6 +5060,18 @@ class VnsSettingTab extends PluginSettingTab {
         .onChange(async (v) => { this.plugin.settings.favMode = v; await this.plugin.saveSettings(); }));
     toggle("轻量模式也转录（生成时间戳）", "favLightTranscribe",
       "抖音没有字幕轨，时间戳只能靠本地转录。开着 = 轻量同步也会跑一次 Whisper（不下载视频文件，只下音频，慢一点）；关掉则轻量笔记只有概要，没有时间戳");
+    new Setting(containerEl).setName("缓存目录").setDesc("收藏列表缓存、封面缓存放这里（库内相对路径，默认 .vns）；封面存在 <该目录>/covers/。只能填库里的路径，绝对路径会退回 .vns")
+      .addText((t) => t.setPlaceholder(".vns").setValue(this.plugin.settings.favCacheDir || ".vns")
+        .onChange(async (v) => {
+          this.plugin.settings.favCacheDir = (v || "").trim() || ".vns";
+          this.plugin._coverIndex = null;   // 目录变了，索引要重读
+          await this.plugin.saveSettings();
+          this.plugin.loadCoverIndex().catch(() => {});
+        }));
+    toggle("封面缓存到本地", "favCoverCache",
+      "收藏卡片封面下载一份到缓存目录：第二次打开收藏夹时图瞬间出全，也不占抖音 CDN 的带宽。每张约 30–150KB，最多留 600 张，超了自动淘汰最旧的");
+    toggle("直连失败后快速走兜底", "favApiShortcut",
+      "直连接口失败过一次后，10 分钟内直接走页面兜底，不再每条都先等签名器（每次 30 秒起步）。关掉则在每次读取前都重新试一遍直连");
     toggle("后台预取收藏夹首屏", "favPrefetch",
       "打开抖音收藏窗口后，后台把最近用过的几个收藏夹的第 1 页（20 条）先拉进缓存：下次点开该分类，卡片秒出，再慢慢刷新。只取 6 个夹、请求间隔 1.5 秒，遇到风控自动停；关掉则完全现读");
     new Setting(containerEl).setName("每次同步条数").setDesc("一次最多转换多少条收藏（1-200），已转换过的会自动跳过")
@@ -5795,6 +5838,8 @@ class VideoNoteStudio extends Plugin {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
     // 0.9.10 起收藏笔记按收藏夹分类直接落在库根目录，旧的默认目录「抖音收藏」按未设置处理
     if (this.settings.favFolder === "抖音收藏") this.settings.favFolder = "";
+    this._coverIndex = null;
+    this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();
   }
   async saveSettings() { await this.saveData(this.settings); }
@@ -7456,7 +7501,7 @@ class VideoNoteStudio extends Plugin {
     if (part.source !== undefined && part.page) {
       cache.bySource[part.source] = part.page;
     }
-    cache.v = 3;
+    cache.v = 4;   // 必须是 4：loadFavCache 只认 v===4；早前误写成 3 会让缓存永远读不回来
     cache.at = Date.now();
     this._favCache = cache;
     clearTimeout(this._favCacheT);
@@ -7487,9 +7532,13 @@ class VideoNoteStudio extends Plugin {
     if (this.settings.favPrefetch === false) return { ok: true, skipped: "off" };
     if (!wv) return { ok: false, skipped: "no-wv" };
     if (this._favPrefetchBusy) return { ok: true, skipped: "busy" };
+    if (this.settings.favApiShortcut !== false && Number(this._favApiDownUntil || 0) > Date.now()) {
+      return { ok: true, skipped: "api-down" };   // 直连刚失败过，别让预取白白占着签名器等 30 秒
+    }
     this._favPrefetchBusy = true;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const out = { tried: 0, done: 0, failed: 0, blocked: false };
+    let apiFails = 0;
     try {
       const maxN = Math.max(0, Math.min(12, Number(opts.max) || Number(this.settings.favPrefetchMax) || 6));
       if (!maxN) return { ok: true, skipped: "off" };
@@ -7518,9 +7567,15 @@ class VideoNoteStudio extends Plugin {
         const res = await this.apiDouyinFolderItems(wv, key, 0, 20).catch(() => null);
         if (!res || !res.ok) {
           out.failed += 1;
+          apiFails += 1;
           if (res && res.blocked) { out.blocked = true; break; }
+          if (apiFails >= 2) {   // 直连连挂两次 → 10 分钟短路，用户开夹不再白等签名器
+            this._favApiDownUntil = Date.now() + 10 * 60 * 1000;
+            break;
+          }
           continue;
         }
+        apiFails = 0;
         const list = (res.items || []).filter((it) => it && it.id).slice(0, 40);
         if (!list.length) continue;
         await this.putFavCache({
@@ -7538,6 +7593,172 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
+  /* ---------- 收藏卡片封面：本地缓存 ---------- */
+  /** 缓存目录（库内相对路径）；绝对路径/../ 一律退回 .vns（<img> 打不开库外文件） */
+  cacheDirPath() {
+    let d = String(this.settings.favCacheDir == null ? ".vns" : this.settings.favCacheDir).trim();
+    d = d.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+    if (!d) return ".vns";
+    if (/^[A-Za-z]:/.test(d) || d.startsWith("/") || d.split("/").includes("..")) return ".vns";
+    try { return normalizePath(d); } catch (e) { return ".vns"; }
+  }
+  coverDirPath() { return normalizePath(this.cacheDirPath() + "/covers"); }
+  coverIndexPath() { return normalizePath(this.cacheDirPath() + "/cover-index.json"); }
+
+  async loadCoverIndex() {
+    if (this._coverIndex) return this._coverIndex;
+    try {
+      const ad = this.app.vault.adapter;
+      const p = this.coverIndexPath();
+      if (!(await ad.exists(p))) { this._coverIndex = { v: 1, map: {} }; return this._coverIndex; }
+      const j = JSON.parse((await ad.read(p)) || "{}");
+      this._coverIndex = { v: 1, map: (j && j.map && typeof j.map === "object") ? j.map : {} };
+    } catch (e) { this._coverIndex = { v: 1, map: {} }; }
+    return this._coverIndex;
+  }
+
+  async saveCoverIndex() {
+    if (this._coverIdxSaving) return;
+    this._coverIdxSaving = true;
+    try {
+      const ad = this.app.vault.adapter;
+      await this.ensureCacheDir(this.coverDirPath());
+      await ad.write(this.coverIndexPath(), JSON.stringify(this._coverIndex || { v: 1, map: {} }));
+    } catch (e) { /* ignore */ } finally { this._coverIdxSaving = false; }
+  }
+
+  async ensureCacheDir(p) {
+    const ad = this.app.vault.adapter;
+    const parts = normalizePath(p).split("/").filter(Boolean);
+    let cur = "";
+    for (const seg of parts) {
+      cur = cur ? cur + "/" + seg : seg;
+      if (!(await ad.exists(cur))) { try { await ad.mkdir(cur); } catch (e) { /* 并发已建 */ } }
+    }
+  }
+
+  /** 同步取本地封面路径；索引没加载/没命中返回空（调用方回退远程 URL） */
+  coverLocalPath(id) {
+    const key = String(id || "");
+    if (!key) return "";
+    const idx = this._coverIndex;
+    const rec = idx && idx.map ? idx.map[key] : null;
+    return rec && rec.p ? rec.p : "";
+  }
+
+  coverUrls(item) {
+    const out = [];
+    const push = (u) => { u = String(u || ""); if (u && !out.includes(u)) out.push(u); };
+    push(item && item.cover);
+    const imgs = (item && item.imgs) || [];
+    if (Array.isArray(imgs)) for (const u of imgs.slice(0, 3)) push(u);
+    return out.slice(0, 3);
+  }
+
+  sniffImageExt(buf) {
+    const b = buf || new Uint8Array(0);
+    if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8) return "jpg";
+    if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png";
+    if (b.length > 12 && b[0] === 0x52 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "webp";
+    if (b.length > 3 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return "gif";
+    return "jpg";
+  }
+
+  async downloadCover(item) {
+    const id = String((item && item.id) || "");
+    if (!id) return { ok: false, err: "no-id" };
+    const urls = this.coverUrls(item);
+    if (!urls.length) return { ok: false, err: "no-url" };
+    let bytes = null;
+    for (const u of urls) {
+      try {
+        const res = await requestUrl({
+          url: u, method: "GET", throw: false,
+          headers: {
+            "Referer": "https://www.douyin.com/",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          }
+        });
+        if (!res || res.status !== 200 || !res.arrayBuffer) continue;
+        const buf = new Uint8Array(res.arrayBuffer);
+        if (buf.length < 800) continue;
+        bytes = buf;
+        break;
+      } catch (e) { continue; }
+    }
+    if (!bytes) return { ok: false, err: "fetch-failed" };
+    const rel = normalizePath(this.coverDirPath() + "/" + id + "." + this.sniffImageExt(bytes));
+    try {
+      await this.ensureCacheDir(this.coverDirPath());
+      await this.app.vault.adapter.writeBinary(rel, bytes.buffer);
+    } catch (e) {
+      return { ok: false, err: "write-failed: " + String((e && e.message) || e).slice(0, 120) };
+    }
+    const idx = await this.loadCoverIndex();
+    idx.map[id] = { p: rel, at: Date.now() };
+    clearTimeout(this._coverIdxT);
+    this._coverIdxT = setTimeout(() => { this.saveCoverIndex().catch(() => {}); }, 1500);
+    return { ok: true, path: rel, bytes: bytes.length };
+  }
+
+  /** 后台把卡片封面落地（并发 2、每次最多 90 条、只补缺失或超 7 天的） */
+  async prefetchCovers(items) {
+    if (this.settings.favCoverCache === false) return { ok: true, skipped: "off" };
+    const list = Array.isArray(items) ? items.filter((it) => it && it.id) : [];
+    if (!list.length) return { ok: true, skipped: "empty" };
+    if (this._coverBusy) return { ok: true, skipped: "busy" };
+    this._coverBusy = true;
+    const out = { tried: 0, done: 0, failed: 0, skipped: 0 };
+    try {
+      const idx = await this.loadCoverIndex();
+      const fresh = 7 * 24 * 3600 * 1000;
+      const queue = [];
+      for (const it of list.slice(0, 90)) {
+        const rec = idx.map[String(it.id)];
+        if (rec && rec.p && Date.now() - (Number(rec.at) || 0) < fresh) { out.skipped += 1; continue; }
+        if (!this.coverUrls(it).length) { out.skipped += 1; continue; }
+        queue.push(it);
+      }
+      if (!queue.length) return { ok: true, ...out };
+      let cur = 0;
+      const worker = async () => {
+        while (cur < queue.length) {
+          const it = queue[cur++];
+          out.tried += 1;
+          const r = await this.downloadCover(it).catch(() => ({ ok: false }));
+          if (r && r.ok) {
+            out.done += 1;
+            const img = this._coverImgs ? this._coverImgs.get(String(it.id)) : null;
+            if (img && img.isConnected && r.path) {
+              try { img.src = this.app.vault.adapter.getResourcePath(r.path); } catch (e) { /* ignore */ }
+            }
+          } else { out.failed += 1; }
+          await new Promise((r2) => setTimeout(r2, 120));
+        }
+      };
+      await Promise.all([worker(), worker()]);
+      await this.evictCovers(600).catch(() => {});
+      return { ok: true, ...out };
+    } catch (e) {
+      return { ok: false, err: String((e && e.message) || e).slice(0, 200) };
+    } finally { this._coverBusy = false; }
+  }
+
+  /** 封面数量超上限：删最旧的（索引同步清） */
+  async evictCovers(maxN) {
+    const idx = await this.loadCoverIndex();
+    const keys = Object.keys(idx.map || {});
+    if (keys.length <= maxN) return;
+    keys.sort((a, b) => (Number(idx.map[a].at) || 0) - (Number(idx.map[b].at) || 0));
+    const drop = keys.slice(0, keys.length - maxN);
+    const ad = this.app.vault.adapter;
+    for (const k of drop) {
+      const rec = idx.map[k];
+      try { if (rec && rec.p && (await ad.exists(rec.p))) await ad.remove(rec.p); } catch (e) { /* ignore */ }
+      delete idx.map[k];
+    }
+    await this.saveCoverIndex();
+  }
   /* ---------- 抖音收藏：常驻隐藏 webview（关掉窗口也不重连） ---------- */
   getFavHost() {
     let host = this._favHost;
