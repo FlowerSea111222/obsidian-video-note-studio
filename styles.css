@@ -756,15 +756,16 @@
 /* 卡片墙网格 */
 .vns-fav-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: var(--vns-space-4);
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 14px;
 }
 .vns-fav-card {
+  position: relative;
   display: flex; flex-direction: column;
   border: 1px solid var(--vns-border);
-  border-radius: var(--vns-radius-m);
+  border-radius: var(--vns-radius-l);
   overflow: hidden;
-  background: var(--background-secondary);
+  background: var(--background-primary);
   box-shadow: var(--vns-shadow-1);
   transition: transform 160ms var(--vns-ease),
               box-shadow 160ms var(--vns-ease),
@@ -778,65 +779,156 @@
 .vns-fav-card.is-selected {
   border-color: var(--vns-accent);
   box-shadow: 0 0 0 2px var(--vns-accent-ring), var(--vns-shadow-2);
+  background: color-mix(in srgb, var(--interactive-accent) 4%, var(--background-primary));
 }
-.vns-fav-card.is-done { opacity: 0.9; }
+.vns-fav-card.is-done { opacity: 0.92; }
+.vns-fav-card.is-done .vns-fav-thumb img { filter: saturate(0.82); }
 
 /* 缩略图 */
 .vns-fav-thumb {
   position: relative;
+  flex-shrink: 0;
   aspect-ratio: 9 / 13;
   background: var(--background-modifier-border);
   overflow: hidden;
 }
+.vns-fav-card.is-image .vns-fav-thumb { aspect-ratio: 3 / 4; }
 .vns-fav-thumb img {
   width: 100%; height: 100%;
   object-fit: cover; display: block;
-  transition: transform 240ms var(--vns-ease);
+  transition: transform 260ms var(--vns-ease);
 }
-.vns-fav-card:hover .vns-fav-thumb img { transform: scale(1.03); }
+.vns-fav-card:hover .vns-fav-thumb img { transform: scale(1.045); }
+/* 视频卡片 hover 出现播放提示 */
+.vns-fav-thumb::before {
+  content: "";
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 46px; height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.5) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fff'%3E%3Cpath d='M8 5.5v13l11-6.5z'/%3E%3C/svg%3E") center / 22px no-repeat;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 180ms var(--vns-ease), transform 180ms var(--vns-ease);
+  z-index: 2;
+  pointer-events: none;
+}
+.vns-fav-card:hover .vns-fav-thumb:not(.is-broken):has(img)::before {
+  opacity: 1;
+  transform: scale(1);
+}
+.vns-fav-card.is-image .vns-fav-thumb::before { display: none; }
+.vns-fav-thumb.is-broken {
+  background:
+    linear-gradient(135deg, var(--background-modifier-border), var(--background-secondary));
+}
 .vns-fav-thumb.is-broken::after {
   content: "🎬";
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
-  font-size: 28px; opacity: 0.5;
+  font-size: 30px; opacity: 0.45;
+  filter: grayscale(0.3);
 }
 
 /* 缩略图角标 */
 .vns-fav-dur, .vns-fav-tagtype, .vns-fav-donetag {
   position: absolute;
+  z-index: 3;
   font-size: 11px; line-height: 1;
-  padding: 3px 7px;
-  border-radius: var(--vns-radius-s);
-  background: rgba(0, 0, 0, 0.62);
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
   color: #fff;
-  backdrop-filter: blur(2px);
+  backdrop-filter: blur(4px);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 .vns-fav-dur { right: var(--vns-space-2); bottom: var(--vns-space-2); }
-.vns-fav-tagtype { left: var(--vns-space-2); bottom: var(--vns-space-2); }
+.vns-fav-tagtype {
+  left: var(--vns-space-2); bottom: var(--vns-space-2);
+  background: rgba(0, 0, 0, 0.45);
+  letter-spacing: 0.5px;
+}
 .vns-fav-donetag {
   left: var(--vns-space-2); top: var(--vns-space-2);
+  display: inline-flex; align-items: center; gap: 4px;
   background: rgba(16, 122, 87, 0.92);
+  font-weight: 500;
+}
+.vns-fav-donetag::before {
+  content: "";
+  width: 4px; height: 4px;
+  border-radius: 50%;
+  background: #fff;
 }
 
-/* 勾选框 */
-.vns-fav-check {
+/* 勾选框（自绘，半透明胶囊底保证在亮/暗封面上都可见）
+   选择器升级为 0-3-1：压制 Obsidian 核心/主题的 input[type=checkbox]（0-1-1）样式，
+   否则核心的宽高/边框/背景/勾选 background-image 会漏进来造成半绘制外观 */
+.vns-fav-card .vns-fav-thumb input.vns-fav-check {
   position: absolute;
-  top: var(--vns-space-2); right: var(--vns-space-2);
-  width: 18px; height: 18px; margin: 0;
-  z-index: 3; cursor: pointer;
-  accent-color: var(--vns-accent);
-  filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.8));
+  top: var(--vns-space-2); right: var(--vns-space-2); left: auto;
+  width: 20px; height: 20px;
+  margin: 0; padding: 0;
+  box-sizing: border-box;
+  z-index: 4; cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  border-radius: var(--vns-radius-s);
+  background-color: rgba(0, 0, 0, 0.3);
+  background-image: none;
+  box-shadow: none;
+  outline: none;
+  backdrop-filter: blur(2px);
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
+.vns-fav-card .vns-fav-thumb input.vns-fav-check::before {
+  content: none; /* 防主题把 checkbox 重绘成开关（::before 旋钮） */
+}
+.vns-fav-card .vns-fav-thumb input.vns-fav-check::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E") center / 12px no-repeat;
+  opacity: 0;
+  transform: scale(0.5);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+.vns-fav-card .vns-fav-thumb input.vns-fav-check:hover {
+  background-color: rgba(0, 0, 0, 0.45);
+  border-color: #fff;
+  box-shadow: none;
+}
+.vns-fav-card .vns-fav-thumb input.vns-fav-check:focus-visible {
+  outline: 2px solid var(--vns-accent-ring);
+  outline-offset: 1px;
+}
+.vns-fav-card .vns-fav-thumb input.vns-fav-check:checked,
+.vns-fav-card.is-selected .vns-fav-thumb input.vns-fav-check {
+  background-color: var(--vns-accent);
+  background-image: none; /* Obsidian 核心 :checked 用 background-image 画对勾，必须显式清掉 */
+  border-color: var(--vns-accent);
+  box-shadow: none;
+}
+.vns-fav-card .vns-fav-thumb input.vns-fav-check:checked::after,
+.vns-fav-card.is-selected .vns-fav-thumb input.vns-fav-check::after {
+  opacity: 1;
+  transform: scale(1);
+}
+.vns-fav-card .vns-fav-thumb input.vns-fav-check:active { transform: scale(0.92); }
 
 /* 卡片信息区 */
 .vns-fav-body {
   padding: 10px 12px 12px;
-  display: flex; flex-direction: column; gap: 6px;
-  border-top: 1px solid var(--vns-border);
+  display: flex; flex-direction: column; gap: 7px;
+  flex: 1;
+  background: var(--background-secondary);
 }
 .vns-fav-title {
-  font-size: 13px; font-weight: 600; line-height: 1.4;
+  font-size: 13px; font-weight: 600; line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -844,20 +936,65 @@
   cursor: pointer;
   transition: color var(--vns-speed) ease;
 }
+.vns-fav-title:hover { color: var(--vns-accent); }
 .vns-fav-card.is-selected .vns-fav-title { color: var(--vns-accent); }
 .vns-fav-meta-line {
-  display: flex; gap: var(--vns-space-2);
+  display: flex; align-items: center; gap: var(--vns-space-2);
   font-size: 11px; color: var(--text-faint);
   flex-wrap: wrap;
+  min-height: 15px;
 }
-.vns-fav-card-actions { display: flex; gap: var(--vns-space-2); margin-top: 2px; }
+.vns-fav-author {
+  max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.vns-fav-stat {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+/* 卡片操作按钮：生成 = 主按钮，打开 = 幽灵按钮 */
+.vns-fav-card-actions {
+  display: flex; gap: var(--vns-space-2);
+  margin-top: auto;
+  padding-top: 2px;
+}
 .vns-fav-card-actions button {
-  height: 24px; padding: 0 10px;
+  flex: 1;
+  height: var(--vns-control-h-s);
+  padding: 0 10px;
   font-size: 12px;
-  background: transparent;
+  font-weight: 500;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease,
+              color 120ms ease, transform 120ms ease;
 }
-.vns-fav-card-actions button:hover {
+.vns-fav-card-actions button:active { transform: scale(0.97); }
+.vns-fav-card-actions button.is-accent {
+  background: var(--vns-accent);
+  border-color: transparent;
+  color: var(--text-on-accent);
+}
+.vns-fav-card-actions button.is-accent:hover:not(:disabled) {
+  background: var(--vns-accent-hover);
+  box-shadow: 0 2px 8px var(--vns-accent-glow);
+}
+.vns-fav-card-actions button.is-ghost {
+  background: transparent;
+  border-color: var(--vns-border);
+  color: var(--text-muted);
+}
+.vns-fav-card-actions button.is-ghost:hover {
   background: var(--background-modifier-hover);
+  border-color: var(--vns-border-hover);
+  color: var(--text-normal);
+}
+.vns-fav-card-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
 }
 
 /* 底部操作行 */
@@ -875,10 +1012,13 @@
 }
 .vns-fav-empty {
   grid-column: 1 / -1;
-  padding: 40px 0;
+  padding: 44px 0;
   text-align: center;
   color: var(--text-faint);
   font-size: 13px;
+  border: 1px dashed var(--vns-border);
+  border-radius: var(--vns-radius-m);
+  background: var(--background-secondary);
 }
 
 /* 隐藏 webview 宿主（常驻，取数用） */
