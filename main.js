@@ -2592,6 +2592,7 @@ const DEFAULT_SETTINGS = {
   douyinCookieHeader: "",
   douyinCookieAt: 0,
   favFolder: "",   // 抖音收藏笔记的父目录；空 = 库根目录，收藏夹分类名直接作为一级目录
+  favGuessFolder: true,   // 「全部收藏」里选中的视频，尽量反查它属于哪个收藏夹
   favAttachFolder: "抖音收藏/附件",
   favMode: "light",
   favLimit: 20,
@@ -2728,13 +2729,23 @@ class VideoPlayerView extends ItemView {
         return m ? m[1].trim() : "";
       };
       const overview = pick("概要");
-      const tsSection = pick("时间戳");
-      const transcript = [];
-      for (const line of tsSection.split(/\r?\n/)) {
-        const m = line.match(/^-\s*\[(\d+):(\d{2})\][^)]*\)?\s*(.*)$/);
-        if (!m) continue;
-        transcript.push([Number(m[1]) * 60 + Number(m[2]), m[3].replace(/\]\([^)]*\)/, "").trim()]);
-      }
+      const rows = (text) => {
+        const out = [];
+        for (const line of String(text || "").split(/\r?\n/)) {
+          const m = line.match(/^\s*>?\s*[-*+]\s*\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*(.*)$/);
+          if (!m) continue;
+          const p = m[1].split(":").map((x) => parseInt(x, 10));
+          if (p.some((x) => !Number.isFinite(x))) continue;
+          const sec = p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+          const txt = m[2].replace(/^\([^)]*\)\s*/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*/g, "").trim();
+          if (txt) out.push([sec, txt]);
+        }
+        return out;
+      };
+      let transcript = rows(pick("时间戳"));
+      // 抖音收藏笔记：逐字稿写在 callout 里；没有逐字稿时用要点里的时间戳
+      if (!transcript.length) transcript = rows(md.split(/\r?\n/).filter((l) => /^\s*>/.test(l)).join("\n"));
+      if (!transcript.length) transcript = rows(pick("要点"));
       if (overview || transcript.length) data = { overview, transcript };
     }
     if (!data || (!data.overview && !(data.transcript || []).length)) {
@@ -4814,7 +4825,7 @@ class VnsSettingTab extends PluginSettingTab {
 
     containerEl.createEl("h3", { text: "抖音" });
     toggle("抖音使用内嵌浏览器播放", "douyinWebview",
-      "用 Electron webview 打开抖音官方播放页（iframe 会被 X-Frame-Options 和反嵌脚本挡住）。关闭后只能生成笔记，不能内嵌播放");
+      "用 Electron webview 打开抖音官方播放页（iframe 会被 X-Frame-Options 和反嵌脚本挡住）。关闭后只能生成笔记，不能内嵌播放");
     toggle("抖音用直链原生播放（更快）", "douyinNative",
       "直接解析抖音视频直链，用原生播放器播放：秒开，键盘/倍速/音量/全屏都可靠，但没有评论区。直链失效会自动回退内嵌原页；播放器上也有「抖音原页」按钮可随时切过去");
     toggle("网页用内嵌浏览器打开", "webviewPages",
@@ -7600,12 +7611,114 @@ class VideoNoteStudio extends Plugin {
     return s;
   }
 
+  /* ---------- 收藏夹归属：给「全部收藏」里选中的视频找回分类 ---------- */
+
+  favFolderMapPath() { return ".vns/fav-folder-map.json"; }
+
+  async loadFavFolderMap() {
+    if (this._favFolderMap) return this._favFolderMap;
+    const map = {};
+    try {
+      const adapter = this.app.vault.adapter;
+      if (await adapter.exists(this.favFolderMapPath())) {
+        const j = JSON.parse(await adapter.read(this.favFolderMapPath()));
+        if (j && j.map && typeof j.map === "object") Object.assign(map, j.map);
+      }
+    } catch (e) { console.debug("[vns] 收藏夹归属缓存读取失败", e.message); }
+    this._favFolderMap = map;
+    return map;
+  }
+
+  async saveFavFolderMap() {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
+      const map = this._favFolderMap || {};
+      await adapter.write(this.favFolderMapPath(), JSON.stringify({ at: Date.now(), map }));
+    } catch (e) { console.debug("[vns] 收藏夹归属缓存写入失败", e.message); }
+  }
+
+  /**
+   * 反查一条收藏属于哪个收藏夹。
+   * 顺序：显式字段 → 持久缓存 → 收藏夹列表里已缓存的条目 → 逐个收藏夹翻（每个夹每会话只扫一次）。
+   * 查不到就返回空串（= 未分类），不阻塞生成。
+   */
+  async resolveFavFolder(item, opts) {
+    opts = opts || {};
+    const id = String((item && item.id) || "");
+    if (!id) return "";
+    const explicit = opts.subFolder || item.folderName || item.collectionName || item.collectFolderName || "";
+    if (explicit) return explicit;
+    const map = await this.loadFavFolderMap();
+    if (map[id]) return map[id];
+    if (this.settings.favGuessFolder === false) return "";
+    // 之前同步过某个收藏夹的话，缓存里已经有归属
+    const cache = this._favCache || {};
+    const folders = Array.isArray(cache.folders) ? cache.folders : [];
+    for (const key of Object.keys(cache.bySource || {})) {
+      if (!key) continue;
+      const rows = ((cache.bySource[key] || {}).items) || [];
+      if (!rows.some((r) => String(r.id) === id)) continue;
+      const f = folders.find((x) => String(x.id) === String(key));
+      const name = (f && f.name) || "";
+      if (name) { map[id] = name; await this.saveFavFolderMap(); return name; }
+    }
+    if (this._favGuessBusy) return "";
+    this._favGuessBusy = true;
+    try {
+      const { fwv } = this.getFavWebviews();
+      const ok = await this.waitDouyinPage(fwv, 20000).catch(() => false);
+      if (!ok) return "";
+      const list = await this.loadDouyinFolders(fwv).catch(() => []);
+      if (!Array.isArray(list) || !list.length) return "";
+      if (!this._favGuessScanned) this._favGuessScanned = new Set();
+      const scanned = this._favGuessScanned;
+      for (const f of list.slice(0, 12)) {
+        const fid = String((f && f.id) || "");
+        const fname = String((f && f.name) || "");
+        if (!fid || !fname || scanned.has(fid)) continue;
+        scanned.add(fid);
+        const got = await this.loadDouyinFolderIds(fwv, fid).catch(() => null);
+        const ids = (got && got.ids) || [];
+        await this.leaveDouyinFolder(fwv);
+        // 这一夹的结果记进缓存，后面别的视频再问就不用重扫
+        for (const x of ids) if (!map[String(x)]) map[String(x)] = fname;
+        await this.saveFavFolderMap();
+        if (ids.some((x) => String(x) === id)) return fname;
+      }
+      return "";
+    } catch (e) {
+      console.debug("[vns] 收藏夹归属识别失败", e.message);
+      return "";
+    } finally {
+      this._favGuessBusy = false;
+    }
+  }
+
+  /** 从收藏夹详情退回「收藏夹」列表（先试 history.back，不行再重载页面） */
+  async leaveDouyinFolder(wv) {
+    try { await wv.executeJavaScript("(() => { try { history.back(); return 1; } catch (e) { return 0; } })()", true); } catch (e) { /* ignore */ }
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise((r) => setTimeout(r, 700));
+      const n = await wv.executeJavaScript("document.querySelectorAll('ul[data-e2e=\"scroll-list\"] > li').length", true).catch(() => 0);
+      if (Number(n) > 0) return true;
+    }
+    try { if (typeof wv.loadURL === "function") wv.loadURL(this.douyinFolderUrl()); } catch (e) { /* ignore */ }
+    await this.waitDouyinPage(wv, 20000).catch(() => false);
+    return false;
+  }
+
   /** 单条收藏 → 一篇笔记 */
   async importFavItem(item, mode, opts) {
     opts = opts || {};
     // 按抖音收藏夹分类落盘：每个分类一个目录（默认直接在库根目录，可用设置指定父目录）
     const parent = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
-    const cat = this.favCategoryDir(opts.subFolder || item.folderName || item.collectionName || item.collectFolderName || "");
+    // 「全部收藏」里选中的视频本身不带分类，尽量反查它属于哪个收藏夹（有缓存；查不到就归「未分类」）
+    let catName = opts.subFolder || item.folderName || item.collectionName || item.collectFolderName || "";
+    if (!catName) {
+      try { catName = await this.resolveFavFolder(item, opts); } catch (e) { console.debug("[vns] 收藏夹归属识别失败", e.message); }
+    }
+    const cat = this.favCategoryDir(catName);
     const folder = parent ? normalizePath(`${parent}/${cat}`) : cat;
     const title = this.favTitle(item);
     const url = `https://www.douyin.com/video/${item.id}`;
@@ -7629,9 +7742,33 @@ class VideoNoteStudio extends Plugin {
     }
 
     const md = this.buildFavNote(item, { title, transcript, summary });
-    const path = uniquePath(this.app, folder, `${slug(item.author || "抖音")}-${slug(title)}`);
+    const path = uniquePath(this.app, folder, slug(title));
     await this.app.vault.create(path, md);
+    // 概要 + 时间戳存到隐藏目录 .vns/panels：播放器下方的面板直接读这份，抖音笔记也能显示时间戳
+    try {
+      const sp = splitSummary(summary);
+      const rows = transcript.length ? transcript : this.parseFavPoints(sp.points);
+      const data = { title, overview: sp.overview || "", transcript: rows };
+      await this.savePanelData({ id: item.id, url }, data);
+      // 从笔记里的链接打开播放器时 panelKey 可能落到 URL 上，两个 key 都写一份更稳
+      if (this.panelKey({ id: item.id }) !== this.panelKey({ url })) await this.savePanelData({ url }, data);
+    } catch (e) { console.debug("[vns] 面板数据保存失败", e.message); }
     return path;
+  }
+
+  /** 从要点文本里抠出带时间的行，作为没有逐字稿时的「时间戳」列表 */
+  parseFavPoints(text) {
+    const rows = [];
+    for (const line of String(text || "").split(/\r?\n/)) {
+      const m = line.match(/^\s*[-*+]\s*\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*(.*)$/);
+      if (!m) continue;
+      const p = m[1].split(":").map((x) => parseInt(x, 10));
+      if (p.some((x) => !Number.isFinite(x))) continue;
+      const sec = p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+      const txt = m[2].replace(/^\([^)]*\)\s*/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*/g, "").trim();
+      if (txt) rows.push([sec, txt]);
+    }
+    return rows;
   }
 
   pickLocalVideo(cb) { new LocalVideoSuggest(this.app, cb).open(); }
