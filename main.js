@@ -4626,7 +4626,7 @@ class DouyinFavGalleryModal extends Modal {
           } catch (e) { /* 解析失败就走原兜底 */ }
         }
         if ((!res || !res.ok)) {
-          const tap = await this.plugin.fetchDouyinFolderPage(wv2, this.source, this.cursor, 20);
+          const tap = await this.plugin.fetchDouyinFolderPage(wv2, this.source, this.cursor, 20, { totalHint: this.total });
           if (tap && tap.ok) { res = tap; via = "tap"; }
         }
       } else {
@@ -4666,6 +4666,8 @@ class DouyinFavGalleryModal extends Modal {
       }
       this.cursor = Number(res.cursor) || 0;
       this.hasMore = !!res.hasMore;
+      // tap 兜底常常只抓到部分（页面还没请求到某页）：夹总数已知且没抓满 → 保持「还能再试」
+      if (inFolder && via === "tap" && this.total && this.items.length < this.total) this.hasMore = true;
       this.setStatus(`${inFolder ? `「${this.sourceName}」` : ""}已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜勾选后点「生成笔记」`);
       this.renderGrid();
       // 落缓存：下次打开这个窗口直接铺出来（仅接口结果可入缓存；tap/DOM 兜底结果不可信，不落盘）
@@ -6701,16 +6703,35 @@ class VideoNoteStudio extends Plugin {
    */
   async installDouyinTap(wv) {
     const js = `(() => {
-      if (window.__vnsTap && window.__vnsTap.v === 3) return 'already';
-      const T = { v: 3, fid: '', urls: [], recs: [], items: [], hasMore: true, at: 0 };
-      window.__vnsTap = T;
+      if (window.__vnsTap && window.__vnsTap.v === 4) return 'already';
+      window.__vnsTap = { v: 4, fid: '', pin: '', urls: [], recs: [], items: [], hasMore: true, at: 0 };
       const absorb = (u, text) => {
-        if (!text || text.indexOf('aweme_list') < 0) return;
-        try { T.urls.push(String(u).slice(0, 300)); if (T.urls.length > 40) T.urls.shift(); } catch (e) {}
+        // 每次读 window.__vnsTap：旧包装器(闭包)也能把数据写进新版本的对象里
+        const T = window.__vnsTap;
+        if (!T || T.v !== 4 || !text || text.indexOf('aweme_list') < 0) return;
+        const us = String(u);
+        try { T.urls.push(us.slice(0, 1200)); if (T.urls.length > 40) T.urls.shift(); } catch (e) {}
         try {
           const j = JSON.parse(text);
           const list = j.aweme_list || [];
-          try { T.recs.push({ u: String(u).slice(0, 300), list: list, hasMore: j.has_more, at: Date.now() }); if (T.recs.length > 24) T.recs.shift(); } catch (e) {}
+          try {
+            const rec = { u: us.slice(0, 1200), list: list, hasMore: j.has_more, at: Date.now(), fid: '', cur: 0 };
+            const mf = us.match(/[?&]collects_id=([^&]+)/);
+            if (mf) { try { rec.fid = decodeURIComponent(mf[1]); } catch (e) { rec.fid = mf[1]; } }
+            const mc = us.match(/[?&]cursor=(\\d+)/);
+            if (mc) rec.cur = Number(mc[1]) || 0;
+            T.recs.push(rec);
+            // 上限 60 条；满了先扔「别的夹」的，别把当前正看的夹第 1 页挤掉
+            while (T.recs.length > 60) {
+              let ix = -1;
+              for (let i = 0; i < T.recs.length; i += 1) {
+                const r0 = T.recs[i];
+                if (!r0 || String(r0.fid || '') !== String(T.pin || '')) { ix = i; break; }
+              }
+              if (ix < 0) ix = 0;
+              T.recs.splice(ix, 1);
+            }
+          } catch (e) {}
           const seen = {};
           for (const x of T.items) { if (x && x.aweme_id) seen[String(x.aweme_id)] = 1; }
           for (const raw of list) {
@@ -6726,7 +6747,7 @@ class VideoNoteStudio extends Plugin {
       };
       try {
         const of = window.fetch;
-        if (typeof of === 'function' && !of.__vnsTap) {
+        if (typeof of === 'function' && (!of.__vnsTap || of.__vnsTap < 4)) {
           const nf = function () {
             const p = of.apply(this, arguments);
             try {
@@ -6738,18 +6759,18 @@ class VideoNoteStudio extends Plugin {
             } catch (e) {}
             return p;
           };
-          nf.__vnsTap = 1;
+          nf.__vnsTap = 4;
           window.fetch = nf;
         }
       } catch (e) {}
       try {
         const P = XMLHttpRequest.prototype;
-        if (!P.__vnsTapOpen) {
+        if (!P.__vnsTapOpen || P.__vnsTapOpen < 4) {
           const XO = P.open;
           P.open = function (m, u) { try { this.__vnsUrl = u; } catch (e) {} return XO.apply(this, arguments); };
-          P.__vnsTapOpen = 1;
+          P.__vnsTapOpen = 4;
         }
-        if (!P.__vnsTapSend) {
+        if (!P.__vnsTapSend || P.__vnsTapSend < 4) {
           const XS = P.send;
           P.send = function () {
             try {
@@ -6762,7 +6783,7 @@ class VideoNoteStudio extends Plugin {
             } catch (e) {}
             return XS.apply(this, arguments);
           };
-          P.__vnsTapSend = 1;
+          P.__vnsTapSend = 4;
         }
       } catch (e) {}
       return 'installed';
@@ -6775,21 +6796,25 @@ class VideoNoteStudio extends Plugin {
    * 不再猜接口：点开分类卡片 → 探针自动吸收页面真实请求 → 需要更多就滚动触发下一页。
    * 返回 { ok, items, ids, cursor, hasMore, total, seen, urls, err }
    */
-  async fetchDouyinFolderPage(wv, folderId, cursor, count) {
+  async fetchDouyinFolderPage(wv, folderId, cursor, count, opts) {
     const fid = String(folderId || "");
     const cur = Math.max(0, parseInt(cursor, 10) || 0);
     const cnt = Math.max(1, Math.min(20, parseInt(count, 10) || 20));
+    // 夹的总数（来自夹列表）：用来判断「只抓到一部分」，别把部分显示成「没有更多了」
+    const totalHint = Math.max(0, parseInt((opts && opts.totalHint), 10) || 0);
     await this.installDouyinTap(wv);
     const js = `(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const fid = ${JSON.stringify(fid)};
       const cur = ${cur};
       const cnt = ${cnt};
+      const totalHint = ${totalHint};
       const out = { ok: false, tap: true };
       const T = window.__vnsTap;
       if (!T) { out.err = 'tap-missing'; return JSON.stringify(out); }
       if (!T.items) T.items = [];
       if (!T.urls) T.urls = [];
+      T.pin = fid;
       const mapIt = (it) => {
         const v = it.video || {};
         const cover = (((v.cover || {}).url_list) || [])[0] || ((((v.origin_cover || {}).url_list) || [])[0]) || '';
@@ -6928,11 +6953,12 @@ class VideoNoteStudio extends Plugin {
         const m = q.match(/(?:^|&)collects_id=([^&]+)/);
         return m ? String(m[1]) : '';
       };
+      const ownRecs = () => (T.recs || []).filter((r) => r && fidOfUrl(r.u) === fid);
+      const hasPage1 = () => ownRecs().some((r) => Number(r.cur) === 0);
       const owned = () => {
         const bag = [];
         const seen2 = {};
-        for (const r of (T.recs || [])) {
-          if (!r || fidOfUrl(r.u) !== fid) continue;
+        for (const r of ownRecs()) {
           if (typeof r.hasMore !== 'undefined') T.hasMore = !!r.hasMore;
           for (const raw of (r.list || [])) {
             const it = raw && raw.aweme_info ? raw.aweme_info : raw;
@@ -6964,6 +6990,20 @@ class VideoNoteStudio extends Plugin {
           return JSON.stringify(out);
         }
       }
+      // 只抓到第 2 页之后（第 1 页响应被挤出缓冲 / 页面还没发）：回列表重点一次本夹，逼页面重发第 1 页
+      if (cur === 0 && !hasPage1() && own.length) {
+        for (let t = 0; t < 2 && !hasPage1(); t += 1) {
+          try { history.back(); } catch (e) {}
+          await wait(1000);
+          const ok2 = await openFolder();
+          out.reopened = (out.reopened || 0) + 1;
+          for (let i = 0; i < 10 && !hasPage1(); i += 1) await wait(700);
+          if (!ok2 && !hasPage1()) break;
+        }
+        try { out.err = ''; } catch (e) {}
+        own = owned();
+        if (!own.length) { out.err = 'no-folder-response'; return JSON.stringify(out); }
+      }
       const scroller = () => {
         let el = document.querySelector('a[href*="/video/"]');
         while (el && el !== document.body) {
@@ -6982,14 +7022,18 @@ class VideoNoteStudio extends Plugin {
       }
       const all = owned();
       const slice = all.slice(cur, cur + cnt).map(mapIt).filter((x) => x && x.id);
+      const totalKnown = Math.max(all.length, totalHint);
       out.seen = all.length;
       out.items = slice;
       out.ids = slice.map((x) => x.id);
       out.cursor = cur + slice.length;
-      out.hasMore = T.hasMore !== false || (cur + slice.length) < all.length;
-      out.total = all.length;
+      // 诚实分页：总数已知时没抓满就是「还有更多」，绝不把「只抓到一部分」显示成「没有更多了」
+      out.hasMore = (cur + slice.length) < totalKnown || T.hasMore !== false;
+      out.total = totalKnown;
+      out.page1 = hasPage1();
+      out.recs = ownRecs().length;
       out.urls = T.urls.slice(-6);
-      if (slice.length) out.ok = true;
+      if (slice.length) { out.ok = true; out.err = ''; }
       else out.err = all.length ? 'no-more' : 'tap-empty';
       return JSON.stringify(out);
     })()`;
@@ -7789,7 +7833,7 @@ class VideoNoteStudio extends Plugin {
     const js = `(async () => {
   const out = { ok: false };
   try {
-    if (window.__vnsApi && window.__vnsApi.v === 3) { out.ok = true; out.installed = 'already'; return JSON.stringify(out); }
+    if (window.__vnsApi && window.__vnsApi.v === 4) { out.ok = true; out.installed = 'already'; return JSON.stringify(out); }
     let fn0 = window.use && window.use('webSignUrl');
     for (let i = 0; i < 60 && typeof fn0 !== 'function'; i += 1) {
       await new Promise((r) => setTimeout(r, 500));
@@ -7811,11 +7855,33 @@ class VideoNoteStudio extends Plugin {
       device_memory: String(navigator.deviceMemory || 8),
       platform: 'PC', downlink: '10', effective_type: '4g', round_trip_time: '50'
     };
+    // 页面自己请求时带 msToken 等一串参数；我们照抄最近一次同路径真实请求的参数，只替换分页/夹 id，
+    // 再重新签名——比手写 base 参数更接近真实请求（手写那套会被当异常流量回 HTML 壳）。
+    const tplOf = function (pth) {
+      const recs = (window.__vnsTap && window.__vnsTap.recs) || [];
+      for (let i = recs.length - 1; i >= 0; i -= 1) {
+        const u = String((recs[i] && recs[i].u) || '');
+        if (!u || u.indexOf(pth) < 0) continue;
+        const qi = u.indexOf('?');
+        if (qi < 0) continue;
+        const o = {};
+        for (const kv of u.slice(qi + 1).split('&')) {
+          const k = kv.split('=')[0];
+          if (!k || k === 'a_bogus' || k === 'X-Bogus' || k === '_signature') continue;
+          o[k] = kv.slice(k.length + 1);
+        }
+        if (o.msToken || o.collects_id || o.device_platform) return o;
+      }
+      return null;
+    };
     window.__vnsApi = async function (path, extra) {
       const o = { ok: false };
       try {
         const pick = (extra && extra.__pick) || '';
-        const p = Object.assign({}, base, extra || {});
+        let tpl = null;
+        try { tpl = tplOf(path); } catch (e) {}
+        const p = Object.assign({}, base, tpl || {}, extra || {});
+        o.tpl = tpl ? 1 : 0;
         delete p.__pick;
         let webid = '';
         try { const s = JSON.parse(localStorage.getItem('SysInfo') || '{}'); if (s && s.webid) webid = String(s.webid); } catch (e) {}
@@ -7847,9 +7913,11 @@ class VideoNoteStudio extends Plugin {
         const r = await fetch(url, { credentials: 'include', headers: { 'x-secsdk-csrf-token': 'DOWNGRADE' } });
         const t = await r.text();
         o.status = r.status;
+        o.hasMs = /[?&]msToken=/.test(url) ? 1 : 0;
+        o.plen = url.length;
         if (!t) { o.err = 'empty-body'; return o; }
         let j = null;
-        try { j = JSON.parse(t); } catch (e) { o.err = 'body:' + String(t).slice(0, 160); return o; }
+        try { j = JSON.parse(t); } catch (e) { o.err = 'body(' + r.status + ',tpl=' + (o.tpl ? 1 : 0) + ',ms=' + (o.hasMs ? 1 : 0) + '):' + String(t).slice(0, 160); return o; }
         if (j && j.status_code && j.status_code !== 0) { o.err = 'code:' + j.status_code + ' ' + String(j.status_msg || ''); return o; }
         if (pick === 'folders') {
           o.folders = (j.collects_list || []).map(function (x) {
@@ -7898,7 +7966,7 @@ class VideoNoteStudio extends Plugin {
       } catch (e) { o.err = String((e && e.message) || e); }
       return o;
     };
-    window.__vnsApi.v = 3;
+    window.__vnsApi.v = 4;
     out.ok = true;
     out.installed = 'installed';
   } catch (e) { out.err = String((e && e.message) || e); }
@@ -7946,7 +8014,7 @@ class VideoNoteStudio extends Plugin {
       const res = await this.callDouyinApi(wv, "/aweme/v1/web/collects/list/", { cursor: String(cursor), count: "50", __pick: "folders" });
       if (!res || !res.ok) {
         const e2 = (res && (res.err || res.status)) || "请求失败";
-        this.writeFavFolderProbe({ tag: "api-folders-fail", at: new Date().toISOString(), err: String(e2).slice(0, 300), cursor, got: folders.length }).catch(() => {});
+        this.writeFavFolderProbe({ tag: "api-folders-fail", at: new Date().toISOString(), err: String(e2).slice(0, 300), cursor, got: folders.length, status: (res && res.status) || 0, tpl: (res && res.tpl) || 0, hasMs: (res && res.hasMs) || 0, plen: (res && res.plen) || 0 }).catch(() => {});
         return { ok: false, err: e2, blocked: res && res.status === 403 };
       }
       for (const f of res.folders || []) if (f.id && !folders.some((x) => x.id === f.id)) folders.push(f);
@@ -7970,7 +8038,7 @@ class VideoNoteStudio extends Plugin {
       return { ok: true, ids: res.ids, hasMore: !!res.hasMore, cursor: Number(res.cursor || 0) };
     }
     const e3 = (res && (res.err || res.status)) || "请求失败";
-    this.writeFavFolderProbe({ tag: "api-folder-page-fail", at: new Date().toISOString(), folderId: String(folderId), cursor: c, err: String(e3).slice(0, 300) }).catch(() => {});
+    this.writeFavFolderProbe({ tag: "api-folder-page-fail", at: new Date().toISOString(), folderId: String(folderId), cursor: c, err: String(e3).slice(0, 300), status: (res && res.status) || 0, tpl: (res && res.tpl) || 0, hasMs: (res && res.hasMs) || 0 }).catch(() => {});
     return { ok: false, err: e3, blocked: res && res.status === 403 };
   }
 
@@ -7990,7 +8058,7 @@ class VideoNoteStudio extends Plugin {
       };
     }
     const e4 = (res && (res.err || res.status)) || "请求失败";
-    this.writeFavFolderProbe({ tag: "api-folder-items-fail", at: new Date().toISOString(), folderId: String(folderId), cursor: c, err: String(e4).slice(0, 300) }).catch(() => {});
+    this.writeFavFolderProbe({ tag: "api-folder-items-fail", at: new Date().toISOString(), folderId: String(folderId), cursor: c, err: String(e4).slice(0, 300), status: (res && res.status) || 0, tpl: (res && res.tpl) || 0, hasMs: (res && res.hasMs) || 0 }).catch(() => {});
     return { ok: false, err: e4, blocked: !!(res && res.status === 403) };
   }
 
