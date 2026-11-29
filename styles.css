@@ -1,74 +1,173 @@
 /* Video Note Studio — 播放器 UI */
 /* 风格：Linear × Apple — 高信息密度、柔光边缘、克制的色彩 */
 
-/* ── 根布局 ── */
+/* ════════════════════════════════════════════════
+   0. 设计令牌（Design Tokens）
+   所有间距 / 圆角 / 阴影 / 强调色统一从这里取值，
+   跟随 Obsidian 主题（亮/暗）自动适配。
+   ════════════════════════════════════════════════ */
+:root {
+  /* 间距 */
+  --vns-space-1: 4px;
+  --vns-space-2: 8px;
+  --vns-space-3: 12px;
+  --vns-space-4: 16px;
+  --vns-space-5: 24px;
+
+  /* 圆角 */
+  --vns-radius-s: 6px;
+  --vns-radius-m: 10px;
+  --vns-radius-l: 14px;
+
+  /* 控件尺寸 */
+  --vns-control-h: 30px;
+  --vns-control-h-s: 26px;
+
+  /* 阴影 */
+  --vns-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --vns-shadow-2: 0 4px 14px rgba(0, 0, 0, 0.10), 0 2px 4px rgba(0, 0, 0, 0.06);
+  --vns-shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.14);
+
+  /* 强调色（跟随 Obsidian 主题） */
+  --vns-accent: var(--interactive-accent);
+  --vns-accent-hover: var(--interactive-accent-hover);
+  --vns-accent-soft: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  --vns-accent-ring: color-mix(in srgb, var(--interactive-accent) 30%, transparent);
+  --vns-accent-glow: color-mix(in srgb, var(--interactive-accent) 42%, transparent);
+
+  /* 边框 */
+  --vns-border: var(--background-modifier-border);
+  --vns-border-hover: var(--background-modifier-border-hover, var(--background-modifier-border));
+
+  /* 动效 */
+  --vns-ease: cubic-bezier(0.25, 0.6, 0.3, 1);
+  --vns-speed: 150ms;
+}
+
+/* ════════════════════════════════════════════════
+   1. 根布局与滚动条
+   ════════════════════════════════════════════════ */
 .vns-root {
-  display: flex; flex-direction: column; height: 100%;
+  display: flex; flex-direction: column; justify-content: flex-start;
+  height: 100%;
   position: relative;
   background: var(--background-primary);
   font-family: var(--font-interface);
 }
 
-/* ── 顶部工具栏 ── */
-.vns-toolbar {
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 12px 16px;
-  background: var(--background-secondary);
-  border-bottom: 1px solid var(--background-modifier-border);
+/* 统一滚动条：细、半透明、悬停加深 */
+.vns-root ::-webkit-scrollbar,
+.vns-fav-view::-webkit-scrollbar,
+.vns-summary::-webkit-scrollbar,
+.vns-fav-log::-webkit-scrollbar,
+.vns-fav-modal .modal-content::-webkit-scrollbar {
+  width: 10px; height: 10px;
+}
+.vns-root ::-webkit-scrollbar-thumb,
+.vns-fav-view::-webkit-scrollbar-thumb,
+.vns-summary::-webkit-scrollbar-thumb,
+.vns-fav-log::-webkit-scrollbar-thumb,
+.vns-fav-modal .modal-content::-webkit-scrollbar-thumb {
+  background: var(--background-modifier-border);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.vns-root ::-webkit-scrollbar-thumb:hover,
+.vns-fav-view::-webkit-scrollbar-thumb:hover,
+.vns-summary::-webkit-scrollbar-thumb:hover {
+  background: var(--background-modifier-border-hover, var(--text-faint));
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.vns-root ::-webkit-scrollbar-track,
+.vns-fav-view::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-/* 输入行 */
+/* ════════════════════════════════════════════════
+   2. 顶部工具栏
+   ════════════════════════════════════════════════ */
+.vns-toolbar {
+  display: flex; flex-direction: column; gap: var(--vns-space-2);
+  padding: var(--vns-space-3) var(--vns-space-4);
+  background: var(--background-secondary);
+  border-bottom: 1px solid var(--vns-border);
+  flex-shrink: 0;
+}
+
 .vns-input-row {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: var(--vns-space-2);
 }
 .vns-url {
   flex: 1; min-width: 0;
-  padding: 6px 10px;
+  height: var(--vns-control-h);
+  padding: 0 12px;
   font-size: 13px; line-height: 1.5;
   background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
   color: var(--text-normal);
   outline: none;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color var(--vns-speed) var(--vns-ease),
+              box-shadow var(--vns-speed) var(--vns-ease);
 }
 .vns-url:focus {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 25%, transparent);
+  border-color: var(--vns-accent);
+  box-shadow: 0 0 0 2px var(--vns-accent-ring);
 }
 .vns-url::placeholder { color: var(--text-faint); }
 
-/* 按钮组 */
 .vns-btn-group {
-  display: flex; gap: 6px; flex-shrink: 0;
+  display: flex; gap: var(--vns-space-2); flex-shrink: 0;
 }
+
+/* ════════════════════════════════════════════════
+   3. 通用按钮（vns-btn）
+   统一高度 30px、圆角 6px、focus 环、禁用态
+   ════════════════════════════════════════════════ */
 .vns-btn {
-  padding: 5px 14px;
-  font-size: 12px; font-weight: 500; line-height: 1.6;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  height: var(--vns-control-h);
+  padding: 0 14px;
+  font-size: 12px; font-weight: 500; line-height: 20px;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
   background: var(--interactive-normal);
   color: var(--text-normal);
   cursor: pointer;
-  transition: background 120ms ease, box-shadow 120ms ease;
+  transition: background var(--vns-speed) var(--vns-ease),
+              box-shadow var(--vns-speed) var(--vns-ease),
+              transform 80ms ease;
   white-space: nowrap;
+  user-select: none;
 }
 .vns-btn:hover {
   background: var(--interactive-hover);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  box-shadow: var(--vns-shadow-1);
 }
 .vns-btn:active {
-  box-shadow: 0 0 0 1px rgba(0,0,0,0.04);
+  box-shadow: none;
   transform: translateY(0.5px);
 }
+.vns-btn:focus-visible,
+.vns-url:focus-visible {
+  outline: 2px solid var(--vns-accent-ring);
+  outline-offset: 1px;
+}
+.vns-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
 .vns-btn.is-accent {
-  background: var(--interactive-accent);
+  background: var(--vns-accent);
   color: var(--text-on-accent);
   border-color: transparent;
 }
 .vns-btn.is-accent:hover {
-  background: var(--interactive-accent-hover);
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--interactive-accent) 40%, transparent);
+  background: var(--vns-accent-hover);
+  box-shadow: 0 2px 8px var(--vns-accent-glow);
 }
 .vns-btn.is-ghost {
   background: transparent;
@@ -78,9 +177,12 @@
 .vns-btn.is-ghost:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
+  box-shadow: none;
 }
 
-/* ── 原生播放器（自绘控制条） ── */
+/* ════════════════════════════════════════════════
+   4. 原生播放器（自绘控制条）
+   ════════════════════════════════════════════════ */
 .vns-player {
   position: absolute; inset: 0;
   display: flex; flex-direction: column;
@@ -102,11 +204,12 @@
   transform: translate(-50%, -50%);
   max-width: 70%;
   padding: 12px 20px;
-  border-radius: 8px;
+  border-radius: var(--vns-radius-m);
   background: rgba(0, 0, 0, 0.72);
   color: #fff; font-size: 13px; text-align: center;
   cursor: pointer;
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--vns-shadow-pop);
   z-index: 3;
 }
 .vns-player-msg.is-hidden { display: none; }
@@ -117,8 +220,9 @@
   padding: 24px 12px 8px;
   background: linear-gradient(to top, rgba(0,0,0,0.86), rgba(0,0,0,0.45) 55%, transparent);
   opacity: 0;
-  transition: opacity 180ms ease;
+  transition: opacity 180ms var(--vns-ease);
   z-index: 2;
+  user-select: none;
 }
 .vns-player:hover .vns-ctl,
 .vns-ctl.is-active { opacity: 1; }
@@ -131,6 +235,7 @@
   border-radius: 2px;
   background: rgba(255,255,255,0.22);
   cursor: pointer;
+  transition: height 120ms var(--vns-ease);
 }
 .vns-ctl-progress:hover { height: 6px; }
 .vns-ctl-progress-buffer {
@@ -142,7 +247,7 @@
 .vns-ctl-progress-fill {
   position: absolute; left: 0; top: 0; bottom: 0;
   width: 0;
-  background: var(--interactive-accent);
+  background: var(--vns-accent);
   border-radius: 2px;
   z-index: 1;
 }
@@ -155,7 +260,7 @@
 
 /* 按钮行 */
 .vns-ctl-row {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: var(--vns-space-2);
   color: #fff;
 }
 .vns-ctl-spacer { flex: 1; }
@@ -164,9 +269,10 @@
   font-size: 14px; line-height: 1;
   padding: 4px 6px; border-radius: 5px;
   cursor: pointer; opacity: 0.9;
-  transition: background 120ms ease, opacity 120ms ease;
+  transition: background var(--vns-speed) ease, opacity var(--vns-speed) ease;
 }
 .vns-ctl-btn:hover { background: rgba(255,255,255,0.16); opacity: 1; }
+.vns-ctl-btn:focus-visible { outline: 2px solid rgba(255,255,255,0.5); outline-offset: 1px; }
 .vns-ctl-play { font-size: 16px; min-width: 26px; }
 .vns-ctl-time {
   font-size: 12px; font-variant-numeric: tabular-nums;
@@ -176,13 +282,13 @@
 .vns-ctl-rate, .vns-ctl-quality {
   font-size: 12px; padding: 3px 8px;
   border: 1px solid rgba(255,255,255,0.26);
-  border-radius: 4px;
+  border-radius: var(--vns-radius-s);
 }
-.vns-ctl-vol { display: flex; align-items: center; gap: 4px; }
+.vns-ctl-vol { display: flex; align-items: center; gap: var(--vns-space-1); }
 .vns-ctl-vol-slider {
   width: 0; opacity: 0;
-  transition: width 160ms ease, opacity 160ms ease;
-  accent-color: var(--interactive-accent);
+  transition: width 160ms var(--vns-ease), opacity 160ms var(--vns-ease);
+  accent-color: var(--vns-accent);
 }
 .vns-ctl-vol:hover .vns-ctl-vol-slider { width: 68px; opacity: 1; }
 
@@ -191,22 +297,23 @@
   position: fixed;
   min-width: 132px;
   padding: 5px;
-  border-radius: 8px;
+  border-radius: var(--vns-radius-m);
   background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  box-shadow: 0 6px 24px rgba(0,0,0,0.28);
+  border: 1px solid var(--vns-border);
+  box-shadow: var(--vns-shadow-pop);
   z-index: 9999;
 }
 .vns-quality-item {
   padding: 6px 10px;
   font-size: 12px;
-  border-radius: 5px;
+  border-radius: var(--vns-radius-s);
   color: var(--text-normal);
   cursor: pointer;
+  transition: background var(--vns-speed) ease;
 }
 .vns-quality-item:hover { background: var(--background-modifier-hover); }
 .vns-quality-item.is-current {
-  color: var(--interactive-accent);
+  color: var(--vns-accent);
   font-weight: 600;
 }
 .vns-quality-item.is-locked {
@@ -214,7 +321,9 @@
   cursor: not-allowed;
 }
 
-/* ── 播放器舞台（16:9 贴合，多余空间用面板底色） ── */
+/* ════════════════════════════════════════════════
+   5. 播放器舞台（16:9 贴合）
+   ════════════════════════════════════════════════ */
 .vns-stage-wrap {
   flex: 0 0 auto;
   display: flex;
@@ -222,7 +331,6 @@
   justify-content: center;
   background: var(--background-primary);
 }
-/* 视频留在上方：按 16:9 自适应，宽度撑满；容器高度=视频高度，不留空白 */
 .vns-stage {
   position: relative;
   width: 100%;
@@ -234,70 +342,87 @@
   position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
 }
 .vns-empty {
-  display: flex; align-items: center; justify-content: center;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: var(--vns-space-3);
   height: 100%;
   color: var(--text-faint); font-size: 13px;
   background: var(--background-primary);
 }
+.vns-empty::before {
+  content: "";
+  width: 52px; height: 52px;
+  border-radius: 50%;
+  border: 1px dashed var(--vns-border-hover);
+  background:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'><path d='M6 4.5v11l9-5.5z' fill='%23888' /></svg>") no-repeat center / 20px 20px;
+  opacity: 0.65;
+}
 
-/* 操作条下面不留空：整块往上推，剩余空白留在最底部 */
-.vns-root { justify-content: flex-start; }
+/* ════════════════════════════════════════════════
+   6. 操作条（统一 30px 高度）
+   ════════════════════════════════════════════════ */
 .vns-actionbar {
   margin-top: 0;
-  display: flex; align-items: center; gap: 8px;
-  padding: 10px 16px;
+  display: flex; align-items: center; gap: var(--vns-space-2);
+  padding: var(--vns-space-3) var(--vns-space-4);
   background: var(--background-secondary);
-  border-top: 1px solid var(--background-modifier-border);
+  border-top: 1px solid var(--vns-border);
   flex-wrap: wrap;
   flex-shrink: 0;
 }
 .vns-actionbar-spacer { flex: 1; }
 /* 统一操作条内所有按钮：同一尺寸、同一描边风格 */
 .vns-actionbar .vns-btn {
-  padding: 5px 14px;
+  padding: 0 14px;
   font-size: 12px;
   font-weight: 500;
-  height: 30px;
+  height: var(--vns-control-h);
   line-height: 20px;
-  border-radius: 6px;
-  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--vns-radius-s);
+  border: 1px solid var(--vns-border);
   background: var(--interactive-normal);
   color: var(--text-normal);
   box-shadow: none;
 }
 .vns-actionbar .vns-btn:hover {
   background: var(--interactive-hover);
+  box-shadow: var(--vns-shadow-1);
 }
 /* 主按钮：仅换配色，尺寸与其它按钮完全一致 */
 .vns-actionbar .vns-btn.is-accent {
-  background: var(--interactive-accent);
+  background: var(--vns-accent);
   color: var(--text-on-accent);
   border-color: transparent;
 }
 .vns-actionbar .vns-btn.is-accent:hover {
-  background: var(--interactive-accent-hover);
+  background: var(--vns-accent-hover);
+  box-shadow: 0 2px 8px var(--vns-accent-glow);
 }
 
 /* 未登录时才出现的 B站登录小按钮 */
 .vns-login-inline {
   position: absolute;
-  right: 16px;
-  bottom: 8px;
+  right: var(--vns-space-4);
+  bottom: var(--vns-space-2);
   font-size: 11px;
+  height: auto;
   padding: 2px 8px;
   opacity: 0.75;
   z-index: 4;
 }
-.vns-login-inline:hover { opacity: 1; }
+.vns-login-inline:hover { opacity: 1; box-shadow: none; }
 
-/* 播放器下方：概要面板 */
+/* ════════════════════════════════════════════════
+   7. 概要面板与时间戳
+   ════════════════════════════════════════════════ */
 .vns-summary {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 18px 22px;
+  padding: var(--vns-space-4) 20px var(--vns-space-5);
   background: var(--background-primary);
-  border-top: 1px solid var(--background-modifier-border);
+  border-top: 1px solid var(--vns-border);
   font-size: 13px;
   line-height: 1.75;
   color: var(--text-normal);
@@ -310,12 +435,13 @@
 .vns-summary-head {
   display: flex;
   align-items: baseline;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: var(--vns-space-3);
+  margin-bottom: var(--vns-space-2);
 }
 .vns-summary-title {
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: 0.2px;
   color: var(--text-normal);
 }
 .vns-summary-open {
@@ -323,27 +449,19 @@
   color: var(--text-muted);
   cursor: pointer;
   text-decoration: none;
+  transition: color var(--vns-speed) ease;
 }
-.vns-summary-open:hover { color: var(--interactive-accent); }
+.vns-summary-open:hover { color: var(--vns-accent); }
 .vns-summary-body p {
-  margin: 0 0 10px;
+  margin: 0 0 var(--vns-space-3);
   color: var(--text-normal);
-}
-.vns-summary-point {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 4px;
-  color: var(--text-normal);
-}
-.vns-summary-dot {
-  color: var(--interactive-accent);
-  flex-shrink: 0;
 }
 .vns-summary-title-gap {
   display: block;
-  margin: 14px 0 8px;
+  margin: var(--vns-space-4) 0 var(--vns-space-2);
 }
-/* 时间戳列表 */
+
+/* 时间戳列表：整行可感知的 hover 反馈 */
 .vns-ts-list {
   display: flex;
   flex-direction: column;
@@ -351,15 +469,19 @@
 }
 .vns-ts-row {
   display: flex;
-  gap: 10px;
+  gap: var(--vns-space-3);
   align-items: baseline;
-  padding: 2px 0;
+  padding: 3px 8px;
+  margin: 0 -8px;
+  border-radius: var(--vns-radius-s);
+  transition: background var(--vns-speed) ease;
 }
+.vns-ts-row:hover { background: var(--background-modifier-hover); }
 .vns-ts-time {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
-  color: var(--interactive-accent);
+  color: var(--vns-accent);
   cursor: pointer;
   text-decoration: none;
   min-width: 44px;
@@ -371,38 +493,148 @@
   line-height: 1.6;
 }
 
-/* ── 设置页 ── */
+/* ════════════════════════════════════════════════
+   8. 设置页 & 登录弹窗
+   ════════════════════════════════════════════════ */
 .vns-setting-note {
-  font-size: 12px; color: var(--text-muted); margin-top: 4px;
+  font-size: 12px; color: var(--text-muted); margin-top: var(--vns-space-1);
 }
 
-/* ── 响应式：窄窗 ── */
+/* B站登录弹窗：紧凑居中，二维码卡片化 */
+.vns-login-modal { width: min(420px, 92vw); }
+.vns-login-modal .modal-content { text-align: left; }
+.vns-login-account {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--vns-space-2);
+  padding: 10px 12px;
+  margin-bottom: var(--vns-space-2);
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-m);
+  background: var(--background-secondary);
+}
+.vns-login-actions { display: flex; gap: var(--vns-space-2); flex-wrap: wrap; }
+.vns-login-error {
+  padding: 8px 10px;
+  margin-bottom: var(--vns-space-2);
+  border-radius: var(--vns-radius-s);
+  background: color-mix(in srgb, var(--text-error, #e35555) 10%, transparent);
+  color: var(--text-error, #e35555);
+  font-size: 12px;
+}
+.vns-login-status { font-size: 12px; color: var(--text-muted); }
+.vns-login-qr {
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--vns-space-3);
+  margin: var(--vns-space-2) 0;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-m);
+  background: var(--background-secondary);
+}
+.vns-login-qr img, .vns-login-qr canvas {
+  display: block; max-width: 100%;
+  border-radius: var(--vns-radius-s);
+  background: #fff;
+}
+
+/* ════════════════════════════════════════════════
+   9. 弹窗通用小按钮（无类名 button 的统一收编）
+   覆盖：收藏工具行 / 底部行 / 卡片操作 / 同步面板 / 笔记条
+   ════════════════════════════════════════════════ */
+.vns-fav-tools button,
+.vns-fav-foot button,
+.vns-fav-actions button,
+.vns-fav-card-actions button,
+.vns-note-bar button {
+  appearance: none;
+  height: var(--vns-control-h);
+  padding: 0 12px;
+  font-size: 12px; font-weight: 500; line-height: 20px;
+  font-family: var(--font-interface);
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  cursor: pointer;
+  transition: background var(--vns-speed) var(--vns-ease),
+              box-shadow var(--vns-speed) var(--vns-ease),
+              transform 80ms ease;
+  white-space: nowrap;
+  user-select: none;
+}
+.vns-fav-tools button:hover,
+.vns-fav-foot button:hover,
+.vns-fav-actions button:hover,
+.vns-note-bar button:hover {
+  background: var(--interactive-hover);
+  box-shadow: var(--vns-shadow-1);
+}
+.vns-fav-tools button:active,
+.vns-fav-foot button:active,
+.vns-fav-actions button:active,
+.vns-note-bar button:active { transform: translateY(0.5px); box-shadow: none; }
+.vns-fav-tools button:focus-visible,
+.vns-fav-foot button:focus-visible,
+.vns-fav-actions button:focus-visible,
+.vns-fav-card-actions button:focus-visible,
+.vns-note-bar button:focus-visible {
+  outline: 2px solid var(--vns-accent-ring);
+  outline-offset: 1px;
+}
+.vns-fav-tools button:disabled,
+.vns-fav-foot button:disabled,
+.vns-fav-actions button:disabled,
+.vns-fav-card-actions button:disabled {
+  opacity: 0.45; cursor: not-allowed; box-shadow: none; transform: none;
+}
+
+/* 主 CTA（mod-cta）与 vns-btn.is-accent 同款 */
+.vns-fav-tools .mod-cta,
+.vns-fav-actions .mod-cta {
+  background: var(--vns-accent);
+  color: var(--text-on-accent);
+  border-color: transparent;
+}
+.vns-fav-tools .mod-cta:hover,
+.vns-fav-actions .mod-cta:hover {
+  background: var(--vns-accent-hover);
+  box-shadow: 0 2px 8px var(--vns-accent-glow);
+}
+
+/* ════════════════════════════════════════════════
+   10. 响应式：窄窗
+   ════════════════════════════════════════════════ */
 @media (max-width: 600px) {
   .vns-input-row { flex-direction: column; align-items: stretch; }
+  .vns-url { height: 34px; }
   .vns-btn-group { justify-content: flex-end; }
-  .vns-actionbar { padding: 6px 12px; }
+  .vns-actionbar { padding: 8px 12px; }
   .vns-toolbar { padding: 10px 12px; }
 }
 
-/* ===== 抖音 webview ===== */
+/* ════════════════════════════════════════════════
+   11. 抖音 webview
+   ════════════════════════════════════════════════ */
 .vns-stage webview {
   position: absolute; inset: 0; width: 100%; height: 100%;
   border: 0; background: #000;
 }
 .vns-webview-hint {
-  position: absolute; left: 8px; bottom: 8px; z-index: 5;
-  max-width: 76%; padding: 4px 9px; border-radius: 6px;
+  position: absolute; left: var(--vns-space-2); bottom: var(--vns-space-2); z-index: 5;
+  max-width: 76%; padding: 4px 9px; border-radius: var(--vns-radius-s);
   background: rgba(0, 0, 0, .58); color: #eaeaea;
   font-size: 11px; line-height: 1.4; pointer-events: none;
 }
 .vns-douyin-modal { width: min(980px, 92vw); }
 .vns-douyin-frame {
-  margin-top: 10px; width: 100%; height: 72vh;
-  background: #000; border-radius: 8px; overflow: hidden;
+  margin-top: var(--vns-space-3); width: 100%; height: 72vh;
+  background: #000;
+  border-radius: var(--vns-radius-m);
+  overflow: hidden;
+  box-shadow: var(--vns-shadow-1);
 }
 .vns-douyin-frame webview { width: 100%; height: 100%; border: 0; }
 
-/* ===== webview 播放区：抖音页面很高，裁 16:9 会看不全 ===== */
+/* webview 播放区：抖音页面很高，裁 16:9 会看不全 */
 .vns-stage.is-webview {
   aspect-ratio: auto;
   height: clamp(420px, 72vh, 980px);
@@ -410,17 +642,18 @@
 }
 .vns-stage.is-webview webview { background: #0d0d0f; }
 .vns-webview-zoom {
-  position: absolute; right: 8px; top: 8px; z-index: 7;
-  display: flex; gap: 4px;
-  padding: 3px; border-radius: 8px;
+  position: absolute; right: var(--vns-space-2); top: var(--vns-space-2); z-index: 7;
+  display: flex; gap: var(--vns-space-1);
+  padding: 3px; border-radius: var(--vns-radius-m);
   background: rgba(0, 0, 0, .5);
   backdrop-filter: blur(4px);
 }
 .vns-zoom-btn {
   min-width: 28px; height: 24px; padding: 0 7px;
-  border: 0; border-radius: 6px; cursor: pointer;
+  border: 0; border-radius: 7px; cursor: pointer;
   background: rgba(255, 255, 255, .12); color: #f2f2f2;
   font-size: 12px; line-height: 1;
+  transition: background var(--vns-speed) ease;
 }
 .vns-zoom-btn.is-active {
   background: rgba(64, 158, 255, .45);
@@ -428,113 +661,328 @@
 }
 .vns-zoom-btn:hover { background: rgba(255, 255, 255, .24); }
 
-/* ---------- 抖音收藏同步面板 ---------- */
-.vns-fav-wrap { display: flex; flex-direction: column; gap: 8px; height: 72vh; }
+/* ════════════════════════════════════════════════
+   12. 抖音收藏同步面板
+   ════════════════════════════════════════════════ */
+.vns-fav-wrap { display: flex; flex-direction: column; gap: var(--vns-space-3); height: 72vh; }
 .vns-fav-status { font-weight: 600; }
-.vns-fav-hint { font-size: 12px; opacity: 0.7; }
-.vns-fav-frame { flex: 1; min-height: 200px; border: 1px solid var(--background-modifier-border); border-radius: 8px; overflow: hidden; }
-.vns-fav-actions { display: flex; gap: 8px; }
-.vns-fav-log { max-height: 130px; overflow: auto; font-size: 12px; line-height: 1.6; opacity: 0.85; }
+.vns-fav-wrap .vns-fav-hint { font-size: 12px; opacity: 0.7; line-height: 1.6; }
+.vns-fav-frame {
+  flex: 1; min-height: 200px;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-m);
+  overflow: hidden;
+  background: #000;
+}
+.vns-fav-actions { display: flex; gap: var(--vns-space-2); flex-wrap: wrap; }
+.vns-fav-log {
+  max-height: 130px; overflow: auto;
+  font-size: 12px; line-height: 1.6; opacity: 0.85;
+  padding: var(--vns-space-2) var(--vns-space-3);
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
+  background: var(--background-secondary);
+}
 
-/* ---------- 抖音收藏：选片卡片墙 ---------- */
-.vns-fav-view { padding: 12px 16px 24px; overflow-y: auto; }
-.vns-fav-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
-.vns-fav-head-title { display: flex; align-items: baseline; gap: 8px; }
-.vns-fav-head-title h3 { margin: 0; }
-.vns-fav-count { font-size: 12px; opacity: 0.6; }
-.vns-fav-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.vns-fav-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
-.vns-fav-search { flex: 1 1 220px; min-width: 160px; }
-.vns-fav-chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.vns-fav-chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--background-modifier-border); background: transparent; cursor: pointer; color: var(--text-muted); }
-.vns-fav-chip.is-active { background: var(--interactive-accent); border-color: var(--interactive-accent); color: var(--text-on-accent); }
-.vns-fav-status-line { font-size: 12px; opacity: 0.75; margin-bottom: 10px; min-height: 16px; }
-.vns-fav-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
-.vns-fav-card { display: flex; flex-direction: column; border: 1px solid var(--background-modifier-border); border-radius: 10px; overflow: hidden; background: var(--background-secondary); }
-.vns-fav-card.is-selected { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--interactive-accent-hover); }
-.vns-fav-card.is-done { opacity: 0.92; }
-.vns-fav-thumb { position: relative; aspect-ratio: 9 / 13; background: var(--background-modifier-border); overflow: hidden; }
-.vns-fav-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.vns-fav-thumb.is-broken::after { content: "🎬"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 28px; opacity: 0.5; }
-.vns-fav-dur, .vns-fav-tagtype, .vns-fav-donetag { position: absolute; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.62); color: #fff; }
-.vns-fav-dur { right: 6px; bottom: 6px; }
-.vns-fav-tagtype { left: 6px; bottom: 6px; }
-.vns-fav-donetag { left: 6px; top: 6px; background: rgba(16, 122, 87, 0.9); }
-.vns-fav-body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
-.vns-fav-check { position: absolute; top: 6px; right: 6px; width: 16px; height: 16px; margin: 0; z-index: 3; cursor: pointer; }
-.vns-fav-title { font-size: 13px; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
-.vns-fav-card.is-selected .vns-fav-title { color: var(--interactive-accent); }
-.vns-fav-meta-line { display: flex; gap: 8px; font-size: 11px; opacity: 0.7; flex-wrap: wrap; }
-.vns-fav-card-actions { display: flex; gap: 6px; margin-top: 2px; }
-.vns-fav-card-actions button { font-size: 12px; padding: 2px 8px; }
-.vns-fav-foot { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
-.vns-fav-selinfo { font-size: 12px; opacity: 0.7; }
-.vns-fav-empty { grid-column: 1 / -1; padding: 30px 0; text-align: center; opacity: 0.6; font-size: 13px; }
+/* ════════════════════════════════════════════════
+   13. 抖音收藏：选片卡片墙
+   ════════════════════════════════════════════════ */
+.vns-fav-view { padding: 14px 18px 26px; overflow-y: auto; }
+
+.vns-fav-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: var(--vns-space-3); flex-wrap: wrap;
+  margin-bottom: var(--vns-space-2);
+}
+.vns-fav-head-title { display: flex; align-items: baseline; gap: var(--vns-space-2); }
+.vns-fav-head-title h3 { margin: 0; letter-spacing: 0.2px; }
+.vns-fav-count { font-size: 12px; color: var(--text-faint); }
+.vns-fav-tools { display: flex; align-items: center; gap: var(--vns-space-2); flex-wrap: wrap; }
+
+.vns-fav-bar {
+  display: flex; align-items: center; gap: var(--vns-space-2);
+  flex-wrap: wrap;
+  margin: var(--vns-space-2) 0 var(--vns-space-3);
+}
+.vns-fav-search {
+  flex: 1 1 220px; min-width: 160px;
+  height: var(--vns-control-h);
+  padding: 0 12px;
+  font-size: 12px;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
+  background: var(--background-primary);
+}
+.vns-fav-search:focus {
+  border-color: var(--vns-accent);
+  box-shadow: 0 0 0 2px var(--vns-accent-ring);
+  outline: none;
+}
+.vns-fav-chips { display: flex; gap: var(--vns-space-2); flex-wrap: wrap; }
+.vns-fav-chip {
+  font-size: 12px;
+  height: var(--vns-control-h-s);
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--vns-border);
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-muted);
+  transition: background var(--vns-speed) ease,
+              color var(--vns-speed) ease,
+              border-color var(--vns-speed) ease;
+}
+.vns-fav-chip:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.vns-fav-chip.is-active {
+  background: var(--vns-accent-soft);
+  border-color: var(--vns-accent);
+  color: var(--vns-accent);
+  font-weight: 500;
+}
+.vns-fav-bar select,
+.vns-fav-tools select,
+.vns-fav-folder {
+  height: var(--vns-control-h);
+  font-size: 12px;
+}
+.vns-fav-status-line {
+  font-size: 12px; color: var(--text-muted);
+  margin-bottom: var(--vns-space-3); min-height: 16px;
+}
+
+/* 卡片墙网格 */
+.vns-fav-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: var(--vns-space-4);
+}
+.vns-fav-card {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-m);
+  overflow: hidden;
+  background: var(--background-secondary);
+  box-shadow: var(--vns-shadow-1);
+  transition: transform 160ms var(--vns-ease),
+              box-shadow 160ms var(--vns-ease),
+              border-color 160ms var(--vns-ease);
+}
+.vns-fav-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--vns-shadow-2);
+  border-color: var(--vns-border-hover);
+}
+.vns-fav-card.is-selected {
+  border-color: var(--vns-accent);
+  box-shadow: 0 0 0 2px var(--vns-accent-ring), var(--vns-shadow-2);
+}
+.vns-fav-card.is-done { opacity: 0.9; }
+
+/* 缩略图 */
+.vns-fav-thumb {
+  position: relative;
+  aspect-ratio: 9 / 13;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+}
+.vns-fav-thumb img {
+  width: 100%; height: 100%;
+  object-fit: cover; display: block;
+  transition: transform 240ms var(--vns-ease);
+}
+.vns-fav-card:hover .vns-fav-thumb img { transform: scale(1.03); }
+.vns-fav-thumb.is-broken::after {
+  content: "🎬";
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 28px; opacity: 0.5;
+}
+
+/* 缩略图角标 */
+.vns-fav-dur, .vns-fav-tagtype, .vns-fav-donetag {
+  position: absolute;
+  font-size: 11px; line-height: 1;
+  padding: 3px 7px;
+  border-radius: var(--vns-radius-s);
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  backdrop-filter: blur(2px);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.vns-fav-dur { right: var(--vns-space-2); bottom: var(--vns-space-2); }
+.vns-fav-tagtype { left: var(--vns-space-2); bottom: var(--vns-space-2); }
+.vns-fav-donetag {
+  left: var(--vns-space-2); top: var(--vns-space-2);
+  background: rgba(16, 122, 87, 0.92);
+}
+
+/* 勾选框 */
+.vns-fav-check {
+  position: absolute;
+  top: var(--vns-space-2); right: var(--vns-space-2);
+  width: 18px; height: 18px; margin: 0;
+  z-index: 3; cursor: pointer;
+  accent-color: var(--vns-accent);
+  filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.8));
+}
+
+/* 卡片信息区 */
+.vns-fav-body {
+  padding: 10px 12px 12px;
+  display: flex; flex-direction: column; gap: 6px;
+  border-top: 1px solid var(--vns-border);
+}
+.vns-fav-title {
+  font-size: 13px; font-weight: 600; line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  cursor: pointer;
+  transition: color var(--vns-speed) ease;
+}
+.vns-fav-card.is-selected .vns-fav-title { color: var(--vns-accent); }
+.vns-fav-meta-line {
+  display: flex; gap: var(--vns-space-2);
+  font-size: 11px; color: var(--text-faint);
+  flex-wrap: wrap;
+}
+.vns-fav-card-actions { display: flex; gap: var(--vns-space-2); margin-top: 2px; }
+.vns-fav-card-actions button {
+  height: 24px; padding: 0 10px;
+  font-size: 12px;
+  background: transparent;
+}
+.vns-fav-card-actions button:hover {
+  background: var(--background-modifier-hover);
+}
+
+/* 底部操作行 */
+.vns-fav-foot {
+  display: flex; align-items: center; gap: var(--vns-space-3);
+  margin-top: var(--vns-space-4);
+  padding-top: var(--vns-space-3);
+  border-top: 1px solid var(--vns-border);
+  flex-wrap: wrap;
+}
+.vns-fav-selinfo { font-size: 12px; color: var(--text-muted); }
+.vns-fav-foot .vns-fav-hint {
+  font-size: 11px; color: var(--text-faint);
+  margin-left: auto;
+}
+.vns-fav-empty {
+  grid-column: 1 / -1;
+  padding: 40px 0;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+/* 隐藏 webview 宿主（常驻，取数用） */
 .vns-fav-wvbox {
   position: absolute;
-  left: -10000px;
-  top: 0;
-  width: 900px;
-  height: 700px;
+  left: -10000px; top: 0;
+  width: 900px; height: 700px;
   opacity: 0.01;
   pointer-events: none;
   overflow: hidden;
+  border-radius: var(--vns-radius-s);
 }
 .vns-fav-modal { width: min(1180px, 94vw); }
 .vns-fav-modal .modal-content { overflow-y: auto; max-height: 76vh; }
-.vns-fav-wvbox { border-radius: 6px; }
-.vns-fav-hint { font-size: 11px; opacity: 0.55; margin-left: auto; }
-.vns-fav-check { filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.8)); width: 18px; height: 18px; }
 
-/* ---------- webview（抖音/网页）播放控制条 ---------- */
+/* ════════════════════════════════════════════════
+   14. webview（抖音/网页）播放控制条
+   ════════════════════════════════════════════════ */
 .vns-wv-ctl {
   position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 6px; padding: 6px 10px;
-  border-radius: 999px; background: rgba(20, 20, 22, 0.72);
-  backdrop-filter: blur(8px); z-index: 30;
-  opacity: 0.82; transition: opacity 0.15s ease;
+  display: flex; align-items: center; gap: var(--vns-space-2);
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.72);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  z-index: 30;
+  opacity: 0.82;
+  transition: opacity var(--vns-speed) ease;
+  user-select: none;
 }
 .vns-wv-ctl:hover { opacity: 1; }
 .vns-wv-ctl .vns-ctl-btn {
   background: transparent; border: none; color: #fff; cursor: pointer;
-  font-size: 13px; line-height: 1; padding: 6px 8px; border-radius: 8px; min-width: 30px;
+  font-size: 13px; line-height: 1; padding: 6px 8px;
+  border-radius: var(--vns-radius-m); min-width: 30px;
 }
 .vns-wv-ctl .vns-ctl-btn:hover { background: rgba(255, 255, 255, 0.16); }
-.vns-wv-vol { display: flex; align-items: center; gap: 5px; }
-.vns-wv-ctl .vns-ctl-vol-slider { width: 84px; accent-color: var(--interactive-accent); cursor: pointer; }
+.vns-wv-vol { display: flex; align-items: center; gap: var(--vns-space-1); }
+.vns-wv-ctl .vns-ctl-vol-slider { width: 84px; accent-color: var(--vns-accent); cursor: pointer; }
 .vns-wv-vol-label {
   color: #fff; font-size: 11px; min-width: 34px; text-align: right;
   font-variant-numeric: tabular-nums; opacity: 0.85;
 }
 
-/* 笔记正文里的抖音播放器 */
+/* ════════════════════════════════════════════════
+   15. 笔记正文里的抖音播放器
+   ════════════════════════════════════════════════ */
 .vns-note-player {
-  margin: 10px 0 14px;
-  border-radius: 10px;
+  margin: var(--vns-space-3) 0 var(--vns-space-4);
+  border-radius: var(--vns-radius-m);
   overflow: hidden;
   background: #000;
+  box-shadow: var(--vns-shadow-1);
 }
-.vns-note-player .vns-note-stage { display: flex; justify-content: center; background: #000; }
-.vns-note-player video { width: 100%; max-height: 70vh; background: #000; display: block; }
+.vns-note-player .vns-note-stage {
+  display: flex; justify-content: center; background: #000;
+}
+.vns-note-player video {
+  width: 100%; max-height: 70vh;
+  background: #000; display: block;
+}
 .vns-note-player .vns-note-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: var(--vns-space-2);
+  padding: 7px 12px;
   background: var(--background-secondary);
+  border-top: 1px solid var(--vns-border);
   font-size: 12px;
 }
-.vns-note-player .vns-note-hint { flex: 1; opacity: 0.75; }
-.vns-note-player .vns-note-bar button { font-size: 12px; padding: 2px 8px; }
+.vns-note-player .vns-note-hint { flex: 1; color: var(--text-muted); }
+.vns-note-player .vns-note-bar button {
+  height: 24px; padding: 0 10px;
+  font-size: 12px;
+  background: transparent;
+}
+.vns-note-player .vns-note-bar button:hover {
+  background: var(--background-modifier-hover);
+}
 
-/* 插件常驻的隐藏 webview（给笔记播放器取直链用） */
+/* ════════════════════════════════════════════════
+   16. 插件常驻的隐藏 webview（取直链用）
+   ════════════════════════════════════════════════ */
 .vns-hidden-wv {
   position: fixed;
-  left: -12000px;
-  top: 0;
-  width: 900px;
-  height: 700px;
+  left: -12000px; top: 0;
+  width: 900px; height: 700px;
   opacity: 0.01;
   pointer-events: none;
   z-index: -1;
+}
+
+/* ════════════════════════════════════════════════
+   17. 无障碍：减少动效
+   ════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+  .vns-root *,
+  .vns-fav-modal *,
+  .vns-douyin-modal *,
+  .vns-login-modal * {
+    transition: none !important;
+    animation: none !important;
+  }
+  .vns-fav-card:hover { transform: none; }
+  .vns-fav-card:hover .vns-fav-thumb img { transform: none; }
 }
