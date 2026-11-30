@@ -2592,6 +2592,8 @@ const DEFAULT_SETTINGS = {
   asrProofreadModel: "",
   noteModel: "",
   deepNotes: true,
+  noteBodyTs: false,
+  noteBodyTranscript: false,
   favAsrMaxMin: 30,
   lastAsrError: "",
   subsLangs: "zh-Hans,zh-CN,zh,en",
@@ -2786,9 +2788,22 @@ class VideoPlayerView extends ItemView {
       // 抖音收藏笔记：逐字稿写在 callout 里；没有逐字稿时用要点里的时间戳
       if (!transcript.length) transcript = rows(md.split(/\r?\n/).filter((l) => /^\s*>/.test(l)).join("\n"));
       if (!transcript.length) transcript = rows(pick("要点"));
-      if (overview || transcript.length) data = { overview, transcript };
+      const outline = rows(pick("章节"));
+      if (overview || transcript.length || outline.length) data = { overview, outline, transcript };
     }
-    if (!data || (!data.overview && !(data.transcript || []).length)) {
+    // 旧面板数据里没有章节大纲：从笔记正文的「## 章节」补一份
+    // （新格式正文里的章节已去掉时间戳，解析结果为空，不影响显示）
+    if (data && !(data.outline || []).length && noteFile) {
+      try {
+        const md2 = await this.app.vault.read(noteFile);
+        const sec = md2.match(/##\s*章节\s*\n([\s\S]*?)(?=\n##\s|$)/);
+        const rows2 = sec ? this.plugin.parseFavPoints(sec[1]) : [];
+        if (rows2.length) data.outline = rows2;
+      } catch (e) {
+        console.debug("[vns] 章节回填失败", e && e.message);
+      }
+    }
+    if (!data || (!data.overview && !(data.outline || []).length && !(data.transcript || []).length)) {
       this.summaryPanel.createDiv({
         cls: "vns-summary-empty",
         text: noteFile ? "这篇还没有概要和时间戳（可能需要配模型或先做转录）" : "还没有这篇视频的笔记，点「生成笔记」后这里会出现概要和时间戳",
@@ -2806,11 +2821,12 @@ class VideoPlayerView extends ItemView {
       this.summaryPanel.createDiv({ cls: "vns-summary-body" }).createEl("p", { text: data.overview });
     }
 
-    const transcript = data.transcript || [];
-    if (transcript.length) {
-      this.summaryPanel.createDiv({ cls: "vns-summary-title vns-summary-title-gap", text: "时间戳" });
+    const drawRows = (titleText, rowsIn) => {
+      const rows2 = rowsIn || [];
+      if (!rows2.length) return;
+      this.summaryPanel.createDiv({ cls: "vns-summary-title vns-summary-title-gap", text: titleText });
       const list = this.summaryPanel.createDiv({ cls: "vns-ts-list" });
-      for (const [t, text] of transcript) {
+      for (const [t, text2] of rows2) {
         const row = list.createDiv({ cls: "vns-ts-row" });
         const stamp = row.createEl("a", { cls: "vns-ts-time", text: fmtTime(t) });
         stamp.addEventListener("click", (ev) => {
@@ -2818,9 +2834,12 @@ class VideoPlayerView extends ItemView {
           this.seek(t);
           if (this.videoEl) this.videoEl.play().catch(() => {});
         });
-        row.createSpan({ cls: "vns-ts-text", text: String(text) });
+        row.createSpan({ cls: "vns-ts-text", text: String(text2) });
       }
-    }
+    };
+    // 带时间戳的内容统一放播放器下方：章节大纲 + 逐字稿，正文不再重复
+    drawRows("章节", data.outline);
+    drawRows("时间戳", data.transcript);
   }
 
   /** 同步 B站登录按钮显隐：已登录时完全隐藏，不打扰 */
@@ -5244,6 +5263,8 @@ class VnsSettingTab extends PluginSettingTab {
     }
     toggle("生成笔记时自动摘要", "autoSummarize");
     toggle("深度笔记（章节 / 概念 / 金句 / 行动清单）", "deepNotes", "开着 = 笔记有带时间戳的章节大纲、关键概念、金句和行动清单，长视频分段提炼不会丢后半段；关掉退回旧的「概要 + 要点」两节");
+    toggle("笔记正文保留时间戳", "noteBodyTs", "关着 = 时间戳只在播放器下方（章节 + 逐字稿），正文只留提炼文字；打开则正文里的章节/要点也带可点时间戳");
+    toggle("笔记正文附完整逐字稿", "noteBodyTranscript", "关着 = 正文不写逐字稿（播放器下方就能看，还能点时间戳定位）；打开则正文末尾附折叠逐字稿");
     text("深度笔记模型", "noteModel", "留空用上面的对话模型；笔记质量要求高时填强模型，例如 auto/kimi-k3.1-pro。即时任务仍用对话模型", "");
     toggle("自动翻译为中文", "autoTranslate", "英文视频/文章会追加中文译文");
     text("翻译目标语言", "translateTo", "", "zh");
@@ -8579,8 +8600,11 @@ class VideoNoteStudio extends Plugin {
     const outline = sec.get("章节", "大纲");
     const hasSummary = Boolean(sp.overview || sp.points || outline);
     if (sp.overview) body.push("## 概要", "", sp.overview.trim(), "");
-    if (outline) body.push("## 章节", "", this.tagFavPoints(outline, url), "");
-    if (sp.points) body.push("## 要点", "", this.tagFavPoints(sp.points, url), "");
+    // 时间戳只放播放器面板，正文只留提炼；想在正文里带时间戳可在设置打开
+    const bodyTs = this.settings.noteBodyTs === true;
+    const fmtPts = (t) => (bodyTs ? this.tagFavPoints(t, url) : this.plainPoints(t));
+    if (outline) body.push("## 章节", "", fmtPts(outline), "");
+    if (sp.points) body.push("## 要点", "", fmtPts(sp.points), "");
     const concept = sec.get("概念", "关键概念", "概念/术语");
     if (concept) body.push("## 关键概念", "", concept.trim(), "");
     const quote = sec.get("金句");
@@ -8589,7 +8613,7 @@ class VideoNoteStudio extends Plugin {
     if (todo) body.push("## 行动清单", "", todo.trim(), "");
     if (item.desc) body.push("## 文案", "", String(item.desc).trim().slice(0, 4000), "");
 
-    if (extra.transcript && extra.transcript.length) {
+    if (extra.transcript && extra.transcript.length && this.settings.noteBodyTranscript === true) {
       // 没有概要/要点时不折叠，保证正文能看出讲了什么
       body.push(`> [!quote]${hasSummary ? "-" : ""} 视频逐字稿（${extra.transcript.length} 段，点击时间戳在播放器里定位）`);
       for (const [t, s2] of extra.transcript) {
@@ -8615,6 +8639,20 @@ class VideoNoteStudio extends Plugin {
       const t = toSec(m[1]);
       if (t === null) return line;
       return `- [${m[1]}](obsidian://vns?u=${encodeURIComponent(url)}&t=${t}) ${m[2]}`;
+    }).join("\n");
+  }
+
+  /** 去掉行首时间戳，正文只留提炼文字（时间戳交给播放器面板） */
+  plainPoints(text) {
+    const clean = (s) => String(s || "").replace(/^[-*+]\s+/, "").trim();
+    return String(text || "").split("\n").map((line) => {
+      const m = line.match(/^\s*[-*+]\s*\[(\d{1,2}(?::\d{2}){1,2})\](?:\([^)]*\))?\s*(.*)$/);
+      if (m) { const r = clean(m[2]); return r ? "- " + r : ""; }
+      const m2 = line.match(/^\s*[-*+]\s*(\d{1,2}(?::\d{2}){1,2})\s*[｜|·—]?\s*(.*)$/);
+      if (m2) { const r = clean(m2[2]); return r ? "- " + r : ""; }
+      const m3 = line.match(/^\s*\[(\d{1,2}(?::\d{2}){1,2})\](?:\([^)]*\))?\s*(.*)$/);
+      if (m3) { const r = clean(m3[2]); return r ? "- " + r : ""; }
+      return line;
     }).join("\n");
   }
 
@@ -8768,7 +8806,8 @@ class VideoNoteStudio extends Plugin {
     try {
       const sp = splitSummary(summary);
       const rows = transcript.length ? transcript : this.parseFavPoints(sp.points);
-      const data = { title, overview: sp.overview || "", transcript: rows };
+      const outlineRows = this.parseFavPoints(splitSections(summary).get("章节", "大纲"));
+      const data = { title, overview: sp.overview || "", outline: outlineRows, transcript: rows };
       await this.savePanelData({ id: item.id, url }, data);
       // 从笔记里的链接打开播放器时 panelKey 可能落到 URL 上，两个 key 都写一份更稳
       if (this.panelKey({ id: item.id }) !== this.panelKey({ url })) await this.savePanelData({ url }, data);
