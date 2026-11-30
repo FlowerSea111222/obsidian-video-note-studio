@@ -29,17 +29,34 @@
 
 ## 安装（手动）
 
-1. 把 `manifest.json`、`main.js`、`styles.css` 放进 `你的vault/.obsidian/plugins/video-note-studio/`
+1. 把 `manifest.json`、`main.js`、`styles.css` 放进 `你的vault/.obsidian/plugins/video-note-studio/`（社区市场安装可跳过）
 2. Obsidian → 设置 → 第三方插件 → 关闭安全模式 → 启用 **Video Note Studio**
+3. 想要「本机转录」就再去设置里点两下：**「Python 依赖 → 安装/更新」**（装 faster-whisper / opencc / yt-dlp）→ **「语音模型文件 → 下载模型」**（下 large-v3 约 3 GB，可断点续传）
+4. 想要 AI 摘要 / 校对 / 翻译 / 拆书，填一个 OpenAI 兼容的 Base URL + Key（或开 magpie 路由走本机网关），点「测试模型连接」确认可用
+
+只播放视频、只贴链接转笔记，可以跳过 3、4 步。
+
+## 开箱即用清单
+
+| 想做的事 | 需要准备 |
+| --- | --- |
+| 播放链接视频 / 本地视频 / 打时间戳 | 什么都不用装 |
+| 贴链接生成笔记（含 B站/抖音/公众号/网盘/网页） | 什么都不用装 |
+| 视频没有字幕时本机转录、生成时间戳要点 | 设置里点「安装/更新」+「下载模型」 |
+| GPU 加速转录（NVIDIA） | 再点「安装 GPU 加速」 |
+| AI 摘要 / 深度笔记 / 校对 / 翻译 / OCR / 拆书 / Canvas | 一个模型 API（或本机 magpie 网关） |
 
 ## 外部依赖
 
-| 依赖 | 用途 | 是否必需 |
-| --- | --- | --- |
-| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 抓 B站/YouTube 字幕 | 转录才需要；不填则只保留播放与元数据 |
-| OpenAI 兼容模型 API | 摘要 / 翻译 / 拆书 | 摘要类功能需要；播放与转笔记不依赖 |
+| 依赖 | 用途 | 是否必需 | 怎么装 |
+| --- | --- | --- | --- |
+| Python 3.9+ 与 `faster-whisper`、`opencc` | 本机语音转录 | 转录才需要 | 设置 →「Python 依赖」→「安装/更新」，自动 pip 安装 |
+| Whisper 模型文件（tiny…large-v3） | 转录权重，76 MB–3 GB | 转录才需要 | 设置 →「语音模型文件」→「下载模型」；不下载也行，首次转录自动联网拉取 |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 抓 B站/YouTube 字幕与音频 | 转录才需要 | 随「安装/更新」一起 pip 装；也可用设置里的「yt-dlp 路径」指向已有 exe |
+| OpenAI 兼容模型 API（或本机 magpie 网关） | 摘要 / 校对 / 翻译 / OCR / 拆书 | 摘要类功能需要 | 设置里填 Base URL + Key + 模型名，点「测试模型连接」验证 |
+| NVIDIA CUDA 运行库（可选） | GPU 转录加速，约 1 GB | 可选 | 设置 →「Python 依赖」→「安装 GPU 加速」 |
 
-ffmpeg 仅 yt-dlp 的音频场景需要，本插件不直接调用。
+插件本体只分发 `main.js` / `manifest.json` / `styles.css`，二维码库与转录脚本已内嵌进 `main.js`，不需要额外文件。ffmpeg 仅 yt-dlp 的音频场景需要，本插件不直接调用。
 
 ## 时间戳跳转播放
 
@@ -137,6 +154,15 @@ MIT
 - 以上「沉浸 / 比例 / 缩放」只作用于内嵌原页；直链原生模式本来就只有视频本体，不需要这套
 
 ## 更新日志
+
+### 0.9.22
+
+- 设置里新增 **「语音模型文件 → 下载模型」**：从 hf-mirror 下载 faster-whisper 权重到本地（tiny / base / small / medium / large-v3），带进度、速度与断点续传；下完自动设为当前模型，转录直接用本地目录，不再每次联网校验权重。
+- 设置里新增 **「Python 依赖 → 安装/更新」**：一条命令装好 `faster-whisper`、`opencc`、`yt-dlp`（官方源失败自动换清华镜像）；另有「安装 GPU 加速」装 CUDA 运行库。
+- 新增设置 **「模型存放目录」**（留空 = `~/.vns/models`）；若本机 faster-whisper 已经下过该模型（HF 缓存），会自动识别并提示，不会让人重复下载 3 GB。
+- **yt-dlp 自动定位**：先用设置里的路径，否则在 PATH 与 Python 的 `Scripts` 目录里找（pip 装的那份），B站字幕不必再手动配。
+- 自带 API Key 的用户新增 **「测试模型连接」** 按钮，一键确认 Base URL / Key / 模型名可用。
+- 打包自检：社区版只分发三个文件，插件已把二维码库与转录脚本内嵌进 `main.js`，装完即可运行。
 
 ### 0.9.21
 
