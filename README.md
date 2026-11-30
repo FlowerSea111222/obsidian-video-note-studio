@@ -155,6 +155,13 @@ MIT
 
 ## 更新日志
 
+### 0.9.24
+
+- 修复：**抖音分享链接打开的是「网页原页」而不是收藏夹里那个播放器**。原因是分享面板给的链接常是 `douyin.com/discover?modal_id=…`、`douyin.com/user/self?modal_id=…`、`iesdouyin.com/share/video/…` 等形态，旧识别只认 `/video/<id>`，于是被判成普通网页 → 走内嵌网页。
+- 现在这些形态都会先抠出视频 id 再换成规范地址 `https://www.douyin.com/video/<id>`，和收藏夹完全走同一条路径（原生直链播放器 + 概要/章节/时间戳面板 + 键盘/倍速/音量/全屏）。
+- 短链（`v.douyin.com/…`）行为不变；没有视频 id 的抖音主页链接仍按网页处理。
+- 新增 8 项分享链接识别单测（单测总数 52 → 60）。
+
 ### 0.9.23
 
 - **引入构建期压缩**：仓库源码改为 `src/main.js`，发布前用 esbuild 压缩成 `main.js`。三文件体积 **505 KB → 332 KB**（`main.js` 466 KB → 294 KB，-35%），运行行为不变。改代码流程变为：改 `src/main.js` → `npm run build` → `node deploy.mjs`。
