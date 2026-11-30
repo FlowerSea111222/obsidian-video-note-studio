@@ -1126,3 +1126,80 @@
   .vns-fav-card:hover { transform: none; }
   .vns-fav-card:hover .vns-fav-thumb img { transform: none; }
 }
+
+/* ==================== 17. 设置页：分区导航与搜索 ==================== */
+.vns-settings .vns-set-head { margin-bottom: 20px; }
+.vns-set-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.vns-set-nav button {
+  height: var(--vns-control-h-s);
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  border: 1px solid var(--background-modifier-border);
+  transition: background-color var(--vns-speed) var(--vns-ease),
+    color var(--vns-speed) var(--vns-ease),
+    border-color var(--vns-speed) var(--vns-ease);
+}
+.vns-set-nav button:hover {
+  color: var(--text-normal);
+  border-color: var(--background-modifier-border-hover);
+}
+.vns-set-nav button.is-active {
+  background: var(--vns-accent-soft);
+  border-color: var(--vns-accent-ring);
+  color: var(--vns-accent);
+  font-weight: 600;
+}
+.vns-set-search { margin-top: 10px; }
+.vns-set-search-input {
+  width: 100%;
+  height: var(--vns-control-h-s);
+  padding: 0 12px;
+  border-radius: var(--vns-radius-m);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  border: 1px solid var(--background-modifier-border);
+  transition: border-color var(--vns-speed) var(--vns-ease),
+    background-color var(--vns-speed) var(--vns-ease);
+}
+.vns-set-search-input:focus,
+.vns-set-search-input:focus-visible {
+  outline: none;
+  border-color: var(--vns-accent-ring);
+  background: var(--background-primary);
+}
+.vns-set-body { margin-top: 4px; }
+.vns-set-section { display: none; }
+.vns-set-section.is-active { display: block; }
+.vns-settings.is-searching .vns-set-nav { opacity: 0.55; pointer-events: none; }
+
+/* ==================== 18. 设置页：模型下拉选择器 ==================== */
+/* 注意：必须用 select.vns-model-select（0-1-1）压过核心/主题的 select.dropdown，
+   并显式接管 appearance 与 background-*，否则主题的箭头背景图会被平铺成一排箭头 */
+select.vns-model-select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: var(--vns-control-h-s);
+  max-width: 240px;
+  min-width: 140px;
+  padding: 0 26px 0 10px;
+  border-radius: var(--vns-radius-s);
+  font-size: 12.5px;
+  background-color: var(--background-secondary);
+  color: var(--text-normal);
+  border: 1px solid var(--background-modifier-border);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23999' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  transition: border-color var(--vns-speed) var(--vns-ease);
+}
+.vns-model-select:focus,
+.vns-model-select:focus-visible {
+  outline: none;
+  border-color: var(--vns-accent-ring);
+}
