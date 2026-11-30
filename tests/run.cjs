@@ -303,6 +303,31 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   const biliLink = linkFns.detectLink("https://www.bilibili.com/video/BV1xx411c7mD?p=2");
   ok("G B站链接识别不受影响", biliLink.kind === "bilibili" && biliLink.page === 2, biliLink.kind + "/" + biliLink.page);
 
+  /* ---------------- H. 三类入口统一播放器 + 标题兜底 ---------------- */
+  ok("H1 B站 原生播放器默认开启", /biliNative: true,/.test(src) && /toggle\("video", "B站使用原生播放器"/.test(src));
+  ok("H2 老配置迁移到原生播放器", /biliNativeMigrated/.test(src) && /this\.settings\.biliNative = true;/.test(src));
+  const biliBody = sliceMethod("loadBilibili");
+  ok("H3 B站 原生播放器带「B站原页」按钮", biliBody.indexOf("B站原页") >= 0 && biliBody.indexOf("switchToBiliEmbed") >= 0);
+  const biliEmbedBody = sliceMethod("switchToBiliEmbed");
+  ok("H4 切回 B站内嵌会保留进度", biliEmbedBody.indexOf("currentTime()") >= 0 && biliEmbedBody.indexOf("mountIframe(embedFor(") >= 0);
+  ok("H5 抖音详情接口返回文案与作者", /desc: desc, author: author/.test(src) && /const author = String\(\(\(d\.author \|\| \{\}\)\.nickname\)/.test(src));
+  const titleFn = new Function(`${sliceFn("douyinTitleFromDesc")}\nreturn douyinTitleFromDesc;`)();
+  ok("H6 从文案里挑标题（跳过链接行/去话题）", titleFn("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion") === "用 VS Code 加任意 Agent 做剪辑", titleFn("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion"));
+  ok("H7 文案全是链接/太短时返回空", titleFn("https://a.b/c\n短") === "");
+  ok("H8 标题兜底不再用 URL", /抖音视频 \$\{link\.id\}/.test(src));
+
+  /* ---------------- I. B站 直链 / 媒体代理 ---------------- */
+  ok("I1 DASH 用 j.data.dash（不是整个 data）", /dash = j\.data\.dash;/.test(src));
+  ok("I2 画质列表从 data 层取", /dashMeta && dashMeta\.accept_quality/.test(src));
+  const proxyBody = sliceMethod("ensureMediaProxy");
+  ok("I3 媒体代理用 Node http/https 发上游（浏览器 fetch 不能设 Referer）",
+    /require\("https"\)/.test(proxyBody) && /mod\.request\(/.test(proxyBody) && proxyBody.indexOf("await fetch(") < 0);
+  ok("I4 媒体代理只放行 CDN 域名", /const allowed = /.test(proxyBody) && /host not allowed/.test(proxyBody));
+  ok("I5 媒体代理透传 Range", /req\.headers\.range/.test(proxyBody) && /content-range/i.test(proxyBody));
+  const loadBili = sliceMethod("loadBilibili");
+  ok("I6 B站 原生播放走代理地址", loadBili.indexOf("mediaProxyUrl(pick.videoUrl)") >= 0 && loadBili.indexOf("mediaProxyUrl(first.url)") >= 0);
+  ok("I7 音频轨也走代理", /aUrl = pick\.audioUrl \? await this\.plugin\.mediaProxyUrl/.test(loadBili));
+
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
