@@ -2601,6 +2601,7 @@ const DEFAULT_SETTINGS = {
   favApiShortcut: true,   // 直连接口失败过一次后 10 分钟内直接走兜底，不再每次先等签名器
   favCoverCache: true,   // 收藏卡片封面下载到本地缓存目录，第二次打开秒出图
   favCacheDir: ".vns",   // 收藏缓存目录（库内相对路径）；封面存 <该目录>/covers/
+  favApiPlain: true,      // 收藏夹接口先试「不带签名的精简参数」，被拒就自动退回签名路径
   favLimit: 20,
   favPageDelayMin: 6,
   favPageDelayMax: 12,
@@ -4352,6 +4353,7 @@ class DouyinFavGalleryModal extends Modal {
       this.renderGrid();
       if (this.moreBtn) { this.moreBtn.setText("加载更多"); this.moreBtn.disabled = false; }
       this.plugin._favApiDownUntil = 0;   // 手动刷新 = 强制重试直连
+      this.plugin._favPlainDownUntil = 0;   // 精简参数模式也跟着重试
       this.loadPage({ force: true });
     };
 
@@ -5097,6 +5099,8 @@ class VnsSettingTab extends PluginSettingTab {
       "收藏卡片封面下载一份到缓存目录：第二次打开收藏夹时图瞬间出全，也不占抖音 CDN 的带宽。每张约 30–150KB，最多留 600 张，超了自动淘汰最旧的");
     toggle("直连失败后快速走兜底", "favApiShortcut",
       "直连接口失败过一次后，10 分钟内直接走页面兜底，不再每条都先等签名器（每次 30 秒起步）。关掉则在每次读取前都重新试一遍直连");
+    toggle("直连接口用精简参数", "favApiPlain",
+      "先按抖音页面自己的最小请求（只靠 cookie、不带签名）调收藏夹接口：通了就不用再等签名器 30 秒，首次进夹明显更快；被拒会自动退回签名路径，并在 15 分钟内不再试精简模式");
     toggle("后台预取收藏夹首屏", "favPrefetch",
       "打开抖音收藏窗口后，后台把最近用过的几个收藏夹的第 1 页（20 条）先拉进缓存：下次点开该分类，卡片秒出，再慢慢刷新。只取 6 个夹、请求间隔 1.5 秒，遇到风控自动停；关掉则完全现读");
     new Setting(containerEl).setName("每次同步条数").setDesc("一次最多转换多少条收藏（1-200），已转换过的会自动跳过")
@@ -8080,13 +8084,22 @@ class VideoNoteStudio extends Plugin {
     const js = `(async () => {
   const out = { ok: false };
   try {
-    if (window.__vnsApi && window.__vnsApi.v === 4) { out.ok = true; out.installed = 'already'; return JSON.stringify(out); }
-    let fn0 = window.use && window.use('webSignUrl');
-    for (let i = 0; i < 60 && typeof fn0 !== 'function'; i += 1) {
-      await new Promise((r) => setTimeout(r, 500));
-      fn0 = window.use && window.use('webSignUrl');
+    if (window.__vnsApi && window.__vnsApi.v === 5) { out.ok = true; out.installed = 'already'; out.sign = !!window.__vnsSignReady; return JSON.stringify(out); }
+    // 签名器（webSignUrl）在页面刚打开时常常还没就绪：只在后台轮询，安装本身不再等它。
+    // 精简参数模式（plain）压根不需要签名器，可以立刻发请求。
+    if (!window.__vnsSignPoll) {
+      window.__vnsSignPoll = (async function () {
+        for (let i = 0; i < 120; i += 1) {
+          if (typeof (window.use && window.use('webSignUrl')) === 'function') { window.__vnsSignReady = true; return; }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+      })();
     }
-    if (typeof fn0 !== 'function') { out.err = 'webSignUrl 不可用（页面可能没登录或未加载完）'; out.diag = { href: String(location.href).slice(0, 120), hasUse: !!window.use }; return JSON.stringify(out); }
+    const plainBase = {
+      device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web',
+      cookie_enabled: 'true', browser_language: navigator.language || 'zh-CN',
+      browser_platform: 'Win32', browser_name: 'Chrome'
+    };
     const base = {
       device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web',
       publish_video_strategy_type: '2', pc_client_type: '1', pc_libra_divert: 'Windows',
@@ -8125,11 +8138,15 @@ class VideoNoteStudio extends Plugin {
       const o = { ok: false };
       try {
         const pick = (extra && extra.__pick) || '';
+        const plain = !!(extra && extra.__plain);
+        o.plain = plain ? 1 : 0;
         let tpl = null;
-        try { tpl = tplOf(path); } catch (e) {}
-        const p = Object.assign({}, base, tpl || {}, extra || {});
+        if (!plain) { try { tpl = tplOf(path); } catch (e) {} }
+        const p = plain ? Object.assign({}, plainBase, extra || {}) : Object.assign({}, base, tpl || {}, extra || {});
         o.tpl = tpl ? 1 : 0;
         delete p.__pick;
+        delete p.__plain;
+        o.pcount = Object.keys(p).length;
         let webid = '';
         try { const s = JSON.parse(localStorage.getItem('SysInfo') || '{}'); if (s && s.webid) webid = String(s.webid); } catch (e) {}
         if (!webid) {
@@ -8142,13 +8159,15 @@ class VideoNoteStudio extends Plugin {
             }
           } catch (e) {}
         }
-        if (webid) p.webid = webid;
+        if (!plain && webid) p.webid = webid;
         const ck = (document.cookie || '').split('; ');
         const uifid = ((ck.filter(function (x) { return x.indexOf('UIFID=') === 0; })[0] || '').slice(6));
-        if (uifid) p.uifid = uifid;
+        if (!plain && uifid) p.uifid = uifid;
         const qs = Object.keys(p).map(function (k) { return k + '=' + encodeURIComponent(p[k]); }).join('&');
         let url = 'https://www.douyin.com' + path + '?' + qs;
-        const fn = window.use && window.use('webSignUrl');
+        if (plain) o.diag = 'plain';
+        const fn = plain ? null : (window.use && window.use('webSignUrl'));
+        if (!plain && typeof fn !== 'function') { o.err = 'webSignUrl 不可用（签名器还没就绪）'; return o; }
         if (typeof fn === 'function') {
           try {
             const sg = await fn(url);
@@ -8157,15 +8176,15 @@ class VideoNoteStudio extends Plugin {
             else o.signErr = 'sign-shape:' + JSON.stringify(sg && Object.keys(sg).slice(0, 5));
           } catch (e) { o.signErr = String((e && e.message) || e); }
         }
-        const r = await fetch(url, { credentials: 'include', headers: { 'x-secsdk-csrf-token': 'DOWNGRADE' } });
+        const r = await fetch(url, plain ? { credentials: 'include' } : { credentials: 'include', headers: { 'x-secsdk-csrf-token': 'DOWNGRADE' } });
         const t = await r.text();
         o.status = r.status;
         o.hasMs = /[?&]msToken=/.test(url) ? 1 : 0;
         o.plen = url.length;
-        if (!t) { o.err = 'empty-body'; return o; }
+        if (!t) { o.err = 'empty-body' + (plain ? ',plain' : ''); return o; }
         let j = null;
-        try { j = JSON.parse(t); } catch (e) { o.err = 'body(' + r.status + ',tpl=' + (o.tpl ? 1 : 0) + ',ms=' + (o.hasMs ? 1 : 0) + '):' + String(t).slice(0, 160); return o; }
-        if (j && j.status_code && j.status_code !== 0) { o.err = 'code:' + j.status_code + ' ' + String(j.status_msg || ''); return o; }
+        try { j = JSON.parse(t); } catch (e) { o.err = 'body(' + r.status + ',plain=' + (plain ? 1 : 0) + ',tpl=' + (o.tpl ? 1 : 0) + ',ms=' + (o.hasMs ? 1 : 0) + '):' + String(t).slice(0, 160); return o; }
+        if (j && j.status_code && j.status_code !== 0) { o.err = 'code:' + j.status_code + ' ' + String(j.status_msg || '') + (plain ? ' [plain]' : ''); return o; }
         if (pick === 'folders') {
           o.folders = (j.collects_list || []).map(function (x) {
             return {
@@ -8213,7 +8232,7 @@ class VideoNoteStudio extends Plugin {
       } catch (e) { o.err = String((e && e.message) || e); }
       return o;
     };
-    window.__vnsApi.v = 4;
+    window.__vnsApi.v = 5;
     out.ok = true;
     out.installed = 'installed';
   } catch (e) { out.err = String((e && e.message) || e); }
@@ -8224,18 +8243,49 @@ class VideoNoteStudio extends Plugin {
     try { return JSON.parse(raw); } catch (e) { return { ok: false, err: String(raw).slice(0, 120) }; }
   }
 
-  /** 调 window.__vnsApi（结果在抖音页面上下文里取） */
+  /** 调 __vnsApi：先试不带签名的精简参数，不行再退回签名路径；成败都记 probe，便于判断风控口味 */
   async callDouyinApi(wv, path, extra) {
+    const plainOn = this.settings.favApiPlain !== false && Number(this._favPlainDownUntil || 0) < Date.now();
+    if (!plainOn) return this.rawCallDouyinApi(wv, path, extra);
+    const r1 = await this.rawCallDouyinApi(wv, path, Object.assign({}, extra || {}, { __plain: true }));
+    if (r1 && r1.ok) {
+      const now = Date.now();
+      if (!this._favPlainOkAt || now - this._favPlainOkAt > 600000) {
+        this._favPlainOkAt = now;
+        this.writeFavFolderProbe({ tag: "api-plain-ok", at: new Date().toISOString(), path: String(path).slice(0, 80), status: Number(r1.status) || 0, plen: Number(r1.pcount) || 0 }).catch(() => {});
+      }
+      return r1;
+    }
+    const e1 = String((r1 && r1.err) || "");
+    const st = Number((r1 && r1.status) || 0);
+    const shapeFail = st === 403 || st === 412 || /^body\(/.test(e1) || /^code:/.test(e1);
+    if (shapeFail) {
+      this._favPlainDownUntil = Date.now() + 15 * 60 * 1000;
+      this.writeFavFolderProbe({ tag: "api-plain-down", at: new Date().toISOString(), path: String(path).slice(0, 80), status: st, err: e1.slice(0, 240) }).catch(() => {});
+    }
+    const r2 = await this.rawCallDouyinApi(wv, path, extra);
+    if (r2 && r2.ok) return r2;
+    if (r2 && !r2.perr) r2.perr = "plain:" + e1.slice(0, 160);
+    return r2;
+  }
+
+  /** 真正在页面里调 __vnsApi（extra.__plain 决定是否带签名） */
+  async rawCallDouyinApi(wv, path, extra) {
     const js = "(async () => { try { const r = await window.__vnsApi(" + JSON.stringify(path) + ", " + JSON.stringify(extra || {}) + "); return JSON.stringify(r); } catch (e) { return JSON.stringify({ ok: false, err: String((e && e.message) || e) }); } })()";
     let raw = "";
     try { raw = await wv.executeJavaScript(js, true); } catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
     try { return JSON.parse(raw); } catch (e) { return { ok: false, err: String(raw).slice(0, 120) }; }
   }
 
-  /** 确保页面装好签名请求器：装不上就等一会儿再装（页面刚打开时签名器往往还没就绪） */
+  /** 确保页面装好请求器：精简参数模式不需要签名器，装一次就够；否则等签名器就绪（最多 3 次 / 45 秒） */
   async ensureDouyinApi(wv, waitMs) {
-    const deadline = Date.now() + (waitMs || 45000);
+    const plainOn = this.settings.favApiPlain !== false && Number(this._favPlainDownUntil || 0) < Date.now();
     let last = null;
+    if (plainOn) {
+      last = await this.installDouyinApi(wv).catch((e) => ({ ok: false, err: String((e && e.message) || e) }));
+      if (last && last.ok) return last;
+    }
+    const deadline = Date.now() + (waitMs || 45000);
     let tries = 0;
     while (tries === 0 || Date.now() < deadline) {
       tries += 1;
@@ -8244,7 +8294,7 @@ class VideoNoteStudio extends Plugin {
       if (tries >= 3) break;
       await new Promise((r) => setTimeout(r, 1500));
     }
-    return last || { ok: false, err: "签名器不可用" };
+    return last || { ok: false, err: "请求器不可用" };
   }
 
   /** 收藏夹列表（接口 /aweme/v1/web/collects/list/，不再点页面猜 React 节点） */
