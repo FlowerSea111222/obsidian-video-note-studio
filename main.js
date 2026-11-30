@@ -4539,6 +4539,9 @@ class DouyinFavGalleryModal extends Modal {
       // 用户改回占位项：收起选择，清空列表等待选夹
       if (!this.picked) return;
       this.picked = false;
+      this._loadGen = (this._loadGen || 0) + 1;
+      this._loadSource = "";
+      this.loading = false;
       this.source = "";
       this.sourceName = "";
       this.selected.clear();
@@ -4552,6 +4555,10 @@ class DouyinFavGalleryModal extends Modal {
       return;
     }
     if (this.picked && fid === this.source) return;
+    // 换夹 = 作废所有在飞请求：晚到的旧结果不许再写进列表/缓存（0.9.16 串夹根因）
+    this._loadGen = (this._loadGen || 0) + 1;
+    this._loadSource = "";
+    this.loading = false;
     this.picked = true;
     this.source = fid;
     this.selected.clear();
@@ -4597,9 +4604,16 @@ class DouyinFavGalleryModal extends Modal {
 
   async loadPage(opts) {
     opts = opts || {};
-    if (!this.ready || this.loading || !this.hasMore) return;
+    if (!this.ready || !this.hasMore) return;
     if (!this.picked) return;
     const inFolder = !!this.source;
+    // 本次请求认领的夹：之后每个 await 回来都核对「夹没换、请求没被作废」，
+    // 否则上一夹的晚到结果会被记到新夹名下（0.9.16 串夹的根因）。
+    let runSource = String(this.source || "");
+    if (this.loading && this._loadSource === runSource) return;   // 同一夹的请求还在飞，别重复发
+    const runGen = (this._loadGen = (this._loadGen || 0) + 1);
+    const alive = () => this._loadGen === runGen && String(this.source || "") === runSource && this.picked;
+    this._loadSource = runSource;
     this.loading = true;
     this.plugin._favLoadUntil = Date.now() + 20000;   // 预取看到这个就让路，别和前台抢请求
     this.moreBtn.setText("正在加载…");
@@ -4620,16 +4634,21 @@ class DouyinFavGalleryModal extends Modal {
         // 点击自动化（点开收藏夹卡片抓 aweme_list）仅作兜底——抖音改版后 React/DOM 选择器易失效。
         res = await this.plugin.apiDouyinFolderItems(wv2, this.source, this.cursor, 20)
           .catch((e) => ({ ok: false, err: String((e && e.message) || e) }));
+        if (!alive()) return;
         if (res && res.ok) via = "api";
         if (!res || !res.ok) {
           // 该夹 id 可能来自旧的页面扫描或过期缓存：按名称从接口重新解析一次 id 再试
           try {
             const fl = await this.plugin.apiDouyinFolders(wv2).catch(() => null);
+            if (!alive()) return;
             const hit = ((fl && fl.ok && fl.folders) || []).find((f) => f && String(f.name || "") === String(this.sourceName || ""));
             if (hit && hit.id && String(hit.id) !== String(this.source)) {
               const res2 = await this.plugin.apiDouyinFolderItems(wv2, hit.id, this.cursor, 20).catch(() => null);
+              if (!alive()) return;
               if (res2 && res2.ok) {
                 res = res2; via = "api"; this.source = String(hit.id);
+                runSource = String(hit.id);   // 夹 id 换了但仍是同一个夹，继续按新 id 记账
+                if (this._loadSource !== runSource) this._loadSource = runSource;
                 // 同步纠正夹列表里的 id，下次直接用对的
                 const fhit = this.folders.find((f) => String(f.name || "") === String(this.sourceName || ""));
                 if (fhit) fhit.id = String(hit.id);
@@ -4642,10 +4661,12 @@ class DouyinFavGalleryModal extends Modal {
         else if (!apiDown) this.plugin._favApiDownUntil = Date.now() + 10 * 60 * 1000;
         if ((!res || !res.ok)) {
           const tap = await this.plugin.fetchDouyinFolderPage(wv2, this.source, this.cursor, 20, { totalHint: this.total });
+          if (!alive()) return;
           if (tap && tap.ok) { res = tap; via = "tap"; }
         }
       } else {
         res = await this.plugin.fetchDouyinFavPage(this.wv, this.cursor, 20);
+        if (!alive()) return;
         if (res && res.ok) via = "fav";
       }
       if (!res || !res.ok) {
@@ -4654,9 +4675,9 @@ class DouyinFavGalleryModal extends Modal {
         else this.setStatus(`读取${inFolder ? `「${this.sourceName}」` : ""}失败：${msg}（可点「连接抖音 / 登录」重新登录后刷新）`);
         if (res && res.blocked) {
           await new Promise((r) => setTimeout(r, 20000));
-          this.loading = false;
-          this.moreBtn.setText("加载更多");
-          this.moreBtn.disabled = false;
+          if (!alive()) return;
+          if (this._loadSource === runSource) { this._loadSource = ""; this.loading = false; }
+          if (this.moreBtn) { this.moreBtn.setText("加载更多"); this.moreBtn.disabled = false; }
           return this.loadPage(opts);
         }
         if (inFolder && !this.items.length) {
@@ -4666,6 +4687,7 @@ class DouyinFavGalleryModal extends Modal {
         }
         return;
       }
+      if (!alive()) return;
       if (res.total) this.total = Number(res.total) || this.total;
       if (inFolder && via === "api" && this.cursor === 0) {
         // 直连接口第 1 页 = 唯一事实来源：整体重建，冲掉任何预铺/兜底路径可能残留的串夹条目
@@ -4691,7 +4713,7 @@ class DouyinFavGalleryModal extends Modal {
       if (via === "api" || via === "fav" || (via === "tap" && inFolder && this.items.length)) {
         const keep = Math.min(this.items.length, 100);
         this.plugin.putFavCache({
-          source: this.source,
+          source: runSource,
           page: { items: this.items.slice(0, keep), cursor: Math.min(Number(this.cursor) || 0, keep), hasMore: this.hasMore, total: this.total, at: Date.now() }
         }).catch(() => {});
       }
@@ -4699,6 +4721,7 @@ class DouyinFavGalleryModal extends Modal {
       if (inFolder && via === "api" && this.hasMore && this.total && this.items.length < this.total) {
         for (let i = 0; i < 20 && this.hasMore && this.items.length < this.total; i++) {
           await new Promise((r) => setTimeout(r, 800));
+          if (!alive()) break;
           this.plugin._favLoadUntil = Date.now() + 20000;
           let res2 = null;
           try {
@@ -4714,17 +4737,19 @@ class DouyinFavGalleryModal extends Modal {
           this.renderGrid();
           const keepAuto = Math.min(this.items.length, 100);
           this.plugin.putFavCache({
-            source: this.source,
+            source: runSource,
             page: { items: this.items.slice(0, keepAuto), cursor: Math.min(Number(this.cursor) || 0, keepAuto), hasMore: this.hasMore, total: this.total, at: Date.now() }
           }).catch(() => {});
         }
       }
-      // 不再用「页面 DOM 抓 id」兜底：那时页面可能还停在「全部收藏」，抓到的是别的夹视频
     } finally {
-      this.loading = false;
-      if (this.moreBtn) {
-        this.moreBtn.setText(this.hasMore ? "加载更多" : "没有更多了");
-        this.moreBtn.disabled = !this.hasMore;
+      if (this._loadSource === runSource) {
+        this._loadSource = "";
+        this.loading = false;
+        if (this.moreBtn) {
+          this.moreBtn.setText(this.hasMore ? "加载更多" : "没有更多了");
+          this.moreBtn.disabled = !this.hasMore;
+        }
       }
     }
   }
@@ -7463,7 +7488,8 @@ class VideoNoteStudio extends Plugin {
   async loadFavCache() {
     // v3：旧版缓存由点击自动化写入，可能把别的收藏夹（或全部收藏）内容错记到某夹名下，整体作废一次
     // v4：v3 的收藏夹页也缓存了，但那是 0.9.13 串夹修复之前写进去的；本版开始「先铺缓存再刷新」会真的信它，再作废一次
-    const CACHE_V = 4;
+    // v5：0.9.16 存在「换夹后旧请求晚到，结果被记到新夹名下」的竞态，缓存里可能有串夹条目，再整体作废一次
+    const CACHE_V = 5;
     const empty = { v: CACHE_V, at: 0, folders: [], bySource: {} };
     try {
       const adapter = this.app.vault.adapter;
@@ -7491,7 +7517,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 收藏缓存的内存副本，避免每次操作都读盘 */
   getFavCacheSync() {
-    if (!this._favCache || this._favCache.v !== 4) this._favCache = { v: 4, at: 0, folders: [], bySource: {}, recent: [] };
+    if (!this._favCache || this._favCache.v !== 5) this._favCache = { v: 5, at: 0, folders: [], bySource: {}, recent: [] };
     return this._favCache;
   }
 
@@ -7501,7 +7527,7 @@ class VideoNoteStudio extends Plugin {
     if (part.source !== undefined && part.page) {
       cache.bySource[part.source] = part.page;
     }
-    cache.v = 4;   // 必须是 4：loadFavCache 只认 v===4；早前误写成 3 会让缓存永远读不回来
+    cache.v = 5;   // 必须是 5：loadFavCache 只认 v===5；v4 可能含 0.9.16 串夹写坏的条目
     cache.at = Date.now();
     this._favCache = cache;
     clearTimeout(this._favCacheT);
