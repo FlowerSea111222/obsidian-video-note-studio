@@ -45,11 +45,14 @@ function ok(name, cond, extra) {
   ok("A5 已删除的死代码不再定义", stillDefined.length === 0, stillDefined.join(","));
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
-  ok("A6 manifest 版本与发布版一致（0.9.23）", manifest.version === "0.9.23", manifest.version);
+  ok("A6 manifest 版本号格式合法", /^\d+\.\d+\.\d+$/.test(manifest.version), manifest.version);
   ok("A7 manifest 只声明入口文件", manifest.id === "video-note-studio" && manifest.isDesktopOnly === true);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   ok("A8 package.json 版本与 manifest 一致", pkg.version === manifest.version, pkg.version + " vs " + manifest.version);
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const logTop = /### (\d+\.\d+\.\d+)/.exec(readme);
+  ok("A8b README 更新日志顶部版本与 manifest 一致", !!logTop && logTop[1] === manifest.version, logTop ? logTop[1] : "none");
   ok("A9 产物已压缩（< 320 KB 且带构建横幅）", artifact.length < 320 * 1024 && artifact.startsWith("/* Video Note Studio"), String(artifact.length));
   ok("A10 产物仍是 CommonJS 导出插件类", /module\.exports\s*=/.test(artifact) && artifact.indexOf("registerObsidianProtocolHandler") >= 0);
 }
@@ -281,6 +284,24 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   const splitSectionsFn = new Function(`${sliceFn("splitSections")}\nreturn splitSections;`)();
   const secs = splitSectionsFn("## 概要\n内容A\n## 要点\n- [00:10] 甲");
   ok("F3 splitSections 按二级标题切段", secs.get("概要").indexOf("内容A") >= 0 && secs.get("要点").indexOf("甲") >= 0);
+
+  /* ---------------- G. 抖音分享链接识别 ---------------- */
+  const linkFns = new Function(`${sliceFn("extractUrl")}\n${sliceFn("douyinIdOf")}\n${sliceFn("detectLink")}\nreturn { detectLink };`)();
+  const dyCases = [
+    ["https://www.douyin.com/video/7713165481867250985", "7713165481867250985"],
+    ["https://www.douyin.com/discover?modal_id=7713165481867250985", "7713165481867250985"],
+    ["https://www.douyin.com/user/self?modal_id=7713165481867250985&showTab=favorite_collection", "7713165481867250985"],
+    ["https://www.iesdouyin.com/share/video/7713165481867250985/?region=CN", "7713165481867250985"],
+    ["https://www.douyin.com/share/note/7713165481867250985", "7713165481867250985"],
+  ];
+  for (const [u, id] of dyCases) {
+    const l = linkFns.detectLink(u);
+    ok("G 分享链接识别为 douyin：" + u.slice(0, 46), l.kind === "douyin" && l.id === id && l.url === "https://www.douyin.com/video/" + id, l.kind + "/" + l.id);
+  }
+  ok("G 短链仍走 short 分支（保持原行为）", linkFns.detectLink("v.douyin.com/iABCdefG/").kind === "short");
+  ok("G 无 id 的抖音主页仍按网页处理", linkFns.detectLink("https://www.douyin.com/user/MS4wLjABAAAAfake").kind === "web");
+  const biliLink = linkFns.detectLink("https://www.bilibili.com/video/BV1xx411c7mD?p=2");
+  ok("G B站链接识别不受影响", biliLink.kind === "bilibili" && biliLink.page === 2, biliLink.kind + "/" + biliLink.page);
 
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
