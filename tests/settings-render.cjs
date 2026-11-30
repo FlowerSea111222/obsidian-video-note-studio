@@ -1,0 +1,169 @@
+// 设置页渲染验证（不启动 Obsidian）：抽出 VnsSettingTab 类，用 stub 的 DOM/Setting 跑一遍 display()
+const fs = require("fs");
+
+const src = fs.readFileSync("src/main.js", "utf8").replace(/\r\n/g, "\n");
+
+function sliceClass(name) {
+  const re = new RegExp(`^class ${name} extends [^{]+\\{`, "m");
+  const m = re.exec(src);
+  if (!m) return "";
+  const open = src.indexOf("{", m.index);
+  let d = 0;
+  for (let j = open; j < src.length; j += 1) {
+    if (src[j] === "{") d += 1;
+    else if (src[j] === "}") { d -= 1; if (!d) return src.slice(m.index, j + 1); }
+  }
+  return "";
+}
+
+const clsSrc = sliceClass("VnsSettingTab");
+if (!clsSrc) { console.error("VnsSettingTab 未找到"); process.exit(1); }
+console.log(`VnsSettingTab ${clsSrc.length} chars`);
+
+function makeEl(tag) {
+  const el = {
+    tagName: tag,
+    children: [],
+    style: {},
+    dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    empty() { this.children.length = 0; },
+    setText(t) { this.text = t; return this; },
+    setAttr() { return this; },
+    addClass() { return this; },
+    removeClass() { return this; },
+    toggleClass() { return this; },
+    createEl(t, o) { const c = makeEl(t); if (o && o.text) c.text = o.text; this.children.push(c); return c; },
+    createDiv(o) { return this.createEl("div", o); },
+    createSpan(o) { return this.createEl("span", o); },
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener() {},
+    removeEventListener() {},
+    setAttribute() {},
+    getAttribute: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    scrollTop: 0,
+  };
+  return el;
+}
+
+const settingsSeen = [];
+class Setting {
+  constructor(container) {
+    this.container = container;
+    this.controlEl = makeEl("div");
+    this.name = "";
+    this.buttons = [];
+    this.texts = [];
+    this.toggles = [];
+    this.dropdowns = [];
+    this.textAreas = [];
+    settingsSeen.push(this);
+  }
+  setName(n) { this.name = n; return this; }
+  setDesc(d) { this.desc = d; return this; }
+  setClass() { return this; }
+  setCta() { return this; }
+  setDisabled() { return this; }
+  setButtonText(t) { this.buttonText = t; return this; }
+  setPlaceholder(p) { this.placeholder = p; return this; }
+  setValue(v) { this.value = v; return this; }
+  setLimit() { return this; }
+  addButton(cb) { const b = { setButtonText() { return b; }, setCta() { return b; }, setDisabled() { return b; }, setWarning() { return b; }, onClick(fn) { b.click = fn; return b; } }; this.buttons.push(b); cb(b); return this; }
+  addText(cb) { const t = { setPlaceholder() { return t; }, setValue() { return t; }, onChange(fn) { t.onChange = fn; return t; } }; this.texts.push(t); cb(t); return this; }
+  addToggle(cb) { const t = { setValue() { return t; }, onChange(fn) { t.onChange = fn; return t; } }; this.toggles.push(t); cb(t); return this; }
+  addDropdown(cb) {
+    const d = { addOption() { return d; }, setValue() { return d; }, onChange(fn) { d.onChange = fn; return d; }, addOptions() { return d; } };
+    this.dropdowns.push(d); cb(d); return this;
+  }
+  addTextArea(cb) { const t = { setPlaceholder() { return t; }, setValue() { return t; }, onChange(fn) { t.onChange = fn; return t; }, inputEl: makeEl("textarea") }; this.textAreas.push(t); cb(t); return this; }
+  addExtraButton(cb) { const b = { setIcon() { return b; }, setTooltip() { return b; }, onClick() { return b; } }; cb(b); return this; }
+}
+
+class PluginSettingTab {
+  constructor(app, plugin) { this.app = app; this.plugin = plugin; this.containerEl = makeEl("div"); }
+}
+
+const Notice = class { constructor(msg) { this.msg = msg; } hide() {} };
+const chat = async () => "通了";
+
+const settings = {
+  magpieEnabled: true, magpieBaseUrl: "http://127.0.0.1:3425/v1", magpieModel: "auto/deepseek-v4.1-flash",
+  llmBaseUrl: "https://api.deepseek.com/v1", llmApiKey: "", llmModel: "deepseek-chat", visionModel: "",
+  asrEnabled: true, asrModel: "large-v3", asrDevice: "auto", asrProofread: true, asrGlossary: "", asrProofreadModel: "",
+  pythonPath: "python", ytDlpPath: "yt-dlp", modelDir: "", deepNotes: true, noteModel: "", favMode: "light",
+  playerSplit: "split", inboxFolder: "Clippings", canvasFolder: "Canvas", ocrFolder: "Clippings/OCR", bookFolder: "Books",
+  habits: { counters: {}, events: [] }, favFolder: "", timestampMode: "link", autoSummarize: true,
+};
+
+const pluginBase = {
+  settings,
+  manifest: { version: "0.9.22", id: "video-note-studio" },
+  localModelDir: () => "C:\\Users\\x\\.vns\\models\\faster-whisper-large-v3",
+  localModelDirReady: () => true,
+  hfCachedModel: () => false,
+  modelDirBytes: () => 3.1e9,
+  modelStatusText: () => "当前模型 large-v3：已下载并启用（2956 MB）",
+  loadFavIndex: async () => ({}),
+  saveSettings: async () => {},
+  testBridge: async () => "ok",
+  installAsrDeps: async () => "ok",
+  fetchMagpieModels: async () => ["auto/deepseek-v4.1-flash"],
+  openFavSync: () => {},
+  magpieModels: ["auto/deepseek-v4.1-flash"],
+  hasBiliLogin: () => false,
+  hasLlm: () => true,
+};
+// 未知方法一律给个空实现，避免测试因为 stub 不全而假报错
+const plugin = new Proxy(pluginBase, {
+  get(target, key) {
+    if (key in target) return target[key];
+    return () => undefined;
+  },
+});
+
+const factory = new Function(
+  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub",
+  `${clsSrc}\nreturn VnsSettingTab;`
+);
+const VoiceModelSetupModal = class { constructor() {} open() {} };
+const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl);
+
+let failed = 0;
+for (const magpie of [true, false]) {
+  settings.magpieEnabled = magpie;
+  settingsSeen.length = 0;
+  const tab = new Tab({ vault: {} }, plugin);
+  tab.containerEl = makeEl("div");
+  try {
+    tab.display();
+    const names = settingsSeen.map((s) => s.name);
+    const has = (n) => names.indexOf(n) >= 0;
+    const byName = (n) => settingsSeen.filter((s) => s.name === n)[0];
+    const modelRow = byName("语音模型文件");
+    const depRow = byName("Python 依赖");
+    const checks = [
+      ["语音模型文件", !!modelRow],
+      ["语音模型文件有下载按钮", !!(modelRow && modelRow.buttons.length >= 1)],
+      ["Python 依赖", !!depRow],
+      ["Python 依赖有 2 个按钮（安装 / GPU）", !!(depRow && depRow.buttons.length >= 2)],
+      ["模型存放目录", has("模型存放目录")],
+      ["测试本地转录", has("测试本地转录")],
+      [magpie ? "测试 magpie 连接" : "测试模型连接", has(magpie ? "测试 magpie 连接" : "测试模型连接")],
+    ];
+    console.log(`\nmagpie=${magpie}: 渲染 ${settingsSeen.length} 个设置项`);
+    for (const [label, cond] of checks) {
+      console.log(`  ${cond ? "PASS" : "FAIL"} ${label}`);
+      if (!cond) failed += 1;
+    }
+    const btnTexts = settingsSeen.flatMap((s) => s.buttons.map((b) => b.buttonText)).filter(Boolean);
+    console.log("  按钮:", [...new Set(btnTexts)].join(" / "));
+  } catch (e) {
+    failed += 1;
+    console.log(`\nmagpie=${magpie}: 渲染抛异常 ${e && e.message}`);
+    console.log(String(e && e.stack).split("\n").slice(0, 4).join("\n"));
+  }
+}
+console.log(failed ? `\nFAILED ${failed}` : "\n设置页渲染 OK");
+process.exit(failed ? 1 : 0);
