@@ -2912,6 +2912,7 @@ class VideoPlayerView extends ItemView {
       }
       this.urlInput.value = f.path;
       this.mountNativePlayer(this.app.vault.getResourcePath(f), { startAt, title: link.title });
+      this.loadSummaryPanel().catch(() => {});
       return;
     }
 
@@ -2951,6 +2952,7 @@ class VideoPlayerView extends ItemView {
     if (link.kind === "direct") {
       this.urlInput.value = link.url;
       this.mountNativePlayer(link.url, { startAt, title: link.title });
+      this.loadSummaryPanel().catch(() => {});
       return;
     }
 
@@ -3001,6 +3003,7 @@ class VideoPlayerView extends ItemView {
         fn: () => this.switchToDouyinWebview(),
       }],
     });
+    this.loadSummaryPanel().catch(() => {});
     this.setStatus("直链播放 · 点「抖音原页」可看评论");
   }
 
@@ -6046,7 +6049,7 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "folderapi") { await this.runFolderApiProbe(); return; }
     if (params && params.cmd === "favswitch") { await this.runFavSwitchSelftest(Number(params.i)); return; }
     if (params && params.cmd === "favopen") { await this.runFavOpenSelftest(Number(params.i)); return; }
-    if (params && params.cmd === "favgen") { await this.runFavGenSelftest(Number(params.i)); return; }
+    if (params && params.cmd === "favgen") { await this.runFavGenSelftest(Number(params.i), Number(params.k)); return; }
     if (params && params.cmd === "favfoldertest") { await this.runFavFolderSelftest(Number(params.i)); return; }
     if (params && params.cmd === "gallery") { await this.openFavGallery(); return; }
     if (params && params.cmd === "probe") { await this.runProbe(params.u); return; }
@@ -7226,7 +7229,7 @@ class VideoNoteStudio extends Plugin {
 
 
   /** 自测：从收藏夹取第一条，按新模板生成笔记（验证属性精简 + 无附件） */
-  async runFavGenSelftest(idx) {
+  async runFavGenSelftest(idx, k) {
     const out = { at: new Date().toISOString(), codeVersion: "favgen-test-1" };
     const modal = new Modal(this.app);
     const wv = document.createElement("webview");
@@ -7247,12 +7250,13 @@ class VideoNoteStudio extends Plugin {
     const got = await this.loadDouyinFolderIds(wv, typeof idx === "number" && idx >= 0 ? idx : 0);
     const ids = (got && got.ids) || [];
     out.idCount = ids.length;
-    const items = await this.fetchDouyinDetails(wv, ids.slice(0, 3));
+    const kk = Number.isFinite(Number(k)) && Number(k) >= 0 ? Number(k) : 0;
+    const items = await this.fetchDouyinDetails(wv, ids.slice(kk, kk + 3));
     const item = (items || []).find((x) => x && x.id && !x.broken);
     out.item = item ? { id: item.id, author: item.author, type: item.type, dur: item.dur } : null;
     if (item) {
       try {
-        const path = await this.importFavItem(item, "light", { reason: "selftest" });
+        const path = await this.importFavItem(item, "light", { reason: "selftest", summarize: true });
         out.notePath = String(path || "");
         const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
         if (file) out.head = (await this.app.vault.read(file)).slice(0, 700);
@@ -7262,6 +7266,16 @@ class VideoNoteStudio extends Plugin {
         if (path) {
           await this.app.workspace.openLinkText(path, "", false);
           out.opened = true;
+          await new Promise((r) => setTimeout(r, 5000));
+          const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
+          out.playerOpen = !!leaf;
+          if (leaf && leaf.view && leaf.view.containerEl) {
+            const root = leaf.view.containerEl;
+            const v = root.querySelector("video");
+            out.video = v ? { ready: v.readyState, dur: Math.round(v.duration || 0), err: v.error ? v.error.code : 0, paused: v.paused, srcHead: String(v.src || "").slice(0, 80) } : null;
+            out.ctlNative = !!root.querySelector(".vns-ctl");
+            out.ctlWebview = !!root.querySelector(".vns-wv-ctl");
+          }
         }
       } catch (e) { out.genErr = String(e.message || e); }
     }
@@ -8235,6 +8249,7 @@ class VideoNoteStudio extends Plugin {
     window.__vnsApi.v = 5;
     out.ok = true;
     out.installed = 'installed';
+    out.sign = !!window.__vnsSignReady;
   } catch (e) { out.err = String((e && e.message) || e); }
   return JSON.stringify(out);
 })()`;
@@ -8263,6 +8278,15 @@ class VideoNoteStudio extends Plugin {
       this._favPlainDownUntil = Date.now() + 15 * 60 * 1000;
       this.writeFavFolderProbe({ tag: "api-plain-down", at: new Date().toISOString(), path: String(path).slice(0, 80), status: st, err: e1.slice(0, 240) }).catch(() => {});
     }
+    // 精简模式被拒后要退回签名路径：先把签名器等一会儿（最多 6 秒），
+    // 否则退回那一刻签名器多半还没就绪，只会立刻报「签名器还没就绪」。
+    if (shapeFail) {
+      for (let i = 0; i < 12; i += 1) {
+        const sd = await this.installDouyinApi(wv).catch(() => null);
+        if (sd && sd.sign) break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
     const r2 = await this.rawCallDouyinApi(wv, path, extra);
     if (r2 && r2.ok) return r2;
     if (r2 && !r2.perr) r2.perr = "plain:" + e1.slice(0, 160);
@@ -8290,7 +8314,7 @@ class VideoNoteStudio extends Plugin {
     while (tries === 0 || Date.now() < deadline) {
       tries += 1;
       last = await this.installDouyinApi(wv).catch((e) => ({ ok: false, err: String((e && e.message) || e) }));
-      if (last && last.ok) return last;
+      if (last && last.ok && (last.sign || plainOn)) return last;
       if (tries >= 3) break;
       await new Promise((r) => setTimeout(r, 1500));
     }
