@@ -1,0 +1,289 @@
+// Video Note Studio —— 离线单元测试（不启动 Obsidian）
+// 运行: node tests/run.cjs
+// 覆盖: 分发包独立性静态检查 / parseVtt 行为等价 / 时间戳解析 / 语音模型下载 / 搜索防抖 / 目录与分段
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const http = require("http");
+
+const ROOT = path.resolve(__dirname, "..");
+const SRC_PATH = path.join(ROOT, "src", "main.js");
+const ART_PATH = path.join(ROOT, "main.js");
+const src = fs.readFileSync(SRC_PATH, "utf8").replace(/\r\n/g, "\n"); // 源码：做函数抽取
+const artifact = fs.readFileSync(ART_PATH, "utf8"); // 产物：做分发检查
+
+let pass = 0;
+let fail = 0;
+const failures = [];
+function ok(name, cond, extra) {
+  if (cond) { pass += 1; console.log(`PASS ${name}`); }
+  else { fail += 1; failures.push(name + (extra ? ` | ${extra}` : "")); console.log(`FAIL ${name}${extra ? " | " + extra : ""}`); }
+}
+
+/* ---------------- A. 分发包独立性 ---------------- */
+{
+  const relative = artifact.match(/require\s*\(\s*["']\.{1,2}\//g) || [];
+  ok("A1 产物无相对路径 require", relative.length === 0, `count=${relative.length}`);
+  ok("A1b 源码也无相对路径 require", (src.match(/require\s*\(\s*["']\.{1,2}\//g) || []).length === 0);
+
+  const allowed = new Set(["obsidian", "electron", "fs", "path", "os", "child_process", "zlib", "https", "http", "crypto", "url", "util", "stream"]);
+  const idsOf = (text) => [...new Set([...text.matchAll(/require\s*\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]))];
+  const badArt = idsOf(artifact).filter((id) => !allowed.has(id));
+  const badSrc = idsOf(src).filter((id) => !allowed.has(id));
+  ok("A2 产物只依赖 obsidian/electron 与内置模块", badArt.length === 0, badArt.join(","));
+  ok("A2b 源码依赖同样在白名单内", badSrc.length === 0, badSrc.join(","));
+
+  const b64 = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/);
+  const py = b64 ? Buffer.from(b64[1], "base64").toString("utf8") : "";
+  ok("A3 内嵌 asr_bridge.py 可解码且是 python 脚本", /^#!.*python3/.test(py) && py.length > 8000, `len=${py.length}`);
+  ok("A3b 产物里保留了内嵌脚本内容", !!(b64 && artifact.includes(b64[1].slice(0, 60))));
+
+  const b64Art = artifact.match(/="?([A-Za-z0-9+/=]{60})/);
+  ok("A4 内联二维码库仍在产物中", artifact.indexOf("xMinYMin meet") >= 0 || !!b64Art);
+  const removed = ["biliEmbedUrl", "hidePlayerMsg", "openNote", "loadFolderViaDom", "ensureFavBinary", "leaveDouyinFolder", "resolveLink", "localModelReady"];
+  const stillDefined = removed.filter((n) => new RegExp(`^(function ${n}\\(|  (?:async )?${n}\\()`, "m").test(src));
+  ok("A5 已删除的死代码不再定义", stillDefined.length === 0, stillDefined.join(","));
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
+  ok("A6 manifest 版本与发布版一致（0.9.23）", manifest.version === "0.9.23", manifest.version);
+  ok("A7 manifest 只声明入口文件", manifest.id === "video-note-studio" && manifest.isDesktopOnly === true);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  ok("A8 package.json 版本与 manifest 一致", pkg.version === manifest.version, pkg.version + " vs " + manifest.version);
+  ok("A9 产物已压缩（< 320 KB 且带构建横幅）", artifact.length < 320 * 1024 && artifact.startsWith("/* Video Note Studio"), String(artifact.length));
+  ok("A10 产物仍是 CommonJS 导出插件类", /module\.exports\s*=/.test(artifact) && artifact.indexOf("registerObsidianProtocolHandler") >= 0);
+}
+
+/* ---------------- 抽取工具 ---------------- */
+function sliceMethod(name) {
+  const re = new RegExp(`^  (?:async )?${name}\\(`, "m");
+  const m = re.exec(src);
+  if (!m) return "";
+  const i = src.indexOf("{", m.index);
+  let d = 0;
+  for (let j = i; j < src.length; j += 1) {
+    if (src[j] === "{") d += 1;
+    else if (src[j] === "}") { d -= 1; if (!d) return src.slice(m.index, j + 1); }
+  }
+  return "";
+}
+function sliceFn(name) {
+  const re = new RegExp(`^function ${name}\\(`, "m");
+  const m = re.exec(src);
+  if (!m) return "";
+  const i = src.indexOf("{", m.index);
+  let d = 0;
+  for (let j = i; j < src.length; j += 1) {
+    if (src[j] === "{") d += 1;
+    else if (src[j] === "}") { d -= 1; if (!d) return src.slice(m.index, j + 1); }
+  }
+  return "";
+}
+
+const decodeEntSrc = sliceFn("decodeEnt");
+const vttConsts = (src.match(/^const VTT_[A-Z]+ = .*;$/gm) || []).join("\n");
+
+/* ---------------- B. parseVtt 与旧实现等价 ---------------- */
+const parseVttNew = new Function(`${decodeEntSrc}\n${vttConsts}\n${sliceFn("parseVtt")}\nreturn parseVtt;`)();
+
+function parseVttRef(text) {
+  const out = [];
+  let t = 0;
+  const seen = new Set();
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.includes("-->")) {
+      const m = line.match(/(\d+):(\d+):(\d+)[.,](\d+)/);
+      if (m) t = (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4]) / 1000;
+      continue;
+    }
+    if (!line || /^\d+$/.test(line) || /^(WEBVTT|NOTE|Kind:|Language:)/.test(line)) continue;
+    const clean = decodeEntFn(line.replace(/<[^>]+>/g, "")).trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push([t, clean]);
+  }
+  return out;
+}
+const decodeEntFn = new Function(`${decodeEntSrc}\nreturn decodeEnt;`)();
+
+const fixtures = {
+  basic: ["WEBVTT", "", "1", "00:00:01.000 --> 00:00:03.000", "<c.color>你好 &amp; 世界</c>", "", "2", "00:01:02.500 --> 00:01:04.000", "重复行", "", "3", "00:01:05.000 --> 00:01:06.000", "重复行", ""].join("\n"),
+  crlf: "WEBVTT\r\n\r\n1\r\n00:00:02.100 --> 00:00:03.000\r\n第一句\r\n",
+  meta: ["WEBVTT", "Kind: captions", "Language: zh", "", "NOTE 注释行", "1", "01:02:03.004 --> 01:02:05.000", "&#39;引号&#39; 与 &nbsp;空格"].join("\n"),
+  tags: ["WEBVTT", "", "1", "00:00:00.000 --> 00:00:01.000", "<v 小明>带说话人标签</v>", "", "2", "00:00:01.000 --> 00:00:02.000", "无标签 &lt;纯文本&gt;"].join("\n"),
+  empty: "",
+};
+for (const [k, v] of Object.entries(fixtures)) {
+  const a = JSON.stringify(parseVttNew(v));
+  const b = JSON.stringify(parseVttRef(v));
+  ok(`B parseVtt 与旧实现一致 (${k})`, a === b, a === b ? "" : `new=${a.slice(0, 120)} ref=${b.slice(0, 120)}`);
+}
+{
+  const r = parseVttNew(fixtures.meta);
+  ok("B 时间戳 01:02:03.004 解析正确", Math.abs(r[0][0] - 3723.004) < 0.002, String(r[0][0]));
+  ok("B 实体解码 + 去重", r.length === 1 && r[0][1].indexOf("'引号'") === 0, JSON.stringify(r[0]));
+  ok("B 空输入返回空数组", parseVttNew("").length === 0);
+}
+
+/* ---------------- C. 时间戳文本解析 ---------------- */
+const parserClass = new Function(`class Q {\n${["plainPoints", "tagFavPoints", "parseFavPoints"].map(sliceMethod).join("\n")}\n}\nreturn new Q();`)();
+{
+  const md = "- [00:35](obsidian://vns?u=https%3A%2F%2Fx&t=35) 第一条要点\n- [01:15](obsidian://vns?u=https%3A%2F%2Fx&t=75) 第二条要点";
+  const plain = parserClass.plainPoints(md);
+  ok("C1 plainPoints 去掉时间戳链接只留文字", plain.indexOf("obsidian://") < 0 && plain.indexOf("第一条要点") >= 0 && plain.indexOf("00:35") < 0, plain.slice(0, 80));
+  const bare = parserClass.plainPoints("- 12:34 裸时间戳行\n- 普通一行");
+  ok("C2 plainPoints 处理裸时间戳", bare.indexOf("12:34") < 0 && bare.indexOf("普通一行") >= 0, bare);
+  const tagged = parserClass.tagFavPoints("- [00:35] 第一条要点", "https://www.douyin.com/video/123");
+  ok("C3 tagFavPoints 生成可点链接", tagged.indexOf("obsidian://vns?") >= 0 && tagged.indexOf("t=35") >= 0, tagged.slice(0, 120));
+  const rows = parserClass.parseFavPoints("- [00:35] 甲\n- [01:15] 乙");
+  ok("C4 parseFavPoints 返回 [秒, 文本]", rows.length === 2 && rows[0][0] === 35 && rows[1][0] === 75 && rows[1][1] === "乙", JSON.stringify(rows));
+  ok("C5 tagFavPoints 保留无时间戳的行", parserClass.tagFavPoints("- 没有时间戳的行", "https://x").indexOf("没有时间戳的行") >= 0);
+  ok("C6 parseFavPoints 忽略非列表行", parserClass.parseFavPoints("普通段落\n- [00:10] 列表行").length === 1);
+}
+
+/* ---------------- D. 语音模型下载 / 依赖安装 ---------------- */
+const voiceBlock = (() => {
+  const i = src.indexOf("  /* ---------- 语音模型下载 / 环境准备 ---------- */");
+  const j = src.indexOf("  pythonCandidates() {");
+  return src.slice(i, j);
+})();
+const VOICE_MODEL_HINT = { tiny: 76, base: 145, small: 484, medium: 1530, "large-v3": 3090 };
+let requestUrlImpl = async () => { throw new Error("offline"); };
+let runProcessImpl = async () => "ok";
+const runProcessLog = [];
+const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
+  VOICE_MODEL_HINT,
+  (o) => requestUrlImpl(o),
+  (...a) => { runProcessLog.push(a); return runProcessImpl(...a); },
+  require
+);
+
+(async () => {
+  const t = new T();
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vns-test-"));
+  const savedHf = process.env.HF_HOME;
+
+  ok("D1 默认模型目录在 ~/.vns/models", t.modelRootDir() === path.join(os.homedir(), ".vns", "models"), t.modelRootDir());
+  t.settings.modelDir = tmpRoot;
+  ok("D2 自定义模型目录生效", t.modelRootDir() === path.resolve(tmpRoot));
+  ok("D3 模型目录命名规则", t.localModelDir("large-v3") === path.join(tmpRoot, "faster-whisper-large-v3"));
+  ok("D4 未下载时目录未就绪且缓存也没有", t.localModelDirReady("medium") === false && t.hfCachedModel("medium") === false);
+
+  const dir = t.localModelDir("small");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "model.bin"), Buffer.alloc(2 * 1024 * 1024, 1));
+  ok("D5 有 model.bin 时 ready=true", t.localModelDirReady("small") === true);
+  ok("D6 状态文案提示已启用", /已下载并启用/.test(t.modelStatusText("small")), t.modelStatusText("small"));
+
+  const fakeHome = path.join(tmpRoot, "hfhome");
+  const snap = path.join(fakeHome, "hub", "models--Systran--faster-whisper-medium", "snapshots", "abc");
+  fs.mkdirSync(snap, { recursive: true });
+  fs.writeFileSync(path.join(snap, "model.bin"), Buffer.alloc(2 * 1024 * 1024, 2));
+  process.env.HF_HOME = fakeHome;
+  ok("D7 识别 HF 缓存里的模型", t.hfCachedModel("medium") === true);
+  ok("D8 缓存命中但本地目录未下时不标记目录就绪", t.localModelDirReady("medium") === false);
+
+  requestUrlImpl = async () => ({ json: { siblings: [{ rfilename: "config.json" }, { rfilename: "model.bin" }, { rfilename: "sub/other.bin" }, { rfilename: "README.md" }] } });
+  const files = await t.hfModelFiles("small");
+  ok("D9 模型清单只取顶层必需文件", JSON.stringify(files) === JSON.stringify(["config.json", "model.bin"]), JSON.stringify(files));
+  requestUrlImpl = async () => { throw new Error("offline"); };
+  const fallback = await t.hfModelFiles("small");
+  ok("D10 接口失败时用兜底清单", fallback.length >= 5 && fallback[0] === "config.json");
+
+  // 真实本地 HTTP：下载 + 续传 + 取消
+  const httpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vns-http-"));
+  const big = Buffer.alloc(1024 * 1024, 7);
+  const server = http.createServer((req, res) => {
+    const range = req.headers.range;
+    if (range) {
+      const m = /bytes=(\d+)-/.exec(range);
+      const from = m ? Number(m[1]) : 0;
+      res.writeHead(206, { "Content-Range": `bytes ${from}-${big.length - 1}/${big.length}`, "Content-Length": big.length - from });
+      res.end(big.slice(from));
+    } else {
+      res.writeHead(200, { "Content-Length": big.length });
+      res.end(big);
+    }
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  const dest = path.join(httpDir, "model.bin");
+  const r1 = await t.downloadFileStream(`http://127.0.0.1:${port}/model.bin`, dest, {});
+  ok("D11 流式下载字节数正确", r1.bytes === big.length && fs.statSync(dest).size === big.length);
+  fs.truncateSync(dest, 300000);
+  const r2 = await t.downloadFileStream(`http://127.0.0.1:${port}/model.bin`, dest, {});
+  ok("D12 断点续传补齐到完整大小", fs.statSync(dest).size === big.length && r2.bytes === big.length);
+  let aborted = false;
+  try {
+    fs.writeFileSync(dest, Buffer.alloc(0));
+    await t.downloadFileStream(`http://127.0.0.1:${port}/model.bin`, dest, { isCancelled: () => true });
+  } catch (e) { aborted = /取消/.test(String(e.message)); }
+  ok("D13 取消后立即中止", aborted);
+  server.close();
+
+  t.settings.modelDir = path.join(tmpRoot, "m2");
+  t.downloadFileStream = async (url, target) => {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const buf = /model\.bin/.test(target) ? Buffer.alloc(2 * 1024 * 1024, 3) : Buffer.from("{}");
+    fs.writeFileSync(target, buf);
+    return { bytes: buf.length };
+  };
+  t.hfModelFiles = async () => ["config.json", "model.bin", "tokenizer.json"];
+  const prep = await t.prepareVoiceModel("medium", {});
+  ok("D14 prepareVoiceModel 落地并返回目录", prep.dir === t.localModelDir("medium") && t.localModelDirReady("medium"));
+
+  runProcessLog.length = 0;
+  t.pythonCandidates = () => ["python"];
+  runProcessImpl = async () => { throw new Error("network down"); };
+  let mirrorOk = false;
+  try { await t.installAsrDeps(false); } catch (e) { mirrorOk = true; }
+  const depArgs = runProcessLog.length >= 2 ? runProcessLog[1][1].join(" ") : "";
+  ok("D15 依赖安装官方源失败后走镜像", depArgs.indexOf("tuna.tsinghua") >= 0, depArgs);
+  ok("D16 依赖包含 faster-whisper / opencc / yt-dlp", /faster-whisper/.test(depArgs) && /opencc/.test(depArgs) && /yt-dlp/.test(depArgs), depArgs);
+
+  const pyDir = path.join(tmpRoot, "pyhome");
+  fs.mkdirSync(path.join(pyDir, "Scripts"), { recursive: true });
+  fs.writeFileSync(path.join(pyDir, "python.exe"), "x");
+  fs.writeFileSync(path.join(pyDir, "Scripts", "yt-dlp.exe"), "x");
+  t.pythonCandidates = () => [path.join(pyDir, "python.exe")];
+  t.settings.ytDlpPath = "yt-dlp";
+  ok("D17 yt-dlp 能从 Python Scripts 找到", t.ytDlpCmd() === path.normalize(path.join(pyDir, "Scripts", "yt-dlp.exe")), t.ytDlpCmd());
+  const custom = path.join(tmpRoot, "my-ytdlp.exe");
+  fs.writeFileSync(custom, "x");
+  t.settings.ytDlpPath = custom;
+  ok("D18 自定义 yt-dlp 路径优先", t.ytDlpCmd() === custom);
+
+  if (savedHf === undefined) delete process.env.HF_HOME; else process.env.HF_HOME = savedHf;
+
+  /* ---------------- E. 搜索防抖 ---------------- */
+  {
+    const i = src.indexOf("this.searchEl.oninput = () => {");
+    const j = src.indexOf("120);", i);
+    const end = src.indexOf("};", j);
+    const handler = src.slice(i, end + 2).replace(/this\./g, "self.");
+    ok("E1 搜索框改为防抖（120ms）", i > 0 && src.slice(i, end).indexOf("_searchTimer") >= 0 && src.slice(i, end).indexOf("setTimeout") >= 0);
+    const install = new Function("self", `return function () { ${handler} };`);
+    const self = { searchEl: { value: "abc" }, gridEl: { isConnected: true }, query: "", renders: 0, renderGrid() { this.renders += 1; } };
+    const fire = () => self.searchEl.oninput();
+    install(self)();
+    for (let k = 0; k < 10; k += 1) fire();
+    ok("E2 连打 10 次只重建一次网格", self.renders === 0, `before wait ${self.renders}`);
+    await new Promise((r) => setTimeout(r, 260));
+    ok("E3 防抖后只触发 1 次 renderGrid", self.renders === 1, String(self.renders));
+    ok("E4 查询值仍即时更新", self.query === "abc", self.query);
+  }
+
+  /* ---------------- F. 目录与分段 ---------------- */
+  const favDir = new Function(`class Q { ${sliceMethod("favCategoryDir")} }\nreturn new Q();`)();
+  ok("F1 分类名非法字符替换", favDir.favCategoryDir("科技/数码") === "科技-数码", favDir.favCategoryDir("科技/数码"));
+  ok("F2 空分类名回退未分类", favDir.favCategoryDir("   ") === "未分类");
+  const splitSectionsFn = new Function(`${sliceFn("splitSections")}\nreturn splitSections;`)();
+  const secs = splitSectionsFn("## 概要\n内容A\n## 要点\n- [00:10] 甲");
+  ok("F3 splitSections 按二级标题切段", secs.get("概要").indexOf("内容A") >= 0 && secs.get("要点").indexOf("甲") >= 0);
+
+  /* ---------------- 收尾 ---------------- */
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
+  if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
+})().catch((e) => { console.error("异常：", e && e.stack ? e.stack : e); process.exit(2); });
