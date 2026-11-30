@@ -2585,6 +2585,7 @@ const DEFAULT_SETTINGS = {
   biliNativeQn: 80,
   pythonPath: "python",
   asrModel: "small",
+  modelDir: "",
   asrLanguage: "",
   asrDevice: "auto",
   asrGlossary: "",
@@ -5204,6 +5205,32 @@ class VnsSettingTab extends PluginSettingTab {
         b.setDisabled(true);
         try { new Notice(await this.plugin.testBridge(), 12000); } finally { b.setDisabled(false); }
       }));
+    const voiceModelSetting = new Setting(containerEl).setName("语音模型文件")
+      .setDesc("下载 faster-whisper 权重到本地（不下载也能用，首次转录会自动联网拉取）")
+      .addButton((b) => b.setButtonText("下载模型").setCta().onClick(() => {
+        new VoiceModelSetupModal(this.app, this.plugin, { onDone: () => this.display() }).open();
+      }));
+    try {
+      const voiceText = this.plugin.modelStatusText(s.asrModel);
+      if (voiceText) voiceModelSetting.setDesc(voiceText);
+    } catch (e) { /* ignore */ }
+    new Setting(containerEl).setName("Python 依赖")
+      .setDesc("faster-whisper + opencc（转录必需）；GPU 加速需另装约 1 GB 的 CUDA 运行库")
+      .addButton((b) => b.setButtonText("安装/更新").onClick(async () => {
+        b.setDisabled(true);
+        const n = new Notice("正在安装 faster-whisper + opencc…（1–3 分钟）", 0);
+        try { await this.plugin.installAsrDeps(false); new Notice("依赖安装完成，可点「运行测试」确认", 8000); }
+        catch (e) { new Notice(`安装失败：${(e && e.message) || e}`, 15000); }
+        finally { try { n.hide(); } catch (e) { /* ignore */ } b.setDisabled(false); }
+      }))
+      .addButton((b) => b.setButtonText("安装 GPU 加速").onClick(async () => {
+        b.setDisabled(true);
+        const n = new Notice("正在安装 CUDA 运行库…（约 1 GB，视网速 2–10 分钟）", 0);
+        try { await this.plugin.installAsrDeps(true); new Notice("GPU 加速组件安装完成，可点「运行测试」确认设备", 9000); }
+        catch (e) { new Notice(`安装失败：${(e && e.message) || e}`, 15000); }
+        finally { try { n.hide(); } catch (e) { /* ignore */ } b.setDisabled(false); }
+      }));
+    text("模型存放目录", "modelDir", "留空 = 用户目录下 .vns/models；下载或手动放好后，转录会直接用它", "");
 
     containerEl.createEl("h3", { text: "模型 API" });
     new Setting(containerEl).setName("使用 magpie 路由").setDesc("直连本机 magpie 网关（OpenAI 兼容），无需 API Key；开启后忽略下方 Base URL / Key / 模型")
@@ -5260,6 +5287,15 @@ class VnsSettingTab extends PluginSettingTab {
       text("API Key", "llmApiKey", "只存在本机 data.json", "");
       text("对话模型", "llmModel", "用于摘要/翻译/拆书/Canvas", "deepseek-chat");
       text("视觉模型", "visionModel", "用于 OCR；留空则 OCR 不可用", "gpt-4o-mini");
+      new Setting(containerEl).setName("测试模型连接").setDesc("发一条最小请求，确认 Base URL / Key / 模型名可用")
+        .addButton((b) => b.setButtonText("测试").onClick(async () => {
+          b.setDisabled(true);
+          try {
+            const reply = await chat(this.plugin.settings, [{ role: "user", content: "只回复两个字：通了" }], { maxTokens: 16 });
+            new Notice(`模型可用 → ${reply}`, 8000);
+          } catch (e) { new Notice(`模型不可用：${(e && e.message) || e}`, 12000); }
+          finally { b.setDisabled(false); }
+        }));
     }
     toggle("生成笔记时自动摘要", "autoSummarize");
     toggle("深度笔记（章节 / 概念 / 金句 / 行动清单）", "deepNotes", "开着 = 笔记有带时间戳的章节大纲、关键概念、金句和行动清单，长视频分段提炼不会丢后半段；关掉退回旧的「概要 + 要点」两节");
@@ -5339,6 +5375,125 @@ function runProcess(bin, args, cwd, timeoutMs) {
       else reject(new Error((err || `退出码 ${code}`).trim().slice(-800)));
     });
   });
+}
+
+/* ---------- 语音模型下载 ---------- */
+
+const VOICE_MODELS = ["tiny", "base", "small", "medium", "large-v3"];
+const VOICE_MODEL_HINT = { tiny: 76, base: 145, small: 484, medium: 1530, "large-v3": 3090 }; // MB 估算，仅用于进度提示
+
+class VoiceModelSetupModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.opts = opts || {};
+    this.model = String((plugin.settings && plugin.settings.asrModel) || "small").trim() || "small";
+    this.cancelled = false;
+    this.running = false;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("h2", { text: "下载语音模型" });
+    contentEl.createEl("p", {
+      text: "从 hf-mirror.com 下载 faster-whisper 模型到本地，下完直接用于转录，之后不用再联网拉权重。模型越大越准、也越慢。",
+    });
+    new Setting(contentEl)
+      .setName("模型")
+      .setDesc("large-v3 约 3 GB（推荐），small 约 480 MB（快）")
+      .addDropdown((d) => {
+        for (const m of VOICE_MODELS) d.addOption(m, m);
+        d.setValue(this.model);
+        d.onChange((v) => { this.model = v; this.renderState(); });
+      });
+    this.infoEl = contentEl.createEl("div");
+    this.infoEl.style.cssText = "font-size:12px;opacity:.75;margin:6px 0;word-break:break-all";
+    const bar = contentEl.createEl("div");
+    bar.style.cssText = "height:8px;border-radius:4px;background:var(--background-modifier-border);overflow:hidden;margin:10px 0";
+    this.fillEl = bar.createEl("div");
+    this.fillEl.style.cssText = "height:100%;width:0%;background:var(--interactive-accent);transition:width .2s";
+    this.statEl = contentEl.createEl("div");
+    this.statEl.style.cssText = "font-family:var(--font-monospace);font-size:12px;min-height:18px;word-break:break-all";
+    const row = new Setting(contentEl);
+    this.startBtn = row.addButton((b) => b.setButtonText("开始下载").setCta().onClick(() => this.start()));
+    row.addButton((b) => b.setButtonText("取消").onClick(() => { this.cancelled = true; this.setStat("正在取消…"); }));
+    row.addButton((b) => b.setButtonText("关闭").onClick(() => this.close()));
+    this.renderState();
+  }
+
+  onClose() {
+    this.cancelled = true;
+    this.contentEl.empty();
+  }
+
+  setStat(t) {
+    if (this.statEl) this.statEl.setText(String(t));
+  }
+
+  fmtMB(n) {
+    return `${(Number(n || 0) / 1048576).toFixed(1)} MB`;
+  }
+
+  renderState() {
+    const name = this.model;
+    const dir = this.plugin.localModelDir(name);
+    if (this.plugin.localModelDirReady(name)) {
+      const mb = Math.round(this.plugin.modelDirBytes(name) / 1048576);
+      this.infoEl.setText(`已下载：${dir}（${mb} MB）。再点「开始下载」会校验并补齐缺失文件。`);
+    } else if (this.plugin.hfCachedModel(name)) {
+      this.infoEl.setText("这个模型 faster-whisper 已经自动下过（在 HF 缓存里），可以直接转录；再下载会另存一份到上面的目录。");
+    } else {
+      const hint = VOICE_MODEL_HINT[name] || 0;
+      this.infoEl.setText(`将下载到：${dir}${hint ? `｜预计约 ${hint} MB` : ""}`);
+    }
+  }
+
+  update(p) {
+    if (!p) return;
+    if (p.skipped) { this.setStat(`跳过 ${p.file}（该模型不含此文件）`); return; }
+    const fTotal = Number(p.fileTotal) || 0;
+    const fGot = Number(p.fileBytes) || 0;
+    const pct = fTotal > 0 ? Math.min(100, Math.round((fGot / fTotal) * 100)) : 0;
+    if (this.fillEl) this.fillEl.style.width = `${pct}%`;
+    const parts = [`${p.file || ""} ${Number(p.fileIndex) + 1}/${p.fileCount || 1}`];
+    if (fTotal > 0) parts.push(`${this.fmtMB(fGot)} / ${this.fmtMB(fTotal)} · ${pct}%`);
+    else parts.push(this.fmtMB(fGot));
+    const speed = Number(p.speed) || 0;
+    if (speed > 0) parts.push(`${(speed / 1048576).toFixed(1)} MB/s`);
+    if (p.hintMB) parts.push(`累计 ${this.fmtMB(p.got)} / 约 ${p.hintMB} MB`);
+    this.setStat(parts.join("｜"));
+  }
+
+  async start() {
+    if (this.running) return;
+    this.running = true;
+    this.cancelled = false;
+    if (this.startBtn) this.startBtn.setDisabled(true);
+    this.setStat("准备中…");
+    try {
+      const r = await this.plugin.prepareVoiceModel(this.model, {
+        isCancelled: () => this.cancelled,
+        onProgress: (p) => { if (p && !p.done) this.update(p); },
+      });
+      this.plugin.settings.asrModel = this.model;
+      try { await this.plugin.saveSettings(); } catch (e) { /* ignore */ }
+      if (this.fillEl) this.fillEl.style.width = "100%";
+      this.setStat(`完成：${this.model}（${this.fmtMB(r.bytes)}）`);
+      new Notice(`语音模型 ${this.model} 已就绪，可以直接转录了`, 9000);
+      if (typeof this.opts.onDone === "function") this.opts.onDone();
+    } catch (e) {
+      const errText = String((e && e.message) || e);
+      if (this.cancelled) this.setStat("已取消（已下载的部分会保留，下次续传）");
+      else {
+        this.setStat(`失败：${errText}`);
+        new Notice(`模型下载失败：${errText}`, 12000);
+      }
+    } finally {
+      this.running = false;
+      if (this.startBtn) this.startBtn.setDisabled(false);
+    }
+  }
 }
 
 /* ============================ 拆书 ============================ */
@@ -5911,6 +6066,290 @@ class VideoNoteStudio extends Plugin {
       console.debug("[vns] 同步 asr_bridge.py 失败", e);
       return "";
     }
+  }
+
+  /* ---------- 语音模型下载 / 环境准备 ---------- */
+
+  modelRootDir() {
+    try {
+      const nodePath = require("path");
+      const custom = String(this.settings.modelDir || "").trim();
+      if (custom) return nodePath.resolve(custom);
+      return nodePath.join(require("os").homedir(), ".vns", "models");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  localModelDir(model) {
+    const root = this.modelRootDir();
+    const name = String(model || "small").trim() || "small";
+    if (!root) return "";
+    try { return require("path").join(root, `faster-whisper-${name}`); } catch (e) { return ""; }
+  }
+
+  localModelDirReady(model) {
+    const dir = this.localModelDir(model);
+    if (!dir) return false;
+    try {
+      const st = require("fs").statSync(require("path").join(dir, "model.bin"));
+      return st.size > 1024 * 1024;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** faster-whisper 自己下到 HF 缓存里的权重也算“能用”，避免让人重复下 3 GB */
+  hfCachedModel(model) {
+    const name = String(model || "small").trim() || "small";
+    const fs = require("fs");
+    const nodePath = require("path");
+    const hubDirs = [];
+    const envHub = String(process.env.HF_HUB_CACHE || process.env.HUGGINGFACE_HUB_CACHE || "").trim();
+    if (envHub) hubDirs.push(envHub);
+    const envHome = String(process.env.HF_HOME || "").trim();
+    if (envHome) hubDirs.push(nodePath.join(envHome, "hub"));
+    try { hubDirs.push(nodePath.join(require("os").homedir(), ".cache", "huggingface", "hub")); } catch (e) { /* ignore */ }
+    const repo = `models--Systran--faster-whisper-${name}`;
+    for (const hub of hubDirs) {
+      try {
+        const snapRoot = nodePath.join(hub, repo, "snapshots");
+        for (const snap of fs.readdirSync(snapRoot)) {
+          try {
+            if (fs.statSync(nodePath.join(snapRoot, snap, "model.bin")).size > 1024 * 1024) return true;
+          } catch (e) { /* ignore */ }
+        }
+      } catch (e) { /* ignore */ }
+    }
+    return false;
+  }
+
+  localModelReady(model) {
+    return this.localModelDirReady(model) || this.hfCachedModel(model);
+  }
+
+  modelDirBytes(model) {
+    const dir = this.localModelDir(model);
+    if (!dir) return 0;
+    let total = 0;
+    try {
+      const fs = require("fs");
+      const nodePath = require("path");
+      for (const f of fs.readdirSync(dir)) {
+        try { total += fs.statSync(nodePath.join(dir, f)).size; } catch (e) { /* ignore */ }
+      }
+    } catch (e) { /* ignore */ }
+    return total;
+  }
+
+  modelStatusText(model) {
+    const name = String(model || "small").trim() || "small";
+    if (this.localModelDirReady(name)) {
+      const mb = Math.round(this.modelDirBytes(name) / 1048576);
+      return `当前模型 ${name}：已下载并启用（${mb} MB）`;
+    }
+    if (this.hfCachedModel(name)) {
+      return `当前模型 ${name}：已在 faster-whisper 缓存中，可直接转录（不必重复下载）`;
+    }
+    const hint = VOICE_MODEL_HINT[name];
+    return `当前模型 ${name}：尚未下载${hint ? `（约 ${hint} MB）` : ""}，首次转录会自动联网拉取，也可点右边「下载模型」提前下好`;
+  }
+
+  async hfModelFiles(model) {
+    const name = String(model || "small").trim() || "small";
+    const id = `Systran/faster-whisper-${name}`;
+    const order = ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "vocabulary.json", "preprocessor_config.json"];
+    try {
+      const r = await requestUrl({ url: `https://hf-mirror.com/api/models/${id}`, method: "GET", throw: false });
+      const j = (r && r.json) || {};
+      const names = (j.siblings || []).map((x) => x && x.rfilename).filter((n) => n && n.indexOf("/") < 0);
+      if (names.length) {
+        const picked = order.filter((n) => names.indexOf(n) >= 0);
+        const extra = names.filter((n) => picked.indexOf(n) < 0 && /\.(json|txt)$/.test(n));
+        return picked.concat(extra);
+      }
+    } catch (e) { /* 接口不通时用兜底清单，缺的文件按 404 跳过 */ }
+    return ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "vocabulary.json", "preprocessor_config.json"];
+  }
+
+  downloadFileStream(url, dest, opts) {
+    const o = opts || {};
+    const fs = require("fs");
+    const nodePath = require("path");
+    const httpsMod = require("https");
+    const httpMod = require("http");
+    fs.mkdirSync(nodePath.dirname(dest), { recursive: true });
+    let start = 0;
+    try { start = fs.statSync(dest).size; } catch (e) { start = 0; }
+    const onProgress = typeof o.onProgress === "function" ? o.onProgress : () => {};
+    const isCancelled = typeof o.isCancelled === "function" ? o.isCancelled : () => false;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = (e) => { if (settled) return; settled = true; reject(e instanceof Error ? e : new Error(String(e))); };
+      const done = (v) => { if (settled) return; settled = true; resolve(v); };
+      const go = (target, hops) => {
+        if (isCancelled()) return fail(new Error("已取消"));
+        const mod = String(target).indexOf("http:") === 0 ? httpMod : httpsMod;
+        const headers = {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          Accept: "*/*",
+        };
+        if (start > 0) headers.Range = `bytes=${start}-`;
+        const req = mod.get(target, { headers }, (res) => {
+          const code = Number(res.statusCode) || 0;
+          if (code >= 300 && code < 400 && res.headers.location) {
+            res.resume();
+            if (hops <= 0) return fail(new Error("下载地址重定向太多次"));
+            let next = "";
+            try { next = new URL(res.headers.location, target).toString(); } catch (e) { return fail(new Error("下载地址无效")); }
+            return go(next, hops - 1);
+          }
+          if (code === 416) { res.resume(); return done({ bytes: start, total: start, skipped: true }); }
+          if (code !== 200 && code !== 206) {
+            res.resume();
+            return fail(new Error(`HTTP ${code}`));
+          }
+          const resumed = code === 206 && start > 0;
+          const cr = String(res.headers["content-range"] || "");
+          const total = resumed ? Number(cr.split("/")[1]) || 0 : Number(res.headers["content-length"]) || 0;
+          const out = fs.createWriteStream(dest, { flags: resumed ? "a" : "w" });
+          let got = resumed ? start : 0;
+          let lastTick = 0;
+          let lastBytes = 0;
+          let speed = 0;
+          out.on("error", (e) => fail(e));
+          res.on("error", (e) => fail(e));
+          res.on("data", (chunk) => {
+            if (isCancelled()) {
+              try { req.destroy(); } catch (e) { /* ignore */ }
+              try { out.destroy(); } catch (e) { /* ignore */ }
+              return fail(new Error("已取消"));
+            }
+            if (!out.write(chunk)) {
+              res.pause();
+              out.once("drain", () => { try { res.resume(); } catch (e) { /* ignore */ } });
+            }
+            got += chunk.length;
+            const now = Date.now();
+            if (now - lastTick > 400) {
+              speed = Math.round(((got - lastBytes) * 1000) / Math.max(1, now - lastTick));
+              lastTick = now;
+              lastBytes = got;
+              onProgress({ got, total, speed });
+            }
+          });
+          res.on("end", () => {
+            out.end(() => {
+              if (total > 0 && got < total) return fail(new Error(`下载不完整（${got}/${total} 字节）`));
+              onProgress({ got, total, speed, done: true });
+              done({ bytes: got, total });
+            });
+          });
+        });
+        req.on("error", (e) => fail(e));
+        req.setTimeout(Number(o.timeoutMs) || 10 * 60 * 1000, () => {
+          try { req.destroy(); } catch (e) { /* ignore */ }
+          fail(new Error("下载超时"));
+        });
+      };
+      go(url, 6);
+    });
+  }
+
+  async prepareVoiceModel(model, opts) {
+    const o = opts || {};
+    const fs = require("fs");
+    const nodePath = require("path");
+    const name = String(model || "small").trim() || "small";
+    const dir = this.localModelDir(name);
+    if (!dir) throw new Error("模型目录不可用，请检查「模型存放目录」设置");
+    fs.mkdirSync(dir, { recursive: true });
+    const files = await this.hfModelFiles(name);
+    const hintMB = VOICE_MODEL_HINT[name] || 0;
+    const report = (p) => { if (typeof o.onProgress === "function") o.onProgress(p); };
+    let finished = 0;
+    for (let i = 0; i < files.length; i += 1) {
+      if (typeof o.isCancelled === "function" && o.isCancelled()) throw new Error("已取消");
+      const f = files[i];
+      const dest = nodePath.join(dir, f);
+      const url = `https://hf-mirror.com/Systran/faster-whisper-${name}/resolve/main/${encodeURIComponent(f)}`;
+      const base = finished;
+      try {
+        const r = await this.downloadFileStream(url, dest, {
+          isCancelled: o.isCancelled,
+          onProgress: (p) => report({
+            file: f,
+            fileIndex: i,
+            fileCount: files.length,
+            fileBytes: p.got,
+            fileTotal: p.total,
+            got: base + p.got,
+            speed: p.speed,
+            hintMB,
+          }),
+        });
+        finished = base + (Number(r && r.bytes) || 0);
+      } catch (e) {
+        if (/HTTP 404/.test(String((e && e.message) || e))) {
+          report({ file: f, skipped: true, got: finished, hintMB });
+          continue;
+        }
+        throw e;
+      }
+    }
+    if (!this.localModelDirReady(name)) throw new Error("下载结束但没找到可用的 model.bin，请重试");
+    report({ done: true, got: finished, hintMB });
+    return { dir, bytes: finished };
+  }
+
+  /**
+   * pip 安装转录依赖。gpu=true 时装 CUDA 运行库（可选，约 1 GB）。
+   * 默认先走官方源，失败再用清华镜像重试一次。
+   */
+  async installAsrDeps(gpu) {
+    const pkgs = gpu
+      ? ["nvidia-cublas-cu12", "nvidia-cudnn-cu12", "nvidia-cuda-nvrtc-cu12"]
+      : ["faster-whisper", "opencc-python-reimplemented", "yt-dlp"];
+    const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
+    let lastErr = null;
+    for (const bin of this.pythonCandidates()) {
+      try {
+        try {
+          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", ...pkgs], undefined, 20 * 60 * 1000);
+        } catch (e) {
+          lastErr = e;
+          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "-i", mirror, ...pkgs], undefined, 20 * 60 * 1000);
+        }
+      } catch (e) {
+        lastErr = e;
+        if (/ENOENT|无法运行|not found|不是内部或外部命令/i.test(String((e && e.message) || e))) continue;
+        break;
+      }
+    }
+    throw lastErr || new Error("没找到可用的 Python，请先在设置里填对「Python 路径」");
+  }
+
+  /** yt-dlp 可执行文件：自定义路径 → PATH 默认名 → Python 的 Scripts 目录（pip 装的那份） */
+  ytDlpCmd() {
+    const fs = require("fs");
+    const nodePath = require("path");
+    const custom = String(this.settings.ytDlpPath || "").trim();
+    const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch (e) { return false; } };
+    if (custom && (custom.indexOf("/") >= 0 || custom.indexOf("\\") >= 0)) return custom;
+    const cands = [];
+    for (const py of this.pythonCandidates()) {
+      if (!py || py === "py" || py === "python3" || py === "python") continue;
+      try {
+        const dir = nodePath.dirname(py);
+        cands.push(nodePath.join(dir, "Scripts", "yt-dlp.exe"));
+        cands.push(nodePath.join(dir, "yt-dlp.exe"));
+        cands.push(nodePath.join(dir, "..", "Scripts", "yt-dlp.exe"));
+      } catch (e) { /* ignore */ }
+    }
+    for (const c of cands) {
+      try { if (isFile(c)) return nodePath.normalize(c); } catch (e) { /* ignore */ }
+    }
+    return custom || "yt-dlp";
   }
 
   pythonCandidates() {
@@ -8989,7 +9428,8 @@ class VideoNoteStudio extends Plugin {
 
   /** yt-dlp 取元数据（抖音需要新鲜 Cookie） */
   async ytDlpJson(url, extraArgs = []) {
-    if (!cp || !this.settings.ytDlpPath) throw new Error("没有可用的 yt-dlp");
+    const ytDlp = this.ytDlpCmd();
+    if (!cp || !ytDlp) throw new Error("没有可用的 yt-dlp");
     const fs = require("fs");
     const os = require("os");
     const pathApi = require("path");
@@ -8997,7 +9437,7 @@ class VideoNoteStudio extends Plugin {
     try {
       const args = ["--dump-single-json", "--skip-download", "--no-warnings", "--no-playlist",
         ...extraArgs, url];
-      const out = await runProcess(this.settings.ytDlpPath, args, tmp, 90 * 1000);
+      const out = await runProcess(this.ytDlpCmd(), args, tmp, 90 * 1000);
       const line = String(out).trim().split(/\r?\n/).filter(Boolean).pop() || "{}";
       return JSON.parse(line);
     } finally {
@@ -9395,7 +9835,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   async fetchTranscript(link) {
-    if (!cp || !this.settings.ytDlpPath) return [];
+    if (!cp || !this.ytDlpCmd()) return [];
     if (!["bilibili", "youtube", "douyin", "direct"].includes(link.kind)) return [];
     const os = require("os");
     const pathApi = require("path");
@@ -9413,7 +9853,7 @@ class VideoNoteStudio extends Plugin {
         if (this.douyinCookieHeader()) args.push("--add-header", `Cookie: ${this.douyinCookieHeader()}`);
       }
       args.push("-o", pathApi.join(tmp, "sub.%(ext)s"), link.url);
-      await runProcess(this.settings.ytDlpPath, args, tmp);
+      await runProcess(this.ytDlpCmd(), args, tmp);
       const files = fs.readdirSync(tmp).filter((f) => f.endsWith(".vtt"));
       if (!files.length) return [];
       const raw = fs.readFileSync(pathApi.join(tmp, files[0]), "utf8");
@@ -9437,15 +9877,18 @@ class VideoNoteStudio extends Plugin {
     const hasFile = !!(script && fs.existsSync(script));
     const embeddedSource = Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8");
     const workDir = hasFile ? nodePath.dirname(script) : require("os").tmpdir();
+    const askModel = String(this.settings.asrModel || "small").trim() || "small";
+    // 本地已下载就直接喂目录给 faster-whisper，省掉每次联网校验权重
+    const modelArg = this.localModelDirReady(askModel) ? this.localModelDir(askModel) : askModel;
     let lastErr = "";
     for (const bin of this.pythonCandidates()) {
       try {
         const bridgeArgs = hasFile ? [script] : ["-c", embeddedSource];
         bridgeArgs.push(
           "--url", link.url,
-          "--model", this.settings.asrModel || "small",
+          "--model", modelArg,
           "--language", this.settings.asrLanguage || "",
-          "--ytdlp", this.settings.ytDlpPath || "yt-dlp",
+          "--ytdlp", this.ytDlpCmd(),
         );
         if (this.settings.asrDevice) bridgeArgs.push("--device", this.settings.asrDevice);
         const gl = String(this.settings.asrGlossary || "").trim();
