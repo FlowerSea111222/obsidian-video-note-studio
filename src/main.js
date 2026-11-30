@@ -2488,6 +2488,18 @@ function extractUrl(raw) {
   return s.replace(tail, "");
 }
 
+/** 从抖音文案里挑一句像标题的（跳过纯链接行、去掉话题/艾特标签） */
+function douyinTitleFromDesc(desc) {
+  const rows = String(desc || "").split(/[\n\r]+/).map((x) => x.trim());
+  for (const r of rows) {
+    if (r.length < 6 || /^https?:/i.test(r)) continue;
+    // 去掉话题/艾特标签与夹带的链接，避免把 URL 当标题
+    const t = r.replace(/[#@]\S*/g, "").replace(/https?:\/\/\S+/g, "").trim();
+    if (t.length >= 6 && !/^https?:\/\//i.test(t)) return t.slice(0, 60);
+  }
+  return "";
+}
+
 /** 从各种抖音链接形态里取视频 id：/video/、/note/、/slides/、/share/video/、?modal_id=、?vid= */
 function douyinIdOf(rawUrl) {
   const u = String(rawUrl || "");
@@ -2586,7 +2598,8 @@ const DEFAULT_SETTINGS = {
   timestampMode: "inapp",
   ytDlpPath: "yt-dlp",
   asrEnabled: true,
-  biliNative: false,
+  biliNative: true,   // 0.9.25 起默认用原生播放器（与抖音同一个组件），失败自动回退内嵌
+  biliNativeMigrated: false,
   autoOpenPlayerOnNote: true,
   biliNativeQn: 80,
   pythonPath: "python",
@@ -3127,28 +3140,53 @@ class VideoPlayerView extends ItemView {
       const stream = await this.plugin.resolveBiliStream(link);
       this.biliStream = stream;
       this.setStatus("已解析直链，正在加载…");
+      const extraButtons = [{
+        label: "B站原页",
+        title: "切到 B站内嵌播放器（可看弹幕、评论）",
+        fn: () => this.switchToBiliEmbed(),
+      }];
       if (stream.mode === "dash") {
         const pick = this.plugin.pickDashStream(stream, stream.current);
         if (!pick.videoUrl) throw new Error("DASH 没有可用视频流");
-        this.mountNativePlayer(pick.videoUrl, {
+        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
+        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
+        this.mountNativePlayer(vUrl, {
           startAt,
           title: link.title,
-          audioSrc: pick.audioUrl,
+          audioSrc: aUrl,
           qualities: stream.qualities,
           currentQn: pick.qn,
+          extraButtons,
         });
       } else {
         const first = stream.durl[0];
         if (!first || !first.url) throw new Error("没有可用播放地址");
-        this.mountNativePlayer(first.url, {
+        const dUrl = await this.plugin.mediaProxyUrl(first.url);
+        this.mountNativePlayer(dUrl, {
           startAt,
           title: link.title,
           qualities: stream.qualities,
           currentQn: stream.current,
+          extraButtons,
         });
       }
       this.setStatus("就绪");
     } catch (e) {
+      try {
+        require("fs").writeFileSync(
+          require("path").join(require("os").tmpdir(), "vns-bili-fail.json"),
+          JSON.stringify({
+            at: new Date().toISOString(),
+            version: this.plugin.manifest.version,
+            bvid: link.id,
+            page: link.page || 1,
+            err: String((e && e.message) || e),
+            refererOk: !!this.plugin._biliRefererOk,
+            hasCookie: !!this.plugin.biliCookieHeader(),
+            cid: link.cid || "",
+          }, null, 2),
+        );
+      } catch (e2) { /* ignore */ }
       console.debug("[vns] B站 直链失败，回退 iframe", e.message);
       this.setStatus("直链失败，已回退内嵌播放器");
       if (!this.plugin._biliRefererOk) {
@@ -3159,6 +3197,16 @@ class VideoPlayerView extends ItemView {
       this.biliStream = null;
       this.mountIframe(embedFor(link, startAt));
     }
+  }
+
+  /** 原生直链 → B站 内嵌播放器（保留进度） */
+  switchToBiliEmbed() {
+    if (!this.link) return;
+    const t = this.currentTime() || 0;
+    this.biliStream = null;
+    this.mountIframe(embedFor(this.link, t));
+    this.setStatus("B站原页（内嵌）");
+    this.loadSummaryPanel().catch(() => {});
   }
 
   /** 切换 B站 画质 */
@@ -3173,10 +3221,12 @@ class VideoPlayerView extends ItemView {
       if (stream.mode === "dash") {
         const pick = this.plugin.pickDashStream(stream, qn);
         if (!pick.videoUrl) throw new Error(`${biliQualityLabel(qn)} 没有可用流`);
-        this.mountNativePlayer(pick.videoUrl, {
+        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
+        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
+        this.mountNativePlayer(vUrl, {
           startAt: current,
           title: this.link.title,
-          audioSrc: pick.audioUrl,
+          audioSrc: aUrl,
           qualities: stream.qualities,
           currentQn: pick.qn,
           autoplay: wasPlaying,
@@ -3749,6 +3799,22 @@ class VideoPlayerView extends ItemView {
           this.switchToDouyinWebview();
           return;
         }
+      }
+      if (this.link && this.link.kind === "bilibili") {
+        try {
+          require("fs").writeFileSync(
+            require("path").join(require("os").tmpdir(), "vns-bili-media.json"),
+            JSON.stringify({
+              at: new Date().toISOString(),
+              version: this.plugin.manifest.version,
+              srcHost: (() => { try { return new URL(this.videoEl && this.videoEl.src || videoSrc).hostname; } catch (e) { return ""; } })(),
+              refererOk: !!this.plugin._biliRefererOk,
+              refererWhere: this.plugin._biliRefererWhere || "",
+              mode: (this.biliStream && (this.biliStream.mode || "dash")) || "",
+              code: this.videoEl && this.videoEl.error ? this.videoEl.error.code : 0,
+            }, null, 2),
+          );
+        } catch (e2) { /* ignore */ }
       }
       this.showPlayerMsg("视频加载失败（直链可能已过期），点此重试", () => {
         if (this.link && this.link.kind === "bilibili") this.loadBilibili(this.link, this.currentTime());
@@ -5202,8 +5268,8 @@ class VnsSettingTab extends PluginSettingTab {
         } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
         finally { b.setDisabled(false); }
       }));
-    toggle("video", "B站使用原生播放器（实验）", "biliNative",
-      "走 playurl 直链 + 自绘控制条，失败会自动回退内嵌播放器；目前部分环境解析不通，默认关闭");
+    toggle("video", "B站使用原生播放器", "biliNative",
+      "和抖音同一个播放器：倍速/音量/全屏/键盘都能用；走 playurl 直链，失败会自动回退内嵌播放器（默认开）");
     toggle("video", "抖音使用内嵌浏览器播放", "douyinWebview",
       "抖音页面禁止被 iframe 嵌入，内嵌播放依赖 Electron webview；关闭后只能生成笔记，不能内嵌播放");
     toggle("video", "抖音用直链原生播放", "douyinNative",
@@ -6516,6 +6582,12 @@ class VideoNoteStudio extends Plugin {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
     // 0.9.10 起收藏笔记按收藏夹分类直接落在库根目录，旧的默认目录「抖音收藏」按未设置处理
     if (this.settings.favFolder === "抖音收藏") this.settings.favFolder = "";
+    // 0.9.25：三类入口统一用原生播放器，老配置里的 biliNative=false 迁移成 true（只做一次）
+    if (this.settings.biliNativeMigrated !== true) {
+      this.settings.biliNative = true;
+      this.settings.biliNativeMigrated = true;
+      this.saveSettings().catch(() => {});
+    }
     this._coverIndex = null;
     this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();
@@ -7079,7 +7151,9 @@ class VideoNoteStudio extends Plugin {
         for (const u of (((v.download_addr || {}).url_list) || [])) if (u) urls.push(u);
         const cover = (((v.cover || {}).url_list) || [])[0] || ((((v.dynamic_cover || {}).url_list) || [])[0]) || '';
         const dur = Number(v.duration || 0);
-        return JSON.stringify({ urls: urls.slice(0, 8), cover: cover, dur: dur > 1000 ? Math.round(dur / 1000) : dur });
+        const desc = String(d.desc || '');
+        const author = String(((d.author || {}).nickname) || '');
+        return JSON.stringify({ urls: urls.slice(0, 8), cover: cover, dur: dur > 1000 ? Math.round(dur / 1000) : dur, desc: desc, author: author });
       } catch (e) { return JSON.stringify({ err: String(e.message || e) }); }
     })()`;
     try {
@@ -9447,23 +9521,52 @@ class VideoNoteStudio extends Plugin {
   setupBiliReferer() {
     try {
       const electron = require("electron");
-      const session = electron.remote && electron.remote.session
-        ? electron.remote.session.defaultSession
-        : (electron.session && electron.session.defaultSession);
+      const remote = electron.remote;
+      let session = null;
+      let where = "";
+      // 优先注入「当前窗口自己的 session」：Obsidian 主窗口通常不是 defaultSession，
+      // 注错 session 会表现为「注入成功但视频仍 403」。
+      try {
+        if (remote && typeof remote.getCurrentWebContents === "function") {
+          const wc = remote.getCurrentWebContents();
+          if (wc && wc.session) { session = wc.session; where = "webContents"; }
+        }
+      } catch (e) { /* ignore */ }
+      if (!session && remote && remote.session && remote.session.defaultSession) {
+        session = remote.session.defaultSession;
+        where = "defaultSession(remote)";
+      }
+      if (!session && electron.session && electron.session.defaultSession) {
+        session = electron.session.defaultSession;
+        where = "defaultSession";
+      }
       if (!session || !session.webRequest) {
         console.debug("[vns] 没有 webRequest 权限，B站 直链可能 403");
         this._biliRefererOk = false;
         return;
       }
-      const filter = { urls: ["*://*.bilivideo.com/*", "*://*.bilivideo.cn/*", "*://*.mcdn.bilivideo.com/*", "*://*.szbdyd.com/*"] };
-      session.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
-        const h = details.requestHeaders || {};
-        h["Referer"] = "https://www.bilibili.com/";
-        delete h["Origin"];
-        callback({ requestHeaders: h });
+      const isCdn = (host) => /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net)$/i.test(host);
+      this._biliHits = this._biliHits || [];
+      session.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
+        try {
+          const host = new URL(details.url).hostname;
+          if (!isCdn(host)) { callback({}); return; }
+          const h = details.requestHeaders || {};
+          h["Referer"] = "https://www.bilibili.com/";
+          h["Origin"] = "https://www.bilibili.com";
+          if (this._biliHits.length < 6) {
+            this._biliHits.push({ host, hadRef: !!(details.requestHeaders || {}).Referer });
+            try {
+              require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-bili-hits.json"),
+                JSON.stringify({ where, hits: this._biliHits }, null, 2));
+            } catch (e3) { /* ignore */ }
+          }
+          callback({ requestHeaders: h });
+        } catch (e) { callback({}); }
       });
       this._biliRefererOk = true;
-      console.debug("[vns] B站 Referer 注入已安装");
+      this._biliRefererWhere = where;
+      console.debug("[vns] B站 Referer 注入已安装 ->", where);
     } catch (e) {
       this._biliRefererOk = false;
       console.debug("[vns] 安装 B站 Referer 失败", e.message);
@@ -9474,6 +9577,84 @@ class VideoNoteStudio extends Plugin {
 
   biliCookieHeader() {
     return Object.entries(this.settings.biliCookies || {}).map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+
+  /**
+   * 本地媒体代理：<video> 的请求带不了 Referer，而 B站 CDN 不带就 403。
+   * 起一个只监听 127.0.0.1 的 http 服务，按 Range 透传并补上 Referer/Origin。
+   * 注意：上游请求必须用 Node 的 http/https（浏览器的 fetch 禁止设置 Referer/Origin）。
+   * 只放行已知 CDN 域名，避免变成任意转发器。
+   */
+  async ensureMediaProxy() {
+    if (this._mediaProxy) {
+      if (this._mediaProxyReady) await this._mediaProxyReady.catch(() => {});
+      return this._mediaProxyPort;
+    }
+    const httpMod = require("http");
+    const httpsMod = require("https");
+    const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+    const allowed = /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net|douyinvod\.com|bytecdn\.cn|byteimg\.com|douyinpic\.com|ibytedtos\.com|amemv\.com|snssdk\.com|douyin\.com)$/i;
+    const refererFor = (host) => (/bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com" : "https://www.douyin.com");
+    const upstream = (target, range) => new Promise((resolve, reject) => {
+      const t = new URL(target);
+      const mod = t.protocol === "http:" ? httpMod : httpsMod;
+      const ref = refererFor(t.hostname);
+      const headers = { "User-Agent": UA, Referer: ref + "/", Origin: ref, "Accept": "*/*" };
+      if (range) headers.Range = range;
+      const upReq = mod.request({
+        protocol: t.protocol,
+        hostname: t.hostname,
+        port: t.port || undefined,
+        path: t.pathname + t.search,
+        method: "GET",
+        headers,
+      }, (upRes) => resolve(upRes));
+      upReq.on("error", reject);
+      upReq.setTimeout(30000, () => upReq.destroy(new Error("upstream timeout")));
+      upReq.end();
+    });
+    const server = httpMod.createServer(async (req, res) => {
+      try {
+        const u = new URL(req.url || "/", "http://127.0.0.1");
+        const target = u.searchParams.get("u") || "";
+        if (!target) { res.writeHead(400); res.end("missing u"); return; }
+        const t = new URL(target);
+        if (!allowed.test(t.hostname)) { res.writeHead(403); res.end("host not allowed"); return; }
+        const up = await upstream(target, req.headers.range);
+        const out = {
+          "Content-Type": up.headers["content-type"] || "video/mp4",
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "no-store",
+        };
+        if (up.headers["content-length"]) out["Content-Length"] = up.headers["content-length"];
+        if (up.headers["content-range"]) out["Content-Range"] = up.headers["content-range"];
+        res.writeHead(up.statusCode || 200, out);
+        up.pipe(res);
+        up.on("error", () => { try { res.destroy(); } catch (e) { /* ignore */ } });
+        res.on("close", () => { try { up.destroy(); } catch (e) { /* ignore */ } });
+      } catch (e) {
+        try { res.writeHead(502); res.end("proxy error"); } catch (e2) { /* ignore */ }
+      }
+    });
+    this._mediaProxy = server;
+    this._mediaProxyReady = new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        this._mediaProxyPort = server.address().port;
+        console.debug("[vns] 媒体代理已启动 127.0.0.1:" + this._mediaProxyPort);
+        resolve();
+      });
+    });
+    try { await this._mediaProxyReady; } catch (e) { this._mediaProxy = null; throw e; }
+    try { this.register(() => { try { server.close(); } catch (e) { /* ignore */ } }); } catch (e) { /* ignore */ }
+    return this._mediaProxyPort;
+  }
+
+  /** 把 CDN 地址换成走本机代理的地址 */
+  async mediaProxyUrl(raw) {
+    if (!raw) return "";
+    const port = await this.ensureMediaProxy();
+    return "http://127.0.0.1:" + port + "/media?u=" + encodeURIComponent(raw);
   }
 
   biliHeaders() {
@@ -9875,10 +10056,12 @@ class VideoNoteStudio extends Plugin {
       + `&qn=${useQn}&fnval=${fnval}&fourk=1&high_quality=1`;
 
     let dash = null;
+    let dashMeta = null;
     try {
       const j = await this.requestJson(buildUrl(4048, qn), this.biliHeaders());
       if (j.code === 0 && j.data && j.data.dash && Array.isArray(j.data.dash.video) && j.data.dash.video.length) {
-        dash = j.data;
+        dash = j.data.dash;   // video / audio / duration / quality 都在 dash 里
+        dashMeta = j.data;    // accept_quality / accept_description 在 data 层
       }
     } catch (e) { console.debug("[vns] DASH 解析失败", e.message); }
 
@@ -9895,8 +10078,8 @@ class VideoNoteStudio extends Plugin {
       }
       // 画质选项：以 accept_quality + accept_description 为准（含当前账号不可用的档位，标灰）
       const available = new Set([...byQn.keys()]);
-      const descs = dash.accept_description || [];
-      const acq = dash.accept_quality || [];
+      const descs = (dashMeta && dashMeta.accept_description) || [];
+      const acq = (dashMeta && dashMeta.accept_quality) || [];
       const qualities = acq.map((q, i) => ({
         qn: q,
         label: descs[i] || biliQualityLabel(q),
@@ -10267,6 +10450,21 @@ class VideoNoteStudio extends Plugin {
     const meta = link.kind === "douyin"
       ? await this.douyinMeta(link)
       : await this.fetchMeta(link);
+    // 抖音：yt-dlp/页面都拿不到标题时，用详情接口（aweme/detail）的文案兜底，别让标题变 URL
+    if (link.kind === "douyin" && (!meta.title || /^https?:/i.test(String(meta.title)))) {
+      try {
+        const det = await this.resolveDouyinPlay(link.id);
+        if (det && !det.err) {
+          const line = douyinTitleFromDesc(det.desc);
+          if (line) meta.title = line;
+          if (!meta.author && det.author) meta.author = det.author;
+          if (!meta.description && det.desc) meta.description = det.desc;
+          if (!meta.duration && det.dur) meta.duration = det.dur;
+          if (!link.mediaUrl && det.urls && det.urls[0]) link.mediaUrl = det.urls[0];
+          if (meta.title && !/^https?:/i.test(String(meta.title))) this.writeFavFolderProbe({ tag: "import-title-from-detail", at: new Date().toISOString(), id: link.id }).catch(() => {});
+        }
+      } catch (e) { console.debug("[vns] 详情兜底取标题失败", e.message); }
+    }
     if (link.videoTitle && (!meta.title || /^https?:/i.test(String(meta.title)))) meta.title = link.videoTitle;
     if (link.videoAuthor && !meta.author) meta.author = link.videoAuthor;
     if (link.videoStats && !meta.stats) meta.stats = link.videoStats;
@@ -10309,6 +10507,10 @@ class VideoNoteStudio extends Plugin {
         derived = derived.replace(/[。！？!?].*$/, "").slice(0, 40);
         if (derived.length >= 6) meta.title = derived;
       }
+    }
+    // 最后兜底：仍然没有标题就用「抖音视频 <id>」，别把 URL 当文件名
+    if (link.kind === "douyin" && (!meta.title || /^https?:/i.test(String(meta.title)))) {
+      meta.title = `抖音视频 ${link.id}`;
     }
 
     const md = this.buildNote(link, meta, { transcript, article, summary });
