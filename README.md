@@ -155,6 +155,16 @@ MIT
 
 ## 更新日志
 
+### 0.9.23
+
+- **引入构建期压缩**：仓库源码改为 `src/main.js`，发布前用 esbuild 压缩成 `main.js`。三文件体积 **505 KB → 332 KB**（`main.js` 466 KB → 294 KB，-35%），运行行为不变。改代码流程变为：改 `src/main.js` → `npm run build` → `node deploy.mjs`。
+- 删除 8 处死代码（`biliEmbedUrl`、`loadFolderViaDom`、`ensureFavBinary`、`leaveDouyinFolder`、`resolveLink`、`openNote`、`hidePlayerMsg`、`localModelReady`）：全文件仅剩定义、零调用点。
+- 字幕解析 `parseVtt` 提速：正则提为常量、无标签/无实体时短路。3000 条字幕解析中位数 4.87 ms → 4.62 ms，p75 5.88 ms → 5.19 ms；输出与旧实现逐字节一致。
+- 收藏选片搜索框加 120 ms 防抖：连打 10 个字符由「重建整表 10 次」变为 1 次；输入值仍即时生效。
+- 仓库清理：`qrcode.js`、`_player_block.js`、`smoke-test.js`、`test-extract.js` 移出（均已在 `main.js` 内联或被 `tests/` 取代），插件运行不依赖任何包外文件。
+- 新增离线测试：`npm test` 跑 46 项单元测试 + 三文件独立加载验证 + 设置页渲染验证。
+- 保留：`favgen` / `favfolder` / `favswitch` 等自测 URI 入口，便于线上自检。
+
 ### 0.9.22
 
 - 设置里新增 **「语音模型文件 → 下载模型」**：从 hf-mirror 下载 faster-whisper 权重到本地（tiny / base / small / medium / large-v3），带进度、速度与断点续传；下完自动设为当前模型，转录直接用本地目录，不再每次联网校验权重。
