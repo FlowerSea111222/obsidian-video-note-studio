@@ -69,7 +69,7 @@
 .vns-fav-log::-webkit-scrollbar-thumb,
 .vns-fav-modal .modal-content::-webkit-scrollbar-thumb {
   background: var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--vns-radius-s);
   border: 2px solid transparent;
   background-clip: content-box;
 }
@@ -137,7 +137,7 @@
   cursor: pointer;
   transition: background var(--vns-speed) var(--vns-ease),
               box-shadow var(--vns-speed) var(--vns-ease),
-              transform 80ms ease;
+              transform 80ms var(--vns-ease);
   white-space: nowrap;
   user-select: none;
 }
@@ -220,7 +220,7 @@
   padding: 24px 12px 8px;
   background: linear-gradient(to top, rgba(0,0,0,0.86), rgba(0,0,0,0.45) 55%, transparent);
   opacity: 0;
-  transition: opacity 180ms var(--vns-ease);
+  transition: opacity var(--vns-speed) var(--vns-ease);
   z-index: 2;
   user-select: none;
 }
@@ -235,7 +235,7 @@
   border-radius: 2px;
   background: rgba(255,255,255,0.22);
   cursor: pointer;
-  transition: height 120ms var(--vns-ease);
+  transition: height var(--vns-speed) var(--vns-ease);
 }
 .vns-ctl-progress:hover { height: 6px; }
 .vns-ctl-progress-buffer {
@@ -269,7 +269,7 @@
   font-size: 14px; line-height: 1;
   padding: 4px 6px; border-radius: 5px;
   cursor: pointer; opacity: 0.9;
-  transition: background var(--vns-speed) ease, opacity var(--vns-speed) ease;
+  transition: background var(--vns-speed) var(--vns-ease), opacity var(--vns-speed) var(--vns-ease);
 }
 .vns-ctl-btn:hover { background: rgba(255,255,255,0.16); opacity: 1; }
 .vns-ctl-btn:focus-visible { outline: 2px solid rgba(255,255,255,0.5); outline-offset: 1px; }
@@ -309,7 +309,7 @@
   border-radius: var(--vns-radius-s);
   color: var(--text-normal);
   cursor: pointer;
-  transition: background var(--vns-speed) ease;
+  transition: background var(--vns-speed) var(--vns-ease);
 }
 .vns-quality-item:hover { background: var(--background-modifier-hover); }
 .vns-quality-item.is-current {
@@ -449,7 +449,7 @@
   color: var(--text-muted);
   cursor: pointer;
   text-decoration: none;
-  transition: color var(--vns-speed) ease;
+  transition: color var(--vns-speed) var(--vns-ease);
 }
 .vns-summary-open:hover { color: var(--vns-accent); }
 .vns-summary-body p {
@@ -474,7 +474,7 @@
   padding: 3px 8px;
   margin: 0 -8px;
   border-radius: var(--vns-radius-s);
-  transition: background var(--vns-speed) ease;
+  transition: background var(--vns-speed) var(--vns-ease);
 }
 .vns-ts-row:hover { background: var(--background-modifier-hover); }
 .vns-ts-time {
@@ -557,7 +557,7 @@
   cursor: pointer;
   transition: background var(--vns-speed) var(--vns-ease),
               box-shadow var(--vns-speed) var(--vns-ease),
-              transform 80ms ease;
+              transform 80ms var(--vns-ease);
   white-space: nowrap;
   user-select: none;
 }
@@ -650,13 +650,13 @@
 }
 .vns-zoom-btn {
   min-width: 28px; height: 24px; padding: 0 7px;
-  border: 0; border-radius: 7px; cursor: pointer;
+  border: 0; border-radius: var(--vns-radius-s); cursor: pointer;
   background: rgba(255, 255, 255, .12); color: #f2f2f2;
   font-size: 12px; line-height: 1;
-  transition: background var(--vns-speed) ease;
+  transition: background var(--vns-speed) var(--vns-ease);
 }
 .vns-zoom-btn.is-active {
-  background: rgba(64, 158, 255, .45);
+  background: color-mix(in srgb, var(--interactive-accent) 45%, transparent);
   color: #fff;
 }
 .vns-zoom-btn:hover { background: rgba(255, 255, 255, .24); }
@@ -728,9 +728,9 @@
   background: transparent;
   cursor: pointer;
   color: var(--text-muted);
-  transition: background var(--vns-speed) ease,
-              color var(--vns-speed) ease,
-              border-color var(--vns-speed) ease;
+  transition: background var(--vns-speed) var(--vns-ease),
+              color var(--vns-speed) var(--vns-ease),
+              border-color var(--vns-speed) var(--vns-ease);
 }
 .vns-fav-chip:hover {
   color: var(--text-normal);
@@ -812,7 +812,7 @@
   backdrop-filter: blur(2px);
   opacity: 0;
   transform: scale(0.8);
-  transition: opacity 180ms var(--vns-ease), transform 180ms var(--vns-ease);
+  transition: opacity var(--vns-speed) var(--vns-ease), transform var(--vns-speed) var(--vns-ease);
   z-index: 2;
   pointer-events: none;
 }
@@ -884,7 +884,7 @@
   box-shadow: none;
   outline: none;
   backdrop-filter: blur(2px);
-  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+  transition: background-color var(--vns-speed) var(--vns-ease), border-color var(--vns-speed) var(--vns-ease), transform var(--vns-speed) var(--vns-ease);
 }
 .vns-fav-card .vns-fav-thumb input.vns-fav-check::before {
   content: none; /* 防主题把 checkbox 重绘成开关（::before 旋钮） */
@@ -895,7 +895,7 @@
   background: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E") center / 12px no-repeat;
   opacity: 0;
   transform: scale(0.5);
-  transition: opacity 120ms ease, transform 120ms ease;
+  transition: opacity var(--vns-speed) var(--vns-ease), transform var(--vns-speed) var(--vns-ease);
 }
 .vns-fav-card .vns-fav-thumb input.vns-fav-check:hover {
   background-color: rgba(0, 0, 0, 0.45);
@@ -934,7 +934,7 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   cursor: pointer;
-  transition: color var(--vns-speed) ease;
+  transition: color var(--vns-speed) var(--vns-ease);
 }
 .vns-fav-title:hover { color: var(--vns-accent); }
 .vns-fav-card.is-selected .vns-fav-title { color: var(--vns-accent); }
@@ -966,10 +966,10 @@
   padding: 0 10px;
   font-size: 12px;
   font-weight: 500;
-  border-radius: 7px;
+  border-radius: var(--vns-radius-s);
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease,
-              color 120ms ease, transform 120ms ease;
+  transition: background var(--vns-speed) var(--vns-ease), border-color var(--vns-speed) var(--vns-ease),
+              color var(--vns-speed) var(--vns-ease), transform var(--vns-speed) var(--vns-ease);
 }
 .vns-fav-card-actions button:active { transform: scale(0.97); }
 .vns-fav-card-actions button.is-accent {
@@ -1047,7 +1047,7 @@
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
   z-index: 30;
   opacity: 0.82;
-  transition: opacity var(--vns-speed) ease;
+  transition: opacity var(--vns-speed) var(--vns-ease);
   user-select: none;
 }
 .vns-wv-ctl:hover { opacity: 1; }
