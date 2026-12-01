@@ -1396,7 +1396,7 @@ select.vns-model-select {
 /* 公众号 / 普通网页：底部三键靠右（垫片排到最前，把按钮推到右边） */
 .vns-root.vns-reader:not(.vns-reader-doc) .vns-actionbar .vns-actionbar-spacer { order: -1; }
 /* 文档 / PDF / Markdown 阅读器：底部三键靠左（保持默认顺序），正文窄一点更好读 */
-.vns-root.vns-reader-doc .vns-doc-body { max-width: 760px; }
+.vns-root.vns-reader-doc .vns-doc-body { max-width: var(--vns-reader-width, 760px); }
 .vns-root.vns-reader-doc .vns-doc-body h1:first-child { margin-top: 0; }
 
 /* ════════════════════════════════════════════════
@@ -1409,10 +1409,10 @@ select.vns-model-select {
   background: var(--background-primary);
 }
 .vns-doc-body {
-  max-width: 880px;
+  max-width: var(--vns-reader-width, 880px);
   margin: 0 auto;
   padding: 28px 32px 56px;
-  font-size: 15px;
+  font-size: var(--vns-reader-font, 15px);
   line-height: 1.75;
   color: var(--text-normal);
   word-break: break-word;
@@ -1420,7 +1420,7 @@ select.vns-model-select {
 .vns-doc-body.is-plain {
   white-space: pre-wrap;
   font-family: var(--font-monospace);
-  font-size: 13.5px;
+  font-size: calc(var(--vns-reader-font, 15px) - 1.5px);
 }
 .vns-doc-body h1, .vns-doc-body h2, .vns-doc-body h3, .vns-doc-body h4 { margin: 1.2em 0 0.5em; }
 .vns-doc-body p { margin: 0.6em 0; }
