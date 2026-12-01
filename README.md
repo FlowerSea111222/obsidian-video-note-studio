@@ -171,6 +171,13 @@ MIT
 
 ## 更新日志
 
+### 0.9.33
+
+- **内置 PDF 阅读器（pdf.js 6.5 + 自带查看器）**：PDF 不再需要先复制进库。打开磁盘上的 PDF 时，插件把内嵌的 pdf.js 解到临时目录、由本机媒体服务提供给一个 webview，支持**翻页 / 页码跳转 / 缩放 / 适宽 / 整页 / 键盘翻页（←→、Home/End、+/-）/ 选中文字复制**。
+- 离线可用：pdf.js 与中文 `cmaps`、`standard_fonts` 全部以 tar→gzip→base64 内嵌进 `main.js`（构建时由 `tools/build-pdfjs-bundle.mjs` 生成），分发包体积 ≈ 320 KB → **2.9 MB**。
+- 兜底仍在：内嵌阅读器加载失败时，会给出「复制到库内并用 Obsidian 打开」与「用系统程序打开」两个按钮。
+- 构建链调整：`build.mjs` 改用 `esbuild.build(stdin)`（大输入时 `transform()` 在 Windows 上会因临时目录清理失败报 Access denied）。
+
 ### 0.9.32
 
 - **按内容类型分工，互不干扰**：
