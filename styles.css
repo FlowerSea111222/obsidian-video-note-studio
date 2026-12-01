@@ -220,12 +220,16 @@
   padding: 24px 12px 8px;
   background: linear-gradient(to top, rgba(0,0,0,0.86), rgba(0,0,0,0.45) 55%, transparent);
   opacity: 0;
-  transition: opacity var(--vns-speed) var(--vns-ease);
+  transform: translateY(0);
+  transition: opacity var(--vns-speed) var(--vns-ease), transform 220ms var(--vns-ease);
   z-index: 2;
   user-select: none;
 }
 .vns-player:hover .vns-ctl,
 .vns-ctl.is-active { opacity: 1; }
+/* 播放中鼠标静止：控制条下沉淡出、光标隐藏（JS 加 .vns-ui-idle） */
+.vns-player.vns-ui-idle .vns-ctl { opacity: 0; transform: translateY(8px); pointer-events: none; }
+.vns-player.vns-ui-idle video { cursor: none; }
 
 /* 进度条 */
 .vns-ctl-progress {
@@ -235,9 +239,10 @@
   border-radius: 2px;
   background: rgba(255,255,255,0.22);
   cursor: pointer;
-  transition: height var(--vns-speed) var(--vns-ease);
+  /* 注意：hover 不改变 height/布局——高度变化会把下方按钮行推上推下，
+     鼠标在按钮与进度条边界来回时形成抽搐循环。hover 反馈只用颜色/圆点。 */
 }
-.vns-ctl-progress:hover { height: 6px; }
+.vns-ctl-progress:hover { background: rgba(255,255,255,0.32); }
 .vns-ctl-progress-buffer {
   position: absolute; left: 0; top: 0; bottom: 0;
   width: 0;
@@ -266,31 +271,123 @@
 .vns-ctl-spacer { flex: 1; }
 .vns-ctl-btn {
   background: transparent; border: 0; color: #fff;
-  font-size: 14px; line-height: 1;
-  padding: 4px 6px; border-radius: 5px;
+  font-size: 13px; line-height: 1;
+  padding: 2px 4px; border-radius: 5px;
   cursor: pointer; opacity: 0.9;
   transition: background var(--vns-speed) var(--vns-ease), opacity var(--vns-speed) var(--vns-ease);
 }
 .vns-ctl-btn:hover { background: rgba(255,255,255,0.16); opacity: 1; }
 .vns-ctl-btn:focus-visible { outline: 2px solid rgba(255,255,255,0.5); outline-offset: 1px; }
-.vns-ctl-play { font-size: 16px; min-width: 26px; }
+.vns-ctl-play {
+  width: 26px; height: 26px; min-width: 26px;
+  padding: 0; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 12px;
+  transition: background var(--vns-speed) var(--vns-ease),
+    transform var(--vns-speed) var(--vns-ease),
+    opacity var(--vns-speed) var(--vns-ease);
+}
+.vns-ctl-play:hover { background: rgba(255, 255, 255, 0.26); }
+.vns-ctl-play:active { transform: scale(0.94); }
 .vns-ctl-time {
   font-size: 12px; font-variant-numeric: tabular-nums;
   color: rgba(255,255,255,0.92);
   letter-spacing: 0.2px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .vns-ctl-rate, .vns-ctl-quality {
-  font-size: 12px; padding: 3px 8px;
+  font-size: 11px; padding: 2px 6px;
   border: 1px solid rgba(255,255,255,0.26);
   border-radius: var(--vns-radius-s);
 }
-.vns-ctl-vol { display: flex; align-items: center; gap: var(--vns-space-1); }
-.vns-ctl-vol-slider {
-  width: 0; opacity: 0;
-  transition: width 160ms var(--vns-ease), opacity 160ms var(--vns-ease);
-  accent-color: var(--vns-accent);
+/* 音量：B站风格白色竖向轨道，悬浮在 🔊 按钮正上方（rotate -90 实现，absolute 不占布局）
+   线条 3px、圆点 8px，精致克制；webview 控制条（vns-wv-ctl）同款类名一并生效 */
+.vns-ctl-vol { position: relative; display: flex; align-items: center; }
+/* 胶囊浮层底壳：数字 + 竖条共享同一个半透明深底容器（B站风），hover 展开 */
+.vns-ctl-vol::before,
+.vns-wv-vol::before {
+  content: "";
+  position: absolute;
+  left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(4px);
+  width: 30px; height: 92px;
+  border-radius: var(--vns-radius-m);
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--vns-speed) var(--vns-ease), transform var(--vns-speed) var(--vns-ease);
+  z-index: 4;
 }
-.vns-ctl-vol:hover .vns-ctl-vol-slider { width: 68px; opacity: 1; }
+.vns-ctl-vol:hover::before,
+.vns-wv-vol:hover::before { opacity: 1; transform: translateX(-50%) translateY(0); }
+/* 数字：浮层顶端居中 */
+.vns-ctl-vol::after,
+.vns-wv-vol::after {
+  content: attr(data-vol-num);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 82px);
+  transform: translateX(-50%);
+  font-size: 11px; line-height: 1;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--vns-speed) var(--vns-ease);
+  z-index: 5;
+}
+.vns-ctl-vol:hover::after,
+.vns-wv-vol:hover::after { opacity: 0.95; }
+/* 原生 range 隐藏（值仍保留供 JS 同步读取）；外观交给下方纯 div 自绘竖轨 */
+.vns-ctl-vol input.vns-ctl-vol-slider { display: none !important; }
+/* 自绘竖轨容器：浮层内居中，位于数字下方 */
+.vns-vtrack {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 20px);
+  width: 4px; height: 56px;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  z-index: 5;
+  transition: opacity var(--vns-speed) var(--vns-ease);
+}
+.vns-ctl-vol:hover .vns-vtrack,
+.vns-wv-vol:hover .vns-vtrack { opacity: 1; pointer-events: auto; }
+/* 轨道底色（半透明） */
+.vns-vtrack-rail {
+  position: absolute; inset: 0;
+  width: 3px; left: 50%; margin-left: -1.5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.3);
+}
+/* 已填充部分（白色，从底部向上，height 由 JS 同步） */
+.vns-vtrack-fill {
+  position: absolute;
+  left: 50%; bottom: 0; margin-left: -1.5px;
+  width: 3px; height: 100%;
+  border-radius: 2px;
+  background: #fff;
+}
+/* 圆点（6px，位于填充顶端，bottom 由 JS 同步） */
+.vns-vtrack-knob {
+  position: absolute;
+  left: 50%; bottom: 100%;
+  width: 6px; height: 6px;
+  margin-left: -3px; margin-bottom: -3px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+/* webview 音量容器对齐同款 hover 行为 */
+.vns-wv-vol { position: relative; display: flex; align-items: center; }
+/* 竖版下 webview 的 "100%" 文本标签与浮层数字重复，隐藏 */
+.vns-wv-vol-label { display: none; }
 
 /* 画质菜单 */
 .vns-quality-menu {
@@ -365,7 +462,7 @@
 .vns-actionbar {
   margin-top: 0;
   display: flex; align-items: center; gap: var(--vns-space-2);
-  padding: var(--vns-space-3) var(--vns-space-4);
+  padding: 5px var(--vns-space-4);
   background: var(--background-secondary);
   border-top: 1px solid var(--vns-border);
   flex-wrap: wrap;
@@ -374,11 +471,11 @@
 .vns-actionbar-spacer { flex: 1; }
 /* 统一操作条内所有按钮：同一尺寸、同一描边风格 */
 .vns-actionbar .vns-btn {
-  padding: 0 14px;
+  padding: 0 10px;
   font-size: 12px;
   font-weight: 500;
-  height: var(--vns-control-h);
-  line-height: 20px;
+  height: 20px;
+  line-height: 14px;
   border-radius: var(--vns-radius-s);
   border: 1px solid var(--vns-border);
   background: var(--interactive-normal);
@@ -1057,12 +1154,7 @@
   border-radius: var(--vns-radius-m); min-width: 30px;
 }
 .vns-wv-ctl .vns-ctl-btn:hover { background: rgba(255, 255, 255, 0.16); }
-.vns-wv-vol { display: flex; align-items: center; gap: var(--vns-space-1); }
-.vns-wv-ctl .vns-ctl-vol-slider { width: 84px; accent-color: var(--vns-accent); cursor: pointer; }
-.vns-wv-vol-label {
-  color: #fff; font-size: 11px; min-width: 34px; text-align: right;
-  font-variant-numeric: tabular-nums; opacity: 0.85;
-}
+/* webview 音量条的竖向浮层样式统一在第 306-376 行（与原生播放器一致），此处不再重复定义 */
 
 /* ════════════════════════════════════════════════
    15. 笔记正文里的抖音播放器
@@ -1203,3 +1295,53 @@ select.vns-model-select {
   outline: none;
   border-color: var(--vns-accent-ring);
 }
+
+/* ==================== 19. 播放器动效增强 ==================== */
+@keyframes vns-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.28); }
+  100% { transform: scale(1); }
+}
+.vns-ctl-btn.is-pop { animation: vns-pop 260ms var(--vns-ease); }
+
+@keyframes vns-pulse-icon {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.55); }
+  25% { opacity: 0.92; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.45); }
+}
+.vns-pulse-icon {
+  position: absolute; left: 50%; top: 50%;
+  font-size: 54px; line-height: 1; color: #fff;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  animation: vns-pulse-icon 620ms var(--vns-ease) forwards;
+  z-index: 3;
+}
+
+.vns-ctl-progress .vns-ctl-progress-fill::after { transition: transform 120ms var(--vns-ease); }
+.vns-ctl-progress:active .vns-ctl-progress-fill::after { transform: scale(1.3); }
+.vns-ctl-progress-buffer { transition: width 400ms linear; }
+
+@keyframes vns-menu-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.vns-quality-menu { animation: vns-menu-in 140ms var(--vns-ease); transform-origin: bottom center; }
+
+@keyframes vns-pop-in {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.92); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+.vns-player-msg:not(.is-hidden) { animation: vns-pop-in 200ms var(--vns-ease); }
+
+@keyframes vns-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.vns-summary { animation: vns-fade-up 320ms var(--vns-ease); }
+
+@keyframes vns-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.vns-empty::before { animation: vns-float 3.4s ease-in-out infinite; }
