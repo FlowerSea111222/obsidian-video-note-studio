@@ -397,6 +397,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("P6 内嵌包可 gzip 解压且含阅读器文件", tarLen > 1000000 && require("zlib").gunzipSync(Buffer.from(bundleB64, "base64")).toString("utf8").indexOf("viewer.html") >= 0, String(tarLen));
   }
 
+  /* ---------------- Q. 内置 PDF 阅读器（插件内渲染） ---------------- */
+  ok("Q1 用动态 import 加载 pdf.js + Blob worker", /new Function\("u", "return import\(u\)"\)/.test(src) && /URL\.createObjectURL\(new Blob/.test(src));
+  ok("Q2 本机静态资源与 /local 都带 CORS", /Access-Control-Allow-Origin": "\*"/.test(src) && /"Access-Control-Allow-Origin": "\*"/.test(src));
+  ok("Q3 在插件 DOM 里渲染（不建 webview）", /vns-pdf-doc/.test(src) && /pageEl\.createEl\("canvas"\)/.test(src) && !/createDouyinWebview\(this\.stage, url, "web"\)/.test(src));
+  ok("Q4 有翻页/缩放/文本层控件", /vns-pdf-page-no/.test(src) && /vns-pdf-zoom/.test(src) && /TextLayerBuilder/.test(src));
+  ok("Q5 老配置一次性迁移到内置阅读器", /pdfEmbeddedMigrated/.test(src));
+  ok("Q6 内置阅读器失败仍有复制/系统打开兜底", /pdfFallbackChoice\(abs, title, "内置阅读器打不开/.test(src));
+
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
