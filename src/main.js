@@ -2968,8 +2968,9 @@ class VideoPlayerView extends ItemView {
     this.resetStageAspect();
     this.stage.empty();
     this.stage.removeClass("is-webview");
-    // 公众号：整块工作区都用来读原文，只保留底部三个按钮（对应 styles.css 的 .vns-reader）
-    this.contentEl.toggleClass("vns-reader", link.kind === "weixin");
+    // 阅读模式：公众号 / 普通网页 —— 整块工作区只放原文，只保留底部三个按钮
+    // （对应 styles.css 的 .vns-reader；抖音有沉浸模式、网盘后续单独处理）
+    this.contentEl.toggleClass("vns-reader", ["weixin", "web"].includes(link.kind));
 
     this.webviewEl = null;
     this.webviewWarnEl = null;
