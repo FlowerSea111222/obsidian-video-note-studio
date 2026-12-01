@@ -2983,6 +2983,7 @@ class VideoPlayerView extends ItemView {
     const ext = String(title).split(".").pop().toLowerCase();
     this.link = { kind: "file", id: abs, url: abs, title };
     this.contentEl.addClass("vns-reader");
+    this.contentEl.addClass("vns-reader-doc");
     this.urlInput.value = abs;
     this.stage.empty();
     const wrap = this.stage.createDiv({ cls: "vns-doc" });
@@ -3005,6 +3006,7 @@ class VideoPlayerView extends ItemView {
     const title = abs.split(/[\\/]/).pop() || "PDF";
     this.link = { kind: "file", id: abs, url: abs, title };
     this.contentEl.addClass("vns-reader");
+    this.contentEl.addClass("vns-reader-doc");
     this.urlInput.value = abs;
     this.stage.empty();
     this.setStatus("PDF：" + title);
@@ -3127,6 +3129,15 @@ class VideoPlayerView extends ItemView {
     // 阅读模式：公众号 / 普通网页 —— 整块工作区只放原文，只保留底部三个按钮
     // （对应 styles.css 的 .vns-reader；抖音有沉浸模式、网盘后续单独处理）
     this.contentEl.toggleClass("vns-reader", ["weixin", "web"].includes(link.kind));
+    this.contentEl.removeClass("vns-reader-doc");
+    // 阅读模式底部按钮要避开 Obsidian 自己的状态栏（它盖在内容最底部）
+    try {
+      const sbEl = document.querySelector(".status-bar");
+      const sbH = sbEl ? Math.round(sbEl.getBoundingClientRect().height) : 0;
+      this.contentEl.style.setProperty("--vns-statusbar", (sbH > 0 ? sbH : 0) + "px");
+    } catch (e) { /* ignore */ }
+
+
 
     this.webviewEl = null;
     this.webviewWarnEl = null;
