@@ -1345,3 +1345,42 @@ select.vns-model-select {
   50% { transform: translateY(-6px); }
 }
 .vns-empty::before { animation: vns-float 3.4s ease-in-out infinite; }
+
+/* ════════════════════════════════════════════════
+   公众号阅读模式：整块工作区 = 原文，只留底部三键
+   （.vns-reader 由 main.js 在 weixin 链接时加在 .vns-root 上）
+   ════════════════════════════════════════════════ */
+.vns-root.vns-reader { padding: 0; gap: 0; }
+.vns-root.vns-reader .vns-toolbar { display: none; }
+.vns-root.vns-reader .vns-stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  align-items: stretch;
+}
+.vns-root.vns-reader .vns-stage,
+.vns-root.vns-reader .vns-stage.is-webview {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #fff;
+}
+.vns-root.vns-reader .vns-stage webview,
+.vns-root.vns-reader .vns-stage iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* 公众号不需要那排缩放/沉浸/比例控件 */
+.vns-root.vns-reader .vns-webview-zoom,
+.vns-root.vns-reader .vns-webview-hint { display: none; }
+.vns-root.vns-reader .vns-wv-ctl { display: none; }
+.vns-root.vns-reader .vns-summary { display: none; }
+.vns-root.vns-reader .vns-actionbar {
+  flex: 0 0 auto;
+  padding: 6px var(--vns-space-4);
+  background: var(--background-secondary);
+}
