@@ -1,6 +1,6 @@
 {
   "name": "video-note-studio",
-  "version": "0.9.32",
+  "version": "0.9.33",
   "private": true,
   "description": "Obsidian 插件 Video Note Studio 的构建脚本（源码 src/main.js → 产物 main.js）",
   "type": "commonjs",
@@ -10,6 +10,7 @@
     "check": "node --check main.js"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "pdfjs-dist": "^6.5.438"
   }
 }
