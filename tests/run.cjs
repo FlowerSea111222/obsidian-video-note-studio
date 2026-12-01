@@ -328,6 +328,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("I6 B站 原生播放走代理地址", loadBili.indexOf("mediaProxyUrl(pick.videoUrl)") >= 0 && loadBili.indexOf("mediaProxyUrl(first.url)") >= 0);
   ok("I7 音频轨也走代理", /aUrl = pick\.audioUrl \? await this\.plugin\.mediaProxyUrl/.test(loadBili));
 
+  /* ---------------- J. 公众号阅读模式 ---------------- */
+  ok("J1 公众号链接进入阅读模式", /toggleClass\("vns-reader", link\.kind === "weixin"\)/.test(src));
+  const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+  ok("J2 阅读模式隐藏输入栏/概要，只留底部按钮", /\.vns-root\.vns-reader \.vns-toolbar \{ display: none; \}/.test(css) && /\.vns-root\.vns-reader \.vns-summary \{ display: none; \}/.test(css));
+  ok("J3 阅读模式让内容区撑满", /\.vns-root\.vns-reader \.vns-stage-wrap \{[\s\S]*?flex: 1 1 auto;/.test(css) && /\.vns-root\.vns-reader \.vns-stage\b[\s\S]*?height: 100%;/.test(css));
+  ok("J4 阅读模式保留打时间戳/生成笔记/生成 Canvas", (() => {
+    const bar = /this\.actionBar = root\.createDiv\(\{ cls: "vns-actionbar" \}\);([\s\S]*?)this\.summaryPanel/.exec(src);
+    return !!bar && bar[1].indexOf("打时间戳") >= 0 && bar[1].indexOf("生成笔记") >= 0 && bar[1].indexOf("生成 Canvas") >= 0;
+  })());
+
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
