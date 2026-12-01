@@ -171,6 +171,13 @@ MIT
 
 ## 更新日志
 
+### 0.9.35
+
+- **PDF 阅读器改成在插件自己的渲染进程里画**（不再用 `<webview>`）：绕开 Obsidian webview 里 canvas 不合成导致的白屏。页面直接渲染成插件 DOM 里的 canvas + 文本层，配套工具栏（上一页/下一页/页码/缩放/适宽/整页）也在插件界面里。
+- pdf.js 与中文 `cmaps`、`standard_fonts` 仍内嵌在 `main.js`（2.9 MB），首次打开时解到 `%TEMP%\vns-pdfjs-6`，由本机服务提供；该服务加了 `Access-Control-Allow-Origin` 头，供插件渲染进程 `import()` 与 `fetch()`。
+- 设置里「PDF 用内置阅读器」默认开；老配置（0.9.34 默认关）一次性迁移为开。关掉仍走「复制到库内用 Obsidian 阅读器」。
+- 兜底不变：内置阅读器打不开时，给「复制到库内」与「用系统程序打开」两个按钮。
+
 ### 0.9.34
 
 - **修复「本地 PDF 打不开」**：0.9.33 把 PDF 默认交给内嵌阅读器，但在 Obsidian 的 `<webview>` 里 **canvas 不合成**（DOM 能画、canvas 看不见，实测注入一个红色 div 能显示、PDF 页面不显示），表现为右侧一片空白。
