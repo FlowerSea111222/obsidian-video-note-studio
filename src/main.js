@@ -3134,6 +3134,44 @@ class VideoPlayerView extends ItemView {
     return this.videoEl ? this.videoEl.volume : 1;
   }
 
+  /** 创建自绘竖向音量条（纯 div，外观完全可控，不受原生控件样式干扰）
+   *  返回 { root, setValue, getValue }；onInput(pct0to100) 在拖动时回调 */
+  makeVolTrack(container, onInput) {
+    const root = container.createDiv({ cls: "vns-vtrack" });
+    root.createDiv({ cls: "vns-vtrack-rail" });
+    const fill = root.createDiv({ cls: "vns-vtrack-fill" });
+    const knob = root.createDiv({ cls: "vns-vtrack-knob" });
+    let pct = 100;
+    const H = 56;
+    const setValue = (v) => {
+      pct = Math.min(100, Math.max(0, Number(v) || 0));
+      fill.style.height = `${pct}%`;
+      knob.style.bottom = `${pct}%`;
+      if (container && container.dataset) container.dataset.volNum = String(Math.round(pct));
+    };
+    let dragging = false;
+    const fromY = (clientY) => {
+      const rect = root.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (rect.bottom - clientY) / H));
+      setValue(ratio * 100);
+      if (onInput) onInput(Math.round(pct));
+    };
+    root.addEventListener("mousedown", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      dragging = true; fromY(ev.clientY);
+    });
+    window.addEventListener("mousemove", (ev) => { if (dragging) fromY(ev.clientY); });
+    window.addEventListener("mouseup", () => { dragging = false; });
+    root.addEventListener("click", (ev) => ev.stopPropagation());
+    setValue(100);
+    return { root, setValue, getValue: () => pct };
+  }
+
+  /** 同步自绘竖轨 + 浮层数字 */
+  syncVolTrack(track, v) {
+    if (track && typeof track.setValue === "function") track.setValue((Number(v) || 0) * 100);
+  }
+
   /** B站：直链原生播放，失败自动回退 iframe */
   async loadBilibili(link, startAt) {
     try {
@@ -3590,12 +3628,8 @@ class VideoPlayerView extends ItemView {
     }
     const volWrap = bar.createDiv({ cls: "vns-wv-vol" });
     this.wvMuteBtn = mk("🔊", "静音（M）", () => this.webviewToggleMute());
-    this.wvVolSlider = volWrap.createEl("input", {
-      cls: "vns-ctl-vol-slider", attr: { type: "range", min: "0", max: "100", value: "100", title: "音量（↑↓）" },
-    });
-    this.wvVolLabel = volWrap.createSpan({ cls: "vns-wv-vol-label", text: "100%" });
-    this.wvVolSlider.addEventListener("input", () => this.webviewSetVolume(Number(this.wvVolSlider.value) / 100));
-    this.wvVolSlider.addEventListener("click", (ev) => ev.stopPropagation());
+    this.wvVolSlider = this.makeVolTrack(volWrap, (pct) => this.webviewSetVolume(pct / 100));
+    this.wvVolLabel = null;   // 数字显示在浮层内，不再需要旁边横排标签
     this.wvStateTimer = setInterval(() => this.syncWebviewState(), 800);
     this.bindWebviewKeys();
   }
@@ -3618,7 +3652,7 @@ class VideoPlayerView extends ItemView {
     if (!ev || !this.webviewEl) return false;
     const t = ev.target;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return false;
-    const cur = Number(this.wvVolSlider && this.wvVolSlider.value) || 100;
+    const cur = (this.wvVolSlider && this.wvVolSlider.getValue()) || 100;
     switch (ev.key) {
       case " ":
       case "k":
@@ -3660,9 +3694,8 @@ class VideoPlayerView extends ItemView {
     if (this.wvPlayBtn) this.wvPlayBtn.setText(st.p ? "▶ 播放" : "⏸ 暂停");
     if (this.wvMuteBtn) this.wvMuteBtn.setText((st.m || !st.vol) ? "🔇" : "🔊");
     const vol = Number(st.vol);
-    if (this.wvVolLabel) this.wvVolLabel.setText(`${Math.round((Number.isFinite(vol) ? vol : 0) * 100)}%`);
-    if (this.wvVolSlider && document.activeElement !== this.wvVolSlider) {
-      this.wvVolSlider.value = String(Math.round((Number.isFinite(vol) ? vol : 0) * 100));
+    if (this.wvVolSlider && !this.wvVolSlider.root.matches(":active")) {
+      this.wvVolSlider.setValue((Number.isFinite(vol) ? vol : 0) * 100);
     }
     // 用户是在页面里用 ↑↓ 调的音量：同步回设置，下次自动套用
     if (typeof st.uv === "number" && st.uv >= 0 && Math.abs(Number(this.plugin.settings.wvVolume) - st.uv) > 0.02) {
@@ -3701,7 +3734,7 @@ class VideoPlayerView extends ItemView {
     const v = Math.min(1, Math.max(0, Number(vol) || 0));
     await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) { v.volume = ${v}; v.muted = ${v <= 0 ? "true" : "false"}; } return 1; })()`);
     this.plugin.settings.wvVolume = v;
-    if (this.wvVolSlider) this.wvVolSlider.value = String(Math.round(v * 100));
+    this.syncVolTrack(this.wvVolSlider, v);
     if (this.wvVolLabel) this.wvVolLabel.setText(`${Math.round(v * 100)}%`);
     clearTimeout(this._wvVolSaveT);
     this._wvVolSaveT = setTimeout(() => { try { this.plugin.saveSettings(); } catch (e) { /* ignore */ } }, 800);
@@ -3779,8 +3812,8 @@ class VideoPlayerView extends ItemView {
     // 音量
     const volWrap = row.createDiv({ cls: "vns-ctl-vol" });
     this.muteBtn = mkBtn(volWrap, "vns-ctl-mute", "🔊", "静音", () => this.toggleMute());
-    this.volSlider = volWrap.createEl("input", { cls: "vns-ctl-vol-slider", attr: { type: "range", min: "0", max: "100", value: "100" } });
-    this.volSlider.addEventListener("input", () => this.setVolume(Number(this.volSlider.value) / 100));
+    this.volSlider = this.makeVolTrack(volWrap, (pct) => this.setVolume(pct / 100));
+    this.syncVolTrack(this.volSlider, 1);
     // 全屏
     mkBtn(row, "vns-ctl-fs", "⛶", "全屏", () => this.toggleFullscreen(wrap));
 
@@ -3827,8 +3860,8 @@ class VideoPlayerView extends ItemView {
         this.mountIframe(embedFor(this.link, this.currentTime()));
       }
     });
-    this.videoEl.addEventListener("play", () => { this.playBtn.setText("⏸"); this.setStatus("播放中"); this.syncAudio(); });
-    this.videoEl.addEventListener("pause", () => { this.playBtn.setText("▶"); this.setStatus("已暂停"); this.syncAudio(); });
+    this.videoEl.addEventListener("play", () => { this.playBtn.setText("⏸"); this.setStatus("播放中"); this.syncAudio(); this.popCtlBtn(this.playBtn); });
+    this.videoEl.addEventListener("pause", () => { this.playBtn.setText("▶"); this.setStatus("已暂停"); this.syncAudio(); this.popCtlBtn(this.playBtn); });
     this.videoEl.addEventListener("durationchange", () => this.updateClock());
     this.videoEl.addEventListener("timeupdate", () => this.renderProgress());
     this.videoEl.addEventListener("progress", () => this.renderProgress());
@@ -3845,6 +3878,21 @@ class VideoPlayerView extends ItemView {
     this.progTrack.addEventListener("mousedown", (ev) => { dragging = true; seekFromEvent(ev); });
     window.addEventListener("mousemove", (ev) => { if (dragging) seekFromEvent(ev); });
     window.addEventListener("mouseup", () => { dragging = false; });
+
+    // 控制条自动隐藏：播放中鼠标在播放区静止 2.6s → 隐藏 UI（CSS: .vns-ui-idle）
+    let idleTimer = null;
+    const wakeUi = () => {
+      wrap.removeClass("vns-ui-idle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (this.videoEl && !this.videoEl.paused && !dragging) wrap.addClass("vns-ui-idle");
+      }, 2600);
+    };
+    wrap.addEventListener("mousemove", wakeUi);
+    wrap.addEventListener("mousedown", wakeUi);
+    wrap.addEventListener("mouseleave", () => { clearTimeout(idleTimer); wrap.removeClass("vns-ui-idle"); });
+    this.videoEl.addEventListener("play", wakeUi);
+    this.videoEl.addEventListener("pause", () => { clearTimeout(idleTimer); wrap.removeClass("vns-ui-idle"); });
 
     // 键盘快捷键（仅当焦点在播放器内）
     this.videoEl.tabIndex = 0;
@@ -3886,8 +3934,25 @@ class VideoPlayerView extends ItemView {
   togglePlay() {
     if (this.webviewEl) { this.webviewTogglePlay(); return; }
     if (!this.videoEl) return;
-    if (this.videoEl.paused) this.videoEl.play().catch((e) => this.showPlayerMsg(`播放失败：${e.message}`));
+    const willPlay = this.videoEl.paused;
+    if (willPlay) this.videoEl.play().catch((e) => this.showPlayerMsg(`播放失败：${e.message}`));
     else this.videoEl.pause();
+    this.pulsePlayIcon(willPlay);
+  }
+
+  /** 中央播放/暂停脉冲反馈图标（600ms 自动消失） */
+  pulsePlayIcon(willPlay) {
+    if (!this.stage) return;
+    const el = this.stage.createDiv({ cls: "vns-pulse-icon" });
+    el.setText(willPlay ? "▶" : "⏸");
+    setTimeout(() => { try { el.remove(); } catch (e) { /* ignore */ } }, 650);
+  }
+
+  /** 控制条按钮点击弹跳反馈 */
+  popCtlBtn(btn) {
+    if (!btn || !btn.addClass) return;
+    btn.addClass("is-pop");
+    setTimeout(() => { try { btn.removeClass("is-pop"); } catch (e) { /* ignore */ } }, 280);
   }
 
   syncAudio() {
@@ -3911,7 +3976,7 @@ class VideoPlayerView extends ItemView {
     const vol = Math.min(1, Math.max(0, v));
     if (this.videoEl) this.videoEl.volume = vol;
     if (this.audioEl) this.audioEl.volume = vol;
-    if (this.volSlider) this.volSlider.value = String(Math.round(vol * 100));
+    this.syncVolTrack(this.volSlider, vol);
     if (this.muteBtn && this.videoEl) this.muteBtn.setText(this.videoEl.muted ? "🔇" : "🔊");
     if (this.link && this.link.kind === "douyin") {
       this.plugin.settings.wvVolume = vol;
