@@ -2616,7 +2616,8 @@ const DEFAULT_SETTINGS = {
   asrEnabled: true,
   biliNative: true,   // 0.9.25 起默认用原生播放器（与抖音同一个组件），失败自动回退内嵌
   biliNativeMigrated: false,
-  pdfEmbedded: false,   // 内置 pdf.js 阅读器（实验）：Obsidian 的 webview 里 canvas 可能不合成，默认走「复制到库内」
+  pdfEmbedded: true,   // 内置 pdf.js 阅读器：直接在插件渲染进程里画，不走 webview
+  pdfEmbeddedMigrated: false,
   autoOpenPlayerOnNote: true,
   biliNativeQn: 80,
   pythonPath: "python",
@@ -3003,7 +3004,7 @@ class VideoPlayerView extends ItemView {
     this.setStatus("本地文档：" + title);
   }
 
-  /** 本地 PDF：默认复制到库内用 Obsidian 阅读器打开；开启「PDF 用内置阅读器」才用内嵌 pdf.js */
+  /** 本地 PDF：默认在插件自己的渲染进程里用 pdf.js 直接画（不走 webview） */
   async showLocalPdf(absPath) {
     const abs = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
     const title = abs.split(/[\\/]/).pop() || "PDF";
@@ -3012,29 +3013,114 @@ class VideoPlayerView extends ItemView {
     this.contentEl.addClass("vns-reader-doc");
     this.urlInput.value = abs;
     this.stage.empty();
-    this.setStatus("PDF：" + title);
-    if (this.plugin.settings.pdfEmbedded !== true) {
-      // 默认路径：复制到库内，用 Obsidian 自带的 PDF 阅读器打开（稳定、可批注）
-      this.setStatus("复制到库内并打开：" + title);
+
+    if (this.plugin.settings.pdfEmbedded === false) {
+      // 关掉内置阅读器：复制到库内，交给 Obsidian 自己的 PDF 阅读器
       const hint = this.stage.createDiv({ cls: "vns-doc" });
       const body = hint.createDiv({ cls: "vns-doc-body" });
       body.createEl("h3", { text: title });
-      body.createEl("p", { text: "已复制到「本地文件」并用 Obsidian 自带的 PDF 阅读器打开（在主窗口标签页里，可批注、可搜索）。" });
-      body.createEl("p", { cls: "vns-doc-hint", text: "想直接在插件里看？设置 → 视频 → 打开「PDF 用内置阅读器（实验）」。该模式在部分环境下 canvas 不绘制，会白屏。" });
+      body.createEl("p", { text: "已复制到「本地文件」并用 Obsidian 自带的 PDF 阅读器打开（在主窗口标签页里，可批注/搜索）。" });
       this.importPdfToVault(abs, title);
       return;
     }
+
+    const wrap = this.stage.createDiv({ cls: "vns-pdf-doc" });
+    const bar = wrap.createDiv({ cls: "vns-pdf-bar" });
+    const mkBtn = (label, fn, tip) => {
+      const b = bar.createEl("button", { cls: "vns-pdf-btn", text: label });
+      if (tip) b.title = tip;
+      b.onclick = (ev) => { ev.preventDefault(); fn(); };
+      return b;
+    };
+    const prevBtn = mkBtn("‹", () => { if (state.doc) { state.page = clampPage(state.page - 1); draw(); } }, "上一页");
+    const pageNoEl = bar.createEl("input", { cls: "vns-pdf-page-no", attr: { type: "number", min: "1", value: "1" } });
+    const countEl = bar.createEl("span", { cls: "vns-pdf-count", text: "/ 1" });
+    const nextBtn = mkBtn("›", () => { if (state.doc) { state.page = clampPage(state.page + 1); draw(); } }, "下一页");
+    mkBtn("−", () => zoomBy(1 / 1.2), "缩小");
+    const zoomEl = bar.createEl("span", { cls: "vns-pdf-zoom", text: "100%" });
+    mkBtn("+", () => zoomBy(1.2), "放大");
+    mkBtn("适宽", () => { state.fit = "width"; draw(); }, "适合宽度");
+    mkBtn("整页", () => { state.fit = "page"; draw(); }, "整页显示");
+    bar.createEl("span", { cls: "vns-pdf-title", text: title });
+    const scroll = wrap.createDiv({ cls: "vns-pdf-scroll" });
+    const pageEl = scroll.createDiv({ cls: "vns-pdf-page" });
+
+    const state = { doc: null, page: 1, zoom: 1, fit: "width", busy: false, pdfjs: null, base: "" };
+    const clampPage = (n) => Math.min(Math.max(1, n), state.doc ? state.doc.numPages : 1);
+    const zoomBy = (f) => { state.zoom = Math.min(4, Math.max(0.3, state.zoom * f)); draw(); };
+
+    const draw = async () => {
+      if (!state.doc || state.busy) return;
+      state.busy = true;
+      try {
+        const page = await state.doc.getPage(state.page);
+        const vp1 = page.getViewport({ scale: 1 });
+        const availW = Math.max(200, scroll.clientWidth - 32);
+        const availH = Math.max(200, scroll.clientHeight - 32);
+        const baseScale = state.fit === "page"
+          ? Math.min(availW / vp1.width, availH / vp1.height)
+          : availW / vp1.width;
+        const scale = Math.max(0.2, baseScale * state.zoom);
+        const vp = page.getViewport({ scale });
+        pageEl.empty();
+        pageEl.style.width = Math.floor(vp.width) + "px";
+        pageEl.style.height = Math.floor(vp.height) + "px";
+        const ratio = window.devicePixelRatio || 1;
+        const canvas = pageEl.createEl("canvas");
+        canvas.width = Math.floor(vp.width * ratio);
+        canvas.height = Math.floor(vp.height * ratio);
+        canvas.style.width = Math.floor(vp.width) + "px";
+        canvas.style.height = Math.floor(vp.height) + "px";
+        const ctx = canvas.getContext("2d", { alpha: false });
+        ctx.scale(ratio, ratio);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        try {
+          const { TextLayerBuilder } = await this.plugin.loadPdfViewer(state.base);
+          const layer = new TextLayerBuilder({
+            pdfPage: page,
+            onAppend: (div) => {
+              div.style.setProperty("--scale-factor", String(scale));
+              div.style.width = Math.floor(vp.width) + "px";
+              div.style.height = Math.floor(vp.height) + "px";
+              pageEl.appendChild(div);
+            },
+          });
+          await layer.render({ viewport: vp });
+        } catch (e) { console.debug("[vns] PDF 文本层失败", e.message); }
+        zoomEl.setText(Math.round(scale * 100) + "%");
+        pageNoEl.value = String(state.page);
+        countEl.setText("/ " + state.doc.numPages);
+        prevBtn.disabled = state.page <= 1;
+        nextBtn.disabled = state.page >= state.doc.numPages;
+        this.setStatus("PDF：" + title);
+      } catch (e) {
+        this.setStatus("这页渲染失败：" + ((e && e.message) || e));
+      } finally {
+        state.busy = false;
+      }
+    };
+    pageNoEl.onchange = () => { state.page = clampPage(Number(pageNoEl.value) || 1); draw(); };
+
+    if (this._pdfResize) window.removeEventListener("resize", this._pdfResize);
+    this._pdfResize = () => { if (state.fit !== "zoom") setTimeout(() => draw(), 200); };
+    window.addEventListener("resize", this._pdfResize);
+
     try {
-      const url = await this.plugin.pdfViewerUrl(abs, title);
-      this.stage.addClass("is-webview");
-      const wv = this.plugin.createDouyinWebview(this.stage, url, "web");
-      wv.style.background = "#2b2b2f";
-      this.webviewEl = wv;
-      let failed = false;
-      wv.addEventListener("did-fail-load", () => { failed = true; });
-      setTimeout(() => { if (failed) this.pdfFallbackChoice(abs, title, "内置阅读器没加载起来"); }, 5000);
+      this.setStatus("正在加载 PDF：" + title);
+      state.base = await this.plugin.pdfAssetBase();
+      state.pdfjs = await this.plugin.loadPdfjs(state.base);
+      const pdfUrl = await this.plugin.localMediaUrl(abs);
+      state.doc = await state.pdfjs.getDocument({
+        url: pdfUrl,
+        cMapUrl: state.base + "cmaps/",
+        cMapPacked: true,
+        standardFontDataUrl: state.base + "standard_fonts/",
+        isEvalSupported: false,
+      }).promise;
+      countEl.setText("/ " + state.doc.numPages);
+      await draw();
     } catch (e) {
-      this.pdfFallbackChoice(abs, title, (e && e.message) || String(e));
+      this.pdfFallbackChoice(abs, title, "内置阅读器打不开：" + ((e && e.message) || e));
     }
   }
 
@@ -4122,6 +4208,7 @@ class VideoPlayerView extends ItemView {
   }
 
   destroyPlayerChrome() {
+    if (this._pdfResize) { try { window.removeEventListener("resize", this._pdfResize); } catch (e) {} this._pdfResize = null; }
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     if (this.videoEl) { try { this.videoEl.pause(); } catch (e) { /* ignore */ } }
     if (this.audioEl) { try { this.audioEl.pause(); } catch (e) { /* ignore */ } }
@@ -5537,8 +5624,8 @@ class VnsSettingTab extends PluginSettingTab {
         } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
         finally { b.setDisabled(false); }
       }));
-    toggle("video", "PDF 用内置阅读器（实验）", "pdfEmbedded",
-      "开：PDF 在插件里用内嵌 pdf.js 打开（部分环境 webview 不绘制 canvas，会白屏）；关（默认）：复制到库内用 Obsidian 自带的 PDF 阅读器打开，稳定且可批注", false);
+    toggle("video", "PDF 用内置阅读器", "pdfEmbedded",
+      "开（默认）：PDF 直接在插件里渲染（pdf.js，不走 webview）；关：复制到库内用 Obsidian 自带的 PDF 阅读器打开");
     toggle("video", "B站使用原生播放器", "biliNative",
       "和抖音同一个播放器：倍速/音量/全屏/键盘都能用；走 playurl 直链，失败会自动回退内嵌播放器（默认开）");
     toggle("video", "抖音使用内嵌浏览器播放", "douyinWebview",
@@ -6877,6 +6964,12 @@ class VideoNoteStudio extends Plugin {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
     // 0.9.10 起收藏笔记按收藏夹分类直接落在库根目录，旧的默认目录「抖音收藏」按未设置处理
     if (this.settings.favFolder === "抖音收藏") this.settings.favFolder = "";
+    // 0.9.35：内置 PDF 阅读器改成在插件里直接渲染，0.9.34 默认关掉的配置一次性打开
+    if (this.settings.pdfEmbeddedMigrated !== true) {
+      this.settings.pdfEmbedded = true;
+      this.settings.pdfEmbeddedMigrated = true;
+      this.saveSettings().catch(() => {});
+    }
     // 0.9.25：三类入口统一用原生播放器，老配置里的 biliNative=false 迁移成 true（只做一次）
     if (this.settings.biliNativeMigrated !== true) {
       this.settings.biliNative = true;
@@ -9934,7 +10027,7 @@ class VideoNoteStudio extends Plugin {
             : /\.wasm$/i.test(rel) ? "application/wasm"
             : /\.pfb$/i.test(rel) ? "font/otf"
             : "application/octet-stream";
-          res.writeHead(200, { "Content-Type": mime, "Content-Length": String(st.size), "Cache-Control": "no-store" });
+          res.writeHead(200, { "Content-Type": mime, "Content-Length": String(st.size), "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
           if (req.method === "HEAD") { res.end(); return; }
           fsMod.createReadStream(file).pipe(res);
           return;
@@ -9965,6 +10058,7 @@ class VideoNoteStudio extends Plugin {
           }
           const headers = {
             "Content-Type": mimeForPath(localPath),
+            "Access-Control-Allow-Origin": "*",
             "Accept-Ranges": "bytes",
             "Content-Length": String(end - start + 1),
             "Cache-Control": "no-store",
@@ -10085,6 +10179,48 @@ class VideoNoteStudio extends Plugin {
     const port = await this.ensureMediaProxy();
     const fileUrl = "/local?p=" + encodeURIComponent(p);
     return "http://127.0.0.1:" + port + "/pdfjs/viewer.html?file=" + encodeURIComponent(fileUrl) + "&title=" + encodeURIComponent(title || "");
+  }
+
+  /** 本机 pdf.js 静态资源根地址（会先解包 + 起本机服务） */
+  async pdfAssetBase() {
+    await this.ensurePdfjsFiles();
+    const port = await this.ensureMediaProxy();
+    return "http://127.0.0.1:" + port + "/pdfjs/";
+  }
+
+  /**
+   * 在插件自己的渲染进程里加载 pdf.js（不走 webview，规避 Obsidian webview 里 canvas 不合成的问题）。
+   * 动态 import 用 new Function 包一层，避免构建器把 import() 降级成 require()。
+   */
+  async loadPdfjs(base) {
+    if (this._pdfjsLib) return this._pdfjsLib;
+    const dynImport = new Function("u", "return import(u)");
+    const mod = await dynImport(base + "pdf.min.mjs");
+    try {
+      const code = await (await fetch(base + "pdf.worker.min.mjs")).text();
+      const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      mod.GlobalWorkerOptions.workerSrc = url;
+    } catch (e) {
+      mod.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
+    }
+    if (!document.querySelector("style[data-vns-pdfviewer]")) {
+      try {
+        const css = await (await fetch(base + "pdf_viewer.css")).text();
+        const st = document.createElement("style");
+        st.setAttribute("data-vns-pdfviewer", "1");
+        st.textContent = css;
+        document.head.appendChild(st);
+      } catch (e) { /* 没有也能显示页面，只是不能选字 */ }
+    }
+    this._pdfjsLib = mod;
+    return mod;
+  }
+
+  async loadPdfViewer(base) {
+    if (this._pdfViewerMod) return this._pdfViewerMod;
+    const dynImport = new Function("u", "return import(u)");
+    this._pdfViewerMod = await dynImport(base + "pdf_viewer.mjs");
+    return this._pdfViewerMod;
   }
 
   /** 系统文件对话框选磁盘上的音视频（拿不到 remote 时提示改用粘路径） */
