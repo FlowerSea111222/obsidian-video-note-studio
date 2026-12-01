@@ -350,6 +350,18 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     return k > 0 && i > k && j > i;
   })());
 
+  /* ---------------- L. 本地音视频文件 ---------------- */
+  const localUrl = sliceMethod("localMediaUrl");
+  ok("L1 磁盘文件走本机 http 服务（file:// 会被拦）", localUrl.indexOf("/local?p=") >= 0 && localUrl.indexOf("_localAllowed.add") >= 0);
+  const proxy = sliceMethod("ensureMediaProxy");
+  ok("L2 本地端点只服务本次打开过的路径", /path not opened/.test(proxy) && /_localAllowed.has\(key\)/.test(proxy));
+  ok("L3 本地文件支持 Range（拖动进度条）", /req\.headers\.range/.test(proxy) && /createReadStream\(localPath, \{ start, end \}\)/.test(proxy));
+  const mime = new Function(`${sliceFn("mimeForPath")}\nreturn mimeForPath;`)();
+  ok("L4 按扩展名给 Content-Type", mime("a.MP4") === "video/mp4" && mime("x.flac") === "audio/flac" && mime("noext") === "application/octet-stream", mime("a.mp4"));
+  ok("L5 「本地」按钮先选来源（库内/磁盘）", /pickLocalVideo\(\(sel\) => this\.loadLocalPicked\(sel\)\)/.test(src) && /class LocalChooserModal extends Modal/.test(src));
+  ok("L6 地址栏粘绝对路径即可播放", /loadLocalPath\(raw, startAt\)/.test(src) && /loadLocalPath\(link\.url, startAt\)/.test(src));
+  ok("L7 系统文件对话框带音视频过滤器", /showOpenDialog\(\{[\s\S]*?mp4[\s\S]*?flac/.test(src));
+
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
