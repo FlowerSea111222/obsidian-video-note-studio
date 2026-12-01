@@ -2616,6 +2616,7 @@ const DEFAULT_SETTINGS = {
   asrEnabled: true,
   biliNative: true,   // 0.9.25 起默认用原生播放器（与抖音同一个组件），失败自动回退内嵌
   biliNativeMigrated: false,
+  pdfEmbedded: false,   // 内置 pdf.js 阅读器（实验）：Obsidian 的 webview 里 canvas 可能不合成，默认走「复制到库内」
   autoOpenPlayerOnNote: true,
   biliNativeQn: 80,
   pythonPath: "python",
@@ -3002,7 +3003,7 @@ class VideoPlayerView extends ItemView {
     this.setStatus("本地文档：" + title);
   }
 
-  /** 本地 PDF：内嵌 pdf.js 阅读器（翻页/缩放/选中文字），失败再退回复制或系统打开 */
+  /** 本地 PDF：默认复制到库内用 Obsidian 阅读器打开；开启「PDF 用内置阅读器」才用内嵌 pdf.js */
   async showLocalPdf(absPath) {
     const abs = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
     const title = abs.split(/[\\/]/).pop() || "PDF";
@@ -3012,9 +3013,19 @@ class VideoPlayerView extends ItemView {
     this.urlInput.value = abs;
     this.stage.empty();
     this.setStatus("PDF：" + title);
+    if (this.plugin.settings.pdfEmbedded !== true) {
+      // 默认路径：复制到库内，用 Obsidian 自带的 PDF 阅读器打开（稳定、可批注）
+      this.setStatus("复制到库内并打开：" + title);
+      const hint = this.stage.createDiv({ cls: "vns-doc" });
+      const body = hint.createDiv({ cls: "vns-doc-body" });
+      body.createEl("h3", { text: title });
+      body.createEl("p", { text: "已复制到「本地文件」并用 Obsidian 自带的 PDF 阅读器打开（在主窗口标签页里，可批注、可搜索）。" });
+      body.createEl("p", { cls: "vns-doc-hint", text: "想直接在插件里看？设置 → 视频 → 打开「PDF 用内置阅读器（实验）」。该模式在部分环境下 canvas 不绘制，会白屏。" });
+      this.importPdfToVault(abs, title);
+      return;
+    }
     try {
       const url = await this.plugin.pdfViewerUrl(abs, title);
-      // 用和其它内嵌页一致的创建方式（partition + backgroundThrottling），否则 webview 可能不绘制
       this.stage.addClass("is-webview");
       const wv = this.plugin.createDouyinWebview(this.stage, url, "web");
       wv.style.background = "#2b2b2f";
@@ -5526,6 +5537,8 @@ class VnsSettingTab extends PluginSettingTab {
         } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
         finally { b.setDisabled(false); }
       }));
+    toggle("video", "PDF 用内置阅读器（实验）", "pdfEmbedded",
+      "开：PDF 在插件里用内嵌 pdf.js 打开（部分环境 webview 不绘制 canvas，会白屏）；关（默认）：复制到库内用 Obsidian 自带的 PDF 阅读器打开，稳定且可批注", false);
     toggle("video", "B站使用原生播放器", "biliNative",
       "和抖音同一个播放器：倍速/音量/全屏/键盘都能用；走 playurl 直链，失败会自动回退内嵌播放器（默认开）");
     toggle("video", "抖音使用内嵌浏览器播放", "douyinWebview",
