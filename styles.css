@@ -1384,3 +1384,31 @@ select.vns-model-select {
   padding: 6px var(--vns-space-4);
   background: var(--background-secondary);
 }
+
+/* ════════════════════════════════════════════════
+   本地文档 / PDF 阅读视图（.vns-reader 下的 .vns-doc）
+   ════════════════════════════════════════════════ */
+.vns-root.vns-reader .vns-stage .vns-doc {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: var(--background-primary);
+}
+.vns-doc-body {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 28px 32px 56px;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--text-normal);
+  word-break: break-word;
+}
+.vns-doc-body.is-plain {
+  white-space: pre-wrap;
+  font-family: var(--font-monospace);
+  font-size: 13.5px;
+}
+.vns-doc-body h1, .vns-doc-body h2, .vns-doc-body h3, .vns-doc-body h4 { margin: 1.2em 0 0.5em; }
+.vns-doc-body p { margin: 0.6em 0; }
+.vns-doc-body img { max-width: 100%; }
+.vns-doc-body pre { overflow: auto; }
