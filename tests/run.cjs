@@ -362,6 +362,21 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("L6 地址栏粘绝对路径即可播放", /loadLocalPath\(raw, startAt\)/.test(src) && /loadLocalPath\(link\.url, startAt\)/.test(src));
   ok("L7 系统文件对话框带音视频过滤器", /showOpenDialog\(\{[\s\S]*?mp4[\s\S]*?flac/.test(src));
 
+  /* ---------------- M. 本地文档 / PDF / Markdown ---------------- */
+  ok("M1 选择器放宽到文档类型", /const LOCAL_OPEN_EXT = VIDEO_EXT\.concat\(DOC_EXT\)/.test(src) && /LOCAL_OPEN_EXT\.includes\(\(f\.extension/.test(src));
+  ok("M2 磁盘对话框有文档过滤器", /name: "文档", extensions: \["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"\]/.test(src));
+  ok("M3 Markdown 用 MarkdownRenderer 渲染", /MarkdownRenderer\.render\(this\.app, text, body, abs, this\)/.test(src) && /MarkdownRenderer,/.test(src));
+  ok("M4 PDF 有专门的打开流程", /showLocalPdf/.test(src) && /openWithSystem/.test(src));
+  ok("M5 类型分发：md/txt 走文档，pdf 走查看器，epub 提示拆书", /DOC_TEXT_EXT\.includes\(ext\)\) return this\.showLocalDoc/.test(src) && /ext === "pdf"\) return this\.showLocalPdf/.test(src) && /书籍转章节笔记/.test(src));
+  ok("M6 库内 md 直接交给 Obsidian 打开", /this\.app\.workspace\.getLeaf\(false\)\.openFile\(sel\)/.test(src));
+  ok("M7 文档视图有样式", /\.vns-doc-body \{/.test(fs.readFileSync(path.join(ROOT, "styles.css"), "utf8")));
+
+  /* ---------------- N. PDF / 文档打开方式 ---------------- */
+  ok("N1 PDF 给出两种打开方式（复制到库内 / 系统程序）", /importPdfToVault\(abs, title\)/.test(src) && /openWithSystem\(abs\)/.test(src));
+  ok("N2 复制到库内会打开 Obsidian 的 PDF 阅读器", /createBinary\(dest, fsMod\.readFileSync\(absPath\)\)/.test(src) && /openFile\(f\)/.test(src));
+  ok("N3 uniquePath 支持指定扩展名", /function uniquePath\(app, folder, base, ext = "md"\)/.test(src) && /uniquePath\(this\.app, folder, base, "pdf"\)/.test(src));
+  ok("N4 不再用 webview 内嵌 PDF（会触发下载）", !/setAttribute\("plugins", ""\)/.test(src) && !/pdfFallback/.test(src));
+
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
