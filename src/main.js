@@ -2967,6 +2967,9 @@ class VideoPlayerView extends ItemView {
     this.resetStageAspect();
     this.stage.empty();
     this.stage.removeClass("is-webview");
+    // 公众号：整块工作区都用来读原文，只保留底部三个按钮（对应 styles.css 的 .vns-reader）
+    this.contentEl.toggleClass("vns-reader", link.kind === "weixin");
+
     this.webviewEl = null;
     this.webviewWarnEl = null;
     this.videoEl = null;
