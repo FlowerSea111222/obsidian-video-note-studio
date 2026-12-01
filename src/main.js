@@ -2620,6 +2620,7 @@ const DEFAULT_SETTINGS = {
   pdfEmbeddedMigrated: false,
   readerFontSize: 15,   // 文档阅读器正文字号（px）
   readerWidth: 760,     // 文档阅读器正文最大宽度（px）
+  pdfColor: "auto",     // auto = 按文件做 ICC 色彩管理；noicc = 关闭 ICC（颜色更浓，适合「看起来发淡」的文件）
   autoOpenPlayerOnNote: true,
   biliNativeQn: 80,
   pythonPath: "python",
@@ -3075,9 +3076,12 @@ class VideoPlayerView extends ItemView {
         canvas.height = Math.floor(vp.height * ratio);
         canvas.style.width = Math.floor(vp.width) + "px";
         canvas.style.height = Math.floor(vp.height) + "px";
-        const ctx = canvas.getContext("2d", { alpha: false });
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.scale(ratio, ratio);
-        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        await page.render({ canvasContext: ctx, viewport: vp, background: "#ffffff", intent: "display" }).promise;
         try {
           const { TextLayerBuilder } = await this.plugin.loadPdfViewer(state.base);
           const layer = new TextLayerBuilder({
@@ -3120,7 +3124,7 @@ class VideoPlayerView extends ItemView {
         cMapPacked: true,
         standardFontDataUrl: state.base + "standard_fonts/",
         wasmUrl: state.base + "wasm/",
-        iccUrl: state.base + "iccs/",
+        ...(this.plugin.settings.pdfColor === "noicc" ? {} : { iccUrl: state.base + "iccs/" }),
         isEvalSupported: false,
       }).promise;
       countEl.setText("/ " + state.doc.numPages);
@@ -5644,6 +5648,16 @@ class VnsSettingTab extends PluginSettingTab {
         .onChange(async (v) => {
           s.pdfEmbedded = v === "embedded";
           s.pdfEmbeddedMigrated = true;   // 用户手动选过，不再自动迁移
+          await this.plugin.saveSettings();
+        }));
+    new Setting(sec("reader")).setName("PDF 色彩")
+      .setDesc("标准：按 PDF 内嵌的 ICC 配置做色彩管理（最接近印刷色）；高对比：关闭 ICC 转换，颜色更浓、更接近屏幕观感（文件看起来偏淡时用这个）")
+      .addDropdown((d) => d
+        .addOption("auto", "标准（景随文件 ICC）")
+        .addOption("noicc", "高对比（关闭 ICC）")
+        .setValue(s.pdfColor === "noicc" ? "noicc" : "auto")
+        .onChange(async (v) => {
+          s.pdfColor = v === "noicc" ? "noicc" : "auto";
           await this.plugin.saveSettings();
         }));
     text("reader", "阅读器正文字号", "readerFontSize", "Markdown / 纯文本阅读视图的字号（px），默认 15", "15");
