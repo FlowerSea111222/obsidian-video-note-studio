@@ -53,7 +53,7 @@ function ok(name, cond, extra) {
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
   const logTop = /### (\d+\.\d+\.\d+)/.exec(readme);
   ok("A8b README 更新日志顶部版本与 manifest 一致", !!logTop && logTop[1] === manifest.version, logTop ? logTop[1] : "none");
-  ok("A9 产物已压缩（< 320 KB 且带构建横幅）", artifact.length < 320 * 1024 && artifact.startsWith("/* Video Note Studio"), String(artifact.length));
+  ok("A9 产物带构建横幅且体积在预期内（< 4 MB，含内嵌 PDF 阅读器）", artifact.startsWith("/* Video Note Studio") && artifact.length < 4 * 1024 * 1024, String(artifact.length));
   ok("A10 产物仍是 CommonJS 导出插件类", /module\.exports\s*=/.test(artifact) && artifact.indexOf("registerObsidianProtocolHandler") >= 0);
 }
 
@@ -375,13 +375,27 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("N1 PDF 给出两种打开方式（复制到库内 / 系统程序）", /importPdfToVault\(abs, title\)/.test(src) && /openWithSystem\(abs\)/.test(src));
   ok("N2 复制到库内会打开 Obsidian 的 PDF 阅读器", /createBinary\(dest, fsMod\.readFileSync\(absPath\)\)/.test(src) && /openFile\(f\)/.test(src));
   ok("N3 uniquePath 支持指定扩展名", /function uniquePath\(app, folder, base, ext = "md"\)/.test(src) && /uniquePath\(this\.app, folder, base, "pdf"\)/.test(src));
-  ok("N4 不再用 webview 内嵌 PDF（会触发下载）", !/setAttribute\("plugins", ""\)/.test(src) && !/pdfFallback/.test(src));
+  ok("N4 不再用 webview 直连 PDF（会触发下载，改走内嵌阅读器）", !/setAttribute\("plugins", ""\)/.test(src) && !/\bpdfFallback\(/.test(src));
 
   const cssText = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8");
   ok("J6 公众号/网页阅读模式：三键靠右", /\.vns-root\.vns-reader:not\(\.vns-reader-doc\) \.vns-actionbar \.vns-actionbar-spacer \{ order: -1; \}/.test(cssText));
   ok("J7 文档阅读器：三键靠左（不加 order）", /\.vns-root\.vns-reader-doc \.vns-doc-body \{/.test(cssText));
   ok("J8 文档视图带 reader-doc 变体，切走后会清掉", /addClass\("vns-reader-doc"\)/.test(src) && /removeClass\("vns-reader-doc"\)/.test(src));
   ok("J9 本地音视频仍走统一播放器（不进入阅读模式）", /async loadLocalPath[\s\S]{0,1200}?mountNativePlayer\(url, \{ startAt, title \}\)/.test(src));
+
+  /* ---------------- P. 内嵌 PDF 阅读器（pdf.js） ---------------- */
+  ok("P1 源码里有 pdf.js 内嵌占位符与解包方法", /const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";/.test(src) && /async ensurePdfjsFiles\(\)/.test(src));
+  ok("P2 本机静态资源路由 /pdfjs/*", /\/pdfjs\\\//.test(src) && /pdfRel\[1\]/.test(src));
+  ok("P3 阅读器地址指向 viewer.html 并带上 /local 流", /\/pdfjs\/viewer\.html\?file=/.test(src) && /const fileUrl = "\/local\?p=" \+ encodeURIComponent\(p\)/.test(src));
+  ok("P4 内嵌阅读器失败时仍有复制/系统打开兜底", /pdfFallbackChoice/.test(src) && /importPdfToVault/.test(src) && /openWithSystem/.test(src));
+  const bundleFile = path.join(ROOT, "pdfjs-bundle.b64");
+  const bundleB64 = fs.existsSync(bundleFile) ? fs.readFileSync(bundleFile, "utf8").trim() : "";
+  ok("P5 产物里真的内联了 pdf.js 包", bundleB64.length > 1000000 && artifact.includes(bundleB64.slice(0, 64)) && !artifact.includes("__PDFJS_BUNDLE_B64__"), String(artifact.length));
+  {
+    let tarLen = 0;
+    try { tarLen = require("zlib").gunzipSync(Buffer.from(bundleB64, "base64")).length; } catch (e) { tarLen = 0; }
+    ok("P6 内嵌包可 gzip 解压且含阅读器文件", tarLen > 1000000 && require("zlib").gunzipSync(Buffer.from(bundleB64, "base64")).toString("utf8").indexOf("viewer.html") >= 0, String(tarLen));
+  }
 
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
