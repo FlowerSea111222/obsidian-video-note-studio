@@ -377,6 +377,12 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("N3 uniquePath 支持指定扩展名", /function uniquePath\(app, folder, base, ext = "md"\)/.test(src) && /uniquePath\(this\.app, folder, base, "pdf"\)/.test(src));
   ok("N4 不再用 webview 内嵌 PDF（会触发下载）", !/setAttribute\("plugins", ""\)/.test(src) && !/pdfFallback/.test(src));
 
+  const cssText = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8");
+  ok("J6 公众号/网页阅读模式：三键靠右", /\.vns-root\.vns-reader:not\(\.vns-reader-doc\) \.vns-actionbar \.vns-actionbar-spacer \{ order: -1; \}/.test(cssText));
+  ok("J7 文档阅读器：三键靠左（不加 order）", /\.vns-root\.vns-reader-doc \.vns-doc-body \{/.test(cssText));
+  ok("J8 文档视图带 reader-doc 变体，切走后会清掉", /addClass\("vns-reader-doc"\)/.test(src) && /removeClass\("vns-reader-doc"\)/.test(src));
+  ok("J9 本地音视频仍走统一播放器（不进入阅读模式）", /async loadLocalPath[\s\S]{0,1200}?mountNativePlayer\(url, \{ startAt, title \}\)/.test(src));
+
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
