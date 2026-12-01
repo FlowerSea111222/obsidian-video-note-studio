@@ -2325,6 +2325,8 @@ const DOUYIN_PARTITION = "persist:vns-douyin";
 const VNS_UA_MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
 const VIDEO_EXT = ["mp4", "webm", "mkv", "mov", "m4v", "ogv", "avi", "flv", "ts", "mp3", "m4a", "wav", "flac", "ogg"];
 const BOOK_EXT = ["md", "txt", "epub"];
+/** pdf.js + 自带阅读器外壳：tar → gzip → base64，由 build.mjs 内联 */
+const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";
 /** 本地文件选择器允许的类型：音视频 + 文档 */
 const DOC_EXT = ["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"];
 const LOCAL_OPEN_EXT = VIDEO_EXT.concat(DOC_EXT);
@@ -3000,7 +3002,7 @@ class VideoPlayerView extends ItemView {
     this.setStatus("本地文档：" + title);
   }
 
-  /** 本地 PDF：Obsidian 的 PDF 阅读器只认库内文件，所以给两个明确的打开方式 */
+  /** 本地 PDF：内嵌 pdf.js 阅读器（翻页/缩放/选中文字），失败再退回复制或系统打开 */
   async showLocalPdf(absPath) {
     const abs = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
     const title = abs.split(/[\\/]/).pop() || "PDF";
@@ -3010,16 +3012,33 @@ class VideoPlayerView extends ItemView {
     this.urlInput.value = abs;
     this.stage.empty();
     this.setStatus("PDF：" + title);
+    try {
+      const url = await this.plugin.pdfViewerUrl(abs, title);
+      // 用和其它内嵌页一致的创建方式（partition + backgroundThrottling），否则 webview 可能不绘制
+      this.stage.addClass("is-webview");
+      const wv = this.plugin.createDouyinWebview(this.stage, url, "web");
+      wv.style.background = "#2b2b2f";
+      this.webviewEl = wv;
+      let failed = false;
+      wv.addEventListener("did-fail-load", () => { failed = true; });
+      setTimeout(() => { if (failed) this.pdfFallbackChoice(abs, title, "内置阅读器没加载起来"); }, 5000);
+    } catch (e) {
+      this.pdfFallbackChoice(abs, title, (e && e.message) || String(e));
+    }
+  }
+
+  /** 内嵌阅读器不可用时的退路：复制到库内 或 系统程序打开 */
+  pdfFallbackChoice(abs, title, reason) {
+    this.stage.empty();
     const wrap = this.stage.createDiv({ cls: "vns-doc" });
     const body = wrap.createDiv({ cls: "vns-doc-body" });
     body.createEl("h3", { text: title });
-    body.createEl("p", { text: "PDF 不能像视频那样内嵌（Obsidian 的 PDF 阅读器只认库内文件），选一个打开方式：" });
+    body.createEl("p", { text: (reason ? reason + "。" : "") + "PDF 可以这样打开：" });
     const row = body.createDiv({ cls: "vns-doc-row" });
     const b1 = row.createEl("button", { cls: "vns-btn mod-cta", text: "复制到库内并用 Obsidian 打开" });
     b1.onclick = () => this.importPdfToVault(abs, title);
     const b2 = row.createEl("button", { cls: "vns-btn", text: "用系统程序打开" });
     b2.onclick = () => this.openWithSystem(abs);
-    body.createEl("p", { cls: "vns-doc-hint", text: "复制会在库里留一份拷贝（默认目录「本地文件」），之后就能像普通 PDF 一样批注、双链。" });
   }
 
   /** 复制到库内再交给 Obsidian 的 PDF 阅读器 */
@@ -9884,6 +9903,30 @@ class VideoNoteStudio extends Plugin {
       try {
         const u = new URL(req.url || "/", "http://127.0.0.1");
 
+        // ---- 内嵌 PDF 阅读器静态资源 ----
+        const pdfRel = /^\/pdfjs\/(.+)$/.exec(u.pathname || "");
+        if (pdfRel) {
+          const base = this._pdfjsDir || "";
+          const rel = decodeURIComponent(pdfRel[1]);
+          const file = base ? nodePath.join(base, rel) : "";
+          if (!base || !file || !file.startsWith(base)) { res.writeHead(404); res.end("not found"); return; }
+          let st = null;
+          try { st = fsMod.statSync(file); } catch (e) { res.writeHead(404); res.end("not found"); return; }
+          if (!st.isFile()) { res.writeHead(404); res.end("not found"); return; }
+          const mime = /.html$/i.test(rel) ? "text/html; charset=utf-8"
+            : /\.(mjs|js)$/i.test(rel) ? "text/javascript; charset=utf-8"
+            : /\.css$/i.test(rel) ? "text/css; charset=utf-8"
+            : /\.json$/i.test(rel) ? "application/json; charset=utf-8"
+            : /\.svg$/i.test(rel) ? "image/svg+xml"
+            : /\.wasm$/i.test(rel) ? "application/wasm"
+            : /\.pfb$/i.test(rel) ? "font/otf"
+            : "application/octet-stream";
+          res.writeHead(200, { "Content-Type": mime, "Content-Length": String(st.size), "Cache-Control": "no-store" });
+          if (req.method === "HEAD") { res.end(); return; }
+          fsMod.createReadStream(file).pipe(res);
+          return;
+        }
+
         // ---- 本地文件 ----
         const localPath = u.searchParams.get("p");
         if (localPath) {
@@ -9978,6 +10021,57 @@ class VideoNoteStudio extends Plugin {
     this._localAllowed.add(p.toLowerCase());
     const port = await this.ensureMediaProxy();
     return "http://127.0.0.1:" + port + "/local?p=" + encodeURIComponent(p);
+  }
+
+  /** 把内嵌的 pdf.js + 阅读器外壳解到临时目录（只做一次） */
+  async ensurePdfjsFiles() {
+    const fs = require("fs");
+    const os = require("os");
+    const nodePath = require("path");
+    const zlib = require("zlib");
+    const dir = nodePath.join(os.tmpdir(), "vns-pdfjs-6");
+    const marker = nodePath.join(dir, ".ready");
+    try { if (fs.existsSync(marker) && this._pdfjsDir === dir) return dir; } catch (e) { /* ignore */ }
+    try { if (fs.existsSync(marker)) { this._pdfjsDir = dir; return dir; } } catch (e) { /* ignore */ }
+    if (!PDFJS_BUNDLE_B64 || PDFJS_BUNDLE_B64.indexOf("__PDFJS") === 0) throw new Error("这个构建没有内嵌 PDF 阅读器（开发版请先 npm run build）");
+    const tar = zlib.gunzipSync(Buffer.from(PDFJS_BUNDLE_B64, "base64"));
+    fs.mkdirSync(dir, { recursive: true });
+    let off = 0;
+    let count = 0;
+    while (off + 512 <= tar.length) {
+      const header = tar.subarray(off, off + 512);
+      let allZero = true;
+      for (let i = 0; i < 512; i += 1) { if (header[i] !== 0) { allZero = false; break; } }
+      if (allZero) break;
+      const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+      const sizeStr = header.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim();
+      const size = parseInt(sizeStr || "0", 8) || 0;
+      const dataStart = off + 512;
+      if (name && !name.includes("..")) {
+        const target = nodePath.join(dir, name);
+        fs.mkdirSync(nodePath.dirname(target), { recursive: true });
+        fs.writeFileSync(target, tar.subarray(dataStart, dataStart + size));
+        count += 1;
+      }
+      off = dataStart + Math.ceil(size / 512) * 512;
+    }
+    if (!count) throw new Error("PDF 阅读器解包失败");
+    fs.writeFileSync(marker, new Date().toISOString());
+    this._pdfjsDir = dir;
+    console.debug("[vns] PDF 阅读器已就绪：" + count + " 个文件，" + dir);
+    return dir;
+  }
+
+  /** PDF → 内嵌阅读器的地址（file 参数指向本机 /local 流） */
+  async pdfViewerUrl(absPath, title) {
+    const p = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    if (!p) throw new Error("没有路径");
+    this._localAllowed = this._localAllowed || new Set();
+    this._localAllowed.add(p.toLowerCase());
+    await this.ensurePdfjsFiles();
+    const port = await this.ensureMediaProxy();
+    const fileUrl = "/local?p=" + encodeURIComponent(p);
+    return "http://127.0.0.1:" + port + "/pdfjs/viewer.html?file=" + encodeURIComponent(fileUrl) + "&title=" + encodeURIComponent(title || "");
   }
 
   /** 系统文件对话框选磁盘上的音视频（拿不到 remote 时提示改用粘路径） */
