@@ -338,6 +338,13 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     return !!bar && bar[1].indexOf("打时间戳") >= 0 && bar[1].indexOf("生成笔记") >= 0 && bar[1].indexOf("生成 Canvas") >= 0;
   })());
 
+  ok("J5 三个按钮都在最左，垫片在最后", (() => {
+    const i = src.indexOf('actionBtn("生成 Canvas"');
+    const j = src.indexOf('this.actionBar.createDiv({ cls: "vns-actionbar-spacer" })');
+    const k = src.indexOf('actionBtn("⏱ 打时间戳"');
+    return k > 0 && i > k && j > i;
+  })());
+
   /* ---------------- 收尾 ---------------- */
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
