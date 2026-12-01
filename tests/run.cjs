@@ -329,7 +329,12 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("I7 音频轨也走代理", /aUrl = pick\.audioUrl \? await this\.plugin\.mediaProxyUrl/.test(loadBili));
 
   /* ---------------- J. 公众号阅读模式 ---------------- */
-  ok("J1 公众号链接进入阅读模式", /toggleClass\("vns-reader", link\.kind === "weixin"\)/.test(src));
+  ok("J1 公众号/普通网页进入阅读模式", /toggleClass\("vns-reader", \["weixin", "web"\]\.includes\(link\.kind\)\)/.test(src));
+  {
+    const line = (src.match(/toggleClass\("vns-reader",[^;]*/) || [""])[0];
+    ok("J1b 网盘暂不走阅读模式（后续单独处理）", line.length > 0 && line.indexOf("netdisk") < 0 && line.indexOf('"web"') >= 0, line.slice(0, 80));
+    ok("J1c 抖音不走阅读模式（保留沉浸布局）", line.indexOf("douyin") < 0);
+  }
   const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
   ok("J2 阅读模式隐藏输入栏/概要，只留底部按钮", /\.vns-root\.vns-reader \.vns-toolbar \{ display: none; \}/.test(css) && /\.vns-root\.vns-reader \.vns-summary \{ display: none; \}/.test(css));
   ok("J3 阅读模式让内容区撑满", /\.vns-root\.vns-reader \.vns-stage-wrap \{[\s\S]*?flex: 1 1 auto;/.test(css) && /\.vns-root\.vns-reader \.vns-stage\b[\s\S]*?height: 100%;/.test(css));
