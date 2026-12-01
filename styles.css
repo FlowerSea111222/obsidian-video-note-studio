@@ -1426,3 +1426,93 @@ select.vns-model-select {
 .vns-doc-body p { margin: 0.6em 0; }
 .vns-doc-body img { max-width: 100%; }
 .vns-doc-body pre { overflow: auto; }
+
+/* 内置 PDF 阅读器（插件渲染进程内绘制，不使用 webview） */
+.vns-root.vns-reader .vns-stage .vns-pdf-doc {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #2b2b2f;
+}
+.vns-pdf-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #202024;
+  border-bottom: 1px solid #3a3a40;
+  font-size: 12px;
+  color: #d7d7db;
+  user-select: none;
+  overflow: hidden;
+}
+.vns-pdf-btn {
+  background: #2e2e34;
+  color: #e6e6ea;
+  border: 1px solid #46464e;
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+  box-shadow: none;
+}
+.vns-pdf-btn:hover { background: #3a3a42; }
+.vns-pdf-btn:disabled { opacity: 0.4; cursor: default; }
+.vns-pdf-page-no {
+  width: 52px;
+  background: #2e2e34;
+  border: 1px solid #46464e;
+  border-radius: 5px;
+  color: #e6e6ea;
+  padding: 1px 4px;
+  font-size: 12px;
+  text-align: center;
+}
+.vns-pdf-count, .vns-pdf-zoom { opacity: 0.75; min-width: 34px; text-align: center; }
+.vns-pdf-title {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 45%;
+  opacity: 0.7;
+}
+.vns-pdf-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 16px;
+}
+.vns-pdf-page {
+  position: relative;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+  border-radius: 2px;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.vns-pdf-page canvas { display: block; }
+.vns-pdf-page .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  opacity: 1;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+}
+.vns-pdf-page .textLayer span,
+.vns-pdf-page .textLayer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.vns-pdf-page .textLayer ::selection { background: rgba(64, 132, 255, 0.35); }
