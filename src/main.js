@@ -2618,6 +2618,8 @@ const DEFAULT_SETTINGS = {
   biliNativeMigrated: false,
   pdfEmbedded: true,   // 内置 pdf.js 阅读器：直接在插件渲染进程里画，不走 webview
   pdfEmbeddedMigrated: false,
+  readerFontSize: 15,   // 文档阅读器正文字号（px）
+  readerWidth: 760,     // 文档阅读器正文最大宽度（px）
   autoOpenPlayerOnNote: true,
   biliNativeQn: 80,
   pythonPath: "python",
@@ -2988,6 +2990,8 @@ class VideoPlayerView extends ItemView {
     this.link = { kind: "file", id: abs, url: abs, title };
     this.contentEl.addClass("vns-reader");
     this.contentEl.addClass("vns-reader-doc");
+    this.contentEl.style.setProperty("--vns-reader-font", (Number(this.plugin.settings.readerFontSize) || 15) + "px");
+    this.contentEl.style.setProperty("--vns-reader-width", (Number(this.plugin.settings.readerWidth) || 760) + "px");
     this.urlInput.value = abs;
     this.stage.empty();
     const wrap = this.stage.createDiv({ cls: "vns-doc" });
@@ -3115,6 +3119,8 @@ class VideoPlayerView extends ItemView {
         cMapUrl: state.base + "cmaps/",
         cMapPacked: true,
         standardFontDataUrl: state.base + "standard_fonts/",
+        wasmUrl: state.base + "wasm/",
+        iccUrl: state.base + "iccs/",
         isEvalSupported: false,
       }).promise;
       countEl.setText("/ " + state.doc.numPages);
@@ -5457,6 +5463,7 @@ class VnsSettingTab extends PluginSettingTab {
       ["video", "视频源与播放"],
       ["asr", "转录（Whisper）"],
       ["fav", "抖音收藏"],
+      ["reader", "阅读器"],
       ["api", "模型 API"],
     ];
     if (!SECTIONS.some(([id]) => id === this._setSec)) this._setSec = "basic";
@@ -5626,6 +5633,23 @@ class VnsSettingTab extends PluginSettingTab {
       }));
     toggle("video", "PDF 用内置阅读器", "pdfEmbedded",
       "开（默认）：PDF 直接在插件里渲染（pdf.js，不走 webview）；关：复制到库内用 Obsidian 自带的 PDF 阅读器打开");
+
+    // ---------- 阅读器 ----------
+    new Setting(sec("reader")).setName("PDF 打开方式")
+      .setDesc("内置阅读器：在插件里直接渲染，可翻页/缩放/选中文字；复制到库内：用 Obsidian 自带的 PDF 阅读器，可批注、可搜索")
+      .addDropdown((d) => d
+        .addOption("embedded", "内置阅读器（推荐）")
+        .addOption("copy", "复制到库内用 Obsidian 打开")
+        .setValue(s.pdfEmbedded === false ? "copy" : "embedded")
+        .onChange(async (v) => {
+          s.pdfEmbedded = v === "embedded";
+          s.pdfEmbeddedMigrated = true;   // 用户手动选过，不再自动迁移
+          await this.plugin.saveSettings();
+        }));
+    text("reader", "阅读器正文字号", "readerFontSize", "Markdown / 纯文本阅读视图的字号（px），默认 15", "15");
+    text("reader", "阅读器正文宽度", "readerWidth", "阅读视图正文最大宽度（px），默认 760；窄一点更好读", "760");
+    new Setting(sec("reader")).setName("沉浸阅读")
+      .setDesc("公众号 / 普通网页链接会自动进入沉浸阅读（占满右工作区、底部右侧三个按钮），无需额外设置；文档与 PDF 用上面的字号与宽度。");
     toggle("video", "B站使用原生播放器", "biliNative",
       "和抖音同一个播放器：倍速/音量/全屏/键盘都能用；走 playurl 直链，失败会自动回退内嵌播放器（默认开）");
     toggle("video", "抖音使用内嵌浏览器播放", "douyinWebview",
