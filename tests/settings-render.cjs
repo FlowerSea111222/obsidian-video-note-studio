@@ -150,6 +150,9 @@ for (const magpie of [true, false]) {
       ["Python 依赖有 2 个按钮（安装 / GPU）", !!(depRow && depRow.buttons.length >= 2)],
       ["模型存放目录", has("模型存放目录")],
       ["测试本地转录", has("测试本地转录")],
+      ["PDF 打开方式", has("PDF 打开方式")],
+      ["阅读器正文字号", has("阅读器正文字号")],
+      ["阅读器正文宽度", has("阅读器正文宽度")],
       [magpie ? "测试 magpie 连接" : "测试模型连接", has(magpie ? "测试 magpie 连接" : "测试模型连接")],
     ];
     console.log(`\nmagpie=${magpie}: 渲染 ${settingsSeen.length} 个设置项`);
