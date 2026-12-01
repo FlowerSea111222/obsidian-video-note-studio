@@ -2513,6 +2513,16 @@ function douyinIdOf(rawUrl) {
   return "";
 }
 
+/** 本地文件按扩展名给 Content-Type，<video>/<audio> 才肯解 */
+function mimeForPath(p) {
+  const ext = String(p || "").split(".").pop().toLowerCase();
+  const map = {
+    mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", mkv: "video/x-matroska", avi: "video/x-msvideo",
+    mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", flac: "audio/flac", wav: "audio/wav", ogg: "audio/ogg", opus: "audio/ogg",
+  };
+  return map[ext] || "application/octet-stream";
+}
+
 function detectLink(raw) {
   const url = extractUrl(raw);
   let m;
@@ -2731,7 +2741,7 @@ class VideoPlayerView extends ItemView {
     this.urlInput.addEventListener("keydown", (e) => { if (e.key === "Enter") this.load(this.urlInput.value); });
     const sourceBtns = inputRow.createDiv({ cls: "vns-btn-group" });
     btn(sourceBtns, "播放", () => this.load(this.urlInput.value), "is-accent");
-    btn(sourceBtns, "本地", () => this.plugin.pickLocalVideo((f) => this.loadFile(f)));
+    btn(sourceBtns, "本地", () => this.plugin.pickLocalVideo((sel) => this.loadLocalPicked(sel)));
     btn(sourceBtns, "清除", () => this.clearAll(), "is-ghost");
 
     // 播放器（紧贴输入区下方，尽量上移）——视频标题等信息改为贴在播放器下方，不再单独占一行
@@ -2928,7 +2938,9 @@ class VideoPlayerView extends ItemView {
     if (link.kind === "file") {
       const f = this.app.vault.getAbstractFileByPath(normalizePath(raw));
       if (f instanceof TFile) return this.loadFile(f, startAt);
-      new Notice("找不到这个本地文件，试着用「本地文件」按钮选择");
+      // 不在库里：按磁盘绝对路径打开（file:// 与 app://local/ 会被 Obsidian 拦，统一走本机媒体服务）
+      if (/^[A-Za-z]:[\\/]/.test(raw) || /^file:\/\//i.test(raw)) return this.loadLocalPath(raw, startAt);
+      new Notice("找不到这个本地文件：可以点「本地」从磁盘选，或把完整路径粘到地址栏");
       return;
     }
     if (link.kind === "short") {
@@ -2945,6 +2957,34 @@ class VideoPlayerView extends ItemView {
     }
     await this.fillMeta(link);
     this.attach(link, startAt);
+  }
+
+  /** 播放磁盘上的音视频文件（不在 vault 里） */
+  async loadLocalPath(rawPath, startAt) {
+    const abs = String(rawPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    if (!abs) { new Notice("没有路径"); return; }
+    this.setStatus("准备本地文件…");
+    try {
+      const url = await this.plugin.localMediaUrl(abs);
+      const title = abs.split(/[\\/]/).pop();
+      this.urlInput.value = abs;
+      this.mountNativePlayer(url, { startAt, title });
+      this.loadSummaryPanel().catch(() => {});
+      this.setStatus("本地文件：" + title);
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      this.setStatus("打不开：" + msg);
+      new Notice(`打不开这个文件：${msg}`, 9000);
+      this.stage.empty();
+      this.stage.createDiv({ cls: "vns-empty", text: "文件不可读：" + msg });
+    }
+  }
+
+  /** 「本地」按钮的回调：库内 TFile 或磁盘路径 */
+  loadLocalPicked(sel, startAt) {
+    if (!sel) return;
+    if (sel.isExternal) return this.loadLocalPath(sel.path, startAt);
+    if (sel instanceof TFile) return this.loadFile(sel, startAt);
   }
 
   loadFile(file, startAt) {
@@ -2983,14 +3023,16 @@ class VideoPlayerView extends ItemView {
 
     if (link.kind === "file") {
       const f = link.file || this.app.vault.getAbstractFileByPath(normalizePath(link.url));
-      if (!(f instanceof TFile)) {
-        this.stage.createDiv({ cls: "vns-empty", text: "文件不可读" });
-        this.setStatus("文件不可读");
+      if (f instanceof TFile) {
+        this.urlInput.value = f.path;
+        this.mountNativePlayer(this.app.vault.getResourcePath(f), { startAt, title: link.title });
+        this.loadSummaryPanel().catch(() => {});
         return;
       }
-      this.urlInput.value = f.path;
-      this.mountNativePlayer(this.app.vault.getResourcePath(f), { startAt, title: link.title });
-      this.loadSummaryPanel().catch(() => {});
+      // 磁盘上的文件（不在 vault 里）：交给本机媒体服务
+      if (/^[A-Za-z]:[\\/]/.test(String(link.url || ""))) { this.loadLocalPath(link.url, startAt); return; }
+      this.stage.createDiv({ cls: "vns-empty", text: "文件不可读" });
+      this.setStatus("文件不可读");
       return;
     }
 
@@ -5830,6 +5872,30 @@ function splitChapters(text) {
 }
 
 /* ============================ 选择器 / 弹窗 ============================ */
+
+/** 「打开本地音视频」先问来源：库内文件 or 磁盘文件 */
+class LocalChooserModal extends Modal {
+  constructor(app, onVault, onDisk) {
+    super(app);
+    this.onVault = onVault;
+    this.onDisk = onDisk;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("h3", { text: "打开本地音视频" });
+    const row = contentEl.createDiv();
+    row.style.cssText = "display:flex;gap:8px;margin:12px 0 8px";
+    const b1 = row.createEl("button", { text: "库内文件（按名称搜索）" });
+    b1.onclick = () => { this.close(); this.onVault(); };
+    const b2 = row.createEl("button", { cls: "mod-cta", text: "从磁盘选择…" });
+    b2.onclick = () => { this.close(); this.onDisk(); };
+    contentEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "也可以把完整路径（例如 D:\\视频\\a.mp4）直接粘到播放器地址栏，回车即可播放。",
+    });
+  }
+  onClose() { this.contentEl.empty(); }
+}
 
 class LocalVideoSuggest extends FuzzySuggestModal {
   constructor(app, onPick) { super(app); this.onPick = onPick; this.setPlaceholder("选一个本地视频/音频文件"); }
@@ -9539,7 +9605,11 @@ class VideoNoteStudio extends Plugin {
     return rows;
   }
 
-  pickLocalVideo(cb) { new LocalVideoSuggest(this.app, cb).open(); }
+  pickLocalVideo(cb) {
+    new LocalChooserModal(this.app,
+      () => new LocalVideoSuggest(this.app, cb).open(),
+      () => this.pickLocalFileFromDisk(cb)).open();
+  }
 
   askTime(current, duration) {
     return new Promise((resolve) => new TimeModal(this.app, current, duration, resolve).open());
@@ -9650,10 +9720,11 @@ class VideoNoteStudio extends Plugin {
   }
 
   /**
-   * 本地媒体代理：<video> 的请求带不了 Referer，而 B站 CDN 不带就 403。
-   * 起一个只监听 127.0.0.1 的 http 服务，按 Range 透传并补上 Referer/Origin。
-   * 注意：上游请求必须用 Node 的 http/https（浏览器的 fetch 禁止设置 Referer/Origin）。
-   * 只放行已知 CDN 域名，避免变成任意转发器。
+   * 本地媒体服务：两种用途
+   *  1) /media?u=<CDN 地址> —— 补 Referer/Origin（<video> 带不了请求头，B站 CDN 会 403）；
+   *  2) /local?p=<绝对路径> —— 把磁盘上的音视频通过 http 传给 <video>（file:// 与 app://local/ 都会被拦）。
+   * 只监听 127.0.0.1；CDN 只放行已知域名，本地文件只放行本次会话里确实打开过的路径；
+   * 上游一律用 Node 的 http/https/fs（浏览器的 fetch 不允许设置 Referer）。
    */
   async ensureMediaProxy() {
     if (this._mediaProxy) {
@@ -9662,22 +9733,21 @@ class VideoNoteStudio extends Plugin {
     }
     const httpMod = require("http");
     const httpsMod = require("https");
+    const fsMod = require("fs");
+    const nodePath = require("path");
     const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
     const allowed = /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net|douyinvod\.com|bytecdn\.cn|byteimg\.com|douyinpic\.com|ibytedtos\.com|amemv\.com|snssdk\.com|douyin\.com)$/i;
     const refererFor = (host) => (/bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com" : "https://www.douyin.com");
+    this._localAllowed = this._localAllowed || new Set();
     const upstream = (target, range) => new Promise((resolve, reject) => {
       const t = new URL(target);
       const mod = t.protocol === "http:" ? httpMod : httpsMod;
       const ref = refererFor(t.hostname);
-      const headers = { "User-Agent": UA, Referer: ref + "/", Origin: ref, "Accept": "*/*" };
+      const headers = { "User-Agent": UA, Referer: ref + "/", Origin: ref, Accept: "*/*" };
       if (range) headers.Range = range;
       const upReq = mod.request({
-        protocol: t.protocol,
-        hostname: t.hostname,
-        port: t.port || undefined,
-        path: t.pathname + t.search,
-        method: "GET",
-        headers,
+        protocol: t.protocol, hostname: t.hostname, port: t.port || undefined,
+        path: t.pathname + t.search, method: "GET", headers,
       }, (upRes) => resolve(upRes));
       upReq.on("error", reject);
       upReq.setTimeout(30000, () => upReq.destroy(new Error("upstream timeout")));
@@ -9686,6 +9756,47 @@ class VideoNoteStudio extends Plugin {
     const server = httpMod.createServer(async (req, res) => {
       try {
         const u = new URL(req.url || "/", "http://127.0.0.1");
+
+        // ---- 本地文件 ----
+        const localPath = u.searchParams.get("p");
+        if (localPath) {
+          const key = String(localPath).toLowerCase();
+          if (!this._localAllowed.has(key)) { res.writeHead(403); res.end("path not opened"); return; }
+          let st = null;
+          try { st = fsMod.statSync(localPath); } catch (e) { res.writeHead(404); res.end("not found"); return; }
+          if (!st.isFile()) { res.writeHead(400); res.end("not a file"); return; }
+          const total = st.size;
+          let start = 0;
+          let end = total - 1;
+          let status = 200;
+          const range = req.headers.range;
+          if (range) {
+            const m = /bytes=(\d*)-(\d*)/.exec(range);
+            if (m) {
+              if (m[1]) start = Number(m[1]);
+              if (m[2]) end = Math.min(Number(m[2]), total - 1);
+              if (!m[1] && m[2]) { start = Math.max(0, total - Number(m[2])); end = total - 1; }
+              if (start > end) { res.writeHead(416, { "Content-Range": "bytes */" + total }); res.end(); return; }
+              status = 206;
+            }
+          }
+          const headers = {
+            "Content-Type": mimeForPath(localPath),
+            "Accept-Ranges": "bytes",
+            "Content-Length": String(end - start + 1),
+            "Cache-Control": "no-store",
+          };
+          if (status === 206) headers["Content-Range"] = `bytes ${start}-${end}/${total}`;
+          res.writeHead(status, headers);
+          if (req.method === "HEAD") { res.end(); return; }
+          const rs = fsMod.createReadStream(localPath, { start, end });
+          rs.on("error", () => { try { res.destroy(); } catch (e) { /* ignore */ } });
+          res.on("close", () => { try { rs.destroy(); } catch (e) { /* ignore */ } });
+          rs.pipe(res);
+          return;
+        }
+
+        // ---- 远端 CDN ----
         const target = u.searchParams.get("u") || "";
         if (!target) { res.writeHead(400); res.end("missing u"); return; }
         const t = new URL(target);
@@ -9711,7 +9822,7 @@ class VideoNoteStudio extends Plugin {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", () => {
         this._mediaProxyPort = server.address().port;
-        console.debug("[vns] 媒体代理已启动 127.0.0.1:" + this._mediaProxyPort);
+        console.debug("[vns] 媒体服务已启动 127.0.0.1:" + this._mediaProxyPort);
         resolve();
       });
     });
@@ -9725,6 +9836,46 @@ class VideoNoteStudio extends Plugin {
     if (!raw) return "";
     const port = await this.ensureMediaProxy();
     return "http://127.0.0.1:" + port + "/media?u=" + encodeURIComponent(raw);
+  }
+
+  /** 磁盘上的任意音视频文件 → 本机 http 地址（file:// 与 app://local/ 在 Obsidian 里都会被拦） */
+  async localMediaUrl(absPath) {
+    const fs = require("fs");
+    const nodePath = require("path");
+    let p = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    if (!p) throw new Error("没有路径");
+    if (!nodePath.isAbsolute(p)) throw new Error("需要绝对路径，例如 D:\\视频\\a.mp4");
+    const st = fs.statSync(p);
+    if (!st.isFile()) throw new Error("不是一个文件");
+    this._localAllowed = this._localAllowed || new Set();
+    this._localAllowed.add(p.toLowerCase());
+    const port = await this.ensureMediaProxy();
+    return "http://127.0.0.1:" + port + "/local?p=" + encodeURIComponent(p);
+  }
+
+  /** 系统文件对话框选磁盘上的音视频（拿不到 remote 时提示改用粘路径） */
+  async pickLocalFileFromDisk(cb) {
+    try {
+      const electron = require("electron");
+      const remote = electron.remote;
+      if (!remote || !remote.dialog || typeof remote.dialog.showOpenDialog !== "function") {
+        new Notice("拿不到系统文件对话框：把完整路径粘到播放器地址栏也行", 9000);
+        return;
+      }
+      const res = await remote.dialog.showOpenDialog({
+        title: "选择本地音视频文件",
+        properties: ["openFile"],
+        filters: [
+          { name: "音视频", extensions: ["mp4", "mkv", "webm", "mov", "m4v", "avi", "mp3", "m4a", "flac", "wav", "ogg", "aac"] },
+          { name: "全部文件", extensions: ["*"] },
+        ],
+      });
+      if (!res || res.canceled || !res.filePaths || !res.filePaths.length) return;
+      const p = res.filePaths[0];
+      if (typeof cb === "function") cb({ isExternal: true, path: p, name: p.split(/[\\\\/]/).pop() || "本地文件" });
+    } catch (e) {
+      new Notice(`系统文件对话框不可用：${(e && e.message) || e}`, 9000);
+    }
   }
 
   biliHeaders() {
