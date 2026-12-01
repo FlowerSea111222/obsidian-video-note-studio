@@ -2,7 +2,7 @@ const obsidian = require("obsidian");
 const { createDiv } = obsidian;
 const {
   Plugin, ItemView, WorkspaceLeaf, Notice, PluginSettingTab, Setting, Modal,
-  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl,
+  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer,
 } = obsidian;
 
 let cp = null;
@@ -2325,6 +2325,10 @@ const DOUYIN_PARTITION = "persist:vns-douyin";
 const VNS_UA_MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
 const VIDEO_EXT = ["mp4", "webm", "mkv", "mov", "m4v", "ogv", "avi", "flv", "ts", "mp3", "m4a", "wav", "flac", "ogg"];
 const BOOK_EXT = ["md", "txt", "epub"];
+/** 本地文件选择器允许的类型：音视频 + 文档 */
+const DOC_EXT = ["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"];
+const LOCAL_OPEN_EXT = VIDEO_EXT.concat(DOC_EXT);
+const DOC_TEXT_EXT = ["md", "markdown", "txt"];
 
 /* ============================ utils ============================ */
 
@@ -2591,12 +2595,12 @@ async function ensureFolder(app, path) {
   try { await app.vault.createFolder(p); } catch (e) { /* exists */ }
 }
 
-function uniquePath(app, folder, base) {
+function uniquePath(app, folder, base, ext = "md") {
   const dir = normalizePath(folder);
-  let path = normalizePath(`${dir}/${base}.md`);
+  let path = normalizePath(`${dir}/${base}.${ext}`);
   let n = 2;
   while (app.vault.getAbstractFileByPath(path)) {
-    path = normalizePath(`${dir}/${base} (${n}).md`);
+    path = normalizePath(`${dir}/${base} (${n}).${ext}`);
     n += 1;
   }
   return path;
@@ -2959,10 +2963,113 @@ class VideoPlayerView extends ItemView {
     this.attach(link, startAt);
   }
 
-  /** 播放磁盘上的音视频文件（不在 vault 里） */
+  /** 本地 Markdown / 纯文本：在播放器里按阅读模式渲染 */
+  async showLocalDoc(rawPath) {
+    const fsMod = require("fs");
+    const abs = String(rawPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    let text = "";
+    try {
+      text = fsMod.readFileSync(abs, "utf8");
+    } catch (e) {
+      // 库里文件传进来的可能是 app:// 资源地址，改走 vault 读取
+      try {
+        const p = decodeURI(String(abs).replace(/^app:\/\/local\//i, ""));
+        const t = this.app.vault.getAbstractFileByPath(normalizePath(p));
+        if (t instanceof TFile) text = await this.app.vault.read(t);
+      } catch (e2) { /* ignore */ }
+    }
+    if (!text) { new Notice(`读不到这个文件：${abs}`, 8000); return; }
+    const title = abs.split(/[\\/]/).pop().replace(/^app:\/\/local\//i, "");
+    const ext = String(title).split(".").pop().toLowerCase();
+    this.link = { kind: "file", id: abs, url: abs, title };
+    this.contentEl.addClass("vns-reader");
+    this.urlInput.value = abs;
+    this.stage.empty();
+    const wrap = this.stage.createDiv({ cls: "vns-doc" });
+    const body = wrap.createDiv({ cls: "vns-doc-body" });
+    if (text.length > 400000) text = text.slice(0, 400000) + "\n\n…（文件较大，只显示前 40 万字符）";
+    if (ext === "md" || ext === "markdown") {
+      try { await MarkdownRenderer.render(this.app, text, body, abs, this); }
+      catch (e) { body.setText(text); }
+    } else {
+      body.addClass("is-plain");
+      body.setText(text);
+    }
+    this.loadSummaryPanel().catch(() => {});
+    this.setStatus("本地文档：" + title);
+  }
+
+  /** 本地 PDF：Obsidian 的 PDF 阅读器只认库内文件，所以给两个明确的打开方式 */
+  async showLocalPdf(absPath) {
+    const abs = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    const title = abs.split(/[\\/]/).pop() || "PDF";
+    this.link = { kind: "file", id: abs, url: abs, title };
+    this.contentEl.addClass("vns-reader");
+    this.urlInput.value = abs;
+    this.stage.empty();
+    this.setStatus("PDF：" + title);
+    const wrap = this.stage.createDiv({ cls: "vns-doc" });
+    const body = wrap.createDiv({ cls: "vns-doc-body" });
+    body.createEl("h3", { text: title });
+    body.createEl("p", { text: "PDF 不能像视频那样内嵌（Obsidian 的 PDF 阅读器只认库内文件），选一个打开方式：" });
+    const row = body.createDiv({ cls: "vns-doc-row" });
+    const b1 = row.createEl("button", { cls: "vns-btn mod-cta", text: "复制到库内并用 Obsidian 打开" });
+    b1.onclick = () => this.importPdfToVault(abs, title);
+    const b2 = row.createEl("button", { cls: "vns-btn", text: "用系统程序打开" });
+    b2.onclick = () => this.openWithSystem(abs);
+    body.createEl("p", { cls: "vns-doc-hint", text: "复制会在库里留一份拷贝（默认目录「本地文件」），之后就能像普通 PDF 一样批注、双链。" });
+  }
+
+  /** 复制到库内再交给 Obsidian 的 PDF 阅读器 */
+  async importPdfToVault(absPath, title) {
+    const fsMod = require("fs");
+    try {
+      const st = fsMod.statSync(absPath);
+      if (st.size > 80 * 1024 * 1024) { new Notice("文件超过 80 MB，建议用系统程序打开", 8000); return; }
+      const folder = "本地文件";
+      await ensureFolder(this.app, folder);
+      const base = String(title || "文档").replace(/\.pdf$/i, "");
+      const dest = uniquePath(this.app, folder, base, "pdf");
+      await this.app.vault.createBinary(dest, fsMod.readFileSync(absPath));
+      const f = this.app.vault.getAbstractFileByPath(dest);
+      new Notice("已复制到 " + dest + "，正在打开…", 5000);
+      if (f instanceof TFile) this.app.workspace.getLeaf(false).openFile(f);
+      this.setStatus("已复制并打开：" + dest);
+    } catch (e) {
+      new Notice("复制失败：" + ((e && e.message) || e), 9000);
+    }
+  }
+
+  /** 交给系统默认程序（只读打开，不复制） */
+  openWithSystem(absPath) {
+    try {
+      const electron = require("electron");
+      if (electron.shell && electron.shell.openPath) {
+        electron.shell.openPath(absPath);
+        this.setStatus("已交给系统程序打开");
+      } else {
+        new Notice("拿不到系统打开能力，请手动打开：" + absPath, 9000);
+      }
+    } catch (e) {
+      new Notice("打不开：" + ((e && e.message) || e), 8000);
+    }
+  }
+
+  /** 打开磁盘上的文件（不在 vault 里）：音视频播放，文档/PDF 用阅读视图 */
   async loadLocalPath(rawPath, startAt) {
     const abs = String(rawPath || "").trim().replace(/^file:\/\/\/?/i, "");
     if (!abs) { new Notice("没有路径"); return; }
+    const ext = abs.split(".").pop().toLowerCase();
+    if (DOC_TEXT_EXT.includes(ext)) return this.showLocalDoc(abs);
+    if (ext === "pdf") return this.showLocalPdf(abs);
+    if (ext === "epub") {
+      new Notice("EPUB 用命令「拆书：书籍转章节笔记」导入（会按章节拆成笔记）", 9000);
+      return;
+    }
+    if (DOC_EXT.includes(ext)) {
+      new Notice("这个格式暂不支持直接打开（doc/docx/rtf）：先另存为 md 或 pdf 再试", 9000);
+      return;
+    }
     this.setStatus("准备本地文件…");
     try {
       const url = await this.plugin.localMediaUrl(abs);
@@ -2980,11 +3087,20 @@ class VideoPlayerView extends ItemView {
     }
   }
 
-  /** 「本地」按钮的回调：库内 TFile 或磁盘路径 */
+  /** 「本地」按钮的回调：库内 TFile 或磁盘路径，按扩展名分发 */
   loadLocalPicked(sel, startAt) {
     if (!sel) return;
+    const ext = String(sel.isExternal ? sel.path : (sel.extension || "")).split(".").pop().toLowerCase();
+    if (ext === "md" || ext === "markdown") {
+      // 库内 md 直接交给 Obsidian 打开；磁盘 md 在播放器里渲染
+      if (!sel.isExternal && sel instanceof TFile) { this.app.workspace.getLeaf(false).openFile(sel); return; }
+      return this.showLocalDoc(sel.path);
+    }
     if (sel.isExternal) return this.loadLocalPath(sel.path, startAt);
-    if (sel instanceof TFile) return this.loadFile(sel, startAt);
+    if (sel instanceof TFile) {
+      if (DOC_EXT.includes(ext) && !VIDEO_EXT.includes(ext)) return this.showLocalDoc(this.app.vault.getResourcePath(sel));
+      return this.loadFile(sel, startAt);
+    }
   }
 
   loadFile(file, startAt) {
@@ -5882,7 +5998,7 @@ class LocalChooserModal extends Modal {
   }
   onOpen() {
     const { contentEl } = this;
-    contentEl.createEl("h3", { text: "打开本地音视频" });
+    contentEl.createEl("h3", { text: "打开本地文件" });
     const row = contentEl.createDiv();
     row.style.cssText = "display:flex;gap:8px;margin:12px 0 8px";
     const b1 = row.createEl("button", { text: "库内文件（按名称搜索）" });
@@ -5891,16 +6007,16 @@ class LocalChooserModal extends Modal {
     b2.onclick = () => { this.close(); this.onDisk(); };
     contentEl.createEl("p", {
       cls: "setting-item-description",
-      text: "也可以把完整路径（例如 D:\\视频\\a.mp4）直接粘到播放器地址栏，回车即可播放。",
+      text: "支持音视频、PDF、Markdown 与纯文本；也可以把完整路径（例如 D:\\视频\\a.mp4、D:\\资料\\手册.pdf）直接粘到地址栏，回车打开。",
     });
   }
   onClose() { this.contentEl.empty(); }
 }
 
 class LocalVideoSuggest extends FuzzySuggestModal {
-  constructor(app, onPick) { super(app); this.onPick = onPick; this.setPlaceholder("选一个本地视频/音频文件"); }
+  constructor(app, onPick) { super(app); this.onPick = onPick; this.setPlaceholder("选一个库内文件（音视频 / 文档）"); }
   getItems() {
-    return this.app.vault.getFiles().filter((f) => VIDEO_EXT.includes((f.extension || "").toLowerCase()));
+    return this.app.vault.getFiles().filter((f) => LOCAL_OPEN_EXT.includes((f.extension || "").toLowerCase()));
   }
   getItemText(f) { return f.path; }
   onChooseItem(f) { this.onPick(f); }
@@ -9867,6 +9983,7 @@ class VideoNoteStudio extends Plugin {
         properties: ["openFile"],
         filters: [
           { name: "音视频", extensions: ["mp4", "mkv", "webm", "mov", "m4v", "avi", "mp3", "m4a", "flac", "wav", "ogg", "aac"] },
+          { name: "文档", extensions: ["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"] },
           { name: "全部文件", extensions: ["*"] },
         ],
       });
