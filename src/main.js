@@ -2756,9 +2756,10 @@ class VideoPlayerView extends ItemView {
       return b;
     };
     actionBtn("⏱ 打时间戳", () => this.captureTimestamp(), "is-accent");
-    const actionSpacer = this.actionBar.createDiv({ cls: "vns-actionbar-spacer" });
     actionBtn("生成笔记", () => this.plugin.importLink(this.link ? this.link.url : this.urlInput.value, { player: this }));
     actionBtn("生成 Canvas", () => this.generateCanvas());
+    // 三个按钮统一靠左：右侧留给属性/状态（垫一个把剩下的空间吃掉）
+    this.actionBar.createDiv({ cls: "vns-actionbar-spacer" });
 
     // ─── 播放器下方空白区：显示当前视频笔记的「概要 / 要点」 ───
     this.summaryPanel = root.createDiv({ cls: "vns-summary" });
