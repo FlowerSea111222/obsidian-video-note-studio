@@ -1356,6 +1356,7 @@ select.vns-model-select {
   flex: 1 1 auto;
   min-height: 0;
   align-items: stretch;
+  overflow: hidden;   /* webview 是独立图层，不裁剪会盖住底部按钮 */
 }
 .vns-root.vns-reader .vns-stage,
 .vns-root.vns-reader .vns-stage.is-webview {
@@ -1379,11 +1380,24 @@ select.vns-model-select {
 .vns-root.vns-reader .vns-webview-hint { display: none; }
 .vns-root.vns-reader .vns-wv-ctl { display: none; }
 .vns-root.vns-reader .vns-summary { display: none; }
+.vns-root.vns-reader { position: relative; }
+.vns-root.vns-reader .vns-stage-wrap { padding-bottom: calc(34px + var(--vns-statusbar, 0px)); }
 .vns-root.vns-reader .vns-actionbar {
-  flex: 0 0 auto;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--vns-statusbar, 0px);
   padding: 6px var(--vns-space-4);
   background: var(--background-secondary);
+  border-top: 1px solid var(--vns-border);
+  z-index: 30;
 }
+
+/* 公众号 / 普通网页：底部三键靠右（垫片排到最前，把按钮推到右边） */
+.vns-root.vns-reader:not(.vns-reader-doc) .vns-actionbar .vns-actionbar-spacer { order: -1; }
+/* 文档 / PDF / Markdown 阅读器：底部三键靠左（保持默认顺序），正文窄一点更好读 */
+.vns-root.vns-reader-doc .vns-doc-body { max-width: 760px; }
+.vns-root.vns-reader-doc .vns-doc-body h1:first-child { margin-top: 0; }
 
 /* ════════════════════════════════════════════════
    本地文档 / PDF 阅读视图（.vns-reader 下的 .vns-doc）
