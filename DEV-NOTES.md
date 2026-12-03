@@ -1,5 +1,12 @@
 # Video Note Studio —— 二次开发工作目录
 
+> **2026-11-30 代码精简（0.9.22 线，未改版本号）**
+>
+> - 删除 8 处死代码：`biliEmbedUrl` / `hidePlayerMsg` / `openNote` / `loadFolderViaDom` / `ensureFavBinary` / `leaveDouyinFolder` / `resolveLink` / `localModelReady`（全文件仅剩定义、零调用点）。
+> - 开发遗留文件移出仓库到 `..\_vns-dev-archive\0.9.22\`：`qrcode.js`（已内联进 main.js）、`_player_block.js`（旧播放器实现）、`smoke-test.js` / `test-extract.js`（被 `tests/` 取代）。
+> - 新增离线测试：`node tests/run.cjs`（46 项）与 `node tests/dist-load.cjs`（三文件独立加载验证）。
+> - 保留 `embed-asr.js`（改完 asr_bridge.py 后重新内嵌用）与 `.smoke-asr.py`。
+
 上游仓库：https://github.com/FlowerSea111222/obsidian-video-note-studio
 当前基线：`de3cb0a`（main 分支，v0.6.1，2026-11-26 拉取）
 
@@ -27,14 +34,19 @@ C:\Users\Administrator\Documents\Obsidian Vault\.obsidian\plugins\video-note-stu
 Obsidian 端已做的事：`community-plugins.json` 里已追加 `"video-note-studio"`（即已启用）。
 插件设置项（含 API Key、magpie 路由、习惯统计）存在**插件目录的 `data.json`**，不属于源码，改代码时不要覆盖它。
 
-## 3. 开发 → 生效 流程
+## 3. 开发 → 生效 流程（0.9.23 起有构建步骤）
+
+- **源码**：`src/main.js`（可读，直接改这里）
+- **产物**：`main.js`（esbuild 压缩，社区分发与 `deploy.mjs` 都用它；不要手改）
 
 ```bash
-cd "D:\video note studio"
-node --check main.js      # 语法检查
-node deploy.mjs           # 复制到 vault 插件目录
+npm run build      # src/main.js → main.js（压缩 + 产物自检）
+npm test           # 52 项离线单测 + 三文件独立加载 + 设置页渲染
+node deploy.mjs    # 把产物同步到 vault 插件目录
 node deploy.mjs --check   # 只校验文件齐全，不复制
 ```
+
+依赖只需装一次：`npm install`（仅 devDependency esbuild，不进分发包）。
 
 然后回 Obsidian：`Ctrl+R`（或命令面板搜 `Reload app`）重载插件。
 `deploy.mjs` 默认 vault 路径写死为上面那个，可用环境变量覆盖：
@@ -314,3 +326,58 @@ https://www.douyin.com/video/<aweme_id>
   没有 ```vns-player 的就在一级标题后插入（幂等）。首次跑了 19 篇（2 篇已有）。
 - 实测：旧笔记（frontmatter 只有 douyin_id/author/tags）插入后 `video.readyState=4`、`duration=1928s`、无 error。
 - 注意：隐藏 webview 也必须有真实尺寸（同 8.11 的坑），否则页面脚本不初始化、`window.use('webSignUrl')` 拿不到。
+
+---
+
+## 9. 0.9.39–0.9.40 新增的两个坑（2026-12-01）
+
+### 9.1 PDF 文本层「看着能选、其实选不中」= CSS 变量缺一个
+
+`TextLayerBuilder` 只负责把 pdf.js 生成的 span 挂进 DOM，**字形尺寸全靠 CSS**。pdf.js 6 的链路是：
+
+```
+span.style.--font-height = 该行字号（单位 PDF 点，未乘 scale）
+span.style.--scale-x      = 横向缩放
+CSS: font-size: calc(var(--text-scale-factor) * var(--font-height))
+     --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size))
+     --total-scale-factor: calc(var(--scale-factor) * var(--user-unit))   ← 定义在 pdf.js 的 .page 上
+```
+
+插件自己造容器（`.vns-pdf-page`）而不是 pdf.js 的 `.page`，所以 `--user-unit` / `--total-scale-factor` 是空的 →
+`font-size` 在「计算值」阶段非法 → 退化为 inherit（13/16px），而真实字号是 `--font-height × scale`（这份文档 45px）。
+后果不是「选不中」这么简单：span 盒子高度只有真实字形的 1/3、宽高都不重合，拖选框到的是空气/邻行，高亮也错位。
+
+修法：在 `.vns-pdf-page .textLayer` 上补 `--user-unit:1`、`--total-scale-factor`、`--min-font-size`、`--min-font-size-inv`，
+并给 `> :not(.markedContent)` 补 `font-size` + `transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))`。
+
+**验证套路（不启动 Obsidian 也能测）**：`%TEMP%\vns-pdftest` 里放一份真实 PDF + 从 `styles.css` 抽出的真实规则
++ 和 `showLocalPdf` 一样的 `TextLayerBuilder` 调用，用 ego 浏览器打开 → `getComputedStyle(span).fontSize`
+应等于 `--font-height × scale`；`body.debug-text` 把 span 染红后截图，红字必须和画布字形逐行重合；
+真实鼠标 drag 后 `getSelection().toString()` 要拿到对应文字。
+
+### 9.2 B站收藏夹：接口直连就够，别去动 webview
+
+和抖音完全不同，B站收藏夹是**普通 REST**，带 `SESSDATA` 直接 GET 就行，不需要 wbi 签名、不需要隐藏 webview：
+
+- `GET https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=<mid>&web_location=333.1387`
+  → `data.list[]`：`id`（收藏夹 id，≠ mid）、`title`、`media_count`、`attr`
+- `GET https://api.bilibili.com/x/v3/fav/resource/list?media_id=<id>&pn=1&ps=20&keyword=&order=mtime&type=0&tid=0&platform=web`
+  → `data.medias[]`：`bvid`、`title`、`upper.name`、`duration`、`pubtime`、`cover`（`http://`，要转 https 且 `referrerpolicy=no-referrer`）、
+  `cnt_info.play` / `cnt_info.view_text_1`（「2.7万」这种可直接显示）、`attr`（**bit0 = 失效**）、`type`（12 = 音频）、`page`（分 P 数）
+  → `data.info.media_count` 是夹子总数，`has_more` 才是分页依据
+
+坑：`mid` 要从 `settings.biliUser.mid` 或 Cookie 的 `DedeUserID` 拿，**不能从收藏夹 id 推**；
+「全部收藏」没有对应接口，只能一个夹一个夹看；`-352/-412` 是风控，`-101` 是登录过期。
+
+### 9.3 deploy.mjs 的默认 vault 路径不对
+
+`deploy.mjs` 里默认 `C:\Users\Administrator\Documents\Obsidian Vault`，本机是 `C:\Users\13793\...`。
+必须：`$env:OBSIDIAN_VAULT="C:\Users\13793\Documents\Obsidian Vault"; node deploy.mjs`。
+另外 `npm test` 有一条 `A8b` 会校验 **README 更新日志顶部版本 == manifest 版本**，bump 版本时记得同步 README。
+
+### 9.4 本机没法抢 Obsidian 前台（自动化验证的限制）
+
+`desktop_control focus` 会被 Windows 前台锁拒绝（DSH 窗口占着前台）。想验证插件行为时改为：
+`vm` 沙箱加载**构建产物** `main.js` + 真实 `requestUrl`（Node fetch）+ 真实 Cookie，
+再抽出 `BiliFavModal` 之类的类配 mock DOM 跑交互 —— 比截图更可靠，也不打断用户。
+

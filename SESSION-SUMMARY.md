@@ -105,3 +105,69 @@
   - 收藏夹：风控下的请求节流、增量同步恢复；
   - 工程：把内嵌 pdf.js 改为「首次按需从 release 拉取」，控制仓库体积（现在每次发版 `main.js` 2.9 MB）。
 - **已知限制**：市场简介需要手动在开发者面板更新；B站 4K/HDR/杜比 需走「B站原页」；网盘链接暂不进阅读模式。
+
+---
+
+## 追加：0.9.39–0.9.40（2026-12-01 晚，另一个会话交接）
+
+用户提了四件事：PDF「只能看、不能选中复制」、除抖音收藏外要能读 **B站收藏**（播放仍用统一播放器）、设置页加**反馈邮箱**、接收上一个会话的总结（即本文件）。
+
+### 1. PDF 不能选中的真正根因（0.9.38 只加了按钮，没修渲染）
+
+`TextLayerBuilder` 生成的 span 只带内联 `--font-height`（单位是 **PDF 点**，未缩放）和 `--scale-x`，字号靠 CSS：
+
+```css
+/* pdf.js 期望：textLayer 自带 --total-scale-factor */
+.textLayer { --min-font-size:1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+             --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.textLayer > :not(.markedContent) {
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+/* 而 --total-scale-factor 在 pdf.js 里定义在 .page 上，插件没有 .page */
+.pdfViewer .page { --user-unit:1; --total-scale-factor: calc(var(--scale-factor) * var(--user-unit)); }
+```
+
+插件只设了 `--scale-factor`，`--user-unit` / `--total-scale-factor` 全空 → `font-size` 在计算值阶段非法 → 退化成继承值（13/16px），而真实字号是 `21.95pt × 2.056 = 45px`。结果：**span 的盒子只有 13px 高、宽高都与字形不重合**，拖选看起来"能选"，实际框到的是空气或隔壁行 → 用户感知就是"不能选中复制"。
+
+修法（`styles.css` `.vns-pdf-page .textLayer`）：补齐 `--user-unit:1` / `--total-scale-factor` / `--min-font-size` / `--min-font-size-inv` / `--text-scale-factor`，并给 span 补 `font-size` 与 `transform`，另加 `::selection` 高亮色和 `.endOfContent` 规则。
+
+配套交互（这次才真正可用的部分）：
+- 拖选后在选区旁浮出 **「复制 / 复制整页」气泡**（`.vns-pdf-selbar`，fixed 定位，滚动/`Esc` 自动收起）；
+- 工具栏加 **「复制所选」**；
+- 选中 PDF 文字时 **Ctrl+C 由插件接管**（Electron 原生复制偶尔被 Obsidian 编辑器命令抢走）；
+- 气泡挂在 `document.body`，关播放器时由 `destroyPlayerChrome` → `_pdfSelCleanup` 摘掉监听，不泄漏。
+
+### 2. B站收藏（新功能）
+
+- API：`x/v3/fav/folder/created/list-all?up_mid=` 取夹子，`x/v3/fav/resource/list?media_id=&pn=&ps=20` 取条目；**复用已有的 `settings.biliCookies` + `biliHeaders()`**（就是「B站登录」扫码那份），不需要新的登录流程，也不需要 wbi 签名（实测直连可用）。
+- 归一化：`bvid/title/upper.name/duration/cnt_info.view_text_1(播放量文本)/pubtime`；`attr & 1` 判失效；`type===12` 判音频；封面 `http:`→`https:` 且 `referrerpolicy=no-referrer`（hdslb 防盗链）。
+- UI：新窗口 `BiliFavModal`，**完全复用抖音那套 `.vns-fav-*` 卡片样式**，只覆盖 `.vns-bili-grid .vns-fav-thumb { aspect-ratio: 16/9 }`。功能：夹子下拉（默认夹排最前）、搜索、四种排序、多选批量生成、加载更多、✅ 已生成角标 + 打开笔记、失效条目置灰禁用播放。
+- 播放：`playVideoUrl(item.url)` → **同一个 `mountNativePlayer`**，不另做播放器。
+- 笔记：`importLink(url, { folder })`，落盘 `<favFolder>/B站收藏/<夹名>/`（`biliFavFolder` 可单独覆盖）；`importLink` 为此新增 `opts.folder`。B站有 CC 字幕就直接用字幕，没有才走 Whisper。
+- 索引：`.vns/bili-fav-index.json`（`bvid → {p, at, title}`，上限 4000 条，超出按时间淘汰）。故意不塞进 `data.json`，避免设置文件膨胀。
+- 入口：侧栏 `tv` 图标、命令「B站收藏夹：打开选片界面」、设置页按钮、抖音选片窗口右上角「B站收藏 →」互跳；设置分区「抖音收藏」改名「收藏夹（抖音 / B站）」。
+
+### 3. 设置页「反馈与支持」
+
+新增分区 `["help", "反馈与支持"]`：邮箱卡片（`1379350278@qq.com`，一键复制 / 写邮件）、诊断信息一键复制（版本、平台、B站/抖音登录态、转录与模型配置，**不含 Cookie/Key**）、常见自查（改设置/升级后要重启 Obsidian）、日志指引、当前版本。另加 `plugin.openSettingsTo(sec)` + `VnsSettingTab.setSection(sec)`，让窗口里的「B站登录 / 去登录」按钮能直接跳到对应分区。
+
+### 4. 这轮怎么验证的（无 GUI 也要有证据）
+
+| 验证 | 方法 | 结果 |
+| --- | --- | --- |
+| PDF 文本层 | `%TEMP%\vns-pdftest`：本地 http 起一份真实 `sample.pdf` + **从 `styles.css` 抽出的真实规则** + 同一个 `TextLayerBuilder` 调用，用 ego 浏览器跑 | 字号 = `--font-height × scale`（45.13px / 45px 高）、拖选返回正确文字、开调试色后红字与画布字形逐行重合（截图留证） |
+| B站链路 | vm 沙箱里加载**构建产物** `main.js` + 真实 `requestUrl`（Node fetch）+ 真实 Cookie | 23 个夹、AI 夹 45 条、字段缺失 0、索引读写正常 |
+| 收藏窗口 | 抽出 `BiliFavModal` 源码 + mock DOM + 真实网络，跑完整交互 | 20 张卡、播放拿到正确 BV 链接、搜索 2/20、按时长排序 46:37→…、全选 20、批量 2/2 成功、✅ 角标 1、换夹 18/222 |
+| 边界 | 同上 | 未登录 → 状态提示 + 「去登录」按钮；失效条目 → `is-invalid` + 「失效」角标 + 播放禁用 |
+| 设置页 | 复用 `tests/settings-render.cjs` 的 stub DOM，追加断言 | B站收藏夹 / B站收藏笔记目录 / 反馈邮箱 / 常见自查 / 日志 / 当前版本 全部渲染，邮箱文本在 DOM 里 |
+| 回归 | `npm run build` + `npm test` | 117 项全过 |
+
+**部署**：`OBSIDIAN_VAULT="C:\Users\13793\Documents\Obsidian Vault" node deploy.mjs`（`deploy.mjs` 里默认路径是 `C:\Users\Administrator`，必须带环境变量）。插件要重启 Obsidian 才加载新代码（`Ctrl+R` 在本机只重载界面，不足以换掉插件 JS）。
+
+### 5. 遗留 / 下一步
+
+- B站「合集 / 稍后再看 / 收藏的专栏」还没接（目前只有收藏夹）；B站收藏夹的 **「全部」聚合**没有对应 API，只能一个夹一个夹看。
+- 收藏夹接口没有做节流；批量生成时是串行跑 `importLink`，几十条会慢（每条要拉 meta + 字幕）。
+- PDF 还是单页视图；全文搜索、目录、批注仍未做。
+

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PDF</title>
+<link rel="stylesheet" href="pdf_viewer.css" />
+<link rel="stylesheet" href="viewer.css" />
+</head>
+<body>
+  <div id="toolbar">
+    <div class="group">
+      <button id="prev" title="上一页">‹</button>
+      <input id="pageNo" type="number" min="1" value="1" title="页码" />
+      <span id="pageCount">/ 1</span>
+      <button id="next" title="下一页">›</button>
+    </div>
+    <div class="group">
+      <button id="zoomOut" title="缩小">−</button>
+      <span id="zoomLabel">100%</span>
+      <button id="zoomIn" title="放大">+</button>
+      <button id="fitWidth" title="适合宽度">适宽</button>
+      <button id="fitPage" title="整页显示">整页</button>
+    </div>
+    <div class="group grow">
+      <span id="docTitle" class="title"></span>
+    </div>
+    <div class="group">
+      <span id="hint" class="hint">可选中文字复制</span>
+    </div>
+  </div>
+  <div id="viewerContainer">
+    <div id="viewer" class="pdfViewer"></div>
+  </div>
+  <div id="err" class="err" hidden></div>
+
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

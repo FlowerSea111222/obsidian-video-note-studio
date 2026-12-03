@@ -3,9 +3,13 @@
 """asr_bridge.py — 给 Obsidian 插件用的本地转录桥。
 
 用法：
-  python asr_bridge.py --url <视频链接> [--model small] [--language zh] [--ytdlp yt-dlp]
+  python asr_bridge.py --url <视频链接> [--media-url <直链>] [--model large-v3]
+                       [--language zh] [--device auto|cuda|cpu] [--prompt "热词,术语"]
+                       [--ytdlp yt-dlp]
 
-输出（stdout 最后一行）：{"segments": [[秒, "文本"], ...], "language": "zh", "duration": 294.3}
+输出（stdout 最后一行）：
+  {"segments": [[秒, "文本"], ...], "language": "zh", "duration": 294.3,
+   "device": "cuda", "model": "large-v3", "count": 42, "vad": true, "lowconf": 3}
 日志一律走 stderr，不影响插件解析。
 """
 import argparse
@@ -124,6 +128,73 @@ def merge(items, min_chars=24, max_gap=8.0, max_chars=140):
     return out
 
 
+def setup_cuda_dlls():
+    """Windows 上 pip 装的 nvidia-*-cu12 的 DLL 不在 PATH 里，ctranslate2 找不到 cublas64_12.dll。
+    这里把 site-packages/nvidia/{cublas,cudnn,cuda_nvrtc}/bin 加进 DLL 搜索路径。"""
+    if not sys.platform.startswith("win"):
+        return []
+    added = []
+    try:
+        import site
+        bases = []
+        try:
+            bases.extend(site.getsitepackages())
+        except Exception:
+            pass
+        try:
+            bases.append(site.getusersitepackages())
+        except Exception:
+            pass
+        for base in bases:
+            for sub in ("cublas", "cudnn", "cuda_nvrtc", "cuda_runtime"):
+                p = os.path.join(base, "nvidia", sub, "bin")
+                if not os.path.isdir(p):
+                    continue
+                try:
+                    os.add_dll_directory(p)
+                except Exception:
+                    pass
+                os.environ["PATH"] = p + os.pathsep + os.environ.get("PATH", "")
+                added.append(p)
+    except Exception as exc:
+        log(f"[asr] 添加 CUDA DLL 路径失败：{exc}")
+    if added:
+        log("[asr] CUDA DLL 路径：" + "; ".join(added))
+    return added
+
+
+def load_model(name, want):
+    """want: auto / cuda / cpu。cuda 失败时（auto）自动退回 CPU。"""
+    from faster_whisper import WhisperModel
+    want = (want or "auto").lower()
+    if want in ("cuda", "auto"):
+        try:
+            import ctranslate2
+            n = 0
+            try:
+                n = ctranslate2.get_cuda_device_count()
+            except Exception:
+                n = 0
+            if n <= 0 and want == "cuda":
+                log("[asr] 没检测到 CUDA 设备，改走 CPU")
+            elif n > 0:
+                setup_cuda_dlls()
+                for compute in ("int8_float16", "float16", "int8"):
+                    try:
+                        m = WhisperModel(name, device="cuda", compute_type=compute)
+                        log(f"[asr] 模型 {name} 已加载到 GPU（{compute}）")
+                        return m, "cuda", compute
+                    except Exception as exc:
+                        log(f"[asr] GPU 加载失败（{compute}）：{exc}")
+        except Exception as exc:
+            log(f"[asr] 探测 CUDA 失败：{exc}")
+        if want == "cuda":
+            log("[asr] GPU 不可用，退回 CPU")
+    m = WhisperModel(name, device="cpu", compute_type="int8")
+    log(f"[asr] 模型 {name} 已加载到 CPU（int8）")
+    return m, "cpu", "int8"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
@@ -134,8 +205,12 @@ def main():
     ap.add_argument("--media-url", default="", help="播放器抓到的 CDN 直链（优先于 yt-dlp）")
     ap.add_argument("--referer", default="")
     ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--device", default="auto", help="auto / cuda / cpu")
+    ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
+    ap.add_argument("--beam", type=int, default=5)
     args = ap.parse_args()
 
+    setup_cuda_dlls()
     tmp = tempfile.mkdtemp(prefix="vns-asr-")
     try:
         tmp_path = __import__("pathlib").Path(tmp)
@@ -152,27 +227,43 @@ def main():
         samples = load_audio(audio)
         log(f"[asr] 采样点 {len(samples)}")
 
-        from faster_whisper import WhisperModel
-        model = WhisperModel(args.model, device="cpu", compute_type="int8")
+        model, device, compute = load_model(args.model, args.device)
         lang = args.language or None
+        prompt = (args.prompt or "").strip() or None
+        if prompt:
+            log(f"[asr] 使用热词 initial_prompt（{len(prompt)} 字）")
 
         def collect(use_vad):
             segs, info = model.transcribe(
-                samples, language=lang, vad_filter=use_vad, beam_size=5,
+                samples, language=lang, vad_filter=use_vad, beam_size=args.beam,
                 condition_on_previous_text=False,
+                initial_prompt=prompt,
+                temperature=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+                compression_ratio_threshold=2.4,
+                log_prob_threshold=-1.0,
+                no_speech_threshold=0.6,
             )
             got = []
+            low = 0
             for seg in segs:
                 text = simplified(seg.text.strip())
-                if text:
-                    got.append([round(float(seg.start), 2), text])
-            return got, info
+                if not text:
+                    continue
+                got.append([round(float(seg.start), 2), text])
+                try:
+                    lp = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+                    ns = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
+                    if lp < -0.85 and ns < 0.45:
+                        low += 1
+                except Exception:
+                    pass
+            return got, info, low
 
-        items, info = collect(True)
+        items, info, low = collect(True)
         used_vad = True
         if not items:
             log("[asr] VAD 过滤后没有语音，关掉 VAD 再试一次")
-            items, info = collect(False)
+            items, info, low = collect(False)
             used_vad = False
         items = merge(drop_noise(items))
         payload = {
@@ -181,6 +272,11 @@ def main():
             "duration": round(float(getattr(info, "duration", 0) or 0), 2),
             "count": len(items),
             "vad": used_vad,
+            "device": device,
+            "compute": compute,
+            "model": args.model,
+            "lowconf": low,
+            "prompt": bool(prompt),
         }
         print(json.dumps(payload, ensure_ascii=False))
         return 0

@@ -1128,8 +1128,11 @@
   overflow: hidden;
   border-radius: var(--vns-radius-s);
 }
-.vns-fav-modal { width: min(1180px, 94vw); }
-.vns-fav-modal .modal-content { overflow-y: auto; max-height: 76vh; }
+/* 抖音收藏弹窗：与 B站弹窗（vns-bili-modal）同一几何 */
+.vns-fav-modal { width: min(1120px, 92vw); max-width: min(1120px, 92vw); }
+.vns-fav-modal .modal-content { overflow-y: auto; max-height: 76vh; padding-top: 8px; }
+/* 与 B站一致：内容区 padding 归零，间距由内部 head/bar/foot 自行控制 */
+.vns-fav-modal .vns-fav-view { padding: 0; max-height: 76vh; }
 
 /* ════════════════════════════════════════════════
    14. webview（抖音/网页）播放控制条
@@ -1492,20 +1495,44 @@ select.vns-model-select {
 .vns-pdf-page {
   position: relative;
   background: #fff;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
   border-radius: 2px;
   overflow: hidden;
   flex: 0 0 auto;
 }
 .vns-pdf-page canvas { display: block; }
+/* ------------------------------------------------------------------
+   pdf.js 文本层：必须自带 --total-scale-factor，否则 pdf.js 的
+   font-size: calc(var(--text-scale-factor) * var(--font-height)) 解析失败，
+   字号退化成继承值（13/16px），选中框只有十几像素高 —— 表现就是
+   「看着能选，实际上选不中 / 高亮错位 / 选出来的字对不上」。
+------------------------------------------------------------------ */
 .vns-pdf-page .textLayer {
+  /* 这里补齐 pdf.js 依赖的度量变量（0.9.39 修复） */
+  --user-unit: 1;
+  --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
   position: absolute;
   inset: 0;
   overflow: hidden;
+  text-align: initial;
   line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
   opacity: 1;
   text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  forced-color-adjust: none;
+  caret-color: CanvasText;
   transform-origin: 0 0;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .vns-pdf-page .textLayer span,
 .vns-pdf-page .textLayer br {
@@ -1513,6 +1540,167 @@ select.vns-model-select {
   position: absolute;
   white-space: pre;
   cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
   transform-origin: 0% 0%;
 }
-.vns-pdf-page .textLayer ::selection { background: rgba(64, 132, 255, 0.35); }
+/* 字形尺寸 + 横向缩放：pdf.js 只给内联 --font-height / --scale-x */
+.vns-pdf-page .textLayer > :not(.markedContent),
+.vns-pdf-page .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+/* 选中高亮：span 自带 color:transparent，高亮色得单独给 */
+.vns-pdf-page .textLayer span::selection,
+.vns-pdf-page .textLayer span > span::selection {
+  background: rgba(64, 132, 255, 0.32);
+  color: transparent;
+}
+.vns-pdf-page .textLayer span::-moz-selection,
+.vns-pdf-page .textLayer span > span::-moz-selection {
+  background: rgba(64, 132, 255, 0.32);
+  color: transparent;
+}
+/* 页尾的「假空白」，pdf.js 靠它把末尾几行也能框进选区 */
+.vns-pdf-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.vns-pdf-page .textLayer.selecting .endOfContent { top: 0; }
+/* 选中文字后浮出的「复制」小气泡 */
+.vns-pdf-selbar {
+  position: fixed;
+  z-index: var(--layer-popover, 60);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: var(--background-modifier-message, rgba(30, 30, 30, 0.94));
+  color: var(--text-on-accent, #fff);
+  font-size: 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  user-select: none;
+}
+.vns-pdf-selbar button {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+.vns-pdf-selbar button:hover { background: var(--interactive-accent, #4c8bf5); }
+.vns-pdf-selbar .vns-pdf-selinfo { opacity: 0.7; padding: 0 2px; }
+
+/* ==================================================================
+   B站收藏夹窗口（复用 .vns-fav-* 卡片样式，只覆盖比例与容器）
+================================================================== */
+.vns-bili-modal {
+  width: min(1120px, 92vw);
+  max-width: min(1120px, 92vw);
+}
+.vns-bili-modal .modal-content { padding-top: 8px; }
+.vns-bili-content.vns-fav-view { padding: 0; max-height: 76vh; }
+/* B站 是横版视频，封面用 16:9（抖音卡片是竖版 9:13） */
+.vns-bili-grid .vns-fav-thumb { aspect-ratio: 16 / 9; }
+.vns-bili-grid .vns-fav-title { font-size: 13px; line-height: 1.35; }
+.vns-bili-grid .vns-fav-card { height: 100%; }
+.vns-fav-card.is-invalid { opacity: 0.55; }
+.vns-fav-card.is-invalid .vns-fav-title { text-decoration: line-through; }
+.vns-bili-content .vns-fav-empty { grid-column: 1 / -1; }
+.vns-bili-content .vns-fav-empty button { margin-top: 10px; }
+
+/* ==================================================================
+   设置页「反馈与支持」卡片
+================================================================== */
+.vns-feedback-card {
+  margin: 4px 0 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--background-modifier-border);
+  background: linear-gradient(
+    180deg,
+    var(--background-secondary) 0%,
+    var(--background-primary-alt, var(--background-primary)) 100%
+  );
+}
+.vns-feedback-card h4 { margin: 0 0 8px; font-size: 15px; letter-spacing: 0.2px; }
+.vns-feedback-mail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--background-modifier-hover);
+  font-size: 13px;
+  user-select: text;
+}
+.vns-feedback-mail-label { font-size: 11px; opacity: 0.65; }
+.vns-feedback-mail-value {
+  font-family: var(--font-monospace);
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  user-select: text;
+}
+.vns-feedback-tip {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+.vns-feedback-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+
+
+/* ==================== 20. 我的收藏：统一入口平台切换 ==================== */
+.vns-fav-hub { padding: 4px 8px 16px; }
+.vns-fav-hub-desc { color: var(--text-muted); font-size: 12px; margin-bottom: 14px; }
+.vns-fav-hub-tabs { display: flex; gap: 10px; }
+.vns-fav-hub-tab {
+  flex: 1; height: 56px;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-m);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 14px; font-weight: 500;
+  cursor: pointer;
+  transition: background var(--vns-speed) var(--vns-ease), border-color var(--vns-speed) var(--vns-ease), transform 80ms var(--vns-ease);
+}
+.vns-fav-hub-tab:hover {
+  background: var(--vns-accent-soft);
+  border-color: var(--vns-accent-ring);
+  transform: translateY(-1px);
+}
+.vns-fav-hub-tab:active { transform: translateY(0); }
+.vns-fav-hub-tip { margin-top: 10px; font-size: 11px; color: var(--text-faint); text-align: center; }
+
+/* ==================== 21. 收藏界面：头部/功能条整合 ==================== */
+.vns-fav-icon-btn {
+  appearance: none;
+  width: 30px; height: 30px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 15px; line-height: 1;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  cursor: pointer;
+  transition: background var(--vns-speed) var(--vns-ease), transform 80ms var(--vns-ease);
+}
+.vns-fav-icon-btn:hover { background: var(--interactive-hover); }
+.vns-fav-icon-btn:active { transform: translateY(0.5px); }
+.vns-fav-mode { min-width: 62px; }
+.vns-fav-foot .vns-fav-hint { margin-left: auto; }

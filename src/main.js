@@ -2393,6 +2393,28 @@ function fmtTime(sec) {
   return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
 }
 
+/** 复制到剪贴板（Electron 剪贴板 → execCommand 兜底），返回是否成功 */
+async function copyTextToClipboard(text) {
+  const value = String(text == null ? "" : text);
+  if (!value) return false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch (e) { /* 掉到兜底 */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = value;
+    ta.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return !!ok;
+  } catch (e) { return false; }
+}
+
 function decodeEnt(str) {
   return String(str)
     .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
@@ -2668,6 +2690,7 @@ const DEFAULT_SETTINGS = {
   douyinCookieHeader: "",
   douyinCookieAt: 0,
   favFolder: "",   // 抖音收藏笔记的父目录；空 = 库根目录，收藏夹分类名直接作为一级目录
+  biliFavFolder: "",   // B站收藏笔记目录；空 = <favFolder>/B站收藏/<夹名>/
   favGuessFolder: true,   // 「全部收藏」里选中的视频，尽量反查它属于哪个收藏夹
   favAttachFolder: "抖音收藏/附件",
   favMode: "light",
@@ -3046,6 +3069,9 @@ class VideoPlayerView extends ItemView {
     mkBtn("+", () => zoomBy(1.2), "放大");
     mkBtn("适宽", () => { state.fit = "width"; draw(); }, "适合宽度");
     mkBtn("整页", () => { state.fit = "page"; draw(); }, "整页显示");
+    const copyBtn = mkBtn("复制本页", () => copyPage(), "把本页文字复制到剪贴板");
+    const selCopyBtn = mkBtn("复制所选", () => copySelection(), "复制当前选中的文字（选中后也可以直接按 Ctrl+C）");
+    mkBtn("复制全文", () => copyAll(), "把整份 PDF 的文字复制到剪贴板");
     bar.createEl("span", { cls: "vns-pdf-title", text: title });
     const scroll = wrap.createDiv({ cls: "vns-pdf-scroll" });
     const pageEl = scroll.createDiv({ cls: "vns-pdf-page" });
@@ -3053,6 +3079,154 @@ class VideoPlayerView extends ItemView {
     const state = { doc: null, page: 1, zoom: 1, fit: "width", busy: false, pdfjs: null, base: "" };
     const clampPage = (n) => Math.min(Math.max(1, n), state.doc ? state.doc.numPages : 1);
     const zoomBy = (f) => { state.zoom = Math.min(4, Math.max(0.3, state.zoom * f)); draw(); };
+
+    const pageText = async (p) => {
+      const page = await state.doc.getPage(p);
+      const tc = await page.getTextContent();
+      let out = "";
+      for (const it of tc.items || []) {
+        out += it.str || "";
+        if (it.hasEOL) out += "\n";
+      }
+      return out;
+    };
+    const doCopy = async (text, what) => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+        else throw new Error("no clipboard api");
+        new Notice(`已复制${what}（${text.length} 字）`, 4000);
+      } catch (e) {
+        // 兜底：临时 textarea + execCommand
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.cssText = "position:fixed;left:-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand("copy");
+          ta.remove();
+          if (!ok) throw new Error("execCommand 失败");
+          new Notice(`已复制${what}（${text.length} 字）`, 4000);
+        } catch (e2) {
+          new Notice("复制失败：" + ((e2 && e2.message) || e2), 8000);
+        }
+      }
+    };
+    const copyPage = async () => {
+      if (!state.doc) return;
+      try {
+        copyBtn.disabled = true;
+        const text = (await pageText(state.page)).trim();
+        if (!text) { new Notice("这一页没有可复制的文字（可能是扫描图片）", 6000); return; }
+        await doCopy(text, `第 ${state.page} 页文字`);
+      } finally { copyBtn.disabled = false; }
+    };
+    const copyAll = async () => {
+      if (!state.doc) return;
+      try {
+        let text = "";
+        for (let p = 1; p <= state.doc.numPages; p += 1) {
+          text += (await pageText(p)) + "\n\n";
+        }
+        text = text.trim();
+        if (!text) { new Notice("这份 PDF 没有可复制的文字（可能是扫描图片）", 6000); return; }
+        await doCopy(text, `全文（${state.doc.numPages} 页）`);
+      } finally { /* ignore */ }
+    };
+
+    /* ---- 选中即复制：拖选文字后在选区旁浮出「复制 / 复制整页」气泡 ---- */
+    // 播放器可能在独立窗口（popout）里，那个窗口有自己的 document/window
+    const selDoc = (this.contentEl && this.contentEl.ownerDocument) || document;
+    const selWin = selDoc.defaultView || window;
+    const selBar = selDoc.createElement("div");
+    selBar.className = "vns-pdf-selbar";
+    selBar.style.display = "none";
+    const selInfo = selDoc.createElement("span");
+    selInfo.className = "vns-pdf-selinfo";
+    selBar.appendChild(selInfo);
+    const mkSelBtn = (label, title, fn) => {
+      const b = selDoc.createElement("button");
+      b.textContent = label;
+      b.title = title;
+      b.onmousedown = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+      b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(); };
+      selBar.appendChild(b);
+      return b;
+    };
+    mkSelBtn("复制", "复制选中的文字（也可直接按 Ctrl+C）", () => copySelection());
+    mkSelBtn("复制整页", "复制本页全部文字", () => copyPage());
+    selDoc.body.appendChild(selBar);
+    const hideSelBar = () => { selBar.style.display = "none"; };
+    const selectionInPage = () => {
+      const sel = selWin.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+      const text = String(sel.toString() || "");
+      if (!text.trim()) return null;
+      const anchor = sel.anchorNode;
+      const el = anchor && (anchor.nodeType === 3 ? anchor.parentElement : anchor);
+      if (!el || !el.closest || !el.closest(".vns-pdf-page")) return null;
+      return { sel, text };
+    };
+    const showSelBar = () => {
+      const hit = selectionInPage();
+      if (!hit) { hideSelBar(); return; }
+      let r = null;
+      try { r = hit.sel.getRangeAt(0).getBoundingClientRect(); } catch (e) { r = null; }
+      if (!r || (!r.width && !r.height)) { hideSelBar(); return; }
+      selInfo.textContent = `${hit.text.replace(/\s+/g, " ").trim().length} 字`;
+      selBar.style.display = "flex";
+      const bw = selBar.offsetWidth || 168;
+      const bh = selBar.offsetHeight || 30;
+      const vw = selWin.innerWidth || 1200;
+      const vh = selWin.innerHeight || 800;
+      const left = Math.min(Math.max(8, r.left + r.width / 2 - bw / 2), Math.max(8, vw - bw - 8));
+      const top = r.top - bh - 8 > 8 ? r.top - bh - 8 : Math.min(r.bottom + 8, Math.max(8, vh - bh - 8));
+      selBar.style.left = Math.round(left) + "px";
+      selBar.style.top = Math.round(top) + "px";
+    };
+    const copySelection = async () => {
+      const hit = selectionInPage();
+      if (!hit) { new Notice("先在 PDF 上拖选一段文字，再复制", 4000); return; }
+      await doCopy(hit.text, "所选文字");
+      hideSelBar();
+    };
+    let selTimer = 0;
+    const onSelChange = () => {
+      clearTimeout(selTimer);
+      selTimer = setTimeout(() => { try { showSelBar(); } catch (e) { /* ignore */ } }, 120);
+    };
+    const onPageMouseUp = () => { setTimeout(() => { try { showSelBar(); } catch (e) { /* ignore */ } }, 10); };
+    const onDocMouseDown = (ev) => { if (!selBar.contains(ev.target)) hideSelBar(); };
+    const onKeyDown = (ev) => {
+      if (ev.key === "Escape") { hideSelBar(); return; }
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (!mod || String(ev.key || "").toLowerCase() !== "c") return;
+      // 选中了 PDF 文字就自己接管 Ctrl+C（Electron 的原生复制偶尔会被 Obsidian 的
+      // 编辑器命令抢走，导致「选中了却复制不出来」）
+      const hit = selectionInPage();
+      if (!hit) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      copySelection();
+    };
+    const onScrollHide = () => hideSelBar();
+    pageEl.addEventListener("mouseup", onPageMouseUp);
+    scroll.addEventListener("scroll", onScrollHide);
+    selDoc.addEventListener("mouseup", onPageMouseUp);
+    selDoc.addEventListener("mousedown", onDocMouseDown, true);
+    selDoc.addEventListener("selectionchange", onSelChange);
+    selDoc.addEventListener("keydown", onKeyDown, true);
+    if (this._pdfSelCleanup) { try { this._pdfSelCleanup(); } catch (e) { /* ignore */ } }
+    this._pdfSelCleanup = () => {
+      hideSelBar();
+      try { selBar.remove(); } catch (e) { /* ignore */ }
+      try { pageEl.removeEventListener("mouseup", onPageMouseUp); } catch (e) { /* ignore */ }
+      try { scroll.removeEventListener("scroll", onScrollHide); } catch (e) { /* ignore */ }
+      try { selDoc.removeEventListener("mouseup", onPageMouseUp); } catch (e) { /* ignore */ }
+      try { selDoc.removeEventListener("mousedown", onDocMouseDown, true); } catch (e) { /* ignore */ }
+      try { selDoc.removeEventListener("selectionchange", onSelChange); } catch (e) { /* ignore */ }
+      try { selDoc.removeEventListener("keydown", onKeyDown, true); } catch (e) { /* ignore */ }
+    };
 
     const draw = async () => {
       if (!state.doc || state.busy) return;
@@ -4219,6 +4393,7 @@ class VideoPlayerView extends ItemView {
 
   destroyPlayerChrome() {
     if (this._pdfResize) { try { window.removeEventListener("resize", this._pdfResize); } catch (e) {} this._pdfResize = null; }
+    if (this._pdfSelCleanup) { try { this._pdfSelCleanup(); } catch (e) {} this._pdfSelCleanup = null; }
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     if (this.videoEl) { try { this.videoEl.pause(); } catch (e) { /* ignore */ } }
     if (this.audioEl) { try { this.audioEl.pause(); } catch (e) { /* ignore */ } }
@@ -4731,7 +4906,7 @@ class DouyinFavGalleryModal extends Modal {
   async onOpen() {
     this.picked = false;
     try { this.modalEl.addClass("vns-fav-modal"); } catch (e) { /* ignore */ }
-    try { this.titleEl.setText("抖音收藏 · 选片生成笔记"); } catch (e) { /* ignore */ }
+    // 弹窗标题栏不设文字（与 B站 界面一致；内容区已有 h3 标题，避免重复）
     try { this.index = await this.plugin.loadFavIndex(); } catch (e) { this.index = {}; }
     // 清理失效索引：对应笔记文件已被删除的条目不再算"已生成"
     try { this.pruneIndex(); } catch (e) { /* ignore */ }
@@ -4809,25 +4984,52 @@ class DouyinFavGalleryModal extends Modal {
     t.createEl("h3", { text: "抖音收藏" });
     this.countEl = t.createSpan({ cls: "vns-fav-count", text: "0 条" });
 
+    // 头部右侧：平台切换 + 收藏夹选择 + 生成笔记（主按钮）
     const tools = head.createDiv({ cls: "vns-fav-tools" });
+    const biliBtn = tools.createEl("button", { text: "⇄ 平台" });
+    biliBtn.title = "切换到 B站 收藏夹";
+    biliBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("bili"); };
     this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
     this.fillFolderSel();
     this.folderSel.onchange = () => this.switchSource(this.folderSel.value);
-    this.modeSel = tools.createEl("select", { cls: "dropdown" });
-    for (const opt of [["light", "轻量：文案 + 封面"], ["heavy", "重量：下载视频 + 转录"]]) {
-      this.modeSel.createEl("option", { value: opt[0], text: opt[1] });
-    }
-    this.modeSel.value = this.mode;
-    this.modeSel.onchange = () => {
-      this.mode = this.modeSel.value;
-      if (this.hintEl) this.hintEl.setText(this.mode === "heavy" ? "重量模式：每条要下载视频并本地转录，约 1-3 分钟" : "轻量模式：只存文案 + 封面，几秒一条");
-      this.renderGrid();
+    this.genBtn = tools.createEl("button", { cls: "mod-cta", text: "生成笔记" });
+    this.genBtn.onclick = () => this.generateSelected();
+
+    // 功能条：搜索 | 筛选 | 排序 | 模式 | 刷新 | 登录
+    const bar = c.createDiv({ cls: "vns-fav-bar" });
+    this.searchEl = bar.createEl("input", { cls: "vns-fav-search", type: "search", placeholder: "搜索文案 / 作者…" });
+    this.searchEl.oninput = () => {
+      this.query = this.searchEl.value.trim().toLowerCase();
+      clearTimeout(this._searchTimer);
+      this._searchTimer = setTimeout(() => {
+        if (!this.gridEl || !this.gridEl.isConnected) return;
+        this.renderGrid();
+      }, 120);
     };
+    // 筛选/排序/模式合并为一个下拉，减少视觉噪音
+    this.filterSel = bar.createEl("select", { cls: "dropdown vns-fav-filter" });
+    for (const [v, label] of [
+      ["all", "全部"], ["new", "未生成"], ["done", "已生成"], ["video", "视频"], ["image", "图文"],
+      ["sort:digg", "按点赞排序"], ["sort:dur", "按时长排序"],
+      ["mode:heavy", "重量模式"], ["mode:light", "轻量模式"],
+    ]) {
+      this.filterSel.createEl("option", { value: v, text: label });
+    }
+    this.filterSel.onchange = () => {
+      const v = String(this.filterSel.value || "all");
+      if (v.startsWith("sort:")) { this.sort = v.slice(5); this.renderGrid(); }
+      else if (v.startsWith("mode:")) {
+        this.mode = v.slice(5);
+        if (this.hintEl) this.hintEl.setText(this.mode === "heavy" ? "重量：下载视频 + 转录，约 1-3 分钟/条" : "轻量：文案 + 封面，几秒一条");
+        this.renderGrid();
+      } else { this.filter = v; this.renderGrid(); }
+    };
+    this.chipsEl = null;
+    this.sortSel = null;
+    this.modeSel = null;
 
-    const connectBtn = tools.createEl("button", { text: "连接抖音 / 登录" });
-    connectBtn.onclick = () => this.plugin.openFavSync();
-
-    const refreshBtn = tools.createEl("button", { text: "刷新列表" });
+    const refreshBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", text: "↻" });
+    refreshBtn.title = "刷新列表";
     refreshBtn.onclick = () => {
       this.items = [];
       this.byId.clear();
@@ -4839,50 +5041,28 @@ class DouyinFavGalleryModal extends Modal {
       if (this.folderSel) this.folderSel.value = "";
       this.renderGrid();
       if (this.moreBtn) { this.moreBtn.setText("加载更多"); this.moreBtn.disabled = false; }
-      this.plugin._favApiDownUntil = 0;   // 手动刷新 = 强制重试直连
-      this.plugin._favPlainDownUntil = 0;   // 精简参数模式也跟着重试
+      this.plugin._favApiDownUntil = 0;
+      this.plugin._favPlainDownUntil = 0;
       this.loadPage({ force: true });
     };
 
-    this.genBtn = tools.createEl("button", { cls: "mod-cta", text: "生成笔记" });
-    this.genBtn.onclick = () => this.generateSelected();
-
-    /* 搜索 + 筛选 */
-    const bar = c.createDiv({ cls: "vns-fav-bar" });
-    this.searchEl = bar.createEl("input", { cls: "vns-fav-search", type: "search", placeholder: "搜索文案 / 作者…" });
-    this.searchEl.oninput = () => {
-      this.query = this.searchEl.value.trim().toLowerCase();
-      clearTimeout(this._searchTimer);
-      this._searchTimer = setTimeout(() => {
-        if (!this.gridEl || !this.gridEl.isConnected) return;
-        this.renderGrid();
-      }, 120);
-    };
-    this.chipsEl = bar.createDiv({ cls: "vns-fav-chips" });
-    for (const f of [["all", "全部"], ["new", "未生成"], ["video", "视频"], ["image", "图文"], ["done", "已生成"]]) {
-      const chip = this.chipsEl.createEl("button", { cls: "vns-fav-chip", text: f[1] });
-      chip.dataset.filter = f[0];
-      chip.onclick = () => { this.filter = f[0]; this.renderGrid(); };
-    }
-    this.sortSel = bar.createEl("select", { cls: "dropdown vns-fav-sort" });
-    for (const s of [["default", "按收藏顺序"], ["digg", "点赞最多"], ["dur", "时长最长"]]) {
-      this.sortSel.createEl("option", { value: s[0], text: s[1] });
-    }
-    this.sortSel.onchange = () => { this.sort = this.sortSel.value; this.renderGrid(); };
-
-    this.statusEl = c.createDiv({ cls: "vns-fav-status-line", text: "正在连接抖音…" });
+    const connectBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", text: "⚙" });
+    connectBtn.title = "连接抖音 / 登录";
+    connectBtn.onclick = () => this.plugin.openFavSync();
 
     this.gridEl = c.createDiv({ cls: "vns-fav-grid" });
 
     const foot = c.createDiv({ cls: "vns-fav-foot" });
+    this.statusEl = foot.createSpan({ cls: "vns-fav-status", text: "…" });
     this.moreBtn = foot.createEl("button", { text: "加载更多" });
     this.moreBtn.onclick = () => this.loadPage();
     this.selInfoEl = foot.createSpan({ cls: "vns-fav-selinfo", text: "" });
-    this.hintEl = foot.createSpan({ cls: "vns-fav-hint", text: this.mode === "heavy" ? "重量模式：每条要下载视频并本地转录，约 1-3 分钟" : "轻量模式：只存文案 + 封面，几秒一条" });
-    const selAll = foot.createEl("button", { text: "全选当前" });
+    const selAll = foot.createEl("button", { text: "全选" });
     selAll.onclick = () => this.toggleSelectVisible(true);
-    const selNone = foot.createEl("button", { text: "清空选择" });
+    const selNone = foot.createEl("button", { text: "清空" });
     selNone.onclick = () => { this.selected.clear(); this.renderGrid(); };
+    // 提示文字已并入状态行，不再单独显示
+    this.hintEl = null;
 
     /* 隐藏的抖音页（仅用于出签取数，不可见） */
     this.wvBox = c.createDiv({ cls: "vns-fav-wvbox" });
@@ -5017,11 +5197,15 @@ class DouyinFavGalleryModal extends Modal {
         this.fillFolderSel();
         this.plugin.putFavCache({ folders: list }).catch(() => {});
         try { this.plugin.prefetchFavFolders(wv).catch(() => {}); } catch (e) { /* ignore */ }
+        // 默认选中第一个收藏夹（用户没手动选过时）
+        if (!this.picked && list.length) {
+          this.switchSource(String(list[0].id)).catch(() => {});
+        }
         const cur = (this.statusEl && this.statusEl.textContent) || "";
         if (/正在连接抖音|已连上抖音/.test(cur)) {
           this.setStatus(this.picked
             ? `已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜收藏夹 ${list.length} 个｜勾选后点「生成笔记」`
-            : `收藏夹 ${list.length} 个｜先在上方选一个（或选「全部收藏」）`);
+            : `收藏夹 ${list.length} 个｜正在载入…`);
         }
       }
     } finally {
@@ -5367,7 +5551,7 @@ class DouyinFavGalleryModal extends Modal {
     }
     if (list.length && this.plugin.settings.favCoverCache !== false) this.plugin.prefetchCovers(this.items).catch(() => {});
     const doneCount = this.items.filter((it) => !!this.index[it.id]).length;
-    this.countEl.setText(`${this.items.length} 条 · 已生成 ${doneCount}`);
+    this.countEl.setText(`${this.items.length}${this.total ? "/" + this.total : ""} 条`);
     for (const chip of Array.from(this.chipsEl.children)) {
       chip.toggleClass("is-active", chip.dataset.filter === this.filter);
     }
@@ -5451,8 +5635,387 @@ class DouyinFavGalleryModal extends Modal {
   }
 }
 
+/* ============================ 我的收藏：统一入口（抖音 / B站 平台切换） ============================ */
+
+class FavHubModal extends Modal {
+  constructor(app, plugin, platform) {
+    super(app);
+    this.plugin = plugin;
+    this.platform = platform || "douyin";
+  }
+
+  onOpen() {
+    try { this.titleEl.setText("我的收藏"); } catch (e) { /* ignore */ }
+    const c = this.contentEl;
+    c.empty();
+    c.addClass("vns-fav-hub");
+    c.createEl("p", { cls: "vns-fav-hub-desc", text: "挑一个平台，选片播放 / 生成笔记。切换平台不会丢进度。" });
+    const tabs = c.createDiv({ cls: "vns-fav-hub-tabs" });
+    const mkTab = (id, label, desc) => {
+      const btn = tabs.createEl("button", { cls: "vns-fav-hub-tab", text: label });
+      btn.title = desc;
+      btn.onclick = () => this.switchTo(id);
+    };
+    mkTab("douyin", "🎵 抖音收藏", "抖音收藏夹：选片播放 / 生成笔记");
+    mkTab("bili", "📺 B站收藏", "B站收藏夹：选片播放 / 生成笔记");
+    c.createDiv({ cls: "vns-fav-hub-tip", text: "选择平台后将自动进入对应收藏夹" });
+    const target = this.platform === "bili" ? "bili" : "douyin";
+    setTimeout(() => this.switchTo(target), 60);
+  }
+
+  switchTo(platform) {
+    this.plugin._favHubPlatform = platform;
+    try { this.close(); } catch (e) { /* ignore */ }
+    if (platform === "bili") this.plugin.openBiliFav();
+    else this.plugin.openFavGallery();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* B站收藏夹：卡片墙选片 → 统一播放器播放 / 一条命令生成笔记            */
+/* ------------------------------------------------------------------ */
+class BiliFavModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.opts = opts || {};
+    this.folders = [];
+    this.items = [];
+    this.byId = new Map();
+    this.selected = new Set();
+    this.done = {};
+    this.query = "";
+    this.sortBy = "default";
+    this.folderId = String(this.opts.folderId || "");
+    this.folderTitle = "";
+    this.pageNo = 1;
+    this.hasMore = false;
+    this.total = 0;
+    this.busy = false;
+    this.token = 0;
+  }
+
+  async onOpen() {
+    this.modalEl.addClass("vns-bili-modal");
+    this.contentEl.addClass("vns-fav-view");
+    this.contentEl.addClass("vns-bili-content");
+
+    const head = this.contentEl.createDiv({ cls: "vns-fav-head" });
+    const headTitle = head.createDiv({ cls: "vns-fav-head-title" });
+    headTitle.createEl("h3", { text: "B站收藏" });
+    this.countEl = headTitle.createSpan({ cls: "vns-fav-count", text: "载入中…" });
+    const tools = head.createDiv({ cls: "vns-fav-tools" });
+    const hubBtn = tools.createEl("button", { text: "⇄ 平台" });
+    hubBtn.title = "切换到抖音收藏";
+    hubBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("douyin"); };
+    this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
+    this.folderSel.onchange = () => {
+      this.folderId = String(this.folderSel.value || "");
+      this.selected.clear();
+      this.token += 1;
+      this.busy = false;
+      this.loadPage(1, { reset: true });
+    };
+    this.genBtn = tools.createEl("button", { text: "生成笔记", cls: "mod-cta" });
+    this.genBtn.onclick = () => { this.generateSelected(); };
+
+    const bar = this.contentEl.createDiv({ cls: "vns-fav-bar" });
+    this.searchEl = bar.createEl("input", {
+      cls: "vns-fav-search",
+      attr: { type: "search", placeholder: "搜索标题 / UP 主…" },
+    });
+    let searchTimer = 0;
+    this.searchEl.oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { this.query = String(this.searchEl.value || "").trim().toLowerCase(); this.renderGrid(); }, 120);
+    };
+    this.sortSel = bar.createEl("select", { cls: "dropdown" });
+    for (const [v, label] of [["default", "按收藏时间"], ["dur", "按时长"], ["play", "按播放量"], ["title", "按标题"]]) {
+      this.sortSel.createEl("option", { text: label, attr: { value: v } });
+    }
+    this.sortSel.onchange = () => { this.sortBy = String(this.sortSel.value || "default"); this.renderGrid(); };
+
+    this.reloadBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", text: "↻" });
+    this.reloadBtn.title = "刷新收藏夹列表";
+    this.reloadBtn.onclick = () => { this.loadFolders(true); };
+    this.loginBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", text: "⚙" });
+    this.loginBtn.title = "B站登录（设置 → 视频源与播放）";
+    this.loginBtn.onclick = () => {
+      try { this.close(); } catch (e) { /* ignore */ }
+      this.plugin.openSettingsTo("video");
+    };
+
+    this.gridEl = this.contentEl.createDiv({ cls: "vns-fav-grid vns-bili-grid" });
+
+    const foot = this.contentEl.createDiv({ cls: "vns-fav-foot" });
+    this.statusEl = foot.createSpan({ cls: "vns-fav-status", text: "…" });
+    this.moreBtn = foot.createEl("button", { text: "加载更多" });
+    this.moreBtn.onclick = () => { if (this.hasMore && !this.busy) this.loadPage(this.pageNo + 1, {}); };
+    this.selAllBtn = foot.createEl("button", { text: "全选" });
+    this.selAllBtn.onclick = () => {
+      for (const it of this.visibleItems()) if (!it.invalid) this.selected.add(it.bvid || it.aid);
+      this.renderGrid();
+    };
+    this.clearSelBtn = foot.createEl("button", { text: "清空" });
+    this.clearSelBtn.onclick = () => { this.selected.clear(); this.renderGrid(); };
+
+    try { this.done = await this.plugin.biliFavIndex(); } catch (e) { this.done = {}; }
+    await this.loadFolders(false);
+  }
+
+  onClose() { this.contentEl.empty(); }
+
+  setStatus(text) { if (this.statusEl) this.statusEl.textContent = String(text || ""); }
+
+  currentFolder() { return this.folders.find((f) => f.id === this.folderId) || null; }
+
+  async loadFolders(force) {
+    this.setStatus("正在读取收藏夹列表…");
+    this.token += 1;
+    this.busy = false;
+    this.gridEl.empty();
+    this.folderSel.empty();
+    try {
+      const list = await this.plugin.biliFavFolders(!!force);
+      this.folders = Array.isArray(list) ? list : [];
+      if (!this.folders.length) {
+        this.setStatus("这个账号还没有收藏夹");
+        this.folderSel.createEl("option", { text: "（没有收藏夹）", attr: { value: "" } });
+        return;
+      }
+      for (const f of this.folders) {
+        this.folderSel.createEl("option", { text: `${f.title}（${f.count}）`, attr: { value: f.id } });
+      }
+      const known = this.folders.some((f) => f.id === this.folderId);
+      if (!known) {
+        // 优先停在「默认收藏夹」，否则第一个
+        const def = this.folders.find((f) => /默认收藏夹/.test(f.title));
+        this.folderId = (def || this.folders[0]).id;
+      }
+      this.folderSel.value = this.folderId;
+      this.selected.clear();
+      await this.loadPage(1, { reset: true });
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      this.setStatus(msg);
+      this.gridEl.empty();
+      const box = this.gridEl.createDiv({ cls: "vns-fav-empty" });
+      box.createDiv({ text: msg });
+      const btn = box.createEl("button", { text: "打开设置去登录 B站" });
+      btn.onclick = () => { try { this.close(); } catch (e2) { /* ignore */ } this.plugin.openSettingsTo("video"); };
+    }
+  }
+
+  async loadPage(pn, opts) {
+    opts = opts || {};
+    if (!this.folderId) return;
+    if (this.busy) return;
+    const tok = ++this.token;
+    this.busy = true;
+    this.setStatus(opts.reset ? "正在读取收藏夹…" : "正在加载更多…");
+    try {
+      const res = await this.plugin.biliFavPage(this.folderId, pn, 20);
+      if (tok !== this.token) return;   // 换了收藏夹，晚到的结果丢弃
+      this.folderTitle = res.folderTitle || ((this.currentFolder() || {}).title || "");
+      this.total = res.total || 0;
+      this.hasMore = !!res.hasMore;
+      this.pageNo = pn;
+      if (opts.reset) {
+        this.items = [];
+        this.byId = new Map();
+      }
+      for (const it of res.items) {
+        const key = it.bvid || it.aid;
+        if (!key || this.byId.has(key)) continue;
+        this.byId.set(key, it);
+        this.items.push(it);
+      }
+      this.countEl.textContent = `${this.items.length}${this.total ? "/" + this.total : ""} 条 · ${this.folderTitle}`;
+      this.renderGrid();
+      const more = this.hasMore ? "还有更多" : "已到底";
+      this.setStatus(`已载入 ${this.items.length} 条（${more}）`);
+    } catch (e) {
+      if (tok !== this.token) return;
+      this.setStatus("读取失败：" + ((e && e.message) || e));
+      if (!this.items.length) {
+        this.gridEl.empty();
+        this.gridEl.createDiv({ cls: "vns-fav-empty", text: (e && e.message) || String(e) });
+      }
+    } finally {
+      if (tok === this.token) {
+        this.busy = false;
+        if (this.moreBtn) this.moreBtn.disabled = !this.hasMore;
+      }
+    }
+  }
+
+  visibleItems() {
+    let list = this.items.slice();
+    if (this.query) {
+      list = list.filter((it) => `${it.title || ""} ${it.up || ""}`.toLowerCase().includes(this.query));
+    }
+    if (this.sortBy === "dur") list.sort((a, b) => (b.dur || 0) - (a.dur || 0));
+    if (this.sortBy === "play") list.sort((a, b) => (b.play || 0) - (a.play || 0));
+    if (this.sortBy === "title") list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "zh"));
+    return list;
+  }
+
+  renderGrid() {
+    if (!this.gridEl) return;
+    const list = this.visibleItems();
+    this.gridEl.empty();
+    if (!list.length) {
+      this.gridEl.createDiv({ cls: "vns-fav-empty", text: this.items.length ? "没有符合筛选条件的收藏" : "这个收藏夹是空的" });
+    }
+    for (const item of list) {
+      const key = item.bvid || item.aid;
+      const doneRec = item.bvid ? this.done[item.bvid] : null;
+      const card = this.gridEl.createDiv({ cls: "vns-fav-card" });
+      if (this.selected.has(key)) card.addClass("is-selected");
+      if (doneRec) card.addClass("is-done");
+      if (item.invalid) card.addClass("is-invalid");
+
+      const thumb = card.createDiv({ cls: "vns-fav-thumb" });
+      if (item.cover) {
+        const img = thumb.createEl("img");
+        img.src = item.cover;
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        img.alt = "";
+        img.onerror = () => { thumb.addClass("is-broken"); };
+      }
+      if (item.dur) thumb.createDiv({ cls: "vns-fav-dur", text: fmtTime(item.dur) });
+      if (item.invalid) thumb.createDiv({ cls: "vns-fav-tagtype", text: "失效" });
+      else if (item.audio) thumb.createDiv({ cls: "vns-fav-tagtype", text: "音频" });
+      else if (item.page > 1) thumb.createDiv({ cls: "vns-fav-tagtype", text: `${item.page}P` });
+      if (doneRec) thumb.createDiv({ cls: "vns-fav-donetag", text: "已生成" });
+      const check = thumb.createEl("input", { cls: "vns-fav-check", attr: { type: "checkbox" } });
+      check.checked = this.selected.has(key);
+      check.title = "选中这条（可批量生成笔记）";
+      check.onclick = (ev) => {
+        ev.stopPropagation();
+        if (check.checked) this.selected.add(key); else this.selected.delete(key);
+        card.toggleClass("is-selected", check.checked);
+        this.updateSelInfo();
+      };
+      thumb.onclick = (ev) => {
+        if (ev.target === check) return;
+        if (item.invalid) { new Notice("这条收藏在 B站 已经失效了", 4000); return; }
+        this.playItem(item);
+      };
+
+      const body = card.createDiv({ cls: "vns-fav-body" });
+      const titleEl = body.createDiv({ cls: "vns-fav-title", text: item.title });
+      titleEl.title = item.title;
+      titleEl.onclick = () => {
+        if (item.invalid) { new Notice("这条收藏在 B站 已经失效了", 4000); return; }
+        this.playItem(item);
+      };
+      const meta = body.createDiv({ cls: "vns-fav-meta-line" });
+      meta.createSpan({ cls: "vns-fav-author", text: item.up || "未知 UP 主" });
+      if (item.playText || item.play) {
+        meta.createSpan({ cls: "vns-fav-stat", text: `${item.playText || item.play} 播放` });
+      }
+      const actions = body.createDiv({ cls: "vns-fav-card-actions" });
+      const playBtn = actions.createEl("button", { text: "播放", cls: "is-accent" });
+      playBtn.disabled = !!item.invalid;
+      playBtn.onclick = () => this.playItem(item);
+      if (doneRec) {
+        const openBtn = actions.createEl("button", { text: "打开笔记", cls: "is-ghost" });
+        openBtn.onclick = () => { this.app.workspace.openLinkText(doneRec.p, "", false); };
+      } else {
+        const noteBtn = actions.createEl("button", { text: "生成笔记", cls: "is-ghost" });
+        noteBtn.onclick = () => this.makeNote(item, noteBtn);
+      }
+    }
+    this.updateSelInfo();
+  }
+
+  updateSelInfo() {
+    if (!this.genBtn) return;
+    const n = this.selected.size;
+    this.genBtn.textContent = n ? `生成所选笔记（${n}）` : "生成所选笔记";
+    this.genBtn.disabled = !n;
+  }
+
+  async playItem(item) {
+    if (!item || !item.url) { new Notice("这条没有可播放的链接", 4000); return; }
+    try {
+      this.plugin.recordHabit && this.plugin.recordHabit("bili-fav-play");
+      await this.plugin.playVideoUrl(item.url);
+    } catch (e) {
+      new Notice("播放失败：" + ((e && e.message) || e), 6000);
+    }
+  }
+
+  async makeNote(item, btn) {
+    if (!item || item.invalid) return;
+    const label = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "生成中…"; }
+    this.setStatus(`正在生成笔记：${String(item.title || "").slice(0, 24)}…`);
+    try {
+      const file = await this.plugin.biliFavNote(item, this.folderTitle || (this.currentFolder() || {}).title || "未分类");
+      if (file && item.bvid) {
+        this.done[item.bvid] = { p: file.path, at: Date.now() };
+        this.selected.delete(item.bvid);
+        new Notice(`已生成笔记：${file.path}`, 5000);
+        this.renderGrid();
+        this.setStatus(`已生成：${file.path}`);
+      } else {
+        this.setStatus("生成完成，但没有拿到笔记路径");
+      }
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      new Notice("生成失败：" + msg, 8000);
+      this.setStatus("生成失败：" + msg);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label || "生成笔记"; }
+    }
+  }
+
+  async generateSelected() {
+    const keys = [...this.selected];
+    if (!keys.length) return;
+    const list = keys.map((k) => this.byId.get(k)).filter((it) => it && !it.invalid);
+    if (!list.length) { new Notice("选中的都是失效条目", 4000); return; }
+    if (this.busyGen) return;
+    this.busyGen = true;
+    this.genBtn.disabled = true;
+    let ok = 0;
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i];
+        this.setStatus(`批量生成 ${i + 1}/${list.length}：${String(item.title || "").slice(0, 20)}…`);
+        try {
+          const file = await this.plugin.biliFavNote(item, this.folderTitle || "未分类");
+          if (file && item.bvid) {
+            this.done[item.bvid] = { p: file.path, at: Date.now() };
+            this.selected.delete(item.bvid);
+            ok += 1;
+          }
+        } catch (e) {
+          console.debug("[vns] B站收藏批量生成失败", (e && e.message) || e);
+        }
+      }
+      this.renderGrid();
+      this.setStatus(`批量完成：成功 ${ok} / ${list.length}`);
+      new Notice(`B站收藏：成功生成 ${ok} / ${list.length} 条笔记`, 6000);
+    } finally {
+      this.busyGen = false;
+      this.updateSelInfo();
+      this.genBtn.disabled = this.selected.size === 0;
+    }
+  }
+}
+
 class VnsSettingTab extends PluginSettingTab {
   constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
+
+  /** 外部跳转（「去登录 B站」/「反馈邮箱」）用：切到某个分区并重画 */
+  setSection(sec) {
+    this._setSec = String(sec || "basic");
+    this.display();
+  }
 
   display() {
     const { containerEl } = this;
@@ -5466,9 +6029,10 @@ class VnsSettingTab extends PluginSettingTab {
       ["gen", "笔记生成"],
       ["video", "视频源与播放"],
       ["asr", "转录（Whisper）"],
-      ["fav", "抖音收藏"],
+      ["fav", "收藏夹（抖音 / B站）"],
       ["reader", "阅读器"],
       ["api", "模型 API"],
+      ["help", "反馈与支持"],
     ];
     if (!SECTIONS.some(([id]) => id === this._setSec)) this._setSec = "basic";
 
@@ -5834,6 +6398,28 @@ class VnsSettingTab extends PluginSettingTab {
       favNow.setDesc(`已同步 ${n} 条 ｜ 上次同步：${at} ｜ 打开面板后可在窗口里登录抖音`);
     }).catch(() => {});
 
+    // ---- ⑤-b B站收藏夹（和抖音并列的第二个来源） ----
+    const biliWho = (this.plugin.settings.biliCookies || {}).SESSDATA
+      ? `已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? "：" + this.plugin.settings.biliUser.uname : ""}`
+      : "未登录（先用下面「B站登录」扫码，登录后才能读收藏夹）";
+    new Setting(sec("fav")).setName("B站收藏夹").setDesc(`读 B站 的收藏夹，挑片播放/生成笔记（走同一个播放器）。当前：${biliWho}`)
+      .addButton((b) => b.setButtonText("打开 B站收藏夹").setCta().onClick(() => this.plugin.openBiliFav()))
+      .addButton((b) => b.setButtonText("刷新登录态").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const u = await this.plugin.refreshBiliUser();
+          this.plugin._biliFolders = null;
+          this.plugin._biliFoldersAt = 0;
+          new Notice(u ? `B站 登录态正常${u.uname ? "：" + u.uname : ""}` : "没读到 B站 登录态，请重新扫码登录", 8000);
+          this.display();
+        } catch (e) {
+          new Notice(`读取失败：${(e && e.message) || e}`, 8000);
+        } finally { b.setDisabled(false); }
+      }));
+    new Setting(sec("fav")).setName("B站收藏笔记目录").setDesc("默认放在上方「收藏笔记目录」下的 B站收藏/<收藏夹名>/；留空就用收藏笔记目录")
+      .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
+        .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
+
     // ---------- ⑥ 模型 API ----------
     new Setting(sec("api")).setName("使用 magpie 路由")
       .setDesc("直连本机 magpie 网关（OpenAI 兼容），无需 API Key；开启后忽略下方 Base URL / Key / 模型")
@@ -5900,6 +6486,62 @@ class VnsSettingTab extends PluginSettingTab {
           finally { b.setDisabled(false); }
         }));
     }
+
+    // ---------- ⑦ 反馈与支持 ----------
+    const FEEDBACK_MAIL = "1379350278@qq.com";
+    const helpSec = sec("help");
+    const fbCard = helpSec.createDiv({ cls: "vns-feedback-card" });
+    fbCard.createEl("h4", { text: "用着不顺手？直接写信给我" });
+    const fbMail = fbCard.createDiv({ cls: "vns-feedback-mail" });
+    fbMail.createSpan({ cls: "vns-feedback-mail-label", text: "反馈邮箱" });
+    fbMail.createSpan({ cls: "vns-feedback-mail-value", text: FEEDBACK_MAIL });
+    fbCard.createEl("p", {
+      cls: "vns-feedback-tip",
+      text: "这个插件是边用边改出来的：遇到 bug、想要新功能、或者哪里别扭，欢迎发邮件。附上「哪个视频 / 点了什么 / 报什么错（截图更好）」会定位得快很多。",
+    });
+    const fbActions = fbCard.createDiv({ cls: "vns-feedback-actions" });
+    const fbCopy = fbActions.createEl("button", { cls: "mod-cta", text: "复制邮箱" });
+    fbCopy.onclick = async () => {
+      const ok = await copyTextToClipboard(FEEDBACK_MAIL);
+      new Notice(ok ? `邮箱已复制：${FEEDBACK_MAIL}` : `复制失败，邮箱是 ${FEEDBACK_MAIL}`, 6000);
+    };
+    const fbWrite = fbActions.createEl("button", { text: "写邮件" });
+    fbWrite.onclick = () => {
+      try {
+        window.open(`mailto:${FEEDBACK_MAIL}?subject=${encodeURIComponent("Video Note Studio 反馈")}`);
+      } catch (e) {
+        new Notice(`系统没有默认邮件客户端，邮箱：${FEEDBACK_MAIL}`, 8000);
+      }
+    };
+    const fbDiag = fbActions.createEl("button", { text: "复制诊断信息" });
+    fbDiag.onclick = async () => {
+      const ver = (this.plugin.manifest && this.plugin.manifest.version) || "?";
+      const bili = this.plugin.biliFavReady()
+        ? `已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? `（${this.plugin.settings.biliUser.uname}）` : ""}`
+        : "未登录";
+      const douyin = this.plugin.douyinCookieHeader() ? "有 Cookie" : "无 Cookie";
+      const lines = [
+        `Video Note Studio ${ver}`,
+        `Obsidian ${(window.app && window.app.version) || (this.app && this.app.appVersion) || "?"}`,
+        `平台 ${navigator.platform || "?"} / Electron ${(navigator.userAgent.match(/Electron\/[\d.]+/) || ["?"])[0]}`,
+        `B站登录：${bili}`,
+        `抖音 Cookie：${douyin}`,
+        `内置 PDF 阅读器：${this.plugin.settings.pdfEmbedded === false ? "关闭" : "开启"}`,
+        `转录：${this.plugin.settings.asrEnabled ? "开启" : "关闭"}（模型 ${this.plugin.settings.asrModel || "small"}，设备 ${this.plugin.settings.asrDevice || "auto"}）`,
+        `模型：${this.plugin.settings.magpieEnabled ? "magpie 路由" : (this.plugin.settings.llmModel || "未配置")}`,
+        `收藏笔记目录：${this.plugin.settings.favFolder || "（库根目录）"}${this.plugin.settings.biliFavFolder ? ` / B站：${this.plugin.settings.biliFavFolder}` : ""}`,
+      ];
+      const ok = await copyTextToClipboard(lines.join("\n"));
+      new Notice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
+    };
+    new Setting(helpSec).setName("反馈邮箱").setDesc(`${FEEDBACK_MAIL} ｜ 附上复现步骤（视频链接 + 点了什么 + 报错文案）最好定位`)
+      .addButton((b) => b.setButtonText("复制").onClick(async () => {
+        const ok = await copyTextToClipboard(FEEDBACK_MAIL);
+        new Notice(ok ? `邮箱已复制：${FEEDBACK_MAIL}` : `邮箱：${FEEDBACK_MAIL}`, 6000);
+      }));
+    new Setting(helpSec).setName("常见自查").setDesc("改了设置不生效？插件升级后需要重启 Obsidian（Ctrl+R 只重载界面，不会重载插件代码）");
+    new Setting(helpSec).setName("日志").setDesc("打开「帮助 → 开发者工具 → 控制台」，插件日志都以 [video-note-studio] / [vns] 开头，反馈时一起贴上更快");
+    new Setting(helpSec).setName("当前版本").setDesc(`Video Note Studio ${(this.plugin.manifest && this.plugin.manifest.version) || "?"}`);
   }
 
 }
@@ -6594,7 +7236,7 @@ class VideoNoteStudio extends Plugin {
       this.maybeAutoOpenPlayer(file).catch((e) => console.debug("[vns] 自动打开播放器失败", e));
     }));
     this.addRibbonIcon("play-circle", "打开视频播放器", () => this.openPlayer());    this.addSettingTab(new VnsSettingTab(this.app, this));
-    this.addRibbonIcon("bookmark", "抖音收藏：选片生成笔记", () => { this.recordHabit("open-fav-gallery"); this.openFavGallery(); });
+    this.addRibbonIcon("bookmark", "我的收藏：选片生成笔记（抖音 / B站）", () => { this.openFavHub(); });
 
     const cmd = (id, name, fn) => this.addCommand({ id, name, callback: () => { this.recordHabit(id); Promise.resolve(fn()).catch((e) => this.fail(e)); } });
 
@@ -6612,7 +7254,9 @@ class VideoNoteStudio extends Plugin {
     cmd("distill-book", "拆书：书籍转章节笔记", () => this.distillBookPrompt());
     cmd("enrich-clippings", "补全 Clippings 里的视频剪藏", () => this.enrichClippings());
     cmd("write-habits", "生成使用习惯笔记", () => this.writeHabitNote());
+    cmd("open-fav-hub", "我的收藏：打开选片界面（抖音 / B站）", () => this.openFavHub());
     cmd("open-fav-gallery", "抖音收藏：打开选片界面", () => this.openFavGallery());
+    cmd("open-bili-fav", "B站收藏夹：打开选片界面", () => this.openBiliFav());
     cmd("upgrade-douyin-notes", "抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
     cmd("sync-douyin-fav", "抖音：一键同步收藏（自动最近 N 条）", () => this.openFavSync());
     cmd("douyin-cookie", "抖音：打开页面抓取 Cookie", async () => {
@@ -9025,6 +9669,192 @@ class VideoNoteStudio extends Plugin {
 
   openFavSync(opts) { new DouyinFavSyncModal(this.app, this, opts || {}).open(); }
 
+  /** 打开插件设置并定位到某个分区（设置页「反馈」里的邮箱/登录跳转都用它） */
+  openSettingsTo(sec) {
+    const id = sec || "basic";
+    try {
+      if (this.app.setting && typeof this.app.setting.open === "function") this.app.setting.open();
+      const tab = this.app.setting && this.app.setting.openTabById ? this.app.setting.openTabById(this.manifest.id) : null;
+      if (tab && typeof tab.setSection === "function") tab.setSection(id);
+      else if (tab && typeof tab.display === "function") tab.display();
+    } catch (e) {
+      console.debug("[vns] 打开设置分区失败", e && e.message);
+      new Notice("打开设置失败，请手动：设置 → 第三方插件 → Video Note Studio", 6000);
+    }
+  }
+
+  /* ------------------------------------------------------------------
+     B站收藏夹：和抖音收藏并列的第二来源
+     - 只读公开 API（x/v3/fav/...），登录 Cookie 复用「B站登录」那一份
+     - 播放走同一个 mountNativePlayer（playVideoUrl），不另做播放器
+     - 笔记走同一条 importLink 链路（B站有 CC 字幕就直接用字幕）
+  ------------------------------------------------------------------ */
+
+  biliFavRootDir() {
+    const custom = normalizePath(String(this.settings.biliFavFolder || "").replace(/^\/+|\/+$/g, ""));
+    if (custom) return custom;
+    const base = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
+    return base ? normalizePath(`${base}/B站收藏`) : "B站收藏";
+  }
+
+  biliFavIndexPath() { return ".vns/bili-fav-index.json"; }
+
+  async biliFavIndex() {
+    if (this._biliIdx) return this._biliIdx;
+    const out = {};
+    try {
+      const adapter = this.app.vault.adapter;
+      if (await adapter.exists(this.biliFavIndexPath())) {
+        const raw = await adapter.read(this.biliFavIndexPath());
+        const data = JSON.parse(raw || "{}");
+        if (data && typeof data === "object") for (const k of Object.keys(data)) out[k] = data[k];
+      }
+    } catch (e) { /* 索引坏了不影响主流程 */ }
+    this._biliIdx = out;
+    return out;
+  }
+
+  async saveBiliFavIndex(index) {
+    this._biliIdx = index || {};
+    try {
+      const adapter = this.app.vault.adapter;
+      const dir = ".vns";
+      if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+      await adapter.write(this.biliFavIndexPath(), JSON.stringify(this._biliIdx));
+    } catch (e) { console.debug("[vns] 写 B站 收藏索引失败", e && e.message); }
+  }
+
+  biliFavMid() {
+    const u = this.settings.biliUser || {};
+    const c = this.settings.biliCookies || {};
+    return String(u.mid || c.DedeUserID || "");
+  }
+
+  biliFavReady() {
+    const c = this.settings.biliCookies || {};
+    return !!(this.biliFavMid() && c.SESSDATA);
+  }
+
+  biliFavErr(j) {
+    const code = Number((j && j.code) || 0);
+    const msg = String((j && (j.message || j.msg)) || "");
+    if (code === -101) return new Error("B站没登录（或 Cookie 过期）：设置 → 视频源与播放 → B站 登录一下");
+    if (code === -403) return new Error(`B站拒绝了这次请求（${code} ${msg}）：可能是「隐私设置」不让别人看，或登录已过期`);
+    if (code === -352 || code === -412) return new Error(`B站风控拦了一下（${code}）：等半分钟再试，或先在浏览器里打开一次 B站`);
+    if (code === -404) return new Error(`打不开这个收藏夹（${code} ${msg}）`);
+    return new Error(`B站接口返回 ${code || "?"} ${msg}`);
+  }
+
+  async biliFavApi(url) {
+    const j = await this.requestJson(url, this.biliHeaders());
+    if (!j || Number(j.code) !== 0) throw this.biliFavErr(j);
+    return j.data || {};
+  }
+
+  /** 收藏夹列表（5 分钟内复用，避免每次开窗都打接口） */
+  async biliFavFolders(force) {
+    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 视频源与播放 → B站 登录一下");
+    const now = Date.now();
+    if (!force && this._biliFolders && now - Number(this._biliFoldersAt || 0) < 5 * 60 * 1000) return this._biliFolders;
+    const mid = encodeURIComponent(this.biliFavMid());
+    const data = await this.biliFavApi(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${mid}&web_location=333.1387`);
+    const list = (Array.isArray(data.list) ? data.list : []).map((f) => ({
+      id: String(f.id || ""),
+      title: String(f.title || "未命名收藏夹"),
+      count: Number(f.media_count || 0),
+      attr: Number(f.attr || 0),
+      cover: String(f.cover || "").replace(/^http:/, "https:"),
+    })).filter((f) => f.id);
+    // 「默认收藏夹」排最前，其余按条目数降序
+    list.sort((a, b) => {
+      const ad = /默认收藏夹/.test(a.title) ? 0 : 1;
+      const bd = /默认收藏夹/.test(b.title) ? 0 : 1;
+      if (ad !== bd) return ad - bd;
+      return b.count - a.count;
+    });
+    this._biliFolders = list;
+    this._biliFoldersAt = now;
+    return list;
+  }
+
+  /** 单个收藏夹的一页（最多 20 条） */
+  async biliFavPage(mediaId, pn, ps) {
+    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 视频源与播放 → B站 登录一下");
+    const id = encodeURIComponent(String(mediaId || ""));
+    if (!id) throw new Error("没有收藏夹 id");
+    const page = Math.max(1, parseInt(pn, 10) || 1);
+    const size = Math.max(1, Math.min(20, parseInt(ps, 10) || 20));
+    const data = await this.biliFavApi(`https://api.bilibili.com/x/v3/fav/resource/list?media_id=${id}&pn=${page}&ps=${size}&keyword=&order=mtime&type=0&tid=0&platform=web`);
+    const raw = Array.isArray(data.medias) ? data.medias : [];
+    const items = raw.map((m) => {
+      const attr = Number(m.attr || 0);
+      const bvid = String(m.bvid || m.bv_id || "");
+      const type = Number(m.type || 0);
+      const cnt = m.cnt_info || {};
+      return {
+        bvid,
+        aid: String(m.id || ""),
+        type,
+        title: String(m.title || "（无标题）"),
+        up: String((m.upper && m.upper.name) || ""),
+        cover: String(m.cover || "").replace(/^http:/, "https:"),
+        dur: Number(m.duration || 0),
+        pubtime: Number(m.pubtime || m.fav_time || 0),
+        play: Number(cnt.play || 0),
+        playText: String(cnt.view_text_1 || ""),
+        collect: Number(cnt.collect || 0),
+        page: Number(m.page || 1),
+        // attr bit0 = 失效（已删除/已私密）
+        invalid: (attr & 1) === 1 || (!bvid && type !== 12),
+        audio: type === 12,
+        url: bvid ? `https://www.bilibili.com/video/${bvid}` : String(m.link || ""),
+      };
+    });
+    return {
+      items,
+      hasMore: !!data.has_more,
+      total: Number((data.info && data.info.media_count) || 0),
+      folderTitle: String((data.info && data.info.title) || ""),
+    };
+  }
+
+  async biliFavNote(item, folderTitle) {
+    if (!item || !item.url) throw new Error("这条收藏没有可用的视频链接");
+    const folder = normalizePath(`${this.biliFavRootDir()}/${this.favCategoryDir(folderTitle || "未分类")}`);
+    const file = await this.importLink(item.url, { folder, from: "bili-fav" });
+    if (file && item.bvid) {
+      const idx = await this.biliFavIndex();
+      idx[item.bvid] = { p: file.path, at: Date.now(), title: item.title };
+      const keys = Object.keys(idx);
+      if (keys.length > 4000) {
+        keys.sort((a, b) => Number(idx[a].at || 0) - Number(idx[b].at || 0))
+          .slice(0, keys.length - 4000)
+          .forEach((k) => { delete idx[k]; });
+      }
+      await this.saveBiliFavIndex(idx);
+    }
+    return file;
+  }
+
+  /** 打开 B站收藏夹窗口（选片 / 播放 / 生成笔记） */
+  /** 统一「我的收藏」入口：弹窗顶部切换 抖音/B站 平台，复用两套选片界面 */
+  openFavHub(platform) {
+    this.recordHabit("open-fav-hub");
+    const modal = new FavHubModal(this.app, this, platform || this._favHubPlatform || "douyin");
+    this._favHubModal = modal;
+    modal.open();
+    return modal;
+  }
+
+  openBiliFav(opts) {
+    if (this._biliFavModal) { try { this._biliFavModal.close(); } catch (e) { /* ignore */ } }
+    const modal = new BiliFavModal(this.app, this, opts || {});
+    this._biliFavModal = modal;
+    modal.open();
+    return modal;
+  }
+
+
   /** 打开「抖音收藏」卡片墙：自己挑片生成笔记 */
   async openFavGallery() {
     this.warmFavWebviews();
@@ -11144,8 +11974,12 @@ class VideoNoteStudio extends Plugin {
     }
 
     const md = this.buildNote(link, meta, { transcript, article, summary });
-    await ensureFolder(this.app, this.settings.inboxFolder);
-    const path = uniquePath(this.app, this.settings.inboxFolder, slug(meta.title));
+    // opts.folder：调用方指定落盘目录（B站收藏夹按「<收藏目录>/B站收藏/<夹名>」分类）
+    const targetDir = normalizePath(
+      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
+    );
+    await ensureFolder(this.app, targetDir);
+    const path = uniquePath(this.app, targetDir, slug(meta.title));
     const file = await this.app.vault.create(path, md);
     this.noteIndex.set(url, path);
     // 概要 + 时间戳存到隐藏目录，供播放器下方面板读取
