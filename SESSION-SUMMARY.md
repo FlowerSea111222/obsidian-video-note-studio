@@ -171,3 +171,57 @@
 - 收藏夹接口没有做节流；批量生成时是串行跑 `importLink`，几十条会慢（每条要拉 meta + 字幕）。
 - PDF 还是单页视图；全文搜索、目录、批注仍未做。
 
+
+---
+
+## 追加：0.9.42（2026-12-05，桌面验证过的第二轮）
+
+### 1. PDF「选中复制未完成」的真正原因（0.9.40 只修了一半）
+
+0.9.40 修对了字号/几何（这次在真实 Obsidian 里用探针实测：--font-height: 14.05px × scale 0.736 → ont-size: 10.3375px，20 个 span，文本层正常，拖选 6 字没问题），但用户仍然觉得「不能复制」，因为：
+
+- **工具栏被裁掉**：.vns-pdf-bar 是 overflow: hidden 且不换行。窗口一窄，复制本页 / 复制所选 / 复制全文 直接跑到可视区外——用户根本看不到有复制按钮。
+- **我加的选区气泡被盖住**：Obsidian 1.15 自己会在选区**上方**弹一条工具栏（AI 搜索/复制/翻译…），我的气泡 z-index: 60 又摆在**上方**，正好被它整个盖住 → 视觉上「选中了没有任何复制入口」。
+
+修法：工具栏 lex-wrap: wrap + 复制类按钮加 is-copy 强调描边；气泡 z-index: 9999 且改到选区**下方**；新增「OCR 本页」（扫描件用视觉模型识别后直接进剪贴板）；PDF 工具栏从硬编码深色改成主题变量；首次打开给一次性提示。
+
+**桌面实测证据**：装修后拖选「各有关单位：」→ 选区上方是 Obsidian 自带工具栏、下方是我加的 6 字 · 复制 · 复制整页 气泡 → 点「复制」→ Notice「已复制所选文字（6 字）」→ 剪贴板内容 各有关单位：（Get-Clipboard 长度 6）。同时 Ctrl+R 重载无效（只重载界面），必须**重启 Obsidian 进程**才换掉插件 JS。
+
+### 2. 环境体检（设置页新分区）
+
+collectEnvStatus() 逐项探测并给状态框：Python（含版本）、faster-whisper、opencc、当前 Whisper 模型（含体积/是否已在 hf 缓存）、yt-dlp（含版本与路径）、sr_bridge.py、PDF 资源、模型路由/magpie、账号登录。每行带「下载模型 / 安装依赖 / 安装·更新 yt-dlp / 去配置」按钮，顶部一键「重新检测」。实测输出：Python 3.12.10 / faster-whisper 1.2.1 / opencc / large-v3 已在缓存 / yt-dlp 2026.10.26 / magpie / B站 Fl0werSea / 抖音已抓 Cookie。
+
+### 3. 模型相关全部下拉
+
+srModel / srLanguage / srDevice 从文本框改成固定下拉；模型下拉补「（默认 / 不指定）」与「deepseek-chat / deepseek-reasoner」兜底，空列表时不再只显示一行提示；选空值会真正清空设置。
+
+### 4. AI 分析使用习惯
+
+writeHabitNote 升级：把 counters + 最近事件喂给模型，输出「使用画像 / 高频路径 / 摩擦点推测 / 改进建议」四节，连同原始频次表写进 _meta/使用习惯.md（没模型时只写统计 + 提示）。命令改为 AI 分析我的使用习惯（生成一篇笔记），设置页「笔记与目录」也有按钮。命令 id → 中文名的映射放在 HABIT_LABELS。
+
+### 5. 播放器图标 / 按钮统一
+
+- 播放、暂停、静音、全屏、中央脉冲全部改用 obsidian.setIcon() 的 lucide 图标（play/pause/volume-2/volume-x/maximize），webview 控制条同步；CSS 统一 15px / 2.2px 描边。
+- 新增按钮统一规则：插件内按钮统一 --font-interface，mod-cta/is-accent 明确 ccent 底 + on-accent 字（修「生成笔记 / 生成 Canvas」黑字），普通按钮显式 --text-normal。
+
+### 6. 新电脑从市场装下来直接能用
+
+- onboarded 设置：只有**全新安装**（data.json 键数 ≤3）第一次打开才弹欢迎页；老用户升级不打扰。
+- 欢迎页列「不用装任何东西就能用的三件事」+ 环境体检摘要 + 「打开环境体检 / 打开设置 / 开始用」。
+- 逐项探测都是「缺失也不影响主流程」的措辞；模型分析失败自动降级成统计。
+
+### 7. 发布与仓库同步
+
+- main 分支已更新（commit 1acd34e7），release  .9.42 三个资产与本地字节一致（main.js 3793237 / styles.css 67784 / manifest 458）。
+- **发布脚本**（本机没有 git，用 GitHub API）：拿 ~/.dsh/.dsh-github-connect/auth.json 里的 token，走 git/blobs → git/trees → git/commits → refs/heads/main，再 POST /releases + uploads.github.com 传资产。脚本在 %TEMP%\vns-publish-*.ps1（token 只在进程内用，不落盘、不打印）。
+- 坑：PowerShell 5.1 跑无 BOM 的 UTF-8 脚本会把中文解释成乱码导致语法错误 → **发布脚本一律写纯英文**；Invoke-WebRequest -InFile 必须加 -UseBasicParsing（否则 NullReferenceException）。
+
+### 8. 市场列表描述仍是旧的
+
+community-plugins.json 里这条的 description 还是 0.9.36 之前的文本（缺「B站收藏」「PDF 可选中复制」）。这个文件由 Obsidian 官方从开发者后台生成，**只能用户本人在开发者面板更新**，不能用 PR 改。
+
+### 9. 遗留
+
+- 播放器图标、环境体检卡片的**像素级**外观还没逐个截图确认（逻辑与设置渲染已验证）。
+- B站收藏还没接「合集 / 稍后再看」；「全部收藏」依然没有对应接口。
+- PDF 仍是单页视图，没做全文搜索/目录/批注；OCR 依赖视觉模型。
