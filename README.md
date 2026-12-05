@@ -198,6 +198,15 @@ MIT
 
 ## 更新日志
 
+### 1.1.5
+
+> UI 统一回 Obsidian 原生观感，并把界面规范写成仓库里的硬性文档。
+
+- **新增 `DESIGN-SYSTEM.md`**：六条硬规则、token 体系（取值全部来自 Obsidian 官方 `app.css`）、组件与布局规范、现有组件索引、新增功能 UI 实施手册。README 增「UI 设计规范（改界面前必读）」，后续界面改动需按它执行并同步更新文档。
+- **按钮与图标统一**：新增 `vnsButton` / `vnsIcon`，图标统一走 Obsidian 的 `setIcon`，补齐 `.clickable-icon` 与 `aria-label`；设置页分区导航改用 lucide 图标。
+- **样式重排**：`styles.css` 按规范整理 token 与按钮、图标、卡片样式，深/浅色主题下与原生控件一致。
+- **测试**：断言随 `toggle` 键名与 `setIcon` 注入同步更新，130 项离线用例全绿。
+
 
 ### 1.1.4
 
