@@ -1,4 +1,4 @@
-// Video Note Studio —— 离线单元测试（不启动 Obsidian）
+﻿// Video Note Studio —— 离线单元测试（不启动 Obsidian）
 // 运行: node tests/run.cjs
 // 覆盖: 分发包独立性静态检查 / parseVtt 行为等价 / 时间戳解析 / 语音模型下载 / 搜索防抖 / 目录与分段
 const fs = require("fs");
@@ -346,7 +346,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("J5 三个按钮都在最左，垫片在最后", (() => {
     const i = src.indexOf('actionBtn("生成 Canvas"');
     const j = src.indexOf('this.actionBar.createDiv({ cls: "vns-actionbar-spacer" })');
-    const k = src.indexOf('actionBtn("⏱ 打时间戳"');
+    const k = src.indexOf('actionBtn("打时间戳"');
     return k > 0 && i > k && j > i;
   })());
 

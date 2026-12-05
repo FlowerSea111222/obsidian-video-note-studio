@@ -181,6 +181,15 @@ MIT
 ## 更新日志
 
 
+### 1.1.3
+
+> 第三轮 UI 复查：按钮与图标全面对齐 Obsidian 原生风格。
+
+- **全部按钮统一描边风格**：主按钮（打时间戳 / 生成笔记等 accent/mod-cta）此前是 accent 填充 + 透明边框，与普通按钮不一致——现在背景、边框、字色、字重与普通按钮完全一致（约 14 处规则归一）。
+- **按钮规格统一 26px**：收藏界面 tools/foot 按钮 30px、播放器操作条按钮 24px → 统一 26px（--vns-control-h-s），图标按钮同步。
+- **收藏夹下拉遮挡修复**：下拉只设了固定高度，主题给 select 的上下 padding 使文字在框内溢出、上半被裁——改 ppearance:none + 自绘箭头 + 完整盒模型，与设置页模型下拉同款。
+- **图标 lucide 化收尾**：⇄ 平台（×2）、平台选择 tab 的 🎵📺、卡片 👍💬 全部改为 setIcon 原生 SVG（arrow-right-left / music / tv / thumbs-up / message-circle），图标+文字间距统一；「打时间戳」删除 ⏱ emoji 前缀。
+- **过渡动效 / 圆角 / 主题色收敛**：散落的 120ms/180ms/裸 ease 统一到 --vns-speed var(--vns-ease)，游离 6/7px 圆角归入 --vns-radius-s，硬编码蓝改跟随主题 accent 的 color-mix。
 ### 1.1.2
 
 > 第二轮 UI 复查后的修复，全部来自一次独立的只读审计。

@@ -2905,7 +2905,7 @@ class VideoPlayerView extends ItemView {
       b.addEventListener("click", fn);
       return b;
     };
-    actionBtn("⏱ 打时间戳", () => this.captureTimestamp(), "is-accent");
+    actionBtn("打时间戳", () => this.captureTimestamp(), "is-accent");
     actionBtn("生成笔记", () => this.plugin.importLink(this.link ? this.link.url : this.urlInput.value, { player: this }));
     actionBtn("生成 Canvas", () => this.generateCanvas());
     // 三个按钮统一靠左：右侧留给属性/状态（垫一个把剩下的空间吃掉）
@@ -5375,7 +5375,9 @@ class DouyinFavGalleryModal extends Modal {
 
     // 头部右侧：平台切换 + 收藏夹选择 + 生成笔记（主按钮）
     const tools = head.createDiv({ cls: "vns-fav-tools" });
-    const biliBtn = tools.createEl("button", { text: "⇄ 平台" });
+    const biliBtn = tools.createEl("button", { cls: "vns-fav-btn-ico" });
+    setIcon(biliBtn, "arrow-right-left");
+    biliBtn.createSpan({ text: "平台" });
     biliBtn.title = "切换到 B站 收藏夹";
     biliBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("bili"); };
     this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
@@ -5934,8 +5936,16 @@ class DouyinFavGalleryModal extends Modal {
       titleEl.onclick = () => { this.openItem(item); };
       const meta = body.createDiv({ cls: "vns-fav-meta-line" });
       meta.createSpan({ cls: "vns-fav-author", text: `@${item.author || "抖音"}` });
-      if (item.digg) meta.createSpan({ cls: "vns-fav-stat", text: `👍 ${this.plugin.favNum(item.digg)}` });
-      if (item.comment) meta.createSpan({ cls: "vns-fav-stat", text: `💬 ${this.plugin.favNum(item.comment)}` });
+      if (item.digg) {
+        const st = meta.createSpan({ cls: "vns-fav-stat" });
+        setIcon(st, "thumbs-up");
+        st.createSpan({ text: this.plugin.favNum(item.digg) });
+      }
+      if (item.comment) {
+        const st = meta.createSpan({ cls: "vns-fav-stat" });
+        setIcon(st, "message-circle");
+        st.createSpan({ text: this.plugin.favNum(item.comment) });
+      }
 
       const acts = body.createDiv({ cls: "vns-fav-card-actions" });
       const one = acts.createEl("button", { cls: "is-accent", text: done ? "重新生成" : "生成" });
@@ -6073,12 +6083,14 @@ class FavHubModal extends Modal {
     c.createEl("p", { cls: "vns-fav-hub-desc", text: "挑一个平台，选片播放 / 生成笔记。切换平台不会丢进度。" });
     const tabs = c.createDiv({ cls: "vns-fav-hub-tabs" });
     const mkTab = (id, label, desc) => {
-      const btn = tabs.createEl("button", { cls: "vns-fav-hub-tab", text: label });
+      const btn = tabs.createEl("button", { cls: "vns-fav-hub-tab" });
+      setIcon(btn, id === "bili" ? "tv" : "music");
+      btn.createSpan({ text: label });
       btn.title = desc;
       btn.onclick = () => this.switchTo(id);
     };
-    mkTab("douyin", "🎵 抖音收藏", "抖音收藏夹：选片播放 / 生成笔记");
-    mkTab("bili", "📺 B站收藏", "B站收藏夹：选片播放 / 生成笔记");
+    mkTab("douyin", "抖音收藏", "抖音收藏夹：选片播放 / 生成笔记");
+    mkTab("bili", "B站收藏", "B站收藏夹：选片播放 / 生成笔记");
     c.createDiv({ cls: "vns-fav-hub-tip", text: "选择平台后将自动进入对应收藏夹" });
     const target = this.platform === "bili" ? "bili" : "douyin";
     setTimeout(() => this.switchTo(target), 60);
@@ -6126,7 +6138,9 @@ class BiliFavModal extends Modal {
     headTitle.createEl("h3", { text: "B站收藏" });
     this.countEl = headTitle.createSpan({ cls: "vns-fav-count", text: "载入中…" });
     const tools = head.createDiv({ cls: "vns-fav-tools" });
-    const hubBtn = tools.createEl("button", { text: "⇄ 平台" });
+    const hubBtn = tools.createEl("button", { cls: "vns-fav-btn-ico" });
+    setIcon(hubBtn, "arrow-right-left");
+    hubBtn.createSpan({ text: "平台" });
     hubBtn.title = "切换到抖音收藏";
     hubBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("douyin"); };
     this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });

@@ -179,14 +179,16 @@
   box-shadow: none;
   transform: none;
 }
+/* 全部按钮统一描边风格：主按钮（is-accent/mod-cta）不再用 accent 填充，
+   背景/边框与普通按钮完全一致（用户要求视觉零差异） */
 .vns-btn.is-accent {
-  background: var(--vns-accent);
-  color: var(--text-on-accent);
-  border-color: transparent;
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  border-color: var(--vns-border);
 }
 .vns-btn.is-accent:hover {
-  background: var(--vns-accent-hover);
-  box-shadow: 0 2px 8px var(--vns-accent-glow);
+  background: var(--interactive-hover);
+  box-shadow: var(--vns-shadow-1);
 }
 .vns-btn.is-ghost {
   background: transparent;
@@ -513,14 +515,13 @@
   flex-shrink: 0;
 }
 .vns-actionbar-spacer { flex: 1; }
-/* 统一操作条内所有按钮：同一尺寸、同一描边风格 */
+/* 统一操作条内所有按钮：同一尺寸、同一描边风格。
+   与收藏界面等全部 vns 按钮统一为 26px（--vns-control-h-s） */
 .vns-actionbar .vns-btn {
   padding: 0 10px;
   font-size: var(--vns-fs-smaller);
   font-weight: 500;
-  /* 20px 高在触控/高 DPI 下点不中，抬到 24px 最小点击目标（WCAG 2.5.8） */
-  height: auto;
-  min-height: 24px;
+  height: var(--vns-control-h-s);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -535,15 +536,15 @@
   background: var(--interactive-hover);
   box-shadow: var(--vns-shadow-1);
 }
-/* 主按钮：仅换配色，尺寸与其它按钮完全一致 */
+/* 主按钮：配色已统一为描边风格（见 .vns-btn.is-accent），此处仅保证 hover 一致 */
 .vns-actionbar .vns-btn.is-accent {
-  background: var(--vns-accent);
-  color: var(--text-on-accent);
-  border-color: transparent;
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  border-color: var(--vns-border);
 }
 .vns-actionbar .vns-btn.is-accent:hover {
-  background: var(--vns-accent-hover);
-  box-shadow: 0 2px 8px var(--vns-accent-glow);
+  background: var(--interactive-hover);
+  box-shadow: var(--vns-shadow-1);
 }
 
 /* 未登录时才出现的 B站登录小按钮 */
@@ -694,10 +695,11 @@
 .vns-fav-card-actions button,
 .vns-note-bar button {
   appearance: none;
-  height: var(--vns-control-h);
-  padding: 0 12px;
-  font-size: var(--vns-fs-smaller); font-weight: 500; line-height: 20px;
+  height: var(--vns-control-h-s);
+  padding: 0 10px;
+  font-size: var(--vns-fs-smaller); font-weight: 500; line-height: 1;
   font-family: var(--font-interface);
+  display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-s);
   background: var(--interactive-normal);
@@ -738,14 +740,14 @@
 /* 主 CTA（mod-cta）与 vns-btn.is-accent 同款 */
 .vns-fav-tools .mod-cta,
 .vns-fav-actions .mod-cta {
-  background: var(--vns-accent);
-  color: var(--text-on-accent);
-  border-color: transparent;
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  border-color: var(--vns-border);
 }
 .vns-fav-tools .mod-cta:hover,
 .vns-fav-actions .mod-cta:hover {
-  background: var(--vns-accent-hover);
-  box-shadow: 0 2px 8px var(--vns-accent-glow);
+  background: var(--interactive-hover);
+  box-shadow: var(--vns-shadow-1);
 }
 
 /* ════════════════════════════════════════════════
@@ -875,11 +877,37 @@
   box-shadow: 0 0 0 2px var(--vns-accent-ring);
   outline: none;
 }
+/* 收藏界面下拉：appearance:none + 自绘箭头 + 完整盒模型。
+   只设 height 时主题给 select 的上下 padding 会让内容在固定高度里溢出，表现为文字上半被裁切 */
 .vns-fav-bar select,
 .vns-fav-tools select,
-.vns-fav-folder {
-  height: var(--vns-control-h);
+select.vns-fav-folder {
+  box-sizing: border-box;
+  appearance: none;
+  -webkit-appearance: none;
+  height: var(--vns-control-h-s);
+  padding: 0 26px 0 10px;
   font-size: var(--vns-fs-smaller);
+  line-height: calc(var(--vns-control-h-s) - 2px);
+  font-family: var(--font-interface);
+  color: var(--text-normal);
+  background-color: var(--interactive-normal);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.5 4l3 3 3-3' fill='none' stroke='%23999' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 11px 11px;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
+  transition: border-color var(--vns-speed) var(--vns-ease);
+}
+.vns-fav-bar select:focus,
+.vns-fav-tools select:focus,
+select.vns-fav-folder:focus,
+.vns-fav-bar select:focus-visible,
+.vns-fav-tools select:focus-visible,
+select.vns-fav-folder:focus-visible {
+  outline: none;
+  border-color: var(--vns-accent-ring);
 }
 
 /* 卡片墙网格 */
@@ -1110,13 +1138,13 @@
 }
 .vns-fav-card-actions button:active { transform: scale(0.97); }
 .vns-fav-card-actions button.is-accent {
-  background: var(--vns-accent);
-  border-color: transparent;
-  color: var(--text-on-accent);
+  background: var(--interactive-normal);
+  border-color: var(--vns-border);
+  color: var(--text-normal);
 }
 .vns-fav-card-actions button.is-accent:hover:not(:disabled) {
-  background: var(--vns-accent-hover);
-  box-shadow: 0 2px 8px var(--vns-accent-glow);
+  background: var(--interactive-hover);
+  box-shadow: var(--vns-shadow-1);
 }
 .vns-fav-card-actions button.is-ghost {
   background: transparent;
@@ -1776,7 +1804,7 @@ select.vns-model-select {
 /* ==================== 21. 收藏界面：头部/功能条整合 ==================== */
 .vns-fav-icon-btn {
   appearance: none;
-  width: 30px; height: 30px; padding: 0;
+  width: 26px; height: 26px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--vns-fs-medium); line-height: 1;
   border: 1px solid var(--vns-border);
@@ -1810,7 +1838,8 @@ select.vns-model-select {
   text-transform: none;
   text-rendering: optimizeLegibility;
 }
-/* 主按钮（mod-cta / is-accent）统一：accent 底 + on-accent 字，别再继承 --text-normal */
+/* 主按钮（mod-cta / is-accent）已统一为描边风格：背景/边框/字色与普通按钮一致。
+   此处仅保证文字色正确（避免 UA buttontext 漏入），不再有 accent 差异 */
 .vns-actionbar button.mod-cta,
 .vns-actionbar button.is-accent,
 .vns-root button.mod-cta,
@@ -1825,10 +1854,10 @@ select.vns-model-select {
 .vns-fav-card-actions button.is-accent,
 .vns-feedback-card button.mod-cta,
 .vns-pdf-bar button.mod-cta {
-  background: var(--vns-accent);
-  border-color: transparent;
-  color: var(--text-on-accent);
-  font-weight: 600;
+  background: var(--interactive-normal);
+  border-color: var(--vns-border);
+  color: var(--text-normal);
+  font-weight: 500;
 }
 .vns-actionbar button.mod-cta:hover,
 .vns-actionbar button.is-accent:hover,
@@ -1844,8 +1873,8 @@ select.vns-model-select {
 .vns-fav-card-actions button.is-accent:hover,
 .vns-feedback-card button.mod-cta:hover,
 .vns-pdf-bar button.mod-cta:hover {
-  background: var(--vns-accent-hover);
-  color: var(--text-on-accent);
+  background: var(--interactive-hover);
+  color: var(--text-normal);
 }
 /* 普通按钮：明确用主题文字色，避免 UA 的 buttontext（黑）漏进来 */
 .vns-actionbar button:not(.mod-cta):not(.is-accent),
@@ -2040,3 +2069,15 @@ select.vns-model-select {
 }
 .vns-ts-row.is-current .vns-ts-text { color: var(--text-normal); }
 .vns-ts-row.is-current .vns-ts-time { color: var(--interactive-accent); }
+
+/* ==================== 22. 按钮 lucide 图标与文字对齐（Obsidian 原生风格） ==================== */
+.vns-fav-btn-ico,
+.vns-fav-hub-tab,
+.vns-fav-stat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.vns-fav-stat { gap: 4px; color: var(--text-muted); }
+.vns-fav-stat svg { width: 12px; height: 12px; opacity: 0.75; }
