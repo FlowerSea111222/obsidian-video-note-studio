@@ -5442,7 +5442,7 @@ class DouyinFavGalleryModal extends Modal {
     };
 
     const connectBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "连接抖音或登录" } });
-    setIcon(connectBtn, "settings");
+    setIcon(connectBtn, "log-in");
     connectBtn.title = "连接抖音 / 登录";
     connectBtn.onclick = () => this.plugin.openFavSync();
 
@@ -6381,7 +6381,7 @@ class BiliFavModal extends Modal {
       return;
     }
     const n = this.selected.size;
-    this.genBtn.textContent = n ? `生成所选笔记（${n}）` : "生成所选笔记";
+    this.genBtn.textContent = n ? `生成笔记（${n}）` : "生成笔记";
     this.genBtn.disabled = !n;
   }
 

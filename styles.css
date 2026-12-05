@@ -849,9 +849,40 @@
 .vns-fav-view { padding: 14px 18px 26px; overflow-y: auto; }
 
 .vns-fav-head {
-  display: flex; align-items: flex-end; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between;
   gap: var(--vns-space-3); flex-wrap: wrap;
   margin-bottom: var(--vns-space-2);
+}
+/* 头部下拉强制与按钮同规格（0-3-2 压过主题对 .dropdown 的 font-size/height），
+   否则主题把下拉撑大，头部三件控件高低不齐 */
+.vns-fav-head .vns-fav-tools select.vns-fav-folder {
+  box-sizing: border-box;
+  height: var(--vns-control-h-s);
+  min-height: var(--vns-control-h-s);
+  font-size: var(--vns-fs-smaller);
+  line-height: calc(var(--vns-control-h-s) - 2px);
+  padding: 0 26px 0 10px;
+  max-width: 240px;
+}
+/* 抖音/B站共用：收藏界面全部下拉（筛选/排序）同样强制同规格，
+   且统一自绘箭头，保证两套界面按键完全一致 */
+.vns-fav-bar select,
+.vns-fav-tools select {
+  box-sizing: border-box;
+  height: var(--vns-control-h-s);
+  min-height: var(--vns-control-h-s);
+  font-size: var(--vns-fs-smaller);
+  line-height: calc(var(--vns-control-h-s) - 2px);
+  padding: 0 26px 0 10px;
+  color: var(--text-normal);
+  background-color: var(--interactive-normal);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11'%3E%3Cpath d='M2.5 4l3 3 3-3' fill='none' stroke='%23999' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 11px 11px;
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
+  transition: border-color var(--vns-speed) var(--vns-ease);
 }
 .vns-fav-head-title { display: flex; align-items: baseline; gap: var(--vns-space-2); }
 .vns-fav-head-title h3 { margin: 0; letter-spacing: 0.2px; }
@@ -1192,9 +1223,11 @@ select.vns-fav-folder:focus-visible {
 }
 /* 抖音收藏弹窗：与 B站弹窗（vns-bili-modal）同一几何 */
 .vns-fav-modal { width: min(1120px, 92vw); max-width: min(1120px, 92vw); }
-.vns-fav-modal .modal-content { overflow-y: auto; max-height: 76vh; padding-top: 8px; }
-/* 与 B站一致：内容区 padding 归零，间距由内部 head/bar/foot 自行控制 */
-.vns-fav-modal .vns-fav-view { padding: 0; max-height: 76vh; }
+.vns-fav-modal .modal-content { overflow-y: auto; max-height: 76vh; }
+/* 与 B站一致：内容区左右间距由内部 head/bar/foot 自行控制；
+   上下必须留 padding——contentEl 同时带 vns-fav-view 类，简写 padding:0
+   曾把 padding-top 覆盖成 0，第一行贴住弹窗圆角被裁掉上半（"下拉被遮挡"的根源） */
+.vns-fav-modal .vns-fav-view { padding: 10px 0 12px; max-height: 76vh; }
 
 /* ════════════════════════════════════════════════
    14. webview（抖音/网页）播放控制条
@@ -1728,7 +1761,7 @@ select.vns-model-select {
   max-width: min(1120px, 92vw);
 }
 .vns-bili-modal .modal-content { padding-top: 8px; }
-.vns-bili-content.vns-fav-view { padding: 0; max-height: 76vh; }
+.vns-bili-content.vns-fav-view { padding: 10px 0 12px; max-height: 76vh; }
 /* B站 是横版视频，封面用 16:9（抖音卡片是竖版 9:13） */
 .vns-bili-grid .vns-fav-thumb { aspect-ratio: 16 / 9; }
 .vns-bili-grid .vns-fav-title { font-size: var(--vns-fs-small); line-height: 1.35; }
