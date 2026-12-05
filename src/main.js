@@ -2,7 +2,7 @@ const obsidian = require("obsidian");
 const { createDiv } = obsidian;
 const {
   Plugin, ItemView, WorkspaceLeaf, Notice, PluginSettingTab, Setting, Modal,
-  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer,
+  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer, setIcon,
 } = obsidian;
 
 let cp = null;
@@ -2327,6 +2327,24 @@ const VIDEO_EXT = ["mp4", "webm", "mkv", "mov", "m4v", "ogv", "avi", "flv", "ts"
 const BOOK_EXT = ["md", "txt", "epub"];
 /** pdf.js + 自带阅读器外壳：tar → gzip → base64，由 build.mjs 内联 */
 const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";
+/* pdf.js 引擎包不再内联：这里只有「文件 → SHA-256」清单（构建时生成，约 16 KB）。
+   真正的引擎从 pdfjs.pack / 本机目录 / 设置里的地址 / npm 镜像获取，逐个文件校验后落盘。 */
+const PDFJS_FILES_SHA = JSON.parse("__PDFJS_FILES_SHA__");
+const PDFJS_PACK_VERSION = 6;
+const PDFJS_NPM_TARBALL = "pdfjs-dist/-/pdfjs-dist-6.5.438.tgz";
+
+/** npm 的 pdfjs-dist tgz 里路径是 package/...，映射到我们插件目录的扁平布局 */
+function pdfjsNpmRename(name) {
+  const m = /^package\/(.+)$/.exec(name);
+  if (!m) return "";
+  const p = m[1];
+  if (p === "build/pdf.min.mjs") return "pdf.min.mjs";
+  if (p === "build/pdf.worker.min.mjs") return "pdf.worker.min.mjs";
+  if (p === "build/pdf_viewer.css") return "pdf_viewer.css";
+  if (p === "web/pdf_viewer.mjs") return "pdf_viewer.mjs";
+  if (/^(cmaps|standard_fonts|wasm|iccs)\//.test(p)) return p;
+  return "";
+}
 /** 本地文件选择器允许的类型：音视频 + 文档 */
 const DOC_EXT = ["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"];
 const LOCAL_OPEN_EXT = VIDEO_EXT.concat(DOC_EXT);
@@ -2487,6 +2505,46 @@ function fmValue(v) {
   if (v === null || v === undefined) return '""';
   const s = String(v).replace(/"/g, "'").replace(/\r?\n/g, " ");
   return `"${s}"`;
+}
+
+/** 归一化后的平台名，写进 frontmatter 供 Dataview / Bases 分组 */
+function platformOf(link) {
+  const kind = (link && link.kind) || "";
+  if (kind === "bilibili") return "bilibili";
+  if (kind === "douyin") return "douyin";
+  if (kind === "youtube") return "youtube";
+  if (kind === "weixin") return "weixin";
+  if (kind === "file") return "local";
+  const u = String((link && link.url) || "");
+  if (/bilibili\.com/i.test(u)) return "bilibili";
+  if (/douyin\.com|iesdouyin/i.test(u)) return "douyin";
+  if (/youtu\.?be/i.test(u)) return "youtube";
+  if (/mp\.weixin\.qq\.com/i.test(u)) return "weixin";
+  return "";
+}
+
+/** 视频地址的归一化键：去掉时间戳/追踪参数、统一小写域名、去尾斜杠。
+ * 索引写入与重建都走这里，否则同一视频带 ?t= 或尾斜杠会被当成两条，重复生成笔记。
+ */
+function canonicalUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    u.hash = "";
+    u.hostname = u.hostname.toLowerCase();
+    // 只留下能定位视频的参数，其余（t/spm/share_* 等）全部丢掉
+    const keep = new Set(["v", "bvid", "aid", "p", "modal_id", "list"]);
+    const kept = [];
+    for (const [k, v] of u.searchParams) if (keep.has(k)) kept.push([k, v]);
+    u.search = "";
+    for (const [k, v] of kept) u.searchParams.append(k, v);
+    let out = u.toString();
+    out = out.replace(/\/+$/, "");
+    return out;
+  } catch (e) {
+    return s.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+  }
 }
 
 const VTT_TS = /(\d+):(\d+):(\d+)[.,](\d+)/;
@@ -2680,6 +2738,12 @@ const DEFAULT_SETTINGS = {
   biliNativeMigrated: false,
   pdfEmbedded: true,   // 内置 pdf.js 阅读器：直接在插件渲染进程里画，不走 webview
   pdfEmbeddedMigrated: false,
+  debugMode: false,     // 开发诊断模式：才允许 vns:// 的 probe/selftest 等命令写临时文件
+  playRate: 1,          // 上次用的播放倍速，跨视频记忆
+  playProgress: {},     // 每个视频的上次位置 { key: { t, d, at } }，只留最近 300 条
+  pdfPackUrl: "https://github.com/FlowerSea111222/obsidian-video-note-studio/releases/latest/download/pdfjs.pack",  // PDF 引擎包地址；留空则用插件目录里的 pdfjs.pack，再退回 npm 镜像
+  fallbackModel: "",    // 主模型失败（限流/超时/额度）时自动换这个
+  promptDeep: "",       // 深度笔记的提示词模板；留空用内置的六节模板
   readerFontSize: 15,   // 文档阅读器正文字号（px）
   readerWidth: 760,     // 文档阅读器正文最大宽度（px）
   pdfColor: "auto",     // auto = 按文件做 ICC 色彩管理；noicc = 关闭 ICC（颜色更浓，适合「看起来发淡」的文件）
@@ -2864,7 +2928,7 @@ class VideoPlayerView extends ItemView {
     }
     let data = await this.plugin.loadPanelData(this.link);
     let noteFile = null;
-    const path = this.notePath || this.plugin.noteIndex.get(this.link.url);
+    const path = this.notePath || this.plugin.lookupNote(this.link.url);
     if (path) {
       const f = this.app.vault.getAbstractFileByPath(normalizePath(path));
       if (f instanceof TFile) noteFile = f;
@@ -2928,13 +2992,15 @@ class VideoPlayerView extends ItemView {
       this.summaryPanel.createDiv({ cls: "vns-summary-body" }).createEl("p", { text: data.overview });
     }
 
-    const drawRows = (titleText, rowsIn) => {
+    const drawRows = (titleText, rowsIn, kind) => {
       const rows2 = rowsIn || [];
       if (!rows2.length) return;
       this.summaryPanel.createDiv({ cls: "vns-summary-title vns-summary-title-gap", text: titleText });
       const list = this.summaryPanel.createDiv({ cls: "vns-ts-list" });
+      if (kind) list.dataset.vnsKind = kind;
       for (const [t, text2] of rows2) {
         const row = list.createDiv({ cls: "vns-ts-row" });
+        row.dataset.vnsStart = String(t);   // 供播放时跟随高亮
         const stamp = row.createEl("a", { cls: "vns-ts-time", text: fmtTime(t) });
         stamp.addEventListener("click", (ev) => {
           ev.preventDefault();
@@ -2945,8 +3011,42 @@ class VideoPlayerView extends ItemView {
       }
     };
     // 带时间戳的内容统一放播放器下方：章节大纲 + 逐字稿，正文不再重复
-    drawRows("章节", data.outline);
-    drawRows("时间戳", data.transcript);
+    this._tsRows = [];
+    if (this.summaryPanel) this.summaryPanel.querySelectorAll(".vns-ts-list").forEach((n) => n.remove());
+    this._tsHighlighted = null;   // 旧行已被移除，别持有游离节点
+    drawRows("章节", data.outline, "outline");
+    drawRows("时间戳", data.transcript, "transcript");
+  }
+
+  /** 播放到哪一句就把那一行点亮（逐字稿跟随），只在换行时动 DOM */
+  followTranscript(sec) {
+    if (!this.summaryPanel) return;
+    const lists = this.summaryPanel.querySelectorAll('.vns-ts-list[data-vns-kind="transcript"]');
+    if (!lists.length) return;
+    for (const list of lists) {
+      const rows = list.querySelectorAll(".vns-ts-row[data-vns-start]");
+      if (!rows.length) continue;
+      let idx = -1;
+      for (let i = 0; i < rows.length; i += 1) {
+        const start = Number(rows[i].dataset.vnsStart);
+        if (!isFinite(start)) continue;
+        if (start <= sec) idx = i; else break;
+      }
+      if (idx < 0) return;
+      if (this._tsHighlighted === rows[idx]) return;
+      if (this._tsHighlighted) this._tsHighlighted.removeClass("is-current");
+      rows[idx].addClass("is-current");
+      this._tsHighlighted = rows[idx];
+      // 只有滚出可视区才滚，避免用户手动翻看时被抢走
+      // .vns-ts-list 没有 overflow，真正的滚动容器是 .vns-summary
+      const box = this.summaryPanel;
+      const top = rows[idx].offsetTop;
+      const h = rows[idx].offsetHeight;
+      if (top < box.scrollTop || top + h > box.scrollTop + box.clientHeight) {
+        box.scrollTop = Math.max(0, top - box.clientHeight / 2 + h / 2);
+      }
+      return;
+    }
   }
 
   /** 同步 B站登录按钮显隐：已登录时完全隐藏，不打扰 */
@@ -3120,9 +3220,14 @@ class VideoPlayerView extends ItemView {
     const selCopyBtn = mkBtn("复制所选", () => copySelection(), "复制当前选中的文字（选中后也可以直接按 Ctrl+C）", "is-copy");
     const ocrBtn = mkBtn("OCR 本页", () => ocrPage(), "扫描件没有文字层时，用视觉模型把这一页识别成文字并复制", "is-copy");
     const copyAllBtn = mkBtn("复制全文", () => copyAll(), "把整份 PDF 的文字复制到剪贴板", "is-copy");
+    const searchBtn = mkBtn("搜索", () => runSearch(), "在当前 PDF 里全文搜索（扫描件需要先 OCR）");
+    const outlineBtn = mkBtn("目录", () => showOutline(), "显示 PDF 自带的目录大纲");
     bar.createEl("span", { cls: "vns-pdf-title", text: title });
     const scroll = wrap.createDiv({ cls: "vns-pdf-scroll" });
     const pageEl = scroll.createDiv({ cls: "vns-pdf-page" });
+    // 搜索/目录结果都落在这个可折叠面板里
+    const sideEl = wrap.createDiv({ cls: "vns-pdf-side" });
+    sideEl.style.display = "none";
 
     const state = { doc: null, page: 1, zoom: 1, fit: "width", busy: false, pdfjs: null, base: "" };
     const clampPage = (n) => Math.min(Math.max(1, n), state.doc ? state.doc.numPages : 1);
@@ -3138,8 +3243,93 @@ class VideoPlayerView extends ItemView {
       }
       return out;
     };
-    const doCopy = async (text, what) => {
+    const jumpToPage = (p) => { if (state.doc) { state.page = clampPage(p); draw(); } };
+
+    /** 侧栏面板（搜索 / 目录共用） */
+    const sideHead = (titleText, onClose) => {
+      sideEl.empty();
+      sideEl.style.display = "block";
+      const head = sideEl.createDiv({ cls: "vns-pdf-side-head" });
+      head.createSpan({ text: titleText });
+      const close = head.createEl("button", { cls: "vns-pdf-btn", text: "关闭" });
+      close.onclick = onClose;
+      return sideEl;
+    };
+
+    /** 目录大纲：pdf.js 的 getOutline() 直接给树 */
+    const showOutline = async () => {
+      if (!state.doc) return;
+      let outline = null;
+      try { outline = await state.doc.getOutline(); } catch (e) { outline = null; }
+      const panel = sideHead("目录", () => { sideEl.style.display = "none"; });
+      if (!outline || !outline.length) {
+        panel.createDiv({ cls: "vns-pdf-side-empty", text: "这份 PDF 没有目录大纲" });
+        return;
+      }
+      const render = (items, depth) => {
+        for (const it of items) {
+          const row = panel.createDiv({ cls: "vns-pdf-side-row" });
+          row.style.paddingLeft = `${8 + depth * 12}px`;
+          row.setText(it.title || "(未命名)");
+          row.onclick = async () => {
+            try {
+              const dest = typeof it.dest === "string" ? await state.doc.getDestination(it.dest) : it.dest;
+              if (!dest || !dest[0]) return;
+              const idx = await state.doc.getPageIndex(dest[0]);
+              jumpToPage(idx + 1);
+            } catch (e) { /* 有些 PDF 的 dest 不可解析，点了没反应也不报错 */ }
+          };
+          if (it.items && it.items.length) render(it.items, depth + 1);
+        }
+      };
+      render(outline, 0);
+    };
+
+    /** 全文搜索：逐页取文字层匹配，结果点一下就跳页 */
+    const runSearch = async () => {
+      if (!state.doc) return;
+      new UrlModal(this.app, (kw) => { if (kw) doSearch(kw); }, "", "在 PDF 里搜索", "搜索").open();
+    };
+
+    const doSearch = async (kw) => {
+      // 取消令牌：连搜两次时，旧扫描完成后不得覆盖新结果
+      const searchToken = (this._pdfSearchToken = (this._pdfSearchToken || 0) + 1);
+      const panel = sideHead(`搜索「${kw}」`, () => { sideEl.style.display = "none"; });
+      panel.createDiv({ cls: "vns-pdf-side-empty", text: "正在扫描…" });
+      const hits = [];
+      const needle = kw.toLowerCase();
       try {
+        for (let p = 1; p <= state.doc.numPages; p += 1) {
+          const raw = await pageText(p);   // 只取一遍：原文做预览，小写副本做匹配
+          const text = raw.toLowerCase();
+          if (text.indexOf(needle) < 0) continue;
+          // 摘出命中附近的一小段当预览
+          const at = text.indexOf(needle);
+          const from = Math.max(0, at - 30);
+          hits.push({ p, preview: raw.slice(from, from + 90).replace(/\s+/g, " ") });
+        }
+      } catch (e) {
+        if (searchToken !== this._pdfSearchToken) return;   // 已被新搜索顶替
+        panel.empty();
+        const head = sideHead(`搜索「${kw}」`, () => { sideEl.style.display = "none"; });
+        head.createDiv({ cls: "vns-pdf-side-empty", text: "搜索出错：" + ((e && e.message) || e) });
+        return;
+      }
+      if (searchToken !== this._pdfSearchToken) return;   // 已被新搜索顶替
+      const head = sideHead(`搜索「${kw}」（${hits.length} 页）`, () => { sideEl.style.display = "none"; });
+      if (!hits.length) {
+        head.createDiv({ cls: "vns-pdf-side-empty", text: "没有匹配。扫描件需要先「OCR 本页」才有文字层。" });
+        return;
+      }
+      for (const h of hits) {
+        const row = head.createDiv({ cls: "vns-pdf-side-row" });
+        row.createSpan({ cls: "vns-pdf-side-page", text: `P${h.p}` });
+        row.createSpan({ text: h.preview || "" });
+        row.onclick = () => jumpToPage(h.p);
+      }
+    };
+
+    const doCopy = async (text, what) => {      try {
         if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
         else throw new Error("no clipboard api");
         new Notice(`已复制${what}（${text.length} 字）`, 4000);
@@ -3171,6 +3361,9 @@ class VideoPlayerView extends ItemView {
     };
     const copyAll = async () => {
       if (!state.doc) return;
+      if (copyAllBtn.disabled) return;
+      copyAllBtn.disabled = true;
+      copyAllBtn.setText("抽取中…");
       try {
         let text = "";
         for (let p = 1; p <= state.doc.numPages; p += 1) {
@@ -3179,7 +3372,10 @@ class VideoPlayerView extends ItemView {
         text = text.trim();
         if (!text) { new Notice("这份 PDF 没有可复制的文字（可能是扫描图片）", 6000); return; }
         await doCopy(text, `全文（${state.doc.numPages} 页）`);
-      } finally { /* ignore */ }
+      } finally {
+        copyAllBtn.disabled = false;
+        copyAllBtn.setText("复制全文");
+      }
     };
     /** 扫描件兜底：把当前页画布交给视觉模型 OCR，结果直接进剪贴板 */
     const ocrPage = async () => {
@@ -3896,8 +4092,14 @@ class VideoPlayerView extends ItemView {
     });
     this.mountWebviewZoomBar(link);
     this.mountWebviewControls();
-    this.timer = setInterval(() => this.tick(), 1000);
+    this.startTick(1000);
     this.updateClock();
+  }
+
+  /** 统一定时器入口：重复挂载时先清掉旧的，避免多个 interval 同时 tick */
+  startTick(ms) {
+    if (this.timer) { try { clearInterval(this.timer); } catch (e) { /* ignore */ } }
+    this.timer = setInterval(() => this.tick(), ms);
   }
 
   /** 抖音页面很"高"，默认缩到 0.8 才看得到整块视频；这里给一组缩放按钮 */
@@ -4327,7 +4529,7 @@ class VideoPlayerView extends ItemView {
     this.iframeEl = this.stage.createEl("iframe", {
       attr: { src, allow: "autoplay; fullscreen; picture-in-picture", allowfullscreen: "true", referrerpolicy: "no-referrer" },
     });
-    this.timer = setInterval(() => this.tick(), 500);
+    this.startTick(500);
     this.updateClock();
   }
 
@@ -4341,6 +4543,9 @@ class VideoPlayerView extends ItemView {
     const wrap = this.stage.createDiv({ cls: "vns-player" });
 
     this.videoEl = wrap.createEl("video", { cls: "vns-video", attr: { playsinline: "true", preload: "metadata" } });
+    // 走本机代理的跨域资源要带 crossorigin，否则 drawImage 后 canvas 被污染、截帧必失败。
+    // 不能无条件加：直连 CDN 时若对方不给 ACAO，加了这个视频本身就加载不出来。
+    if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/i.test(String(videoSrc))) this.videoEl.crossOrigin = "anonymous";
     this.videoEl.src = videoSrc;
     if (opts.poster) this.videoEl.setAttribute("poster", opts.poster);
     this._nativeOpts = opts;
@@ -4380,6 +4585,9 @@ class VideoPlayerView extends ItemView {
 
     // 倍速
     this.rateBtn = mkBtn(row, "vns-ctl-rate", "1.0x", "播放速度", () => this.cycleRate());
+    // 截帧入笔记（图表/公式/画面靠文字记不下来）
+    this.frameBtn = mkBtn(row, "vns-ctl-frame", "", "截取当前帧写入笔记", () => this.captureFrame());
+    setCtlIcon(this.frameBtn, "camera");
     // 画质
     if (opts.qualities && opts.qualities.length) {
       this.qualityBtn = mkBtn(row, "vns-ctl-quality", biliQualityLabel(opts.currentQn) || "画质", "切换画质", () => this.showQualityMenu(opts.qualities, opts.currentQn));
@@ -4404,6 +4612,10 @@ class VideoPlayerView extends ItemView {
     // ---- 交互 ----
     this.videoEl.addEventListener("loadedmetadata", () => {
       if (opts.startAt > 0) this.seek(opts.startAt);
+      else this.restoreProgress();
+      if (this.plugin.settings.playRate && Math.abs(this.plugin.settings.playRate - 1) > 0.01) {
+        this.applyRate(this.plugin.settings.playRate);
+      }
       this.updateClock();
       this.setStatus("就绪");
     });
@@ -4462,6 +4674,17 @@ class VideoPlayerView extends ItemView {
     this.progTrack.addEventListener("mousedown", (ev) => { dragging = true; seekFromEvent(ev); });
     window.addEventListener("mousemove", (ev) => { if (dragging) seekFromEvent(ev); });
     window.addEventListener("mouseup", () => { dragging = false; });
+    // 键盘可达：进度条本质是 slider，Tab 能聚焦，左右键 ±5s、Home/End 跳首尾
+    this.progTrack.tabIndex = 0;
+    this.progTrack.setAttribute("role", "slider");
+    this.progTrack.setAttribute("aria-label", "播放进度");
+    this.progTrack.setAttribute("aria-valuemin", "0");
+    this.progTrack.addEventListener("keydown", (ev) => {
+      const d = ev.key === "ArrowRight" ? 5 : ev.key === "ArrowLeft" ? -5 : 0;
+      if (d) { ev.preventDefault(); this.seek(Math.max(0, this.currentTime() + d)); return; }
+      if (ev.key === "Home") { ev.preventDefault(); this.seek(0); }
+      if (ev.key === "End" && isFinite(this.videoEl.duration)) { ev.preventDefault(); this.seek(this.videoEl.duration - 0.5); }
+    });
 
     // 控制条自动隐藏：播放中鼠标在播放区静止 2.6s → 隐藏 UI（CSS: .vns-ui-idle）
     let idleTimer = null;
@@ -4571,14 +4794,40 @@ class VideoPlayerView extends ItemView {
     }
   }
 
+  applyRate(next) {
+    if (this.videoEl) this.videoEl.playbackRate = next;
+    if (this.audioEl) this.audioEl.playbackRate = next;
+    if (this.rateBtn) this.rateBtn.setText(`${next.toFixed(next % 1 === 0 ? 1 : 2)}x`);
+  }
+
   cycleRate() {
     const rates = [1, 1.25, 1.5, 2, 0.75];
     const cur = this.videoEl ? this.videoEl.playbackRate : 1;
     const idx = rates.findIndex((r) => Math.abs(r - cur) < 0.01);
     const next = rates[(idx + 1) % rates.length];
-    if (this.videoEl) this.videoEl.playbackRate = next;
-    if (this.audioEl) this.audioEl.playbackRate = next;
-    if (this.rateBtn) this.rateBtn.setText(`${next.toFixed(next % 1 === 0 ? 1 : 2)}x`);
+    this.applyRate(next);
+    // 倍速是跨视频的偏好，记住它
+    this.plugin.settings.playRate = next;
+    this.plugin.saveSettings().catch(() => {});
+  }
+
+  /** 上次看到哪：同一个视频重开时提示续播（不自动跳，避免误以为卡住） */
+  restoreProgress() {
+    const rec = this.plugin.readProgress(this.link);
+    if (!rec || !(rec.t > 5)) return;
+    const dur = this.videoEl.duration;
+    if (isFinite(dur) && rec.t > dur - 8) return;   // 已经看到结尾就别再跳
+    this.seek(rec.t);
+    new Notice(`从上次位置继续：${fmtTime(rec.t)}`, 3500);
+  }
+
+  /** 每 5 秒记一次播放位置，避免 timeupdate 把磁盘写爆 */
+  saveProgressThrottled() {
+    const now = Date.now();
+    if (this._lastProgressAt && now - this._lastProgressAt < 5000) return;
+    this._lastProgressAt = now;
+    if (!this.videoEl || this.videoEl.paused) return;
+    this.plugin.saveProgress(this.link, this.videoEl.currentTime, this.videoEl.duration);
   }
 
   toggleFullscreen(el) {
@@ -4618,6 +4867,10 @@ class VideoPlayerView extends ItemView {
     const cur = this.videoEl.currentTime || 0;
     const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
     this.progFill.style.width = `${pct}%`;
+    if (this.progTrack) {
+      this.progTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
+      this.progTrack.setAttribute("aria-valuetext", `${fmtTime(cur)} / ${fmtTime(dur)}`);
+    }
     try {
       if (this.videoEl.buffered && this.videoEl.buffered.length) {
         const bufEnd = this.videoEl.buffered.end(this.videoEl.buffered.length - 1);
@@ -4659,6 +4912,8 @@ class VideoPlayerView extends ItemView {
     if (this.videoEl) {
       this.lastKnownTime = this.videoEl.currentTime || 0;
       if (this.audioEl && !this.videoEl.paused) this.syncAudio();
+      this.followTranscript(this.lastKnownTime);
+      this.saveProgressThrottled();
     } else if (this.iframeEl && this.link && this.link.kind === "youtube") {
       try {
         this.iframeEl.contentWindow.postMessage(
@@ -4711,12 +4966,34 @@ class VideoPlayerView extends ItemView {
     new Notice(`已插入时间戳 ${fmtTime(t)}`);
   }
 
+  /** 截当前帧存成库内图片，带时间戳写进绑定笔记（图表/公式/画面很难用文字记） */
+  async captureFrame() {
+    if (!this.link) { new Notice("先加载一个视频"); return; }
+    if (!this.videoEl || !this.videoEl.videoWidth) { new Notice("只有原生播放器里的视频能截帧（B站原页/嵌入页不行）", 6000); return; }
+    const t = this.currentTime();
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = this.videoEl.videoWidth;
+      canvas.height = this.videoEl.videoHeight;
+      canvas.getContext("2d").drawImage(this.videoEl, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/png");
+      const path = await this.plugin.saveFrameImage(this.link, t, dataUrl);
+      const url = tsLink(this.link, t, this.plugin.settings.timestampMode);
+      const line = `![[${path}]]\n- [${fmtTime(t)}](${url}) 截图`;
+      await this.plugin.insertIntoActiveNote(line, this.link);
+      this.plugin.recordHabit("frame");
+      new Notice(`已插入截图 ${fmtTime(t)} → ${path}`, 5000);
+    } catch (e) {
+      new Notice(`截帧失败：${(e && e.message) || e}`, 8000);
+    }
+  }
+
   async generateCanvas() {
     const raw = this.link ? this.link.url : String(this.urlInput.value || "").trim();
     if (!raw) { new Notice("先加载视频或粘贴链接"); return; }
     this.setStatus("生成 Canvas…");
     try {
-      const boundPath = this.notePath || (this.link && this.plugin.noteIndex.get(this.link.url));
+      const boundPath = this.notePath || (this.link && this.plugin.lookupNote(this.link.url));
       let file = boundPath ? this.app.vault.getAbstractFileByPath(normalizePath(boundPath)) : null;
       if (!(file instanceof TFile)) file = await this.plugin.importLink(raw, { player: this });
       if (!(file instanceof TFile)) throw new Error("没有可用于拆解的笔记");
@@ -4750,7 +5027,7 @@ class DouyinFavSyncModal extends Modal {
   onOpen() {
     this.titleEl.setText("同步抖音收藏");
     const wrap = this.contentEl.createDiv({ cls: "vns-fav-wrap" });
-    this.statusEl = wrap.createDiv({ cls: "vns-fav-status", text: "正在打开抖音收藏页…" });
+    this.statusEl = wrap.createDiv({ cls: "vns-fav-status", text: "正在打开抖音收藏页…", attr: { role: "status", "aria-live": "polite" } });
     this.hintEl = wrap.createDiv({ cls: "vns-fav-hint", text: "这个窗口用来读取你的收藏：如果没登录，直接在这里登录（扫码/账号），登录状态会保留，下次不用再登。" });
     const frame = wrap.createDiv({ cls: "vns-fav-frame" });
     this.wv = document.createElement("webview");
@@ -5076,6 +5353,8 @@ class DouyinFavGalleryModal extends Modal {
   }
 
   onClose() {
+    // 关窗即停掉这批生成，避免窗口没了还在后台继续写库
+    this.cancelled = true;
     // 常驻 webview 一直挂在插件的隐藏宿主里，不随窗口销毁（下次打开直接就绪）
     this.wv = null;
     this.fwv = null;
@@ -5103,7 +5382,10 @@ class DouyinFavGalleryModal extends Modal {
     this.fillFolderSel();
     this.folderSel.onchange = () => this.switchSource(this.folderSel.value);
     this.genBtn = tools.createEl("button", { cls: "mod-cta", text: "生成笔记" });
-    this.genBtn.onclick = () => this.generateSelected();
+    this.genBtn.onclick = () => {
+      if (this.busy) { this.cancelled = true; return; }
+      this.generateSelected();
+    };
 
     // 功能条：搜索 | 筛选 | 排序 | 模式 | 刷新 | 登录
     const bar = c.createDiv({ cls: "vns-fav-bar" });
@@ -5138,7 +5420,8 @@ class DouyinFavGalleryModal extends Modal {
     this.sortSel = null;
     this.modeSel = null;
 
-    const refreshBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", text: "↻" });
+    const refreshBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "刷新列表" } });
+    setIcon(refreshBtn, "refresh-cw");
     refreshBtn.title = "刷新列表";
     refreshBtn.onclick = () => {
       this.items = [];
@@ -5156,14 +5439,15 @@ class DouyinFavGalleryModal extends Modal {
       this.loadPage({ force: true });
     };
 
-    const connectBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", text: "⚙" });
+    const connectBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "连接抖音或登录" } });
+    setIcon(connectBtn, "settings");
     connectBtn.title = "连接抖音 / 登录";
     connectBtn.onclick = () => this.plugin.openFavSync();
 
     this.gridEl = c.createDiv({ cls: "vns-fav-grid" });
 
     const foot = c.createDiv({ cls: "vns-fav-foot" });
-    this.statusEl = foot.createSpan({ cls: "vns-fav-status", text: "…" });
+    this.statusEl = foot.createSpan({ cls: "vns-fav-status", text: "…", attr: { role: "status", "aria-live": "polite" } });
     this.moreBtn = foot.createEl("button", { text: "加载更多" });
     this.moreBtn.onclick = () => this.loadPage();
     this.selInfoEl = foot.createSpan({ cls: "vns-fav-selinfo", text: "" });
@@ -5671,8 +5955,14 @@ class DouyinFavGalleryModal extends Modal {
   updateSelInfo() {
     const n = this.selected.size;
     this.selInfoEl.setText(n ? `已选 ${n} 条` : "未选择");
+    if (this.busy) {
+      // 生成中：按钮变成「停止」，随时能中断这批任务
+      this.genBtn.setText("停止生成");
+      this.genBtn.disabled = false;
+      return;
+    }
     this.genBtn.setText(n ? `生成选中（${n}）` : "生成笔记");
-    this.genBtn.disabled = this.busy || !n;
+    this.genBtn.disabled = !n;
   }
 
   toggleSelectVisible(on) {
@@ -5715,32 +6005,53 @@ class DouyinFavGalleryModal extends Modal {
     const ids = Array.from(this.selected);
     if (!ids.length) return;
     this.busy = true;
-    this.genBtn.disabled = true;
+    this.cancelled = false;
+    this.updateSelInfo();   // 按钮此刻变成「停止生成」并保持可点
     let ok = 0;
     let fail = 0;
-    for (let i = 0; i < ids.length; i += 1) {
-      const item = this.byId.get(ids[i]);
-      if (!item) continue;
-      this.setStatus(`批量生成 ${i + 1}/${ids.length}：${this.plugin.favTitle(item)}`);
-      try {
-        const path = await this.plugin.importFavItem(item, this.mode, {
-          summarize: this.plugin.settings.autoSummarize,
-          transcribe: this.mode === "heavy",
-          subFolder: this.source ? (this.sourceName || "") : "",
-        });
-        this.index[item.id] = path;
-        this.selected.delete(item.id);
-        await this.plugin.saveFavIndex(this.index);
-        ok += 1;
-      } catch (e) {
-        fail += 1;
-        console.debug("[vns] 批量生成失败", item.id, e.message);
-      }
-      this.renderGrid();
+    const failed = [];
+    try {
+      let started = 0;
+      let dirty = false;
+      await mapLimit(ids, 2, async (id) => {
+        if (this.cancelled) return;
+        const item = this.byId.get(id);
+        if (!item) return;
+        started += 1;
+        this.setStatus(`批量生成 ${started}/${ids.length}：${this.plugin.favTitle(item)}`);
+        try {
+          const path = await this.plugin.importFavItem(item, this.mode, {
+            summarize: this.plugin.settings.autoSummarize,
+            transcribe: this.mode === "heavy",
+            subFolder: this.source ? (this.sourceName || "") : "",
+          });
+          this.index[item.id] = path;
+          this.selected.delete(item.id);
+          dirty = true;
+          ok += 1;
+        } catch (e) {
+          fail += 1;
+          failed.push({ title: this.plugin.favTitle(item), msg: (e && e.message) || String(e) });
+          console.debug("[vns] 批量生成失败", item.id, e.message);
+        }
+        // 并发时不要每条都整墙重建，收尾统一刷一次
+      });
+      if (dirty) await this.plugin.saveFavIndex(this.index);
+      if (this.cancelled) this.setStatus(`已停止：已完成 ${ok} / ${ids.length}`);
+    } finally {
+      this.busy = false;
     }
-    this.busy = false;
-    this.setStatus(`批量完成：成功 ${ok} 篇${fail ? `，失败 ${fail} 篇` : ""}`);
-    if (ok) new Notice(`抖音收藏：生成 ${ok} 篇笔记`, 6000);
+    const tail = this.cancelled ? "（已手动停止）" : "";
+    this.setStatus(`批量完成${tail}：成功 ${ok} 篇${fail ? `，失败 ${fail} 篇` : ""}`);
+    if (fail) {
+      new Notice(`成功 ${ok} / ${ids.length}，失败 ${fail}：\n`
+        + failed.slice(0, 6).map((f) => `${String(f.title || "").slice(0, 18)} — ${f.msg.slice(0, 80)}`).join("\n")
+        + (failed.length > 6 ? `\n…另有 ${failed.length - 6} 条` : ""), 12000);
+      this.failed = failed;
+    } else {
+      this.failed = null;
+      if (ok) new Notice(`抖音收藏：生成 ${ok} 篇笔记`, 6000);
+    }
     this.renderGrid();
   }
 }
@@ -5827,7 +6138,10 @@ class BiliFavModal extends Modal {
       this.loadPage(1, { reset: true });
     };
     this.genBtn = tools.createEl("button", { text: "生成笔记", cls: "mod-cta" });
-    this.genBtn.onclick = () => { this.generateSelected(); };
+    this.genBtn.onclick = () => {
+      if (this.busyGen) { this.cancelled = true; return; }
+      this.generateSelected();
+    };
 
     const bar = this.contentEl.createDiv({ cls: "vns-fav-bar" });
     this.searchEl = bar.createEl("input", {
@@ -5845,10 +6159,12 @@ class BiliFavModal extends Modal {
     }
     this.sortSel.onchange = () => { this.sortBy = String(this.sortSel.value || "default"); this.renderGrid(); };
 
-    this.reloadBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", text: "↻" });
+    this.reloadBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "刷新收藏夹列表" } });
+    setIcon(this.reloadBtn, "refresh-cw");
     this.reloadBtn.title = "刷新收藏夹列表";
     this.reloadBtn.onclick = () => { this.loadFolders(true); };
-    this.loginBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", text: "⚙" });
+    this.loginBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "B站登录" } });
+    setIcon(this.loginBtn, "log-in");
     this.loginBtn.title = "B站登录（设置 → 视频源与播放）";
     this.loginBtn.onclick = () => {
       try { this.close(); } catch (e) { /* ignore */ }
@@ -5858,7 +6174,7 @@ class BiliFavModal extends Modal {
     this.gridEl = this.contentEl.createDiv({ cls: "vns-fav-grid vns-bili-grid" });
 
     const foot = this.contentEl.createDiv({ cls: "vns-fav-foot" });
-    this.statusEl = foot.createSpan({ cls: "vns-fav-status", text: "…" });
+    this.statusEl = foot.createSpan({ cls: "vns-fav-status", text: "…", attr: { role: "status", "aria-live": "polite" } });
     this.moreBtn = foot.createEl("button", { text: "加载更多" });
     this.moreBtn.onclick = () => { if (this.hasMore && !this.busy) this.loadPage(this.pageNo + 1, {}); };
     this.selAllBtn = foot.createEl("button", { text: "全选" });
@@ -5873,7 +6189,7 @@ class BiliFavModal extends Modal {
     await this.loadFolders(false);
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() { this.cancelled = true; this.contentEl.empty(); }
 
   setStatus(text) { if (this.statusEl) this.statusEl.textContent = String(text || ""); }
 
@@ -5981,6 +6297,7 @@ class BiliFavModal extends Modal {
       const key = item.bvid || item.aid;
       const doneRec = item.bvid ? this.done[item.bvid] : null;
       const card = this.gridEl.createDiv({ cls: "vns-fav-card" });
+      if (key) card.dataset.vnsKey = String(key);
       if (this.selected.has(key)) card.addClass("is-selected");
       if (doneRec) card.addClass("is-done");
       if (item.invalid) card.addClass("is-invalid");
@@ -6043,6 +6360,12 @@ class BiliFavModal extends Modal {
 
   updateSelInfo() {
     if (!this.genBtn) return;
+    if (this.busyGen) {
+      // 生成中：按钮变成「停止」，随时能中断这批任务
+      this.genBtn.textContent = "停止生成";
+      this.genBtn.disabled = false;
+      return;
+    }
     const n = this.selected.size;
     this.genBtn.textContent = n ? `生成所选笔记（${n}）` : "生成所选笔记";
     this.genBtn.disabled = !n;
@@ -6058,6 +6381,19 @@ class BiliFavModal extends Modal {
     }
   }
 
+  /** 单条生成成功后只更新那一张卡，不整墙重建（几百条收藏时重建会重载全部封面并丢失滚动位置） */
+  refreshCardDone(key) {
+    if (!this.gridEl || !key) return;
+    const card = this.gridEl.querySelector(`.vns-fav-card[data-vns-key="${String(key).replace(/"/g, "")}"]`);
+    if (!card) { this.renderGrid(); return; }
+    card.addClass("is-done");
+    card.removeClass("is-selected");
+    if (!card.querySelector(".vns-fav-donetag")) {
+      const body = card.querySelector(".vns-fav-body") || card;
+      body.createDiv({ cls: "vns-fav-donetag", text: "已生成" });
+    }
+  }
+
   async makeNote(item, btn) {
     if (!item || item.invalid) return;
     const label = btn ? btn.textContent : "";
@@ -6068,8 +6404,10 @@ class BiliFavModal extends Modal {
       if (file && item.bvid) {
         this.done[item.bvid] = { p: file.path, at: Date.now() };
         this.selected.delete(item.bvid);
+        this.selected.delete(item.aid);
         new Notice(`已生成笔记：${file.path}`, 5000);
-        this.renderGrid();
+        this.refreshCardDone(item.bvid);
+        this.updateSelInfo();
         this.setStatus(`已生成：${file.path}`);
       } else {
         this.setStatus("生成完成，但没有拿到笔记路径");
@@ -6090,31 +6428,72 @@ class BiliFavModal extends Modal {
     if (!list.length) { new Notice("选中的都是失效条目", 4000); return; }
     if (this.busyGen) return;
     this.busyGen = true;
-    this.genBtn.disabled = true;
+    this.cancelled = false;
+    // 按钮此刻要变成「停止生成」并保持可点，否则中途取消形同虚设
+    this.updateSelInfo();
+    // 生成期间锁住卡片上的按钮与复选框，否则同一个条目能被点两次并发跑
+    const unlock = this.lockGrid(true);
     let ok = 0;
+    const failed = [];
     try {
-      for (let i = 0; i < list.length; i += 1) {
-        const item = list[i];
-        this.setStatus(`批量生成 ${i + 1}/${list.length}：${String(item.title || "").slice(0, 20)}…`);
+      let started = 0;
+      await mapLimit(list, 2, async (item) => {
+        if (this.cancelled) return;
+        started += 1;
+        this.setStatus(`批量生成 ${started}/${list.length}：${String(item.title || "").slice(0, 20)}…`);
         try {
           const file = await this.plugin.biliFavNote(item, this.folderTitle || "未分类");
-          if (file && item.bvid) {
-            this.done[item.bvid] = { p: file.path, at: Date.now() };
+          // selected 的键既可能是 bvid 也可能是 aid，两个都清，否则计数虚高
+          const doneKey = item.bvid || item.aid;
+          if (file && doneKey) {
+            this.done[doneKey] = { p: file.path, at: Date.now() };
             this.selected.delete(item.bvid);
+            this.selected.delete(item.aid);
             ok += 1;
           }
         } catch (e) {
-          console.debug("[vns] B站收藏批量生成失败", (e && e.message) || e);
+          const msg = (e && e.message) || String(e);
+          console.debug("[vns] B站收藏批量生成失败", msg);
+          failed.push({ item, msg });
         }
-      }
+      });
+      if (this.cancelled) this.setStatus(`已停止：已完成 ${ok} / ${list.length}`);
       this.renderGrid();
-      this.setStatus(`批量完成：成功 ${ok} / ${list.length}`);
-      new Notice(`B站收藏：成功生成 ${ok} / ${list.length} 条笔记`, 6000);
+      const tail = this.cancelled ? "（已手动停止）" : "";
+      this.setStatus(`批量完成${tail}：成功 ${ok} / ${list.length}${failed.length ? `，失败 ${failed.length}` : ""}`);
+      if (failed.length) {
+        new Notice(`成功 ${ok} / ${list.length}，失败 ${failed.length}：\n`
+          + failed.slice(0, 6).map((f) => `${String(f.item.title || "").slice(0, 18)} — ${f.msg.slice(0, 80)}`).join("\n")
+          + (failed.length > 6 ? `\n…另有 ${failed.length - 6} 条` : ""), 12000);
+        this.failed = failed;
+      } else {
+        this.failed = null;
+        new Notice(`B站收藏：成功生成 ${ok} / ${list.length} 条笔记`, 6000);
+      }
     } finally {
       this.busyGen = false;
-      this.updateSelInfo();
-      this.genBtn.disabled = this.selected.size === 0;
+      this.cancelled = false;
+      unlock();
+      this.updateSelInfo();   // 内部会按 selected.size 决定 disabled，不再重复写
     }
+  }
+
+  /**
+   * 批量生成期间禁用卡片上的交互控件。
+   * 不保存/恢复旧 disabled 状态：恢复时列表多半已被重建（renderGrid），新卡片默认可点即可。
+   * 真正需要保持禁用态的（如失效条目）由 renderGrid 自己负责。
+   */
+  lockGrid(lock) {
+    if (!this.gridEl) return () => {};
+    const els = this.gridEl.querySelectorAll("button, input, select");
+    if (lock) {
+      els.forEach((el) => { el.disabled = true; });
+      return () => {
+        const cur = this.gridEl && this.gridEl.isConnected ? this.gridEl.querySelectorAll("button, input, select") : [];
+        cur.forEach((el) => { el.disabled = false; });
+      };
+    }
+    return () => {};
   }
 }
 
@@ -6244,10 +6623,14 @@ class VnsSettingTab extends PluginSettingTab {
           for (const item of sections[sid].querySelectorAll(".setting-item")) item.style.display = "";
         }
         containerEl.removeClass("is-searching");
+        // 清掉上一轮搜索留下的「没有匹配」提示
+        const empty = containerEl.querySelector(".vns-set-empty");
+        if (empty) empty.style.display = "none";
         showSection(this._setSec);
         return;
       }
       containerEl.addClass("is-searching");
+      let anyHit = false;
       for (const [sid] of SECTIONS) {
         let hit = false;
         for (const item of sections[sid].querySelectorAll(".setting-item")) {
@@ -6257,6 +6640,18 @@ class VnsSettingTab extends PluginSettingTab {
         }
         sections[sid].style.display = hit ? "block" : "none";
         sections[sid].toggleClass("is-active", hit);
+        if (hit) anyHit = true;
+      }
+      // 一条都没匹配时给个明确提示，否则整页空白会让人以为插件坏了。
+      // 插到搜索框后面（containerEl 顶部），跟着导航永远可见；插到分区容器里会被 display:none 藏掉。
+      const body = containerEl;
+      let empty = body.querySelector(".vns-set-empty");
+      if (!anyHit) {
+        if (!empty) empty = body.createDiv({ cls: "vns-set-empty" });
+        empty.setText(`没有匹配「${String(raw).trim()}」的设置项`);
+        empty.style.display = "";
+      } else if (empty) {
+        empty.style.display = "none";
       }
     };
 
@@ -6390,12 +6785,23 @@ class VnsSettingTab extends PluginSettingTab {
     toggle("gen", "深度笔记", "deepNotes",
       "笔记包含带时间戳的章节大纲、关键概念、金句与行动清单，长视频分段提炼不丢内容；关闭则只生成「概要 + 要点」两节");
     modelSetting("gen", "深度笔记模型", "noteModel", "留空用「对话模型」；要更好的笔记质量就刷新列表后选更强的模型");
+    modelSetting("gen", "备用模型", "fallbackModel", "主模型失败（限流 / 超时 / 额度用完）时自动换这个再试一次；留空则不回退");
+    new Setting(sec("gen")).setName("深度笔记提示词模板")
+      .setDesc("留空用内置的六节模板（概要 / 章节 / 要点 / 概念 / 金句 / 行动清单）。想换风格就整个改掉，变量不用写，材料与标题会自动拼在后面。")
+      .addTextArea((t) => {
+        t.inputEl.rows = 8;
+        t.setPlaceholder("留空 = 使用内置模板")
+          .setValue(s.promptDeep || "")
+          .onChange(async (v) => { s.promptDeep = v; await this.plugin.saveSettings(); });
+      });
     toggle("gen", "笔记正文保留时间戳", "noteBodyTs",
       "关闭后时间戳只在播放器下方（章节 + 逐字稿）出现，正文更干净；打开则正文的章节与要点也带可点击时间戳");
     toggle("gen", "笔记正文附完整逐字稿", "noteBodyTranscript",
       "默认关闭：逐字稿在播放器下方查看即可，还能点时间戳定位；打开则在正文末尾追加一份折叠的完整逐字稿");
     toggle("gen", "自动翻译为中文", "autoTranslate", "英文视频或文章在摘要下方追加中文译文");
-    text("gen", "翻译目标语言", "translateTo", "自动翻译的输出语言代码（zh = 中文，en = 英文）", "zh");
+    selectSetting("gen", "翻译目标语言", "translateTo",
+      "自动翻译的输出语言；这个值会直接拼进模型的系统提示，所以用下拉选，避免写错语言代码",
+      WHISPER_LANGS.filter(([v]) => v));
     toggle("gen", "生成笔记时自动画 Canvas", "autoCanvas", "笔记生成完顺便生成一张拆解白板（章节 → 要点连线图）");
     toggle("gen", "兼容 Web Clipper 剪藏", "clipperCompat",
       "生成或补全笔记时沿用 Obsidian Web Clipper 的 clippings 字段与标签，与剪藏笔记统一管理");
@@ -6446,6 +6852,21 @@ class VnsSettingTab extends PluginSettingTab {
         }));
     text("reader", "阅读器正文字号", "readerFontSize", "Markdown / 纯文本阅读视图的字号（px），默认 15", "15");
     text("reader", "阅读器正文宽度", "readerWidth", "阅读视图正文最大宽度（px），默认 760；窄一点更好读", "760");
+    new Setting(sec("reader")).setName("PDF 引擎包地址")
+      .setDesc("引擎不再随插件主文件分发。留空时依次找：插件目录里的 pdfjs.pack → 这里填的地址 → npm 镜像。首次使用时下载一次并缓存到插件目录，之后离线可用。")
+      .addText((t) => t
+        .setPlaceholder("https://…/pdfjs.pack（可留空）")
+        .setValue(s.pdfPackUrl || "")
+        .onChange(async (v) => { s.pdfPackUrl = v.trim(); await this.plugin.saveSettings(); }))
+      .addButton((b) => b.setButtonText("现在下载").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          await this.plugin.ensurePdfjsFiles();
+          new Notice("PDF 引擎已就绪", 4000);
+        } catch (e) {
+          new Notice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
+        } finally { b.setDisabled(false); }
+      }));
     new Setting(sec("reader")).setName("沉浸阅读")
       .setDesc("公众号 / 普通网页链接会自动进入沉浸阅读（占满右工作区、底部右侧三个按钮），无需额外设置；文档与 PDF 用上面的字号与宽度。");
     toggle("video", "B站使用原生播放器", "biliNative",
@@ -6900,18 +7321,42 @@ async function chat(settings, messages, opts = {}) {
   if (!useMagpie && settings.llmApiKey) headers.Authorization = `Bearer ${settings.llmApiKey}`;
 
   const url = `${String(base).replace(/\/+$/, "")}/chat/completions`;
-  const res = await requestUrl({
-    url, method: "POST", throw: false, headers,
-    body: JSON.stringify({ model, messages, temperature: opts.temperature ?? 0.3, max_tokens: opts.maxTokens || 2048 }),
-  });
-  if (res.status >= 400) {
-    const hint = useMagpie ? "（magpie 路由不可达？检查本地 magpie 服务是否在运行）" : "";
-    throw new Error(`模型接口 ${res.status}${hint}: ${String(res.text || "").slice(0, 200)}`);
+
+  const call = async (modelId) => {
+    // 模型接口挂起时命令会永久 pending，加一层超时（requestUrl 本身没有 deadline 参数）
+    const timeoutMs = opts.timeoutMs || 120000;
+    let timer = null;
+    const res = await Promise.race([
+      requestUrl({
+        url, method: "POST", throw: false, headers,
+        body: JSON.stringify({ model: modelId, messages, temperature: opts.temperature ?? 0.3, max_tokens: opts.maxTokens || 2048 }),
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`模型接口超时（${Math.round(timeoutMs / 1000)}s）`)), timeoutMs);
+      }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+    if (res.status >= 400) {
+      const hint = useMagpie ? "（magpie 路由不可达？检查本地 magpie 服务是否在运行）" : "";
+      throw new Error(`模型接口 ${res.status}${hint}: ${String(res.text || "").slice(0, 200)}`);
+    }
+    const data = res.json || JSON.parse(res.text || "{}");
+    const msg = data.choices && data.choices[0] && data.choices[0].message;
+    return (msg && msg.content ? msg.content : "").trim();
+  };
+
+  try {
+    return await call(model);
+  } catch (e) {
+    // 主模型挂了就换备用模型试一次；备用也没配就直接把原始错误抛上去
+    const fb = String(settings.fallbackModel || "").trim();
+    if (!fb || fb === model) throw e;
+    console.debug("[vns] 主模型失败，改用备用模型", fb, (e && e.message) || e);
+    return await call(fb);
   }
-  const data = res.json || JSON.parse(res.text || "{}");
-  const msg = data.choices && data.choices[0] && data.choices[0].message;
-  return (msg && msg.content ? msg.content : "").trim();
 }
+
+/* 插件启动过的外部进程；插件卸载时要全部杀掉，否则转录会一直跑下去 */
+const LIVE_PROCS = new Set();
 
 function runProcess(bin, args, cwd, timeoutMs) {
   return new Promise((resolve, reject) => {
@@ -6920,21 +7365,83 @@ function runProcess(bin, args, cwd, timeoutMs) {
     let err = "";
     let timer = null;
     const p = cp.spawn(bin, args, { cwd, windowsHide: true });
+    LIVE_PROCS.add(p);
+    const done = () => { LIVE_PROCS.delete(p); if (timer) clearTimeout(timer); };
     if (timeoutMs) {
       timer = setTimeout(() => {
         try { p.kill(); } catch (e) { /* ignore */ }
+        done();
         reject(new Error(`外部进程超时（${Math.round(timeoutMs / 1000)}s）`));
       }, timeoutMs);
     }
     p.stdout.on("data", (d) => { out += d.toString("utf8"); });
     p.stderr.on("data", (d) => { err += d.toString("utf8"); });
-    p.on("error", (e) => { if (timer) clearTimeout(timer); reject(new Error(`无法运行 ${bin}：${e.message}`)); });
+    p.on("error", (e) => { done(); reject(new Error(`无法运行 ${bin}：${e.message}`)); });
     p.on("close", (code) => {
-      if (timer) clearTimeout(timer);
+      done();
       if (code === 0) resolve(out);
       else reject(new Error((err || `退出码 ${code}`).trim().slice(-800)));
     });
   });
+}
+
+/** 卸载插件时调用：杀掉所有还活着的子进程 */
+function killAllProcs() {
+  for (const p of LIVE_PROCS) { try { p.kill(); } catch (e) { /* ignore */ } }
+  LIVE_PROCS.clear();
+}
+
+/**
+ * 并发池：同时最多 limit 个 worker 在跑，结果按原顺序返回。
+ * 批量生成几十条时串行太慢，但也不能无限并发（平台会风控），所以固定小并发。
+ */
+async function mapLimit(items, limit, worker) {
+  const out = new Array(items.length);
+  let cursor = 0;
+  const n = Math.max(1, Math.min(limit, items.length));
+  const runners = [];
+  for (let k = 0; k < n; k += 1) {
+    runners.push((async () => {
+      while (true) {
+        const i = cursor;
+        cursor += 1;
+        if (i >= items.length) return;
+        out[i] = await worker(items[i], i);
+      }
+    })());
+  }
+  await Promise.all(runners);
+  return out;
+}
+
+/** 按主机限速：同一域名两次请求至少间隔 minGapMs，避免批量时被平台当成刷接口 */
+function makeHostThrottle(minGapMs) {
+  const last = new Map();
+  return async function throttle(url) {
+    let host = "default";
+    try { host = new URL(String(url)).host || "default"; } catch (e) { /* ignore */ }
+    const prev = last.get(host) || 0;
+    const wait = prev + minGapMs - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    last.set(host, Date.now());
+  };
+}
+
+/** 平台接口节流器：B站 / 抖音各 350ms 最小间隔 */
+const hostThrottle = makeHostThrottle(350);
+
+/**
+ * 原子写文本：先写 .tmp 再改名。
+ * 直接覆盖写在崩溃或同步冲突时会留下被截断的空文件，索引丢了就等于重复生成笔记。
+ */
+async function writeTextAtomic(adapter, path, text) {
+  const tmp = `${path}.tmp`;
+  await adapter.write(tmp, text);
+  try {
+    if (typeof adapter.rename === "function") { await adapter.rename(tmp, path); return; }
+  } catch (e) { /* 某些适配器不支持 rename，退化成覆盖写 */ }
+  await adapter.write(path, text);
+  try { if (await adapter.exists(tmp)) await adapter.remove(tmp); } catch (e) { /* ignore */ }
 }
 
 /* ---------- 语音模型下载 ---------- */
@@ -7159,21 +7666,23 @@ class FilePickModal extends FuzzySuggestModal {
 }
 
 class UrlModal extends Modal {
-  constructor(app, onSubmit, initial) {
+  constructor(app, onSubmit, initial, titleText, okText) {
     super(app);
     this.onSubmit = onSubmit;
     this.initial = initial || "";
+    this.titleText = titleText || "贴一个链接";
+    this.okText = okText || "生成笔记";
   }
   onOpen() {
     const { contentEl } = this;
-    contentEl.createEl("h3", { text: "贴一个链接" });
+    contentEl.createEl("h3", { text: this.titleText });
     const input = contentEl.createEl("input", { type: "text", cls: "vns-url" });
     input.style.width = "100%";
     input.value = this.initial;
     input.focus();
     const row = contentEl.createDiv();
     row.style.marginTop = "12px";
-    const ok = row.createEl("button", { cls: "mod-cta", text: "生成笔记" });
+    const ok = row.createEl("button", { cls: "mod-cta", text: this.okText });
     ok.addEventListener("click", () => { this.close(); this.onSubmit(input.value.trim()); });
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { this.close(); this.onSubmit(input.value.trim()); } });
   }
@@ -7561,6 +8070,14 @@ class VideoNoteStudio extends Plugin {
       await this.importLink(text.trim());
     });
     cmd("add-timestamp", "给当前笔记打时间戳", () => this.timestampToNote());
+    cmd("capture-frame", "截取当前帧写入笔记", () => {
+      const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
+      if (leaf && leaf.view instanceof VideoPlayerView) return leaf.view.captureFrame();
+      new Notice("先打开视频播放器并加载一个视频", 5000);
+    });
+    cmd("video-index", "生成视频笔记索引页", () => this.buildVideoNoteIndex());
+    cmd("export-anki", "把当前笔记的金句导出为 Anki CSV", () => this.exportQuotesToAnki());
+    cmd("ask-video", "就当前视频提问（基于逐字稿）", () => this.askAboutVideo());
     cmd("summarize-note", "用模型总结当前笔记", () => this.summarizeCurrentNote());
     cmd("translate-note", "把当前笔记翻译成中文", () => this.translateCurrentNote());
     cmd("ocr-image", "图片 OCR 转笔记", () => this.ocrPrompt());
@@ -7606,6 +8123,30 @@ class VideoNoteStudio extends Plugin {
     this._favFwv = null;
     this._favSignerOk = false;
     this._favFwvOk = false;
+    // 隐藏的抖音 webview 带着登录态，禁用插件必须一起撤掉
+    try { if (this._hwvBox && this._hwvBox.isConnected) this._hwvBox.remove(); } catch (e) { /* ignore */ }
+    this._hwvBox = null;
+    this._hwv = null;
+    this._hwvOk = false;
+    // 转录 / yt-dlp 子进程不杀会继续跑几分钟，large-v3 要吃掉几个 G 内存
+    try { killAllProcs(); } catch (e) { /* ignore */ }
+    // 本机媒体服务：register 里的清理已覆盖，这里再兜一次（含 keep-alive 存量连接）
+    try {
+      if (this._mediaProxy) {
+        this._mediaProxy.closeAllConnections?.();
+        this._mediaProxy.close();
+      }
+    } catch (e) { /* ignore */ }
+    this._mediaProxy = null;
+    this._mediaProxyPort = 0;
+    this._mediaProxyReady = null;
+    // pdf.js worker 的 Blob URL
+    try { if (this._pdfWorkerUrl) URL.revokeObjectURL(this._pdfWorkerUrl); } catch (e) { /* ignore */ }
+    this._pdfWorkerUrl = null;
+    this._pdfjsLib = null;
+    this._pdfViewerMod = null;
+    try { if (this._biliFavTimer) clearTimeout(this._biliFavTimer); } catch (e) { /* ignore */ }
+    try { if (this._biliFavT) clearTimeout(this._biliFavT); } catch (e) { /* ignore */ }
   }
 
   resolveBridgePath() {
@@ -8260,6 +8801,15 @@ class VideoNoteStudio extends Plugin {
   }
 
   async handleVnsProtocol(params) {
+    // 诊断/自检类命令会把本机信息写到磁盘，必须先在设置里打开「开发诊断模式」。
+    // 否则任意 Markdown 链接或外部页面只要拼一个 vns:// 就能触发抓取与落盘。
+    const DEBUG_CMDS = new Set(["upgrade", "playerdom", "playerprobe", "folderpage", "folderapi",
+      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag"]);
+    const cmd = (params && params.cmd) || "";
+    if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
+      new Notice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
+      return;
+    }
     if (params && params.cmd === "upgrade") { const r = await this.upgradeDouyinNotes(); try { require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-upgrade.json"), JSON.stringify(r)); } catch (e) {} return; }
     if (params && params.cmd === "playerdom") { await this.runPlayerDomProbe(); return; }
     if (params && params.cmd === "playerprobe") { await this.runPlayerProbe(params.id); return; }
@@ -8438,7 +8988,8 @@ class VideoNoteStudio extends Plugin {
             return { status: r.status, len: t.length, head: t.slice(0, 160), media: hit.slice(0, 3) };
           } catch (e) { return { error: String((e && e.message) || e) }; }
         })()`);
-        out.docCookie = String(await js("document.cookie") || "").slice(0, 300);
+        // 只记 cookie 的名字，不落值；正文只留长度
+        out.docCookieNames = String(await js("document.cookie") || "").split(";").map((s) => s.split("=")[0].trim()).filter(Boolean);
         if (typeof wv.getWebContents === "function") {
           const wc = wv.getWebContents();
           out.wcOk = !!wc;
@@ -9716,7 +10267,7 @@ class VideoNoteStudio extends Plugin {
     try {
       const adapter = this.app.vault.adapter;
       if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
-      await adapter.write(this.favIndexPath(), JSON.stringify(index));
+      await writeTextAtomic(adapter, this.favIndexPath(), JSON.stringify(index));
     } catch (e) { console.debug("[vns] 收藏索引保存失败", e.message); }
   }
 
@@ -10126,7 +10677,7 @@ class VideoNoteStudio extends Plugin {
       const adapter = this.app.vault.adapter;
       const dir = ".vns";
       if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
-      await adapter.write(this.biliFavIndexPath(), JSON.stringify(this._biliIdx));
+      await writeTextAtomic(adapter, this.biliFavIndexPath(), JSON.stringify(this._biliIdx));
     } catch (e) { console.debug("[vns] 写 B站 收藏索引失败", e && e.message); }
   }
 
@@ -11159,7 +11710,7 @@ class VideoNoteStudio extends Plugin {
   async insertIntoActiveNote(line, link) {
     let file = this.app.workspace.getActiveFile();
     if (!file || file.extension !== "md") {
-      const path = link && this.noteIndex.get(link.url);
+      const path = link && this.lookupNote(link.url);
       if (path) file = this.app.vault.getAbstractFileByPath(path);
     }
     if (!file) {
@@ -11176,6 +11727,167 @@ class VideoNoteStudio extends Plugin {
       const cur = await this.app.vault.read(file);
       await this.app.vault.modify(file, add(cur));
     }
+  }
+
+  /** 把一帧 PNG 存进库内，返回相对路径（供笔记里 ![[...]] 引用） */
+  async saveFrameImage(link, t, dataUrl) {
+    const b64 = String(dataUrl || "").split(",")[1] || "";
+    if (!b64) throw new Error("画布是空的，先让画面出图再截");
+    const bytes = Buffer.from(b64, "base64");
+    const title = (link && (link.title || link.id)) || "frame";
+    const root = String(this.settings.inboxFolder || "Clippings").replace(/^\/+|\/+$/g, "") || "Clippings";
+    const folder = normalizePath(`${root}/_frames`);
+    await ensureFolder(this.app, folder);
+    const stamp = fmtTime(t).replace(/[:]/g, "-");
+    const path = uniquePath(this.app, folder, `${slug(title)} ${stamp}`, "png");
+    await this.app.vault.createBinary(path, bytes);
+    return path;
+  }
+
+  /**
+   * 视频笔记索引页（MOC）：把所有带 source 的视频笔记按平台分组列出来。
+   * 纯 metadataCache 读，不打开任何文件。
+   */
+  async buildVideoNoteIndex() {
+    const rows = [];
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+      if (!fm || !fm.source) continue;
+      const platform = fm.platform || platformOf({ url: String(fm.source) });
+      if (!platform) continue;
+      rows.push({
+        path: f.path,
+        title: String(fm.title || f.basename),
+        platform,
+        duration: Number(fm.duration || 0),
+        created: String(fm.created || ""),
+        status: String(fm.note_status || ""),
+      });
+    }
+    if (!rows.length) { new Notice("还没有视频笔记（先用链接生成几篇）", 6000); return; }
+    const order = ["bilibili", "douyin", "youtube", "weixin", "local"];
+    const label = { bilibili: "B站", douyin: "抖音", youtube: "YouTube", weixin: "公众号", local: "本地文件" };
+    rows.sort((a, b) => (b.created || "").localeCompare(a.created || "") || a.title.localeCompare(b.title));
+
+    const lines = ["---", "title: \"视频笔记索引\"", "tags:", "  - videos", "  - moc", "---", "",
+      `# 视频笔记索引`, "",
+      `共 ${rows.length} 篇，按平台分组、新的在前。由「Video Note Studio：生成视频笔记索引页」自动生成，重新生成会覆盖。`, ""];
+    for (const p of order.concat([...new Set(rows.map((r) => r.platform))].filter((x) => !order.includes(x)))) {
+      const group = rows.filter((r) => r.platform === p);
+      if (!group.length) continue;
+      lines.push(`## ${label[p] || p}（${group.length}）`, "");
+      for (const r of group) {
+        const dur = r.duration ? ` · ${fmtTime(r.duration)}` : "";
+        const st = r.status === "stub" ? " · 未生成概要" : "";
+        lines.push(`- [[${r.path.replace(/\.md$/, "")}|${r.title}]]${dur}${st}`);
+      }
+      lines.push("");
+    }
+    const dir = "_meta";
+    await ensureFolder(this.app, dir);
+    const path = normalizePath(`${dir}/视频笔记索引.md`);
+    const text = lines.join("\n");
+    const exist = this.app.vault.getAbstractFileByPath(path);
+    if (exist instanceof TFile) await this.app.vault.modify(exist, text);
+    else await this.app.vault.create(path, text);
+    new Notice(`索引页已更新：${path}（${rows.length} 篇）`, 6000);
+    try { await this.app.workspace.getLeaf("tab").openFile(this.app.vault.getAbstractFileByPath(path)); } catch (e) { /* ignore */ }
+  }
+
+  /**
+   * 把笔记里的「金句」「概念」导出成 Anki 可导入的 CSV。
+   * 金句 → 正面写来源与时间戳线索，背面是原话；概念 → 正面术语，背面解释。
+   */
+  async exportQuotesToAnki() {
+    const file = this.app.workspace.getActiveFile();
+    if (!file || file.extension !== "md") { new Notice("先打开一篇视频笔记", 5000); return; }
+    const text = await this.app.vault.cachedRead(file);
+    const sec = (name) => {
+      const re = new RegExp(`^##\\s*${name}\\s*$([\\s\\S]*?)(?=^##\\s|\\s*$)`, "m");
+      const m = re.exec(text);
+      return m ? m[1] : "";
+    };
+    const cards = [];
+    const title = (this.app.metadataCache.getFileCache(file)?.frontmatter || {}).title || file.basename;
+    for (const line of sec("金句").split("\n")) {
+      const t = line.replace(/^\s*>\s?/, "").trim();
+      if (!t || t.startsWith("#")) continue;
+      cards.push([`「${title}」里的一句话`, t]);
+    }
+    for (const line of sec("概念").split("\n")) {
+      const m = /^\s*[-*]\s*\*\*(.+?)\*\*[：:]\s*(.+)$/.exec(line);
+      if (m) cards.push([m[1].trim(), m[2].trim()]);
+    }
+    if (!cards.length) { new Notice("这篇笔记里没有「金句」或「概念」小节", 6000); return; }
+    const esc = (s) => `"${String(s).replace(/"/g, '""')}"`;
+    const csv = ["Front,Back", ...cards.map(([a, b]) => `${esc(a)},${esc(b)}`)].join("\n");
+    const dir = "_meta";
+    await ensureFolder(this.app, dir);
+    const path = uniquePath(this.app, dir, `Anki-${slug(title)}`, "csv");
+    await this.app.vault.create(path, csv);
+    new Notice(`已导出 ${cards.length} 张卡片：${path}（Anki 里「导入文件」即可）`, 10000);
+  }
+
+  /**
+   * 就当前视频提问：拿逐字稿当上下文，答案里尽量带时间戳。
+   * 逐字稿优先用播放器面板缓存（生成笔记时会落盘），没有就退回笔记正文。
+   */
+  async askAboutVideo(presetQuestion) {
+    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
+    const view = leaf && leaf.view instanceof VideoPlayerView ? leaf.view : null;
+    const link = view && view.link;
+    if (!link) { new Notice("先打开视频播放器并加载一个视频", 5000); return; }
+    if (!this.hasLlm()) { new Notice("先配置模型（设置 → 模型 API）", 6000); return; }
+
+    const go = async (q) => {
+      if (!q) return;
+      this.setStatus && this.setStatus("正在就视频提问…");
+      new Notice("正在读逐字稿并回答…", 3000);
+      try {
+        const data = await this.loadPanelData(link);
+        const rows = (data && data.transcript) || [];
+        let material = rows.map(([t, s]) => `[${fmtTime(t)}] ${s}`).join("\n");
+        if (!material) {
+          const bound = this.lookupNote(link.url);
+          const f = bound ? this.app.vault.getAbstractFileByPath(bound) : null;
+          if (f instanceof TFile) material = (await this.app.vault.cachedRead(f)).slice(0, 24000);
+        }
+        if (!material) { new Notice("这个视频还没有逐字稿：先生成笔记（会顺带存逐字稿）", 8000); return; }
+        const ans = await chat(this.settings, [
+          { role: "system", content: "你只根据给出的逐字稿回答，不要编造。回答里引用原文时带上 [mm:ss] 时间戳；逐字稿里没有的就直说没有。" },
+          { role: "user", content: `标题：${link.title || link.id}\n问题：${q}\n\n逐字稿：\n${material.slice(0, 26000)}` },
+        ], { model: this.settings.noteModel, maxTokens: 2000, temperature: 0.2 });
+        const text = String(ans || "").trim() || "（模型没有返回内容）";
+        await this.showAnswer(link, q, text);
+      } catch (e) {
+        new Notice(`提问失败：${(e && e.message) || e}`, 9000);
+      }
+    };
+
+    if (presetQuestion) return go(presetQuestion);
+    new UrlModal(this.app, (q) => go(q), "", `就「${String(link.title || link.id).slice(0, 20)}」提问`, "提问").open();
+  }
+
+  /** 答案单独开一个 Markdown 弹窗，顺手给「插入到笔记」按钮 */
+  async showAnswer(link, question, answer) {
+    const modal = new Modal(this.app);
+    modal.titleEl.setText("视频问答");
+    const c = modal.contentEl;
+    c.createEl("h3", { text: question });
+    const body = c.createDiv({ cls: "vns-doc-body" });
+    await MarkdownRenderer.render(this.app, answer, body, "", this);
+    const row = c.createDiv({ cls: "vns-doc-row" });
+    const b1 = row.createEl("button", { cls: "vns-btn mod-cta", text: "插入到笔记" });
+    b1.onclick = async () => {
+      try {
+        await this.insertIntoActiveNote(`### 问：${question}\n\n${answer}\n`, link);
+        new Notice("已插入笔记", 4000);
+        modal.close();
+      } catch (e) { new Notice(`插入失败：${(e && e.message) || e}`, 6000); }
+    };
+    const b2 = row.createEl("button", { cls: "vns-btn", text: "关闭" });
+    b2.onclick = () => modal.close();
+    modal.open();
   }
 
   async timestampToNote() {
@@ -11280,6 +11992,22 @@ class VideoNoteStudio extends Plugin {
     const allowed = /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net|douyinvod\.com|bytecdn\.cn|byteimg\.com|douyinpic\.com|ibytedtos\.com|amemv\.com|snssdk\.com|douyin\.com)$/i;
     const refererFor = (host) => (/bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com" : "https://www.douyin.com");
     this._localAllowed = this._localAllowed || new Set();
+    // 会话级随机令牌：别的网页即使扫到端口，没有令牌也读不到内容
+    if (!this._proxyToken) this._proxyToken = require("crypto").randomBytes(24).toString("hex");
+    const TOKEN = this._proxyToken;
+    // 只挡住「网页」来源：远程 http(s) 页面不能读；app:// / capacitor:// / 本地回环放行
+    const originBlocked = (req) => {
+      const o = req.headers.origin;
+      if (!o) return false; // <video> 等 no-cors 请求不带 Origin
+      if (!/^https?:/i.test(o)) return false;
+      return !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(o);
+    };
+    const corsFor = (req) => (req.headers.origin
+      ? { "Access-Control-Allow-Origin": String(req.headers.origin), Vary: "Origin" }
+      : {});
+    const deny = (res, code, why) => {
+      try { res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); res.end(why); } catch (e) { /* ignore */ }
+    };
     const upstream = (target, range) => new Promise((resolve, reject) => {
       const t = new URL(target);
       const mod = t.protocol === "http:" ? httpMod : httpsMod;
@@ -11296,18 +12024,29 @@ class VideoNoteStudio extends Plugin {
     });
     const server = httpMod.createServer(async (req, res) => {
       try {
+        // 1) 只收 GET/HEAD
+        if (req.method !== "GET" && req.method !== "HEAD") { deny(res, 405, "method not allowed"); return; }
+        // 2) Host 必须是本机回环，挡 DNS rebinding
+        const hostHdr = String(req.headers.host || "");
+        const portNow = this._mediaProxyPort;
+        if (hostHdr !== "127.0.0.1:" + portNow && hostHdr !== "localhost:" + portNow) { deny(res, 403, "bad host"); return; }
+        // 3) Origin 只放行非网页来源
+        if (originBlocked(req)) { deny(res, 403, "bad origin"); return; }
+        const cors = corsFor(req);
         const u = new URL(req.url || "/", "http://127.0.0.1");
 
-        // ---- 内嵌 PDF 阅读器静态资源 ----
-        const pdfRel = /^\/pdfjs\/(.+)$/.exec(u.pathname || "");
+        // ---- 内嵌 PDF 阅读器静态资源：/pdfjs/<token>/<rel> ----
+        const pdfRel = /^\/pdfjs\/([0-9a-f]{48})\/(.+)$/.exec(u.pathname || "");
         if (pdfRel) {
+          if (pdfRel[1] !== TOKEN) { deny(res, 403, "bad token"); return; }
           const base = this._pdfjsDir || "";
-          const rel = decodeURIComponent(pdfRel[1]);
+          const rel = decodeURIComponent(pdfRel[2]);
           const file = base ? nodePath.join(base, rel) : "";
-          if (!base || !file || !file.startsWith(base)) { res.writeHead(404); res.end("not found"); return; }
+          const relCheck = base ? nodePath.relative(base, file) : "";
+          if (!base || !file || !relCheck || relCheck.indexOf("..") === 0 || nodePath.isAbsolute(relCheck)) { deny(res, 404, "not found"); return; }
           let st = null;
-          try { st = fsMod.statSync(file); } catch (e) { res.writeHead(404); res.end("not found"); return; }
-          if (!st.isFile()) { res.writeHead(404); res.end("not found"); return; }
+          try { st = fsMod.statSync(file); } catch (e) { deny(res, 404, "not found"); return; }
+          if (!st.isFile()) { deny(res, 404, "not found"); return; }
           const mime = /.html$/i.test(rel) ? "text/html; charset=utf-8"
             : /\.(mjs|js)$/i.test(rel) ? "text/javascript; charset=utf-8"
             : /\.css$/i.test(rel) ? "text/css; charset=utf-8"
@@ -11316,20 +12055,23 @@ class VideoNoteStudio extends Plugin {
             : /\.wasm$/i.test(rel) ? "application/wasm"
             : /\.pfb$/i.test(rel) ? "font/otf"
             : "application/octet-stream";
-          res.writeHead(200, { "Content-Type": mime, "Content-Length": String(st.size), "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
+          res.writeHead(200, { "Content-Type": mime, "Content-Length": String(st.size), "Cache-Control": "no-store", ...cors });
           if (req.method === "HEAD") { res.end(); return; }
           fsMod.createReadStream(file).pipe(res);
           return;
         }
 
+        // ---- 以下两类都要求查询参数 t= 令牌 ----
+        if (u.searchParams.get("t") !== TOKEN) { deny(res, 403, "bad token"); return; }
+
         // ---- 本地文件 ----
         const localPath = u.searchParams.get("p");
         if (localPath) {
           const key = String(localPath).toLowerCase();
-          if (!this._localAllowed.has(key)) { res.writeHead(403); res.end("path not opened"); return; }
+          if (!this._localAllowed.has(key)) { deny(res, 403, "path not opened"); return; }
           let st = null;
-          try { st = fsMod.statSync(localPath); } catch (e) { res.writeHead(404); res.end("not found"); return; }
-          if (!st.isFile()) { res.writeHead(400); res.end("not a file"); return; }
+          try { st = fsMod.statSync(localPath); } catch (e) { deny(res, 404, "not found"); return; }
+          if (!st.isFile()) { deny(res, 400, "not a file"); return; }
           const total = st.size;
           let start = 0;
           let end = total - 1;
@@ -11347,7 +12089,7 @@ class VideoNoteStudio extends Plugin {
           }
           const headers = {
             "Content-Type": mimeForPath(localPath),
-            "Access-Control-Allow-Origin": "*",
+            ...cors,
             "Accept-Ranges": "bytes",
             "Content-Length": String(end - start + 1),
             "Cache-Control": "no-store",
@@ -11364,14 +12106,15 @@ class VideoNoteStudio extends Plugin {
 
         // ---- 远端 CDN ----
         const target = u.searchParams.get("u") || "";
-        if (!target) { res.writeHead(400); res.end("missing u"); return; }
+        if (!target) { deny(res, 400, "missing u"); return; }
         const t = new URL(target);
-        if (!allowed.test(t.hostname)) { res.writeHead(403); res.end("host not allowed"); return; }
+        if (!allowed.test(t.hostname)) { deny(res, 403, "host not allowed"); return; }
         const up = await upstream(target, req.headers.range);
         const out = {
           "Content-Type": up.headers["content-type"] || "video/mp4",
           "Accept-Ranges": "bytes",
           "Cache-Control": "no-store",
+          ...cors,
         };
         if (up.headers["content-length"]) out["Content-Length"] = up.headers["content-length"];
         if (up.headers["content-range"]) out["Content-Range"] = up.headers["content-range"];
@@ -11380,7 +12123,7 @@ class VideoNoteStudio extends Plugin {
         up.on("error", () => { try { res.destroy(); } catch (e) { /* ignore */ } });
         res.on("close", () => { try { up.destroy(); } catch (e) { /* ignore */ } });
       } catch (e) {
-        try { res.writeHead(502); res.end("proxy error"); } catch (e2) { /* ignore */ }
+        deny(res, 502, "proxy error");
       }
     });
     this._mediaProxy = server;
@@ -11393,15 +12136,29 @@ class VideoNoteStudio extends Plugin {
       });
     });
     try { await this._mediaProxyReady; } catch (e) { this._mediaProxy = null; throw e; }
-    try { this.register(() => { try { server.close(); } catch (e) { /* ignore */ } }); } catch (e) { /* ignore */ }
+    try {
+      this.register(() => {
+        try { server.closeAllConnections?.(); } catch (e) { /* ignore */ }
+        try { server.close(); } catch (e) { /* ignore */ }
+        try { server.unref?.(); } catch (e) { /* ignore */ }
+        this._mediaProxy = null;
+        this._mediaProxyPort = 0;
+      });
+    } catch (e) { /* ignore */ }
     return this._mediaProxyPort;
+  }
+
+  /** 本机服务的查询串令牌；供所有 127.0.0.1 地址拼接 */
+  async proxyTokenParam() {
+    await this.ensureMediaProxy();
+    return "t=" + this._proxyToken;
   }
 
   /** 把 CDN 地址换成走本机代理的地址 */
   async mediaProxyUrl(raw) {
     if (!raw) return "";
     const port = await this.ensureMediaProxy();
-    return "http://127.0.0.1:" + port + "/media?u=" + encodeURIComponent(raw);
+    return "http://127.0.0.1:" + port + "/media?u=" + encodeURIComponent(raw) + "&t=" + this._proxyToken;
   }
 
   /** 磁盘上的任意音视频文件 → 本机 http 地址（file:// 与 app://local/ 在 Obsidian 里都会被拦） */
@@ -11416,78 +12173,186 @@ class VideoNoteStudio extends Plugin {
     this._localAllowed = this._localAllowed || new Set();
     this._localAllowed.add(p.toLowerCase());
     const port = await this.ensureMediaProxy();
-    return "http://127.0.0.1:" + port + "/local?p=" + encodeURIComponent(p);
+    return "http://127.0.0.1:" + port + "/local?p=" + encodeURIComponent(p) + "&t=" + this._proxyToken;
   }
 
-  /** 把内嵌的 pdf.js + 阅读器外壳解到临时目录（只做一次） */
-  async ensurePdfjsFiles() {
-    const fs = require("fs");
-    const os = require("os");
-    const nodePath = require("path");
-    const zlib = require("zlib");
-    const dir = nodePath.join(os.tmpdir(), "vns-pdfjs-6");
-    const marker = nodePath.join(dir, ".ready");
-    try { if (fs.existsSync(marker) && this._pdfjsDir === dir) return dir; } catch (e) { /* ignore */ }
-    try { if (fs.existsSync(marker)) { this._pdfjsDir = dir; return dir; } } catch (e) { /* ignore */ }
-    if (!PDFJS_BUNDLE_B64 || PDFJS_BUNDLE_B64.indexOf("__PDFJS") === 0) throw new Error("这个构建没有内嵌 PDF 阅读器（开发版请先 npm run build）");
-    const tar = zlib.gunzipSync(Buffer.from(PDFJS_BUNDLE_B64, "base64"));
-    fs.mkdirSync(dir, { recursive: true });
+  /**
+   * 解 tar（数组 [{name, data}]）。pdfjs.pack 与 npm 的 .tgz 都能用，靠 rename 映射路径。
+   */
+  readTarEntries(tar, rename) {
+    const out = [];
     let off = 0;
-    let count = 0;
     while (off + 512 <= tar.length) {
       const header = tar.subarray(off, off + 512);
       let allZero = true;
       for (let i = 0; i < 512; i += 1) { if (header[i] !== 0) { allZero = false; break; } }
       if (allZero) break;
-      const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+      const raw = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
       const sizeStr = header.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim();
       const size = parseInt(sizeStr || "0", 8) || 0;
       const dataStart = off + 512;
-      if (name && !name.includes("..")) {
-        const target = nodePath.join(dir, name);
-        fs.mkdirSync(nodePath.dirname(target), { recursive: true });
-        fs.writeFileSync(target, tar.subarray(dataStart, dataStart + size));
-        count += 1;
-      }
+      const name = rename ? rename(raw) : raw;
+      if (name && !name.includes("..")) out.push({ name, data: tar.subarray(dataStart, dataStart + size) });
       off = dataStart + Math.ceil(size / 512) * 512;
     }
-    if (!count) throw new Error("PDF 阅读器解包失败");
-    fs.writeFileSync(marker, new Date().toISOString());
+    return out;
+  }
+
+  /** 带超时的二进制下载 */
+  async fetchBinary(url, timeoutMs) {
+    let timer = null;
+    try {
+      const res = await Promise.race([
+        requestUrl({ url, method: "GET", throw: false }),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("下载超时")), timeoutMs || 120000); }),
+      ]);
+      if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+      if (res.arrayBuffer) return Buffer.from(res.arrayBuffer);
+      return Buffer.from(String(res.text || ""), "utf8");
+    } finally { if (timer) clearTimeout(timer); }
+  }
+
+  /**
+   * 取 pdf.js 引擎包（gunzip 后的 tar）。
+   * 顺序：内联（开发版）→ 插件目录里的 .pack → 设置里的地址 → npm 镜像。
+   * 每一条来源都要过 PDFJS_FILES_SHA 校验，见 ensurePdfjsFiles。
+   */
+  async acquirePdfjsTar() {
+    const fs = require("fs");
+    const nodePath = require("path");
+    const zlib = require("zlib");
+    const pluginDir = this.manifest.dir
+      || nodePath.join(this.app.vault.adapter.basePath || "", this.app.vault.configDir, "plugins", this.manifest.id);
+
+    // 1) 构建时内联的（VNS_EMBED_PDFJS=1）
+    if (PDFJS_BUNDLE_B64 && PDFJS_BUNDLE_B64.indexOf("__PDFJS") !== 0) {
+      return { tar: zlib.gunzipSync(Buffer.from(PDFJS_BUNDLE_B64, "base64")), rename: null, from: "内联" };
+    }
+
+    // 2) 插件目录里已经放好的包（deploy.mjs / release 压缩包都会带）
+    for (const f of ["pdfjs.pack", "pdfjs-bundle.b64"]) {
+      const p = nodePath.join(pluginDir, f);
+      try {
+        if (!fs.existsSync(p)) continue;
+        const text = fs.readFileSync(p, "utf8").trim();
+        if (!text) continue;
+        return { tar: zlib.gunzipSync(Buffer.from(text, "base64")), rename: null, from: f };
+      } catch (e) { /* 下一个来源 */ }
+    }
+
+    // 3) 设置里指定的地址（作者自己的 release 或自建镜像）
+    const custom = String((this.settings && this.settings.pdfPackUrl) || "").trim();
+    if (custom) {
+      const buf = await this.fetchBinary(custom, 180000);
+      const text = buf.toString("utf8").trim();
+      const tar = /^[A-Za-z0-9+/=\s]+$/.test(text.slice(0, 200))
+        ? zlib.gunzipSync(Buffer.from(text, "base64"))
+        : zlib.gunzipSync(buf);
+      return { tar, rename: null, from: "设置中的地址" };
+    }
+
+    // 4) npm 镜像上的 pdfjs-dist（tgz 里路径是 package/...，映射到我们的扁平布局）
+    const mirrors = ["https://registry.npmmirror.com/", "https://registry.npmjs.org/"];
+    let lastErr = null;
+    for (const base of mirrors) {
+      try {
+        const buf = await this.fetchBinary(base + PDFJS_NPM_TARBALL, 180000);
+        return { tar: zlib.gunzipSync(buf), rename: pdfjsNpmRename, from: base };
+      } catch (e) { lastErr = e; }
+    }
+    throw new Error("拿不到 PDF 引擎包：" + ((lastErr && lastErr.message) || "所有来源都失败")
+      + "。可以在设置里填「PDF 引擎包地址」，或把 pdfjs.pack 放进插件目录。");
+  }
+
+  /** 把引擎包解到「插件目录」，并逐个文件按 PDFJS_FILES_SHA 校验 */
+  async ensurePdfjsFiles() {
+    const fs = require("fs");
+    const nodePath = require("path");
+    const crypto = require("crypto");
+    const pluginDir = this.manifest.dir
+      || nodePath.join(this.app.vault.adapter.basePath || "", this.app.vault.configDir, "plugins", this.manifest.id);
+    const dir = nodePath.join(pluginDir, "pdfjs");
+    const marker = nodePath.join(dir, ".ready");
+    const want = PDFJS_FILES_SHA || {};
+    const wantCount = Object.keys(want).length;
     this._pdfjsDir = dir;
-    console.debug("[vns] PDF 阅读器已就绪：" + count + " 个文件，" + dir);
+
+    // 已经解好且抽查通过就直接用
+    if (wantCount) {
+      try {
+        if (fs.existsSync(marker)) {
+          const man = JSON.parse(fs.readFileSync(marker, "utf8"));
+          if (man && man.v === PDFJS_PACK_VERSION && man.files) {
+            this._pdfjsManifest = man.files;
+            if (this.verifyPdfjsFile("pdf.min.mjs") && this.verifyPdfjsFile("pdf.worker.min.mjs")) return dir;
+          }
+        }
+      } catch (e) { /* 重建 */ }
+    }
+
+    const pack = await this.acquirePdfjsTar();
+    const entries = this.readTarEntries(pack.tar, pack.rename);
+    const byName = new Map(entries.filter((e) => e.data.length).map((e) => [e.name, e.data]));
+
+    const missing = [];
+    const badHash = [];
+    const files = {};
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [name, hash] of Object.entries(want)) {
+      const bytes = byName.get(name);
+      if (!bytes) { missing.push(name); continue; }
+      const got = crypto.createHash("sha256").update(bytes).digest("hex");
+      if (got !== hash) { badHash.push(name); continue; }
+      const target = nodePath.join(dir, name);
+      fs.mkdirSync(nodePath.dirname(target), { recursive: true });
+      fs.writeFileSync(target, bytes);
+      files[name] = got;
+    }
+    if (missing.length || badHash.length) {
+      throw new Error(`PDF 引擎包不完整（来源：${pack.from}）：缺 ${missing.length} 个、校验不过 ${badHash.length} 个`
+        + (missing.length ? `，例如 ${missing.slice(0, 3).join("、")}` : ""));
+    }
+    fs.writeFileSync(marker, JSON.stringify({ v: PDFJS_PACK_VERSION, at: new Date().toISOString(), files }));
+    this._pdfjsManifest = files;
+    console.debug(`[vns] PDF 引擎已就绪：${Object.keys(files).length} 个文件（来源：${pack.from}）→ ${dir}`);
     return dir;
   }
 
-  /** PDF → 内嵌阅读器的地址（file 参数指向本机 /local 流） */
-  async pdfViewerUrl(absPath, title) {
-    const p = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
-    if (!p) throw new Error("没有路径");
-    this._localAllowed = this._localAllowed || new Set();
-    this._localAllowed.add(p.toLowerCase());
-    await this.ensurePdfjsFiles();
-    const port = await this.ensureMediaProxy();
-    const fileUrl = "/local?p=" + encodeURIComponent(p);
-    return "http://127.0.0.1:" + port + "/pdfjs/viewer.html?file=" + encodeURIComponent(fileUrl) + "&title=" + encodeURIComponent(title || "");
+  /** 校验解出来的文件没被替换后再执行/加载 */
+  verifyPdfjsFile(rel) {
+    const fs = require("fs");
+    const nodePath = require("path");
+    const want = this._pdfjsManifest && this._pdfjsManifest[rel];
+    if (!want) return false;
+    try {
+      const buf = fs.readFileSync(nodePath.join(this._pdfjsDir || "", rel));
+      return require("crypto").createHash("sha256").update(buf).digest("hex") === want;
+    } catch (e) { return false; }
   }
 
-  /** 本机 pdf.js 静态资源根地址（会先解包 + 起本机服务） */
+  /** 本机 pdf.js 静态资源根地址（令牌放在路径里，子资源相对路径自动继承） */
   async pdfAssetBase() {
     await this.ensurePdfjsFiles();
     const port = await this.ensureMediaProxy();
-    return "http://127.0.0.1:" + port + "/pdfjs/";
+    return "http://127.0.0.1:" + port + "/pdfjs/" + this._proxyToken + "/";
   }
 
   /**
    * 在插件自己的渲染进程里加载 pdf.js（不走 webview，规避 Obsidian webview 里 canvas 不合成的问题）。
    * 动态 import 用 new Function 包一层，避免构建器把 import() 降级成 require()。
+   * 因为要执行这个文件，加载前先比对解包时记录的 SHA-256：目录被替换过就直接拒绝。
    */
   async loadPdfjs(base) {
     if (this._pdfjsLib) return this._pdfjsLib;
+    if (!this.verifyPdfjsFile("pdf.min.mjs")) throw new Error("PDF 引擎校验失败，已拒绝加载（可删掉插件目录下的 pdfjs 后重开）");
+    // eslint-disable-next-line no-new-func
     const dynImport = new Function("u", "return import(u)");
     const mod = await dynImport(base + "pdf.min.mjs");
     try {
       const code = await (await fetch(base + "pdf.worker.min.mjs")).text();
+      if (this._pdfWorkerUrl) { try { URL.revokeObjectURL(this._pdfWorkerUrl); } catch (e) { /* ignore */ } }
       const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      this._pdfWorkerUrl = url;
       mod.GlobalWorkerOptions.workerSrc = url;
     } catch (e) {
       mod.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
@@ -11849,6 +12714,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   async requestJson(url, headers) {
+    await hostThrottle(url);   // 同一主机最小间隔 350ms，批量时不会把接口打成刷子
     const res = await requestUrl({ url, method: "GET", throw: false, headers: headers || {} });
     const text = res.text || (res.json ? JSON.stringify(res.json) : "");
     if (res.status >= 400) throw new Error(`HTTP ${res.status} @ ${url.slice(0, 80)}: ${String(text).slice(0, 160)}`);
@@ -12182,7 +13048,7 @@ class VideoNoteStudio extends Plugin {
       material = body.slice(0, 20000);
     }
 
-    const ask = withTs
+    const defaultAsk = withTs
       ? "请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：\n" +
         "## 概要\n3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。\n" +
         "## 章节\n3-8 行，每行 `- [mm:ss] 小标题 — 一句话说明这一段讲了什么`，时间必须取自材料里出现过的 [mm:ss]，不要编造。\n" +
@@ -12195,6 +13061,8 @@ class VideoNoteStudio extends Plugin {
         "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n" +
         "## 概念\n2-6 行，每行 `- **术语**：一句话解释`。\n" +
         "## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";
+    // 设置里改过就用自定义模板；空着用上面的内置模板
+    const ask = String(this.settings.promptDeep || "").trim() || defaultAsk;
 
     const out = await chat(this.settings, [
       { role: "system", content: sys },
@@ -12402,7 +13270,7 @@ class VideoNoteStudio extends Plugin {
     await ensureFolder(this.app, targetDir);
     const path = uniquePath(this.app, targetDir, slug(meta.title));
     const file = await this.app.vault.create(path, md);
-    this.noteIndex.set(url, path);
+    this.rememberNote(url, path);
     // 概要 + 时间戳存到隐藏目录，供播放器下方面板读取
     await this.savePanelData(link, {
       title: meta.title,
@@ -12431,10 +13299,19 @@ class VideoNoteStudio extends Plugin {
     const tags = ["videos"];
     if (this.settings.clipperCompat) tags.push(this.settings.clipperTags || "clippings");
 
-    // 只写用户要的 5 个字段：title / source / author / video_id / tags
+    // 字段刻意保持精简，但补上「能被 Dataview / Bases 筛」的几项：
+    // duration / platform / published / has_transcript / note_status
     const fm = ["---", `title: ${fmValue(meta.title)}`, `source: ${fmValue(link.url)}`];
     if (meta.author) fm.push(`author: [${fmValue(meta.author)}]`);
     if (link.id) fm.push(`video_id: ${link.id}`);
+    const platform = platformOf(link);
+    if (platform) fm.push(`platform: ${platform}`);
+    const dur = Number(meta.duration || (link && link.duration) || 0);
+    if (dur > 0) fm.push(`duration: ${Math.round(dur)}`);
+    if (meta.published) fm.push(`published: ${fmValue(String(meta.published).slice(0, 32))}`);
+    fm.push(`has_transcript: ${(parts.transcript && parts.transcript.length) ? "true" : "false"}`);
+    fm.push(`note_status: ${parts.summary ? "complete" : "stub"}`);
+    fm.push(`created: ${today}`);
     fm.push("tags:");
     for (const t of tags) fm.push(`  - ${t}`);
     fm.push("---", "");
@@ -12607,22 +13484,80 @@ class VideoNoteStudio extends Plugin {
   }
 
   /* ---------- Web Clipper 兼容 ---------- */
+  /** 播放进度的键：优先用归一化后的视频地址，本地文件用路径 */
+  progressKey(link) {
+    if (!link) return "";
+    if (link.url) return canonicalUrl(link.url);
+    if (link.path) return String(link.path).toLowerCase();
+    return String(link.id || "");
+  }
+
+  readProgress(link) {
+    const key = this.progressKey(link);
+    if (!key) return null;
+    const all = this.settings.playProgress || {};
+    return all[key] || null;
+  }
+
+  /** 记住播放位置；超过 300 条就按时间淘汰最旧的 */
+  async saveProgress(link, t, d) {
+    const key = this.progressKey(link);
+    if (!key || !isFinite(t)) return;
+    const all = this.settings.playProgress || (this.settings.playProgress = {});
+    all[key] = { t: Math.floor(t), d: isFinite(d) ? Math.floor(d) : 0, at: Date.now() };
+    const keys = Object.keys(all);
+    if (keys.length > 300) {
+      keys.sort((a, b) => (all[a].at || 0) - (all[b].at || 0));
+      for (const k of keys.slice(0, keys.length - 300)) delete all[k];
+    }
+    try { await this.saveSettings(); } catch (e) { /* ignore */ }
+  }
+
+  /** 索引查询：写和读都先归一化，同一视频的 ?t= / 尾斜杠不会变成两条 */
+  lookupNote(url) {
+    if (!url) return undefined;
+    return this.noteIndex.get(canonicalUrl(url)) || this.noteIndex.get(String(url));
+  }
+
+  /** 索引写入（唯一入口，保证键已归一化） */
+  rememberNote(url, path) {
+    if (!url) return;
+    this.noteIndex.set(canonicalUrl(url), path);
+  }
+
+  /**
+   * 重建索引：走 metadataCache，不读文件正文。
+   * 旧实现对所有 md 做 cachedRead 只为取 frontmatter 的 source，几千篇笔记要等好几秒。
+   */
   async rebuildIndex() {
     this.noteIndex.clear();
-    for (const f of this.app.vault.getMarkdownFiles()) {
-      try {
-        const head = await this.app.vault.cachedRead(f);
-        if (!/^source:/m.test(head)) continue;
-        const m = head.match(/^source:\s*"?([^"\n]+)"?/m);
-        if (!m) continue;
-        const url = m[1].trim();
-        if (/bilibili\.com|youtube\.com|youtu\.be|douyin\.com/.test(url)) this.noteIndex.set(url, f.path);
-      } catch (e) { /* ignore */ }
+    const files = this.app.vault.getMarkdownFiles();
+    for (const f of files) {
+      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+      const url = fm && (fm.source || fm.url || fm.video);
+      if (!url) continue;
+      const key = canonicalUrl(String(url));
+      if (!key) continue;
+      if (/bilibili\.com|youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com/.test(key)) this.noteIndex.set(key, f.path);
+    }
+    // metadataCache 还没就绪时（首次启动）过几秒补建一次，避免索引为空
+    if (!this.noteIndex.size && files.length && !this._indexRetried) {
+      this._indexRetried = true;
+      setTimeout(() => { try { this.rebuildIndex(); } catch (e) { /* ignore */ } }, 4000);
     }
     console.debug(`[vns] 索引到 ${this.noteIndex.size} 篇视频笔记`);
   }
 
-  reindexFile() { /* 重命名后索引会在下次启动重建，这里保持轻量 */ }
+  /** 文件改名：把索引里指向旧路径的键改到新路径；内容变化则重新登记 */
+  reindexFile(file, oldPath) {
+    if (!file || file.extension !== "md") return;
+    if (oldPath) {
+      for (const [k, v] of this.noteIndex) if (v === oldPath) this.noteIndex.set(k, file.path);
+    }
+    const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    const url = fm && (fm.source || fm.url || fm.video);
+    if (url) this.rememberNote(String(url), file.path);
+  }
 
   async enrichClippings() {
     const folder = this.settings.inboxFolder;

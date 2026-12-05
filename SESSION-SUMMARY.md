@@ -1,3 +1,5 @@
+> 历史归档：本文件记录 0.9.9–0.9.42 的开发过程，当前版本 1.0.1，最新变更见 CHANGELOG.md。
+
 # 会话总结 · Video Note Studio（2026-11-28 → 2026-12-01）
 
 > 这是一份**开发会话记录**，不是插件对外的 README。产品说明见 [README.md](README.md)。
@@ -212,7 +214,7 @@ writeHabitNote 升级：把 counters + 最近事件喂给模型，输出「使�
 
 ### 7. 发布与仓库同步
 
-- main 分支已更新（commit 1acd34e7），release  .9.42 三个资产与本地字节一致（main.js 3793237 / styles.css 67784 / manifest 458）。
+- main 分支已更新（commit 1acd34e7），release v0.9.42 三个资产与本地字节一致（main.js 3793237 / styles.css 67784 / manifest 458）。
 - **发布脚本**（本机没有 git，用 GitHub API）：拿 ~/.dsh/.dsh-github-connect/auth.json 里的 token，走 git/blobs → git/trees → git/commits → refs/heads/main，再 POST /releases + uploads.github.com 传资产。脚本在 %TEMP%\vns-publish-*.ps1（token 只在进程内用，不落盘、不打印）。
 - 坑：PowerShell 5.1 跑无 BOM 的 UTF-8 脚本会把中文解释成乱码导致语法错误 → **发布脚本一律写纯英文**；Invoke-WebRequest -InFile 必须加 -UseBasicParsing（否则 NullReferenceException）。
 

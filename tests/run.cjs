@@ -383,29 +383,130 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("J8 文档视图带 reader-doc 变体，切走后会清掉", /addClass\("vns-reader-doc"\)/.test(src) && /removeClass\("vns-reader-doc"\)/.test(src));
   ok("J9 本地音视频仍走统一播放器（不进入阅读模式）", /async loadLocalPath[\s\S]{0,1200}?mountNativePlayer\(url, \{ startAt, title \}\)/.test(src));
 
-  /* ---------------- P. 内嵌 PDF 阅读器（pdf.js） ---------------- */
-  ok("P1 源码里有 pdf.js 内嵌占位符与解包方法", /const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";/.test(src) && /async ensurePdfjsFiles\(\)/.test(src));
+  /* ---------------- P. PDF 阅读器（pdf.js，引擎外置） ---------------- */
+  ok("P1 源码里有 pdf.js 占位符与解包方法", /const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";/.test(src) && /async ensurePdfjsFiles\(\)/.test(src));
   ok("P2 本机静态资源路由 /pdfjs/*", /\/pdfjs\\\//.test(src) && /pdfRel\[1\]/.test(src));
-  ok("P3 阅读器地址指向 viewer.html 并带上 /local 流", /\/pdfjs\/viewer\.html\?file=/.test(src) && /const fileUrl = "\/local\?p=" \+ encodeURIComponent\(p\)/.test(src));
+  ok("P3 阅读器资源根带会话令牌、PDF 走 /local 流", /\/pdfjs\/" \+ this\._proxyToken \+ "\//.test(src) && /"\/local\?p=" \+ encodeURIComponent\(p\) \+ "&t=" \+ this\._proxyToken/.test(src));
   ok("P4 内嵌阅读器失败时仍有复制/系统打开兜底", /pdfFallbackChoice/.test(src) && /importPdfToVault/.test(src) && /openWithSystem/.test(src));
   const bundleFile = path.join(ROOT, "pdfjs-bundle.b64");
   const bundleB64 = fs.existsSync(bundleFile) ? fs.readFileSync(bundleFile, "utf8").trim() : "";
-  ok("P5 产物里真的内联了 pdf.js 包", bundleB64.length > 1000000 && artifact.includes(bundleB64.slice(0, 64)) && !artifact.includes("__PDFJS_BUNDLE_B64__"), String(artifact.length));
+  const packFile = path.join(ROOT, "pdfjs.pack");
+  const packB64 = fs.existsSync(packFile) ? fs.readFileSync(packFile, "utf8").trim() : "";
   {
     let tarLen = 0;
-    try { tarLen = require("zlib").gunzipSync(Buffer.from(bundleB64, "base64")).length; } catch (e) { tarLen = 0; }
-    ok("P6 内嵌包可 gzip 解压且含阅读器文件", tarLen > 1000000 && require("zlib").gunzipSync(Buffer.from(bundleB64, "base64")).toString("utf8").indexOf("viewer.html") >= 0, String(tarLen));
+    let tarText = "";
+    try {
+      const tar = require("zlib").gunzipSync(Buffer.from(bundleB64, "base64"));
+      tarLen = tar.length;
+      tarText = tar.toString("latin1");
+    } catch (e) { tarLen = 0; }
+    ok("P5 引擎包可 gzip 解压且含 pdf.js 核心", tarLen > 1000000 && tarText.indexOf("pdf.min.mjs") >= 0, String(tarLen));
+  }
+  let pdfMinSha = "";
+  try {
+    const tar = require("zlib").gunzipSync(Buffer.from(bundleB64, "base64"));
+    let off = 0;
+    while (off + 512 <= tar.length) {
+      const h = tar.subarray(off, off + 512);
+      let zero = true;
+      for (let i = 0; i < 512; i += 1) if (h[i]) { zero = false; break; }
+      if (zero) break;
+      const name = h.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+      const size = parseInt(h.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim() || "0", 8) || 0;
+      const start = off + 512;
+      if (name === "pdf.min.mjs") pdfMinSha = require("crypto").createHash("sha256").update(tar.subarray(start, start + size)).digest("hex");
+      off = start + Math.ceil(size / 512) * 512;
+    }
+  } catch (e) { pdfMinSha = ""; }
+  ok("P6 产物不再内联引擎，改为文件清单（含 pdf.min.mjs 的 SHA-256）", !artifact.includes(bundleB64.slice(0, 64))
+    && artifact.length < 1200000
+    && !!pdfMinSha
+    && artifact.includes(pdfMinSha)
+    && /acquirePdfjsTar/.test(src)
+    && packB64.length > 1000000, `artifact=${artifact.length} pack=${packB64.length} sha=${pdfMinSha.slice(0, 12)}`);
+
+  // P7：产物里的清单必须和 pdfjs.pack 完全对得上（这是运行时解包的前提）
+  {
+    let manifest = {};
+    const at = artifact.indexOf('"pdf.min.mjs":"');
+    if (at >= 0) {
+      let start = at;
+      while (start > 0 && artifact[start] !== "{") start -= 1;
+      let depth = 0;
+      let end = -1;
+      for (let i = start; i < Math.min(artifact.length, start + 200000); i += 1) {
+        if (artifact[i] === "{") depth += 1;
+        else if (artifact[i] === "}") { depth -= 1; if (!depth) { end = i + 1; break; } }
+      }
+      if (end > 0) { try { manifest = JSON.parse(artifact.slice(start, end)); } catch (e) { manifest = {}; } }
+    }
+    const names = Object.keys(manifest);
+    let okCount = 0;
+    let mismatch = 0;
+    let missingName = "";
+    try {
+      const tar = require("zlib").gunzipSync(Buffer.from(packB64, "base64"));
+      const seen = new Map();
+      let off = 0;
+      while (off + 512 <= tar.length) {
+        const h = tar.subarray(off, off + 512);
+        let zero = true;
+        for (let i = 0; i < 512; i += 1) if (h[i]) { zero = false; break; }
+        if (zero) break;
+        const name = h.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+        const size = parseInt(h.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim() || "0", 8) || 0;
+        const start = off + 512;
+        if (name && size) seen.set(name, tar.subarray(start, start + size));
+        off = start + Math.ceil(size / 512) * 512;
+      }
+      for (const n of names) {
+        const bytes = seen.get(n);
+        if (!bytes) { if (!missingName) missingName = n; continue; }
+        const got = require("crypto").createHash("sha256").update(bytes).digest("hex");
+        if (got === manifest[n]) okCount += 1;
+        else mismatch += 1;
+      }
+    } catch (e) { missingName = "pack 解不开"; }
+    ok("P7 引擎清单与 pdfjs.pack 逐文件对得上", names.length > 150 && okCount === names.length && mismatch === 0,
+      `清单 ${names.length}，匹配 ${okCount}，不符 ${mismatch}，缺 ${missingName}`);
+    ok("P7b 清单包含运行必需的核心文件", ["pdf.min.mjs", "pdf.worker.min.mjs", "pdf_viewer.css", "pdf_viewer.mjs"].every((n) => !!manifest[n])
+      && Object.keys(manifest).filter((n) => n.startsWith("cmaps/")).length > 50);
   }
 
   /* ---------------- Q. 内置 PDF 阅读器（插件内渲染） ---------------- */
   ok("Q1 用动态 import 加载 pdf.js + Blob worker", /new Function\("u", "return import\(u\)"\)/.test(src) && /URL\.createObjectURL\(new Blob/.test(src));
-  ok("Q2 本机静态资源与 /local 都带 CORS", /Access-Control-Allow-Origin": "\*"/.test(src) && /"Access-Control-Allow-Origin": "\*"/.test(src));
+  ok("Q2 本机服务必须带会话令牌、校验 Host/Origin，且不再放 CARO *", !/Access-Control-Allow-Origin": "\*"/.test(src)
+    && /originBlocked/.test(src)
+    && /bad host/.test(src)
+    && /searchParams\.get\("t"\) !== TOKEN/.test(src)
+    && /\[0-9a-f\]\{48\}/.test(src));
+  ok("Q2b pdf.js 解到插件目录并校验 SHA-256 后再 import", /this\.manifest\.dir/.test(src) && /verifyPdfjsFile\("pdf\.min\.mjs"\)/.test(src) && !/os\.tmpdir\(\), "vns-pdfjs/.test(src));
   ok("Q3 在插件 DOM 里渲染（不建 webview）", /vns-pdf-doc/.test(src) && /pageEl\.createEl\("canvas"\)/.test(src) && !/createDouyinWebview\(this\.stage, url, "web"\)/.test(src));
   ok("Q4 有翻页/缩放/文本层控件", /vns-pdf-page-no/.test(src) && /vns-pdf-zoom/.test(src) && /TextLayerBuilder/.test(src));
   ok("Q5 老配置一次性迁移到内置阅读器", /pdfEmbeddedMigrated/.test(src));
   ok("Q6 内置阅读器失败仍有复制/系统打开兜底", /pdfFallbackChoice\(abs, title, "内置阅读器打不开/.test(src));
 
-  /* ---------------- 收尾 ---------------- */
+  /* ---------------- R. 1.1 新增能力 ---------------- */
+  ok("R1 逐字稿跟随播放高亮", /followTranscript\(/.test(src) && /dataset\.vnsStart/.test(src)
+    && /is-current/.test(src) && /vns-ts-row\.is-current/.test(cssText));
+  ok("R2 播放进度与倍速记忆", /readProgress\(/.test(src) && /async saveProgress\(/.test(src)
+    && /restoreProgress\(/.test(src) && /playRate/.test(src) && /playProgress/.test(src));
+  ok("R3 截帧入笔记", /async captureFrame\(/.test(src) && /saveFrameImage\(/.test(src)
+    && /createBinary\(path, bytes\)/.test(src) && /toDataURL\("image\/png"\)/.test(src));
+  ok("R4 frontmatter 扩字段", /platform: \$\{platform\}/.test(src) && /duration: \$\{Math\.round\(dur\)\}/.test(src)
+    && /has_transcript:/.test(src) && /note_status:/.test(src) && /function platformOf\(/.test(src));
+  ok("R5 视频笔记索引页与 Anki 导出", /buildVideoNoteIndex\(/.test(src) && /exportQuotesToAnki\(/.test(src)
+    && /视频笔记索引\.md/.test(src) && /Front,Back/.test(src));
+  ok("R6 PDF 全文搜索与目录大纲", /getOutline\(\)/.test(src) && /doSearch\(/.test(src)
+    && /vns-pdf-side-row/.test(src) && /vns-pdf-side \{/.test(cssText));
+  ok("R7 提示词模板与备用模型回退", /promptDeep/.test(src) && /fallbackModel/.test(src)
+    && /主模型失败，改用备用模型/.test(src));
+  ok("R8 批量并发与平台节流", /async function mapLimit\(/.test(src) && /makeHostThrottle/.test(src)
+    && /await hostThrottle\(url\)/.test(src));
+  ok("R9 就当前视频提问（基于逐字稿）", /askAboutVideo\(/.test(src) && /showAnswer\(/.test(src)
+    && /逐字稿：\\n/.test(src));
+  ok("R10 pdf.js 引擎外置：清单 + 多来源获取", /PDFJS_FILES_SHA/.test(src) && /acquirePdfjsTar/.test(src)
+    && /pdfjs\.pack/.test(src) && /registry\.npmmirror\.com/.test(src) && /pdfPackUrl/.test(src));
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }

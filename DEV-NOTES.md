@@ -1,33 +1,46 @@
 # Video Note Studio —— 二次开发工作目录
 
-> **2026-11-30 代码精简（0.9.22 线，未改版本号）**
+> **适用版本：1.1.0（2026-12-05）**
 >
-> - 删除 8 处死代码：`biliEmbedUrl` / `hidePlayerMsg` / `openNote` / `loadFolderViaDom` / `ensureFavBinary` / `leaveDouyinFolder` / `resolveLink` / `localModelReady`（全文件仅剩定义、零调用点）。
-> - 开发遗留文件移出仓库到 `..\_vns-dev-archive\0.9.22\`：`qrcode.js`（已内联进 main.js）、`_player_block.js`（旧播放器实现）、`smoke-test.js` / `test-extract.js`（被 `tests/` 取代）。
-> - 新增离线测试：`node tests/run.cjs`（46 项）与 `node tests/dist-load.cjs`（三文件独立加载验证）。
-> - 保留 `embed-asr.js`（改完 asr_bridge.py 后重新内嵌用）与 `.smoke-asr.py`。
+> - 当前版本 **1.1.0**：`manifest.json` / `package.json` / `README.md` / `CHANGELOG.md` 已同步（测试 A8/A8b 会校验四处一致）。
+> - 测试规模：`tests/run.cjs` **130 项** + `tests/proxy.cjs` **15 项代理行为测试** + `tests/dist-load.cjs`（三文件独立加载 + **真跑一遍 PDF 引擎解包**）+ `tests/settings-render.cjs`（设置页渲染）；`npm test` 串跑这四条。
+> - 源码 `src/main.js` 约 **1.3 万行**；`node build.mjs` 产出 `main.js`（**约 400 KB**）。
+>
+> **发版必读：产物是两个文件，不是一个**
+>
+> - `main.js`（约 400 KB）：插件本体 + 206 个 PDF 文件的 SHA-256 清单。
+> - `pdfjs.pack`（约 3.3 MB）：PDF 引擎包，**必须作为 Release 资产一起上传**。
+> - 社区市场安装只会拿到 `manifest.json / main.js / styles.css`；引擎在首次打开 PDF 时按顺序取：插件目录里的 `pdfjs.pack` → 设置里「PDF 引擎包地址」→ npm 镜像。取到后解到 `<插件目录>/pdfjs/` 并逐文件校验，之后离线可用。
+> - `node deploy.mjs` 会把 `pdfjs.pack` 一起同步到库里，所以本机开发永远不用等下载。
+> - 想回到「全部塞进 main.js」的老形态：`VNS_EMBED_PDFJS=1 node build.mjs`。
+>
+> **历史留档（已过期，勿据此判断当前状态）**
+>
+> - 2026-11-30 做过一轮代码精简（当时称「0.9.22 线」，未改版本号）：删掉 8 处死代码；`qrcode.js` / `_player_block.js` / `smoke-test.js` / `test-extract.js` 移出仓库到 `..\_vns-dev-archive\0.9.22\`；当时 `tests/run.cjs` 是 46 项。
+> - 2026-12-05 的 1.0.2 那批：媒体服务加会话令牌、pdf.js 改解到插件目录、`onunload` 补齐清理、索引改走 `metadataCache`、批量可取消、CSS 接入主题令牌。
 
 上游仓库：https://github.com/FlowerSea111222/obsidian-video-note-studio
-当前基线：`de3cb0a`（main 分支，v0.6.1，2026-11-26 拉取）
+当前基线：`main` 分支 **v1.1.0**（0.9.22 时代记的 `de3cb0a` / v0.6.1 基线已过期，不要再引用）
 
 ## 1. 目录说明
 
 | 路径 | 作用 |
 | --- | --- |
-| `main.js` | **产物即源码**：单文件 CommonJS（4015 行，140 KB），插件全部逻辑都在这里，没有构建步骤 |
-| `manifest.json` | 插件清单（id `video-note-studio`，v0.6.1，桌面端专用） |
+| `main.js` | **构建产物**：`src/main.js` 经 esbuild 压缩（约 400 KB，内嵌二维码库 / asr 脚本 / PDF 文件清单），社区分发与 `deploy.mjs` 都用它，不要手改 |
+| `pdfjs.pack` | **构建产物**：PDF 引擎包（base64 gzip tar，约 3.3 MB），必须作为 Release 资产上传，不要手改 |
+| `manifest.json` | 插件清单（id `video-note-studio`，v1.1.0，桌面端专用） |
 | `styles.css` | 播放器与设置界面样式 |
 | `asr_bridge.py` | 本地转录桥（yt-dlp → ffmpeg → faster-whisper → OpenCC 简繁统一），也内嵌了一份在 main.js |
-| `smoke-test.js` | 上游自带的冒烟脚本，`node smoke-test.js` |
-| `deploy.mjs` | 本机新增：把上面 4 个文件同步到 Obsidian 插件目录 |
+| `smoke-test.js` | 已移除（被 `tests/` 取代） |
+| `deploy.mjs` | 本机新增：把 manifest / main.js / styles.css / asr_bridge.py（+ 有则 pdfjs.pack）同步到 Obsidian 插件目录 |
 | `README.md` / `SUBMIT-TO-COMMUNITY.md` / `LICENSE` | 上游原文（MIT） |
 
-上游只有 `main` 一个分支、没有 tag、没有 `package.json` / `src/`，所以**二次开发直接改 `main.js`**（改动前先 `git diff`，方便对照上游）。
+上游只有 `main` 一个分支、没有 tag；本仓库自 0.9.23 起有 `src/` + `build.mjs`，所以**改 `src/main.js` 再 build**，不要手改产物 `main.js`。
 
 ## 2. 安装位置（已生效）
 
 ```
-C:\Users\Administrator\Documents\Obsidian Vault\.obsidian\plugins\video-note-studio\
+%OBSIDIAN_VAULT%\.obsidian\plugins\video-note-studio\
     manifest.json  main.js  styles.css  asr_bridge.py  data.json(运行时生成)
 ```
 
@@ -41,7 +54,7 @@ Obsidian 端已做的事：`community-plugins.json` 里已追加 `"video-note-st
 
 ```bash
 npm run build      # src/main.js → main.js（压缩 + 产物自检）
-npm test           # 52 项离线单测 + 三文件独立加载 + 设置页渲染
+npm test           # 118 项离线单测 + 15 项代理行为测试 + 三文件独立加载 + 设置页渲染
 node deploy.mjs    # 把产物同步到 vault 插件目录
 node deploy.mjs --check   # 只校验文件齐全，不复制
 ```
@@ -49,7 +62,7 @@ node deploy.mjs --check   # 只校验文件齐全，不复制
 依赖只需装一次：`npm install`（仅 devDependency esbuild，不进分发包）。
 
 然后回 Obsidian：`Ctrl+R`（或命令面板搜 `Reload app`）重载插件。
-`deploy.mjs` 默认 vault 路径写死为上面那个，可用环境变量覆盖：
+`deploy.mjs` **不再假设任何默认库路径，必须用 `OBSIDIAN_VAULT` 环境变量指定库路径**：
 
 ```bash
 OBSIDIAN_VAULT="D:\其它 Vault" node deploy.mjs
@@ -369,11 +382,14 @@ CSS: font-size: calc(var(--text-scale-factor) * var(--font-height))
 坑：`mid` 要从 `settings.biliUser.mid` 或 Cookie 的 `DedeUserID` 拿，**不能从收藏夹 id 推**；
 「全部收藏」没有对应接口，只能一个夹一个夹看；`-352/-412` 是风控，`-101` 是登录过期。
 
-### 9.3 deploy.mjs 的默认 vault 路径不对
+### 9.3 deploy.mjs 必须用 OBSIDIAN_VAULT 指定库路径
 
-`deploy.mjs` 里默认 `C:\Users\Administrator\Documents\Obsidian Vault`，本机是 `C:\Users\13793\...`。
-必须：`$env:OBSIDIAN_VAULT="C:\Users\13793\Documents\Obsidian Vault"; node deploy.mjs`。
-另外 `npm test` 有一条 `A8b` 会校验 **README 更新日志顶部版本 == manifest 版本**，bump 版本时记得同步 README。
+早期 `deploy.mjs` 里写死过 `C:\Users\Administrator\Documents\Obsidian Vault`（**已过期，勿再参考**）；那台机器的用户名和库路径与本机都对不上。现在**必须**先给环境变量再跑：
+
+`$env:OBSIDIAN_VAULT="C:\Users\13793\Documents\Obsidian Vault"; node deploy.mjs`
+
+没有 `OBSIDIAN_VAULT` 时脚本无法确定目标库路径，先设变量（当前 shell 有效）再执行；`.obsidian\plugins\video-note-studio\` 由脚本自己拼。
+另外 `npm test` 的 `A8b` 会校验 **README `## 更新日志` 下的第一个版本号 == `manifest.json` 版本**，bump 时同步 README、`CHANGELOG.md` 与 `package-lock.json`。
 
 ### 9.4 本机没法抢 Obsidian 前台（自动化验证的限制）
 

@@ -1,17 +1,23 @@
 // 构建：src/main.js（可读源码）→ main.js（压缩产物，社区分发用）
 // 只做“压缩”不做“打包”：require("obsidian") 等一律保持原样，产物仍是单文件 CommonJS。
-// 内嵌资源：asr_bridge（源码里就是 base64）+ pdf.js 阅读器（构建时从 pdfjs-bundle.b64 内联）。
-// 注意：这里用 esbuild.build(stdin) 而不是 transform()——大输入时 transform 在 Windows 上
-// 会因临时目录清理失败报 “Access is denied”。
+//
+// pdf.js 默认**外置**：产物只带一份「文件 → SHA-256」清单（约 16 KB），
+// 真正的引擎包另外产出 pdfjs.pack（base64 的 gzip tar），随 release 一起发。
+//   想回到「全部塞进 main.js」的老样子：VNS_EMBED_PDFJS=1 npm run build
 import { readFileSync, writeFileSync, statSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { gunzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import * as esbuild from "esbuild";
 
 const SRC = "src/main.js";
 const OUT = "main.js";
 const BUNDLE_FILE = "pdfjs-bundle.b64";
+const PACK_OUT = "pdfjs.pack";
 const MARK = '"__PDFJS_BUNDLE_B64__"';
+const SHA_MARK = '"__PDFJS_FILES_SHA__"';
 const BANNER = "/* Video Note Studio — 由 src/main.js 压缩生成，请勿直接编辑（源码见仓库 src/main.js） */";
+const EMBED = process.env.VNS_EMBED_PDFJS === "1";
 
 if (!existsSync(BUNDLE_FILE)) {
   console.log("没有 " + BUNDLE_FILE + "，先生成…");
@@ -19,12 +25,52 @@ if (!existsSync(BUNDLE_FILE)) {
 }
 const pdfjsB64 = readFileSync(BUNDLE_FILE, "utf8").trim();
 
+/** 解 tar，返回 [{name, data}] */
+function readTar(tar) {
+  const out = [];
+  let off = 0;
+  while (off + 512 <= tar.length) {
+    const header = tar.subarray(off, off + 512);
+    let allZero = true;
+    for (let i = 0; i < 512; i += 1) { if (header[i] !== 0) { allZero = false; break; } }
+    if (allZero) break;
+    const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+    const size = parseInt(header.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim() || "0", 8) || 0;
+    const dataStart = off + 512;
+    if (name && !name.endsWith("/")) out.push({ name, data: tar.subarray(dataStart, dataStart + size) });
+    off = dataStart + Math.ceil(size / 512) * 512;
+  }
+  return out;
+}
+
+// 生成「文件 → SHA-256」清单：运行时无论从哪个来源拿到文件，都按它校验
+const tar = gunzipSync(Buffer.from(pdfjsB64, "base64"));
+const files = {};
+// 自己写的 viewer 外壳（viewer.html/js/css）已经不用了，不进清单
+const SKIP = new Set(["viewer.html", "viewer.js", "viewer.css"]);
+for (const e of readTar(tar)) {
+  if (!e.data.length || SKIP.has(e.name)) continue;
+  files[e.name] = createHash("sha256").update(e.data).digest("hex");
+}
+const fileCount = Object.keys(files).length;
+if (!fileCount) { console.error("pdfjs 包解析不出任何文件"); process.exit(1); }
+
 let source = readFileSync(SRC, "utf8");
 if (source.indexOf(MARK) < 0) {
   console.error("src/main.js 里找不到 PDFJS 占位符 " + MARK);
   process.exit(1);
 }
-source = source.replace(MARK, JSON.stringify(pdfjsB64));
+if (source.indexOf(SHA_MARK) < 0) {
+  console.error("src/main.js 里找不到清单占位符 " + SHA_MARK);
+  process.exit(1);
+}
+const markCount = source.split(MARK).length - 1;
+if (markCount !== 1) {
+  console.error("PDFJS 占位符应恰好出现 1 次，实际 " + markCount + " 次");
+  process.exit(1);
+}
+source = source.replace(SHA_MARK, JSON.stringify(JSON.stringify(files)));
+source = source.replace(MARK, EMBED ? JSON.stringify(pdfjsB64) : '""');
 
 const t0 = Date.now();
 const result = await esbuild.build({
@@ -44,15 +90,16 @@ const code = BANNER + "\n" + result.outputFiles[0].text;
 // 产物自检
 const asrB64 = /const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]{40})/.exec(source);
 const asrHead = asrB64 ? asrB64[1] : "";
-const pdfHead = pdfjsB64.slice(0, 64);
 const checks = [
   ["module.exports", /module\.exports\s*=/.test(code)],
   ["内嵌转录脚本", asrHead.length > 0 && code.includes(asrHead)],
-  ["内嵌 PDF 阅读器", pdfHead.length > 0 && code.includes(pdfHead)],
-  ["PDF 阅读器路由", code.includes("/pdfjs/viewer.html")],
+  ["PDF 文件清单", code.includes(Object.keys(files)[0]) && code.includes("pdf.min.mjs")],
+  ["PDF 阅读器路由", code.includes("/pdfjs/") && code.includes("bad token")],
   ["协议处理器注册", code.includes("registerObsidianProtocolHandler")],
   ["插件生命周期", code.includes("onload") && code.includes("onunload")],
+  ["PDF 获取来源", code.includes("pdfjs.pack") && code.includes("acquirePdfjsTar")],
 ];
+if (!EMBED) checks.push(["产物不再内联 pdf.js", !code.includes(pdfjsB64.slice(0, 64))]);
 const bad = checks.filter(([, ok]) => !ok).map(([n]) => n);
 if (bad.length) {
   console.error("构建产物校验失败：" + bad.join("、"));
@@ -60,9 +107,10 @@ if (bad.length) {
 }
 
 writeFileSync(OUT, code, "utf8");
-const before = statSync(SRC).size;
-const after = statSync(OUT).size;
+if (!EMBED) writeFileSync(PACK_OUT, pdfjsB64, "utf8");
+
 const kb = (n) => (n / 1024).toFixed(1);
+const after = statSync(OUT).size;
 console.log(
-  `构建完成：${SRC} ${kb(before)} KB + pdf.js ${kb(pdfjsB64.length)} KB(base64) → ${OUT} ${kb(after)} KB，${Date.now() - t0} ms`,
+  `构建完成：${SRC} ${kb(statSync(SRC).size)} KB → ${OUT} ${kb(after)} KB（${fileCount} 个 PDF 文件清单，${EMBED ? "已内联引擎" : "引擎外置为 " + PACK_OUT + " " + kb(statSync(PACK_OUT).size) + " KB"}），${Date.now() - t0} ms`,
 );
