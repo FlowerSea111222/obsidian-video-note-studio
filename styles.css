@@ -289,6 +289,15 @@
 }
 .vns-ctl-play:hover { background: rgba(255, 255, 255, 0.26); }
 .vns-ctl-play:active { transform: scale(0.94); }
+/* 0.9.42：播放器控件改用 Obsidian(lucide) 图标（▶ / ⏸ / 🔊 字形风格不统一） */
+.vns-ctl-btn .svg-icon,
+.vns-ctl-btn svg { width: 15px; height: 15px; stroke-width: 2.2px; vertical-align: middle; }
+.vns-ctl-play .svg-icon,
+.vns-ctl-play svg { width: 13px; height: 13px; }
+.vns-ctl-play { display: inline-flex; align-items: center; justify-content: center; }
+.vns-wv-ctl .vns-ctl-btn { display: inline-flex; align-items: center; justify-content: center; }
+.vns-pulse-icon .svg-icon,
+.vns-pulse-icon svg { width: 52px; height: 52px; stroke-width: 1.8px; }
 .vns-ctl-time {
   font-size: 12px; font-variant-numeric: tabular-nums;
   color: rgba(255,255,255,0.92);
@@ -1442,39 +1451,70 @@ select.vns-model-select {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  row-gap: 6px;
   padding: 6px 10px;
-  background: #202024;
-  border-bottom: 1px solid #3a3a40;
+  background: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
   font-size: 12px;
-  color: #d7d7db;
+  color: var(--text-normal);
   user-select: none;
-  overflow: hidden;
+  /* 0.9.42：以前 overflow:hidden，窗口一窄「复制本页 / 复制所选 / 复制全文」直接被裁掉不可见 */
+  overflow: visible;
 }
 .vns-pdf-btn {
-  background: #2e2e34;
-  color: #e6e6ea;
-  border: 1px solid #46464e;
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  border: 1px solid var(--background-modifier-border);
   border-radius: 5px;
   padding: 2px 8px;
+  font-family: var(--font-interface);
   font-size: 12px;
   line-height: 16px;
   cursor: pointer;
   box-shadow: none;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
-.vns-pdf-btn:hover { background: #3a3a42; }
+.vns-pdf-btn:hover { background: var(--interactive-hover); color: var(--text-normal); }
+.vns-pdf-btn:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .vns-pdf-btn:disabled { opacity: 0.4; cursor: default; }
+/* 复制类按钮加一点点强调，别埋在控件堆里找不到 */
+.vns-pdf-btn.is-copy {
+  border-color: color-mix(in srgb, var(--interactive-accent) 55%, var(--background-modifier-border));
+}
+.vns-pdf-btn.is-copy:hover {
+  background: color-mix(in srgb, var(--interactive-accent) 18%, var(--interactive-hover));
+}
 .vns-pdf-page-no {
-  width: 52px;
-  background: #2e2e34;
-  border: 1px solid #46464e;
+  width: 46px;
+  background: var(--interactive-normal);
+  border: 1px solid var(--background-modifier-border);
   border-radius: 5px;
-  color: #e6e6ea;
+  color: var(--text-normal);
   padding: 1px 4px;
   font-size: 12px;
   text-align: center;
 }
-.vns-pdf-count, .vns-pdf-zoom { opacity: 0.75; min-width: 34px; text-align: center; }
+.vns-pdf-count, .vns-pdf-zoom { opacity: 0.75; min-width: 30px; text-align: center; }
+/* 扫描件（没有文本层）提示 */
+.vns-pdf-notext {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  max-width: 78%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--background-modifier-message, rgba(20, 20, 24, 0.92));
+  color: var(--text-on-accent, #fff);
+  font-size: 12px;
+  line-height: 1.6;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  z-index: 5;
+  text-align: center;
+}
 .vns-pdf-title {
   margin-left: auto;
   overflow: hidden;
@@ -1575,10 +1615,13 @@ select.vns-model-select {
   -webkit-user-select: none;
 }
 .vns-pdf-page .textLayer.selecting .endOfContent { top: 0; }
-/* 选中文字后浮出的「复制」小气泡 */
+/* 选中文字后浮出的「复制」小气泡
+   0.9.42：Obsidian 1.15 自己也会在选区上方弹一条工具栏（AI 搜索/复制/翻译…），
+   原来 z-index 只有 60 又被摆在选区正上方，正好被它盖住 —— 用户看到的是
+   「选中了但没有任何复制入口」。改成更高层级 + 摆在选区下方。 */
 .vns-pdf-selbar {
   position: fixed;
-  z-index: var(--layer-popover, 60);
+  z-index: 9999;
   display: flex;
   gap: 6px;
   align-items: center;
@@ -1587,7 +1630,8 @@ select.vns-model-select {
   background: var(--background-modifier-message, rgba(30, 30, 30, 0.94));
   color: var(--text-on-accent, #fff);
   font-size: 12px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-interface);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
   cursor: pointer;
   user-select: none;
 }
@@ -1704,3 +1748,153 @@ select.vns-model-select {
 .vns-fav-icon-btn:active { transform: translateY(0.5px); }
 .vns-fav-mode { min-width: 62px; }
 .vns-fav-foot .vns-fav-hint { margin-left: auto; }
+
+/* ============================================================================
+   0.9.42 · 按钮统一（修「生成」类按钮黑字 / 字体不统一）
+   —— 插件里按钮散布在播放器、卡片墙、弹窗、设置卡片里，之前各自吃主题或 UA 默认值，
+      出现「生成笔记 / 生成 Canvas」这类按钮文字变黑、字号跳变。
+   ============================================================================ */
+.vns-root button,
+.vns-actionbar button,
+.vns-bili-content button,
+.vns-fav-view button,
+.vns-fav-tools button,
+.vns-fav-foot button,
+.vns-fav-actions button,
+.vns-fav-card-actions button,
+.vns-pdf-bar button,
+.vns-feedback-card button {
+  font-family: var(--font-interface);
+  letter-spacing: 0.2px;
+  text-transform: none;
+  text-rendering: optimizeLegibility;
+}
+/* 主按钮（mod-cta / is-accent）统一：accent 底 + on-accent 字，别再继承 --text-normal */
+.vns-actionbar button.mod-cta,
+.vns-actionbar button.is-accent,
+.vns-root button.mod-cta,
+.vns-root button.is-accent,
+.vns-bili-content button.mod-cta,
+.vns-fav-view button.mod-cta,
+.vns-fav-tools button.mod-cta,
+.vns-fav-tools button.is-accent,
+.vns-fav-foot button.mod-cta,
+.vns-fav-actions button.mod-cta,
+.vns-fav-card-actions button.mod-cta,
+.vns-fav-card-actions button.is-accent,
+.vns-feedback-card button.mod-cta,
+.vns-pdf-bar button.mod-cta {
+  background: var(--vns-accent);
+  border-color: transparent;
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+.vns-actionbar button.mod-cta:hover,
+.vns-actionbar button.is-accent:hover,
+.vns-root button.mod-cta:hover,
+.vns-root button.is-accent:hover,
+.vns-bili-content button.mod-cta:hover,
+.vns-fav-view button.mod-cta:hover,
+.vns-fav-tools button.mod-cta:hover,
+.vns-fav-tools button.is-accent:hover,
+.vns-fav-foot button.mod-cta:hover,
+.vns-fav-actions button.mod-cta:hover,
+.vns-fav-card-actions button.mod-cta:hover,
+.vns-fav-card-actions button.is-accent:hover,
+.vns-feedback-card button.mod-cta:hover,
+.vns-pdf-bar button.mod-cta:hover {
+  background: var(--vns-accent-hover);
+  color: var(--text-on-accent);
+}
+/* 普通按钮：明确用主题文字色，避免 UA 的 buttontext（黑）漏进来 */
+.vns-actionbar button:not(.mod-cta):not(.is-accent),
+.vns-pdf-bar button:not(.mod-cta),
+.vns-fav-tools button:not(.mod-cta):not(.is-accent),
+.vns-fav-foot button:not(.mod-cta):not(.is-accent) {
+  color: var(--text-normal);
+}
+
+/* ============================================================================
+   0.9.42 · 环境体检（设置页「需要额外下载的东西」状态框）
+   ============================================================================ */
+.vns-env { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 10px; }
+.vns-env-intro {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  padding: 10px 12px;
+  border-radius: var(--vns-radius-s);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+.vns-env-list { display: flex; flex-direction: column; gap: 6px; }
+.vns-env-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--vns-radius-s);
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+}
+.vns-env-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--text-faint);
+}
+.vns-env-row.is-ok .vns-env-dot { background: #37b24d; box-shadow: 0 0 0 3px color-mix(in srgb, #37b24d 25%, transparent); }
+.vns-env-row.is-warn .vns-env-dot { background: #e8a33d; box-shadow: 0 0 0 3px color-mix(in srgb, #e8a33d 22%, transparent); }
+.vns-env-row.is-bad .vns-env-dot { background: #e5484d; box-shadow: 0 0 0 3px color-mix(in srgb, #e5484d 22%, transparent); }
+.vns-env-row.is-ok { border-color: color-mix(in srgb, #37b24d 30%, var(--background-modifier-border)); }
+.vns-env-row.is-bad { border-color: color-mix(in srgb, #e5484d 35%, var(--background-modifier-border)); }
+.vns-env-main { flex: 1 1 auto; min-width: 0; }
+.vns-env-name { font-size: 13px; font-weight: 600; color: var(--text-normal); }
+.vns-env-detail { font-size: 12px; line-height: 1.6; color: var(--text-muted); word-break: break-all; }
+.vns-env-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.vns-env-actions button { height: var(--vns-control-h-s); padding: 0 10px; font-size: 12px; }
+.vns-env-status { font-size: 12px; color: var(--text-faint); }
+
+/* ============================================================================
+   0.9.42 · 首次使用引导
+   ============================================================================ */
+.vns-welcome-modal { width: min(640px, 92vw); }
+.vns-welcome { padding: 4px 2px 0; }
+.vns-welcome-title { margin: 0 0 8px; font-size: 20px; letter-spacing: 0.2px; }
+.vns-welcome-lead { font-size: 13px; line-height: 1.7; color: var(--text-muted); margin-bottom: 14px; }
+.vns-welcome-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.vns-welcome-item {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--vns-radius-s);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+.vns-welcome-icon {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--vns-accent-soft);
+  color: var(--vns-accent);
+}
+.vns-welcome-icon .svg-icon,
+.vns-welcome-icon svg { width: 16px; height: 16px; }
+.vns-welcome-body { flex: 1 1 auto; min-width: 0; }
+.vns-welcome-item-title { font-size: 13px; font-weight: 600; color: var(--text-normal); }
+.vns-welcome-item-desc { font-size: 12px; line-height: 1.7; color: var(--text-muted); }
+.vns-welcome-env {
+  padding: 10px 12px;
+  border-radius: var(--vns-radius-s);
+  border: 1px dashed var(--background-modifier-border);
+  background: var(--background-primary);
+  margin-bottom: 14px;
+}
+.vns-welcome-env-title { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px; }
+.vns-welcome-env-line { font-size: 12px; line-height: 1.7; color: var(--text-normal); }
+.vns-welcome-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }

@@ -2393,6 +2393,46 @@ function fmtTime(sec) {
   return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
 }
 
+/** 习惯统计里那些命令 id 的中文名（AI 分析时给模型读得懂的标签） */
+const HABIT_LABELS = {
+  "open-player": "打开播放器",
+  "import-link": "贴链接生成笔记",
+  "import-clipboard": "从剪贴板生成笔记",
+  "add-timestamp": "打时间戳",
+  "summarize-note": "模型总结当前笔记",
+  "translate-note": "翻译当前笔记",
+  "ocr-image": "图片 OCR",
+  "make-canvas": "生成 Canvas",
+  "distill-book": "拆书",
+  "enrich-clippings": "补全旧剪藏",
+  "write-habits": "生成使用习惯笔记",
+  "open-fav-hub": "打开我的收藏",
+  "open-fav-gallery": "抖音收藏选片",
+  "open-bili-fav": "B站收藏选片",
+  "upgrade-douyin-notes": "抖音笔记补播放器",
+  "sync-douyin-fav": "抖音一键同步收藏",
+  "douyin-cookie": "抓抖音 Cookie",
+  "player-load": "加载视频",
+  timestamp: "播放器里打时间戳",
+  "bili-fav-play": "播放 B站 收藏视频",
+  "jump-timestamp": "点时间戳跳转",
+};
+
+/** 用 Obsidian 自带（lucide）图标画播放器控件——▶/⏸/🔊 这类字形和整体风格不统一 */
+function setCtlIcon(el, name) {
+  if (!el) return;
+  const fallback = name === "pause" ? "⏸" : name === "play" ? "▶"
+    : (name === "volume-x" || name === "volume-1") ? "🔈" : name === "volume-2" ? "🔊"
+    : name === "minimize" ? "⛶" : name === "maximize" ? "⛶" : "•";
+  try {
+    el.empty();
+    obsidian.setIcon(el, name);
+    if (el.querySelector && !el.querySelector("svg")) el.setText(fallback);
+  } catch (e) {
+    try { el.setText(fallback); } catch (e2) { /* ignore */ }
+  }
+}
+
 /** 复制到剪贴板（Electron 剪贴板 → execCommand 兜底），返回是否成功 */
 async function copyTextToClipboard(text) {
   const value = String(text == null ? "" : text);
@@ -2679,6 +2719,8 @@ const DEFAULT_SETTINGS = {
   habitNote: "_meta/使用习惯.md",
   habitEnabled: true,
   habits: { counters: {}, events: [] },
+  onboarded: undefined,   // 全新安装时弹一次欢迎页；老用户 loadSettings 里自动置真
+  pdfSelHint: false,      // PDF 选中复制的一次性提示
   biliCookies: {},
   biliUser: null,
   douyinWebview: true,
@@ -3053,9 +3095,14 @@ class VideoPlayerView extends ItemView {
     }
 
     const wrap = this.stage.createDiv({ cls: "vns-pdf-doc" });
-    const bar = wrap.createDiv({ cls: "vns-pdf-bar" });
-    const mkBtn = (label, fn, tip) => {
-      const b = bar.createEl("button", { cls: "vns-pdf-btn", text: label });
+    // 第一次打开 PDF：说清楚「现在可以选中复制了」，不然用户不会去找
+    if (!this.plugin.settings.pdfSelHint) {
+      this.plugin.settings.pdfSelHint = true;
+      this.plugin.saveSettings().catch(() => {});
+      new Notice("PDF 可以直接拖选文字：选中后按 Ctrl+C，或点选区旁浮出的「复制」", 9000);
+    }
+    const bar = wrap.createDiv({ cls: "vns-pdf-bar" });    const mkBtn = (label, fn, tip, extraCls) => {
+      const b = bar.createEl("button", { cls: `vns-pdf-btn ${extraCls || ""}`.trim(), text: label });
       if (tip) b.title = tip;
       b.onclick = (ev) => { ev.preventDefault(); fn(); };
       return b;
@@ -3069,9 +3116,10 @@ class VideoPlayerView extends ItemView {
     mkBtn("+", () => zoomBy(1.2), "放大");
     mkBtn("适宽", () => { state.fit = "width"; draw(); }, "适合宽度");
     mkBtn("整页", () => { state.fit = "page"; draw(); }, "整页显示");
-    const copyBtn = mkBtn("复制本页", () => copyPage(), "把本页文字复制到剪贴板");
-    const selCopyBtn = mkBtn("复制所选", () => copySelection(), "复制当前选中的文字（选中后也可以直接按 Ctrl+C）");
-    mkBtn("复制全文", () => copyAll(), "把整份 PDF 的文字复制到剪贴板");
+    const copyBtn = mkBtn("复制本页", () => copyPage(), "把本页文字复制到剪贴板", "is-copy");
+    const selCopyBtn = mkBtn("复制所选", () => copySelection(), "复制当前选中的文字（选中后也可以直接按 Ctrl+C）", "is-copy");
+    const ocrBtn = mkBtn("OCR 本页", () => ocrPage(), "扫描件没有文字层时，用视觉模型把这一页识别成文字并复制", "is-copy");
+    const copyAllBtn = mkBtn("复制全文", () => copyAll(), "把整份 PDF 的文字复制到剪贴板", "is-copy");
     bar.createEl("span", { cls: "vns-pdf-title", text: title });
     const scroll = wrap.createDiv({ cls: "vns-pdf-scroll" });
     const pageEl = scroll.createDiv({ cls: "vns-pdf-page" });
@@ -3133,6 +3181,36 @@ class VideoPlayerView extends ItemView {
         await doCopy(text, `全文（${state.doc.numPages} 页）`);
       } finally { /* ignore */ }
     };
+    /** 扫描件兜底：把当前页画布交给视觉模型 OCR，结果直接进剪贴板 */
+    const ocrPage = async () => {
+      try {
+        if (!this.plugin.settings.visionModel) {
+          new Notice("先用视觉模型才能 OCR：设置 → 模型 API → 视觉模型", 9000);
+          return;
+        }
+        ocrBtn.disabled = true;
+        ocrBtn.setText("识别中…");
+        const canvas = pageEl.querySelector("canvas");
+        if (!canvas) throw new Error("这一页还没渲染好");
+        const dataUrl = canvas.toDataURL("image/png");
+        const b64 = String(dataUrl).split(",")[1] || "";
+        const md = await chat(this.plugin.settings, [{
+          role: "user",
+          content: [
+            { type: "text", text: "把这张 PDF 页面里的文字完整提取出来，保留标题层级与段落顺序；如果有表格用 Markdown 表格。只输出内容，不要解释。" },
+            { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+          ],
+        }], { model: this.plugin.settings.visionModel, maxTokens: 4000 });
+        const text = String(md || "").trim();
+        if (!text) throw new Error("模型没有返回文字");
+        await doCopy(text, `第 ${state.page} 页 OCR 文字`);
+      } catch (e) {
+        new Notice("OCR 失败：" + ((e && e.message) || e), 10000);
+      } finally {
+        ocrBtn.disabled = false;
+        ocrBtn.setText("OCR 本页");
+      }
+    };
 
     /* ---- 选中即复制：拖选文字后在选区旁浮出「复制 / 复制整页」气泡 ---- */
     // 播放器可能在独立窗口（popout）里，那个窗口有自己的 document/window
@@ -3180,9 +3258,13 @@ class VideoPlayerView extends ItemView {
       const vw = selWin.innerWidth || 1200;
       const vh = selWin.innerHeight || 800;
       const left = Math.min(Math.max(8, r.left + r.width / 2 - bw / 2), Math.max(8, vw - bw - 8));
-      const top = r.top - bh - 8 > 8 ? r.top - bh - 8 : Math.min(r.bottom + 8, Math.max(8, vh - bh - 8));
+      // 0.9.42：优先放在选区「下方」。Obsidian 1.15 自带的选择工具栏永远贴在选区上方，
+      // 以前气泡也在上方 → 被完全盖住，看起来就像「选中了没有任何复制入口」。
+      const below = r.bottom + 8;
+      const above = r.top - bh - 8;
+      const top = below + bh <= vh - 8 ? below : (above >= 8 ? above : Math.min(vh - bh - 8, below));
       selBar.style.left = Math.round(left) + "px";
-      selBar.style.top = Math.round(top) + "px";
+      selBar.style.top = Math.round(Math.max(8, top)) + "px";
     };
     const copySelection = async () => {
       const hit = selectionInPage();
@@ -3269,6 +3351,29 @@ class VideoPlayerView extends ItemView {
           });
           await layer.render({ viewport: vp });
         } catch (e) { console.debug("[vns] PDF 文本层失败", e.message); }
+        // 文本层是不是真的生成了：扫描件没有文字层，那就只能看、选不出字
+        const spanCount = pageEl.querySelectorAll(".textLayer span").length;
+        if (!spanCount) {
+          pageEl.createDiv({
+            cls: "vns-pdf-notext",
+            text: "这一页是图片（没有文字层），拖选拿不到字 —— 可以点上方「OCR 本页」识别成文字",
+          });
+        }
+        // 诊断探针：尺寸/字号/文本层条数写进 .vns/pdf-probe.json，下次出问题可以直接看数据
+        try {
+          const first = pageEl.querySelector(".textLayer span");
+          this.plugin.writePdfProbe({
+            at: new Date().toISOString(),
+            file: title,
+            page: state.page,
+            scale: Number(scale.toFixed(3)),
+            dpr: ratio,
+            spans: spanCount,
+            fontHeight: first ? (first.style.getPropertyValue("--font-height") || "") : "",
+            fontSize: first ? (selWin.getComputedStyle ? selWin.getComputedStyle(first).fontSize : "") : "",
+            textLayerCss: !!selDoc.querySelector("style[data-vns-pdfviewer]"),
+          }).catch(() => {});
+        } catch (e) { /* 探针失败不影响阅读 */ }
         zoomEl.setText(Math.round(scale * 100) + "%");
         pageNoEl.value = String(state.page);
         countEl.setText("/ " + state.doc.numPages);
@@ -4095,13 +4200,15 @@ class VideoPlayerView extends ItemView {
       return b;
     };
     this.wvBackBtn = mk("−5s", "后退 5 秒（←）", () => this.webviewSeek(Math.max(0, (this.lastKnownTime || 0) - 5)));
-    this.wvPlayBtn = mk("⏸ 暂停", "播放 / 暂停（空格）", () => this.webviewTogglePlay());
+    this.wvPlayBtn = mk("", "播放 / 暂停（空格）", () => this.webviewTogglePlay());
+    setCtlIcon(this.wvPlayBtn, "pause");
     this.wvFwdBtn = mk("+5s", "前进 5 秒（→）", () => this.webviewSeek((this.lastKnownTime || 0) + 5));
     if (this.link && this.link.kind === "douyin") {
       mk("直链播放", "切回直链原生播放（更快，无评论区）", () => this.switchToDouyinNative());
     }
     const volWrap = bar.createDiv({ cls: "vns-wv-vol" });
-    this.wvMuteBtn = mk("🔊", "静音（M）", () => this.webviewToggleMute());
+    this.wvMuteBtn = mk("", "静音（M）", () => this.webviewToggleMute());
+    setCtlIcon(this.wvMuteBtn, "volume-2");
     this.wvVolSlider = this.makeVolTrack(volWrap, (pct) => this.webviewSetVolume(pct / 100));
     this.wvVolLabel = null;   // 数字显示在浮层内，不再需要旁边横排标签
     this.wvStateTimer = setInterval(() => this.syncWebviewState(), 800);
@@ -4165,8 +4272,8 @@ class VideoPlayerView extends ItemView {
     let st = null;
     try { st = JSON.parse(raw); } catch (e) { return; }
     if (!st) return;
-    if (this.wvPlayBtn) this.wvPlayBtn.setText(st.p ? "▶ 播放" : "⏸ 暂停");
-    if (this.wvMuteBtn) this.wvMuteBtn.setText((st.m || !st.vol) ? "🔇" : "🔊");
+    if (this.wvPlayBtn) setCtlIcon(this.wvPlayBtn, st.p ? "pause" : "play");
+    if (this.wvMuteBtn) setCtlIcon(this.wvMuteBtn, (st.m || !st.vol) ? "volume-x" : "volume-2");
     const vol = Number(st.vol);
     if (this.wvVolSlider && !this.wvVolSlider.root.matches(":active")) {
       this.wvVolSlider.setValue((Number.isFinite(vol) ? vol : 0) * 100);
@@ -4266,7 +4373,8 @@ class VideoPlayerView extends ItemView {
       return b;
     };
 
-    this.playBtn = mkBtn(row, "vns-ctl-play", "▶", "播放 / 暂停", () => this.togglePlay());
+    this.playBtn = mkBtn(row, "vns-ctl-play", "", "播放 / 暂停", () => this.togglePlay());
+    setCtlIcon(this.playBtn, "play");
     this.ctlTime = row.createSpan({ cls: "vns-ctl-time", text: "0:00 / 0:00" });
     row.createDiv({ cls: "vns-ctl-spacer" });
 
@@ -4285,11 +4393,13 @@ class VideoPlayerView extends ItemView {
     }
     // 音量
     const volWrap = row.createDiv({ cls: "vns-ctl-vol" });
-    this.muteBtn = mkBtn(volWrap, "vns-ctl-mute", "🔊", "静音", () => this.toggleMute());
+    this.muteBtn = mkBtn(volWrap, "vns-ctl-mute", "", "静音", () => this.toggleMute());
+    setCtlIcon(this.muteBtn, "volume-2");
     this.volSlider = this.makeVolTrack(volWrap, (pct) => this.setVolume(pct / 100));
     this.syncVolTrack(this.volSlider, 1);
     // 全屏
-    mkBtn(row, "vns-ctl-fs", "⛶", "全屏", () => this.toggleFullscreen(wrap));
+    this.fsBtn = mkBtn(row, "vns-ctl-fs", "", "全屏", () => this.toggleFullscreen(wrap));
+    setCtlIcon(this.fsBtn, "maximize");
 
     // ---- 交互 ----
     this.videoEl.addEventListener("loadedmetadata", () => {
@@ -4334,8 +4444,8 @@ class VideoPlayerView extends ItemView {
         this.mountIframe(embedFor(this.link, this.currentTime()));
       }
     });
-    this.videoEl.addEventListener("play", () => { this.playBtn.setText("⏸"); this.setStatus("播放中"); this.syncAudio(); this.popCtlBtn(this.playBtn); });
-    this.videoEl.addEventListener("pause", () => { this.playBtn.setText("▶"); this.setStatus("已暂停"); this.syncAudio(); this.popCtlBtn(this.playBtn); });
+    this.videoEl.addEventListener("play", () => { setCtlIcon(this.playBtn, "pause"); this.setStatus("播放中"); this.syncAudio(); this.popCtlBtn(this.playBtn); });
+    this.videoEl.addEventListener("pause", () => { setCtlIcon(this.playBtn, "play"); this.setStatus("已暂停"); this.syncAudio(); this.popCtlBtn(this.playBtn); });
     this.videoEl.addEventListener("durationchange", () => this.updateClock());
     this.videoEl.addEventListener("timeupdate", () => this.renderProgress());
     this.videoEl.addEventListener("progress", () => this.renderProgress());
@@ -4420,7 +4530,7 @@ class VideoPlayerView extends ItemView {
   pulsePlayIcon(willPlay) {
     if (!this.stage) return;
     const el = this.stage.createDiv({ cls: "vns-pulse-icon" });
-    el.setText(willPlay ? "▶" : "⏸");
+    setCtlIcon(el, willPlay ? "play" : "pause");
     setTimeout(() => { try { el.remove(); } catch (e) { /* ignore */ } }, 650);
   }
 
@@ -4445,7 +4555,7 @@ class VideoPlayerView extends ItemView {
     const muted = !this.videoEl.muted;
     this.videoEl.muted = muted;
     if (this.audioEl) this.audioEl.muted = muted;
-    this.muteBtn.setText(muted ? "🔇" : "🔊");
+    setCtlIcon(this.muteBtn, muted ? "volume-x" : "volume-2");
   }
 
   setVolume(v) {
@@ -4453,7 +4563,7 @@ class VideoPlayerView extends ItemView {
     if (this.videoEl) this.videoEl.volume = vol;
     if (this.audioEl) this.audioEl.volume = vol;
     this.syncVolTrack(this.volSlider, vol);
-    if (this.muteBtn && this.videoEl) this.muteBtn.setText(this.videoEl.muted ? "🔇" : "🔊");
+    if (this.muteBtn && this.videoEl) setCtlIcon(this.muteBtn, this.videoEl.muted ? "volume-x" : "volume-2");
     if (this.link && this.link.kind === "douyin") {
       this.plugin.settings.wvVolume = vol;
       clearTimeout(this._volSaveT);
@@ -6008,6 +6118,71 @@ class BiliFavModal extends Modal {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* 首次使用引导：新电脑从插件市场装好后，第一眼知道能直接干什么、缺什么怎么补 */
+/* ------------------------------------------------------------------ */
+class VnsWelcomeModal extends Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+
+  async onOpen() {
+    this.modalEl.addClass("vns-welcome-modal");
+    const c = this.contentEl;
+    c.addClass("vns-welcome");
+    c.createEl("h2", { cls: "vns-welcome-title", text: "Video Note Studio 装好了" });
+    c.createDiv({
+      cls: "vns-welcome-lead",
+      text: "下面这些不用装任何东西就能用；需要额外下载的（转录、抓字幕）是可选的，缺了也不影响主流程。",
+    });
+
+    const list = c.createDiv({ cls: "vns-welcome-list" });
+    const item = (icon, title, desc) => {
+      const row = list.createDiv({ cls: "vns-welcome-item" });
+      const ic = row.createDiv({ cls: "vns-welcome-icon" });
+      try { obsidian.setIcon(ic, icon); } catch (e) { ic.setText("•"); }
+      const body = row.createDiv({ cls: "vns-welcome-body" });
+      body.createDiv({ cls: "vns-welcome-item-title", text: title });
+      body.createDiv({ cls: "vns-welcome-item-desc", text: desc });
+      return body;
+    };
+    item("play-circle", "贴个链接就能看", "命令面板搜「贴链接生成笔记」，或点左侧 play-circle 图标；B站 / 抖音 / 公众号 / 网页都行。");
+    item("bookmark", "我的收藏（抖音 / B站）", "点左侧书签图标。要先在设置里扫码登录对应平台，登录后才能读你的收藏夹。");
+    item("file-text", "本地视频 / PDF / 文档", "播放器顶栏直接填磁盘路径（如 C:\\docs\\a.pdf）。PDF 支持拖选复制、复制本页/全文，扫描件可 OCR。");
+
+    const envBox = c.createDiv({ cls: "vns-welcome-env" });
+    envBox.createDiv({ cls: "vns-welcome-env-title", text: "环境体检" });
+    const envLine = envBox.createDiv({ cls: "vns-welcome-env-line", text: "正在检查…" });
+    this.plugin.collectEnvStatus().then((rows) => {
+      const need = rows.filter((r) => !r.ok && !r.optional);
+      const opt = rows.filter((r) => !r.ok && r.optional);
+      if (!rows.length) { envLine.setText("暂时没检测到结果，可以到设置里点「重新检测」"); return; }
+      envLine.setText(
+        need.length
+          ? `必需组件 ${need.length} 项缺失：${need.map((r) => r.name).join("、")}（可到「环境体检」一键补）`
+          : `必需组件都就位${opt.length ? `；可选增强还差 ${opt.map((r) => r.name).join("、")}` : ""}`
+      );
+    }).catch(() => { envLine.setText("检查失败，可到设置 → 环境体检 里重试"); });
+
+    const actions = c.createDiv({ cls: "vns-welcome-actions" });
+    const env = actions.createEl("button", { cls: "mod-cta", text: "打开环境体检" });
+    env.onclick = () => { this.close(); this.plugin.openSettingsTo("env"); };
+    const settingsBtn = actions.createEl("button", { text: "打开插件设置" });
+    settingsBtn.onclick = () => { this.close(); this.plugin.openSettingsTo("basic"); };
+    const done = actions.createEl("button", { text: "开始用" });
+    done.onclick = () => this.close();
+  }
+
+  onClose() {
+    this.contentEl.empty();
+    try {
+      this.plugin.settings.onboarded = true;
+      this.plugin.saveSettings();
+    } catch (e) { /* ignore */ }
+  }
+}
+
 class VnsSettingTab extends PluginSettingTab {
   constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
 
@@ -6029,6 +6204,7 @@ class VnsSettingTab extends PluginSettingTab {
       ["gen", "笔记生成"],
       ["video", "视频源与播放"],
       ["asr", "转录（Whisper）"],
+      ["env", "环境体检"],
       ["fav", "收藏夹（抖音 / B站）"],
       ["reader", "阅读器"],
       ["api", "模型 API"],
@@ -6104,6 +6280,37 @@ class VnsSettingTab extends PluginSettingTab {
     const toggle = (id, name, key, desc) => new Setting(sec(id)).setName(name).setDesc(desc || "")
       .addToggle((t) => t.setValue(!!s[key])
         .onChange(async (v) => { s[key] = v; await this.plugin.saveSettings(); }));
+    /** 固定选项下拉（Whisper 模型 / 设备 / 语言这类「不让用户手打」的字段） */
+    const selectSetting = (id, name, key, desc, options, allowEmptyLabel) => new Setting(sec(id))
+      .setName(name).setDesc(desc || "")
+      .addDropdown((d) => {
+        for (const [value, label] of options) d.addOption(value, label);
+        if (allowEmptyLabel) d.addOption("", allowEmptyLabel);
+        d.setValue(String(s[key] ?? "")).onChange(async (v) => { s[key] = v; await this.plugin.saveSettings(); });
+      });
+    const WHISPER_MODELS = [
+      ["tiny", "tiny（最快，约 75 MB，准确率低）"],
+      ["base", "base（约 145 MB）"],
+      ["small", "small（默认，约 480 MB，速度与准确率平衡）"],
+      ["medium", "medium（约 1.5 GB）"],
+      ["large-v3", "large-v3（约 3 GB，最准，建议 GPU）"],
+    ];
+    const WHISPER_DEVICES = [
+      ["auto", "自动（有 NVIDIA 就用 GPU）"],
+      ["cuda", "GPU（CUDA）"],
+      ["cpu", "CPU（兼容性最好）"],
+    ];
+    const WHISPER_LANGS = [
+      ["", "自动检测"],
+      ["zh", "中文"],
+      ["en", "英文"],
+      ["ja", "日文"],
+      ["ko", "韩文"],
+      ["es", "西班牙语"],
+      ["fr", "法语"],
+      ["de", "德语"],
+      ["ru", "俄语"],
+    ];
     // 模型下拉选择器：列表来自 magpie 网关或直连服务商的 /models，可刷新；不提供手动输入
     const modelSetting = (id, name, key, desc) => {
       const on = !!s.magpieEnabled;
@@ -6117,16 +6324,22 @@ class VnsSettingTab extends PluginSettingTab {
       const populate = (models) => {
         select.empty();
         const list = Array.from(new Set((models || []).filter((m) => m && typeof m === "string")));
+        // 还没拉到列表时给几个确定的兜底，别让用户面对一个空下拉
+        if (!list.length && !on) {
+          for (const m of ["deepseek-chat", "deepseek-reasoner"]) if (!list.includes(m)) list.push(m);
+        }
         if (current && !list.includes(current)) list.unshift(current);
-        if (!list.length) list.push("");
+        select.createEl("option", { value: "", text: "（默认 / 不指定）" });
+        if (!list.length) select.createEl("option", { value: "", text: "（点「刷新」拉取模型列表）" });
         for (const m of list) {
-          const opt = select.createEl("option", { value: m, text: m || "（点「刷新」拉取模型列表）" });
+          const opt = select.createEl("option", { value: m, text: m });
           if (m === current) opt.selected = true;
         }
       };
       populate(getModels());
       select.addEventListener("change", async () => {
-        if (select.value) { s[key] = select.value; await this.plugin.saveSettings(); }
+        s[key] = select.value || "";
+        await this.plugin.saveSettings();
       });
       setting.addButton((b) => b.setButtonText("刷新").onClick(async () => {
         b.setDisabled(true);
@@ -6158,6 +6371,13 @@ class VnsSettingTab extends PluginSettingTab {
       "打开带视频链接的笔记时，自动在播放器里加载该视频，不抢走你正在用的窗口");
     toggle("basic", "记录使用习惯", "habitEnabled", "把插件里的常用操作统计成一份笔记，供后续改进参考");
     text("basic", "习惯笔记路径", "habitNote", "使用习惯统计写入的 Markdown 文件路径", "_meta/使用习惯.md");
+    new Setting(sec("basic")).setName("AI 分析使用习惯")
+      .setDesc("让模型读一遍操作统计，输出「使用画像 / 高频路径 / 摩擦点 / 改进建议」，并写进上面的习惯笔记（没配模型就只写统计）")
+      .addButton((b) => b.setButtonText("生成分析").setCta().onClick(async () => {
+        b.setDisabled(true);
+        try { await this.plugin.writeHabitNote(); } catch (e) { new Notice(`生成失败：${(e && e.message) || e}`, 9000); }
+        finally { b.setDisabled(false); }
+      }));
     new Setting(sec("basic")).setName("清空使用习惯").setDesc("只清空统计数据，不删除已生成的笔记")
       .addButton((b) => b.setButtonText("清空").setWarning().onClick(async () => {
         s.habits = { counters: {}, events: [] };
@@ -6265,10 +6485,12 @@ class VnsSettingTab extends PluginSettingTab {
     toggle("asr", "没有字幕时用本地 Whisper 转录", "asrEnabled",
       "调用插件内置的 asr_bridge.py，需要本机已装 Python + faster-whisper（下方可一键安装）");
     text("asr", "Python 路径", "pythonPath", "运行 asr_bridge.py 的 Python 解释器", "python");
-    text("asr", "Whisper 模型", "asrModel", "tiny / base / small / medium / large-v3，越大越准也越慢", "small");
-    text("asr", "转录语言", "asrLanguage", "留空自动检测；指定 zh / en 更快更稳", "");
-    text("asr", "Whisper 设备", "asrDevice",
-      "auto = 自动（有 NVIDIA 显卡走 GPU）；也可填 cuda / cpu。GPU 需先装下方 CUDA 运行库", "auto");
+    selectSetting("asr", "Whisper 模型", "asrModel",
+      "越大越准也越慢；中文长视频推荐 small / medium，有 GPU 再上 large-v3", WHISPER_MODELS);
+    selectSetting("asr", "转录语言", "asrLanguage",
+      "指定语言比自动检测更快更稳；不确定就留「自动检测」", WHISPER_LANGS);
+    selectSetting("asr", "Whisper 设备", "asrDevice",
+      "有 NVIDIA 显卡选 GPU（需装 CUDA 运行库）；出问题就切回 CPU", WHISPER_DEVICES);
     new Setting(sec("asr")).setName("语音识别热词／术语表")
       .setDesc("每行一个（Figma、Obsidian、Agent、MCP…）。作为 initial_prompt 交给 Whisper，专有名词的错字会明显减少")
       .addTextArea((t) => {
@@ -6334,6 +6556,98 @@ class VnsSettingTab extends PluginSettingTab {
       depsSetting.setDesc(`faster-whisper + opencc（转录必需）；GPU 加速需另装 CUDA 运行库｜当前：${part("faster-whisper", st.fasterWhisper)} ｜ ${part("opencc", st.opencc)}`);
     }).catch(() => {});
     text("asr", "模型存放目录", "modelDir", "留空 = 用户目录下 .vns/models；下载或手动放好权重后，转录直接使用", "");
+
+    // ---------- ⑤ 环境体检：可选的「额外下载」逐项给状态框 ----------
+    {
+      const envSec = sec("env");
+      const card = envSec.createDiv({ cls: "vns-env" });
+      card.createDiv({
+        cls: "vns-env-intro",
+        text: "下面这些是「可选增强」：播放、贴链接生成笔记、PDF 阅读、收藏夹（登录后）都不需要额外安装任何东西。缺哪个就点后面的按钮补哪个。",
+      });
+      const listEl = card.createDiv({ cls: "vns-env-list" });
+      const statusEl = card.createDiv({ cls: "vns-env-status", text: "检测中…" });
+
+      const rerender = async () => {
+        statusEl.setText("检测中…（会短暂起子进程）");
+        let rows = [];
+        try { rows = await this.plugin.collectEnvStatus(); } catch (e) { rows = []; }
+        listEl.empty();
+        if (!rows.length) { listEl.createDiv({ cls: "vns-env-row", text: "检测失败，点下面「重新检测」再试一次" }); statusEl.setText(""); return; }
+        for (const row of rows) {
+          const cls = row.ok ? "is-ok" : (row.optional ? "is-warn" : "is-bad");
+          const el = listEl.createDiv({ cls: `vns-env-row ${cls}` });
+          el.createSpan({ cls: "vns-env-dot" });
+          const main = el.createDiv({ cls: "vns-env-main" });
+          main.createDiv({ cls: "vns-env-name", text: row.name });
+          main.createDiv({ cls: "vns-env-detail", text: row.detail });
+          const acts = el.createDiv({ cls: "vns-env-actions" });
+          const mkAct = (label, cta, fn) => {
+            const b = acts.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
+            b.onclick = async () => {
+              b.disabled = true;
+              try { await fn(); } catch (e) { new Notice(`操作失败：${(e && e.message) || e}`, 12000); }
+              finally { b.disabled = false; }
+            };
+          };
+          if (row.id === "model" && !row.ok) {
+            mkAct("下载模型", true, async () => {
+              new VoiceModelSetupModal(this.app, this.plugin, { onDone: () => this.display() }).open();
+            });
+          }
+          if (row.id === "faster-whisper" || row.id === "opencc") {
+            if (!row.ok) {
+              mkAct("安装依赖", true, async () => {
+                const n = new Notice("正在安装 faster-whisper + opencc…（1–3 分钟）", 0);
+                try {
+                  await this.plugin.installAsrDeps(false);
+                  this.plugin._asrDepsCheck = null;
+                } finally { try { n.hide(); } catch (e) { /* ignore */ } }
+                await rerender();
+              });
+            }
+          }
+          if (row.id === "ytdlp") {
+            mkAct(row.ok ? "更新" : "尝试安装", !row.ok, async () => {
+              const n = new Notice("正在用 pip 安装/更新 yt-dlp…（约 1 分钟）", 0);
+              try {
+                const out = await this.plugin.installAsrDeps(false, { ytDlpOnly: true });
+                if (out) new Notice(String(out).slice(-300), 9000);
+              } finally { try { n.hide(); } catch (e) { /* ignore */ } }
+              await rerender();
+            });
+          }
+          if (row.id === "llm" && !row.ok) {
+            mkAct("去配置", true, () => this.plugin.openSettingsTo("api"));
+          }
+          if (row.id === "python" && !row.ok) {
+            mkAct("填 Python 路径", false, () => this.plugin.openSettingsTo("asr"));
+          }
+          if (row.id === "accounts") {
+            mkAct("B站登录", false, () => { try { this.plugin.openSettingsTo("video"); } catch (e) { /* ignore */ } });
+            mkAct("抖音登录", false, () => this.plugin.openFavSync());
+          }
+        }
+        const missing = rows.filter((r) => !r.ok && !r.optional).length;
+        statusEl.setText(missing
+          ? `检测完成：${missing} 项必需组件缺失（其余缺的只是可选增强）`
+          : "检测完成：必需组件都就位");
+      };
+
+      new Setting(envSec).setName("重新检测")
+        .setDesc("重新跑一遍探测（Python / faster-whisper / opencc / 语音模型 / yt-dlp / 模型路由）")
+        .addButton((b) => b.setButtonText("重新检测").onClick(async () => {
+          b.setDisabled(true);
+          b.setButtonText("检测中…");
+          this.plugin._asrDepsCheck = null;
+          try { await rerender(); } finally { b.setDisabled(false); b.setButtonText("重新检测"); }
+        }));
+      new Setting(envSec).setName("首次使用引导")
+        .setDesc("重新打开「新电脑第一次装好要看什么」的欢迎页（含环境体检摘要）")
+        .addButton((b) => b.setButtonText("打开引导").onClick(() => new VnsWelcomeModal(this.app, this.plugin).open()));
+      // 异步填充（探测要起子进程，不阻塞设置页渲染）
+      Promise.resolve().then(() => rerender()).catch(() => {});
+    }
 
     // ---------- ⑤ 抖音收藏 ----------
     new Setting(sec("fav")).setName("收藏笔记目录")
@@ -7253,7 +7567,7 @@ class VideoNoteStudio extends Plugin {
     cmd("make-canvas", "把当前笔记拆成 Canvas 白板", () => this.canvasFromActiveNote());
     cmd("distill-book", "拆书：书籍转章节笔记", () => this.distillBookPrompt());
     cmd("enrich-clippings", "补全 Clippings 里的视频剪藏", () => this.enrichClippings());
-    cmd("write-habits", "生成使用习惯笔记", () => this.writeHabitNote());
+    cmd("write-habits", "AI 分析我的使用习惯（生成一篇笔记）", () => this.writeHabitNote());
     cmd("open-fav-hub", "我的收藏：打开选片界面（抖音 / B站）", () => this.openFavHub());
     cmd("open-fav-gallery", "抖音收藏：打开选片界面", () => this.openFavGallery());
     cmd("open-bili-fav", "B站收藏夹：打开选片界面", () => this.openBiliFav());
@@ -7267,6 +7581,12 @@ class VideoNoteStudio extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.rebuildIndex();
       this.maybeAutoSyncFavorites();
+      // 全新安装：第一次打开弹一次欢迎页（老用户 loadSettings 已把 onboarded 置真）
+      if (this.settings.onboarded === false) {
+        setTimeout(() => {
+          try { new VnsWelcomeModal(this.app, this).open(); } catch (e) { console.debug("[vns] 欢迎页失败", e); }
+        }, 1800);
+      }
       // 稍等启动稳定后预热收藏页：等用户真去点选片时，页面已经登录好了
       setTimeout(() => { try { this.warmFavWebviews(); } catch (e) { /* ignore */ } }, 8000);
     });
@@ -7574,10 +7894,10 @@ class VideoNoteStudio extends Plugin {
    * pip 安装转录依赖。gpu=true 时装 CUDA 运行库（可选，约 1 GB）。
    * 默认先走官方源，失败再用清华镜像重试一次。
    */
-  async installAsrDeps(gpu) {
+  async installAsrDeps(gpu, opts) {
     const pkgs = gpu
       ? ["nvidia-cublas-cu12", "nvidia-cudnn-cu12", "nvidia-cuda-nvrtc-cu12"]
-      : ["faster-whisper", "opencc-python-reimplemented", "yt-dlp"];
+      : ((opts && opts.ytDlpOnly) ? ["yt-dlp"] : ["faster-whisper", "opencc-python-reimplemented", "yt-dlp"]);
     const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
     let lastErr = null;
     for (const bin of this.pythonCandidates()) {
@@ -7643,7 +7963,13 @@ class VideoNoteStudio extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const raw = await this.loadData();
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
+    // 0.9.42：只有「全新安装」才弹欢迎页；老用户升级上来不打扰（把 onboarded 直接置真）
+    if (this.settings.onboarded === undefined) {
+      const isFresh = !raw || Object.keys(raw || {}).length <= 3;
+      this.settings.onboarded = !isFresh;
+    }
     // 0.9.10 起收藏笔记按收藏夹分类直接落在库根目录，旧的默认目录「抖音收藏」按未设置处理
     if (this.settings.favFolder === "抖音收藏") this.settings.favFolder = "";
     // 0.9.35：内置 PDF 阅读器改成在插件里直接渲染，0.9.34 默认关掉的配置一次性打开
@@ -7762,6 +8088,86 @@ class VideoNoteStudio extends Plugin {
     if (!ret) ret = { ok: false, python: null, fasterWhisper: null, opencc: null };
     this._asrDepsCheck = { at: now, res: ret };
     return ret;
+  }
+
+  /**
+   * 环境体检：把「需要额外下载/安装的东西」逐项探一遍，给设置页画状态框。
+   * 每一项都是 { id, name, ok, detail, hint, action }，action 用来渲染对应按钮。
+   */
+  async collectEnvStatus() {
+    const rows = [];
+    const push = (id, name, ok, detail, extra) => rows.push({ id, name, ok: !!ok, detail: detail || "", ...(extra || {}) });
+
+    // 1) Python
+    let py = null;
+    let pyVer = "";
+    for (const cand of this.pythonCandidates()) {
+      try {
+        const out = await runProcess(cand, ["-V"], undefined, 8000);
+        const m = String(out).match(/Python\s+([\d.]+)/i);
+        if (m) { py = cand; pyVer = m[1]; break; }
+      } catch (e) { /* 试下一个候选 */ }
+    }
+    push("python", "Python 解释器（转录需要）", !!py,
+      py ? `${py} · ${pyVer}` : "没找到可用的 Python（不影响播放/笔记，只影响本地转录）",
+      { action: py ? null : "pythonPath" });
+
+    // 2) faster-whisper / opencc
+    let st = null;
+    try { st = await this.checkAsrDeps(); } catch (e) { st = null; }
+    const depText = (v) => (v ? `已安装${v && v !== "ok" ? " " + v : ""}` : "未安装");
+    push("faster-whisper", "faster-whisper", !!(st && st.fasterWhisper),
+      st ? depText(st.fasterWhisper) : "未检测（点「重新检测」）", { action: "installDeps" });
+    push("opencc", "opencc（简繁统一）", !!(st && st.opencc),
+      st ? depText(st.opencc) : "未检测", { action: "installDeps" });
+
+    // 3) Whisper 语音模型
+    const model = String(this.settings.asrModel || "small").trim() || "small";
+    const hasModel = this.localModelDirReady(model) || this.hfCachedModel(model);
+    let modelDetail = `未下载（约 ${VOICE_MODEL_HINT[model] || "?"} MB，点右边可提前下）`;
+    if (this.localModelDirReady(model)) modelDetail = `已下载到本地模型目录（${Math.round(this.modelDirBytes(model) / 1048576)} MB）`;
+    else if (this.hfCachedModel(model)) modelDetail = "已在 faster-whisper 缓存里，可直接转录";
+    push("model", `Whisper 模型 ${model}`, hasModel, modelDetail, { action: "downloadModel" });
+
+    // 4) yt-dlp（抓字幕/音频；不装也能用 B站字幕以外的路径）
+    const ytBin = this.ytDlpCmd();
+    let ytOk = false;
+    let ytDetail = "";
+    try {
+      const out = await runProcess(ytBin, ["--version"], undefined, 10000);
+      const v = String(out || "").trim().split(/\r?\n/)[0];
+      ytOk = !!v;
+      ytDetail = ytOk ? `${v}（${ytBin}）` : "没拿到版本号";
+    } catch (e) {
+      ytDetail = "没找到 yt-dlp：不影响播放，只影响抓 YouTube/B站 音频与无字幕视频";
+    }
+    push("ytdlp", "yt-dlp（抓字幕 / 音频）", ytOk, ytDetail, { action: "installYtDlp" });
+
+    // 5) 转录桥接脚本（内嵌，重启会自己释放）
+    let bridgeOk = false;
+    try { bridgeOk = !!this.bridgePath && require("fs").existsSync(this.bridgePath); } catch (e) { bridgeOk = false; }
+    push("bridge", "asr_bridge.py（内置脚本）", bridgeOk,
+      bridgeOk ? this.bridgePath : "缺失：重启插件会自动重新释放", { optional: true });
+
+    // 6) PDF 阅读器资源（内嵌，不用下载）
+    push("pdfjs", "PDF 阅读器资源（pdf.js）", true, "已内嵌进 main.js，解包到临时目录即可，无需联网", { optional: true });
+
+    // 7) 模型 API / magpie
+    const llmOk = this.hasLlm();
+    push("llm", this.settings.magpieEnabled ? "模型路由（magpie 网关）" : "模型 API", llmOk,
+      this.settings.magpieEnabled
+        ? (this.settings.magpieBaseUrl || "http://127.0.0.1:3425/v1")
+        : (this.settings.llmApiKey ? `已配置 ${this.settings.llmModel || ""}` : "未配置：摘要/翻译/深度笔记/AI 习惯分析不可用"),
+      { action: "llm" });
+
+    // 8) 登录态（抖音/B站 只影响收藏夹）
+    const biliOk = !!(this.settings.biliCookies && this.settings.biliCookies.SESSDATA);
+    const douyinOk = !!String(this.settings.douyinCookieHeader || "").trim();
+    push("accounts", "账号登录（B站 / 抖音）", biliOk || douyinOk,
+      `B站：${biliOk ? ((this.settings.biliUser && this.settings.biliUser.uname) || "已登录") : "未登录"} ｜ 抖音：${douyinOk ? "已抓 Cookie" : "未登录"}（只影响「我的收藏」）`,
+      { optional: true, action: "accounts" });
+
+    return rows;
   }
 
   /** 点击笔记属性里的 source（视频链接）→ 用插件播放器打开 */
@@ -9991,6 +10397,21 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 追加写诊断（保留最近 6 次，方便一次性回传） */
+  /** PDF 渲染探针：每次翻页记一条，出问题时可以直接看数据而不是猜 */
+  async writePdfProbe(entry) {
+    const path = ".vns/pdf-probe.json";
+    let hist = [];
+    try {
+      const txt = await this.app.vault.adapter.read(path);
+      const j = JSON.parse(txt);
+      if (j && Array.isArray(j.history)) hist = j.history;
+    } catch (e) { /* 首次写 */ }
+    hist.push(entry);
+    if (hist.length > 30) hist = hist.slice(-30);
+    try { await this.app.vault.adapter.mkdir(".vns"); } catch (e) { /* 已存在 */ }
+    await this.app.vault.adapter.write(path, JSON.stringify({ version: this.manifest.version, history: hist }, null, 2));
+  }
+
   async writeFavFolderProbe(entry) {
     const path = ".vns/fav-folder-probe.json";
     let hist = [];
@@ -12241,34 +12662,73 @@ class VideoNoteStudio extends Plugin {
   async writeHabitNote() {
     const h = this.settings.habits || { counters: {}, events: [] };
     const rows = Object.entries(h.counters || {}).sort((a, b) => b[1] - a[1]);
-    const lines = [
-      `# 使用习惯`,
-      "",
-      `> 由 Video Note Studio 自动统计，最近更新 ${new Date().toLocaleString()}`,
-      "",
-      "## 功能使用频次",
+    const events = Array.isArray(h.events) ? h.events.slice(0, 60) : [];
+    const label = (k) => HABIT_LABELS[k] || k;
+
+    // 原始统计（永远都有，作为 AI 分析的依据 + 没有模型时的兜底）
+    const statLines = [
+      `## 功能使用频次`,
       "",
       "| 操作 | 次数 |",
       "| --- | --- |",
-      ...rows.map(([k, v]) => `| ${k} | ${v} |`),
+      ...rows.map(([k, v]) => `| ${label(k)} | ${v} |`),
       "",
       "## 最近操作",
       "",
-      ...(h.events || []).slice(0, 30).map((e) => `- ${String(e.t).replace("T", " ").slice(0, 16)} · ${e.kind}`),
+      ...events.slice(0, 30).map((e) => `- ${String(e.t).replace("T", " ").slice(0, 16)} · ${label(e.kind)}`),
+    ];
+
+    let analysis = "";
+    if (this.hasLlm() && rows.length) {
+      try {
+        new Notice("正在让模型分析使用习惯…", 4000);
+        const prompt = [
+          "下面是我（用户）用一款 Obsidian 视频笔记插件的操作统计。请像产品负责人一样分析，输出 Markdown，不要客套，不要重复表格。",
+          "",
+          "统计（操作 → 次数，从高到低）：",
+          rows.slice(0, 40).map(([k, v]) => `- ${label(k)}: ${v}`).join("\n"),
+          "",
+          "最近 40 次操作时间线（时间 · 操作）：",
+          events.slice(0, 40).map((e) => `- ${String(e.t).replace("T", " ").slice(0, 16)} · ${label(e.kind)}`).join("\n"),
+          "",
+          "请按这四节输出，每节 3-5 条，短句、具体：",
+          "1. 使用画像：我主要把它当成什么工具，哪些链路已经跑顺了（用数据说话）。",
+          "2. 高频路径：我实际的典型工作流（按顺序串起来），指出其中可能多余的步骤。",
+          "3. 摩擦点推测：哪些功能我几乎没用（次数为 0 或 1），可能是入口太深、不知道有、或不需要。",
+          "4. 改进建议：按「省时间」排序，给出 3 条可执行建议（含应该调整的设置项）。",
+        ].join("\n");
+        const reply = await chat(this.settings, [{ role: "user", content: prompt }], { maxTokens: 1600, temperature: 0.4 });
+        if (reply && reply.trim().length > 40) analysis = reply.trim();
+      } catch (e) {
+        analysis = `> 模型分析失败：${(e && e.message) || e}（下面是统计结果）`;
+      }
+    }
+
+    const lines = [
+      `# 使用习惯分析`,
+      "",
+      `> 由 Video Note Studio 生成于 ${new Date().toLocaleString()}｜统计自 ${rows.reduce((a, r) => a + r[1], 0)} 次操作`,
+      "",
+      "## 模型分析",
+      "",
+      analysis || "> 还没有配置模型（设置 → 模型 API，或开 magpie 路由），所以只有下面的原始统计。配好后重新运行本命令即可得到分析。",
+      "",
+      ...statLines,
       "",
       "## 给后续开发的提示",
       "",
       ...(rows.length
-        ? [`- 用得最多的是 \`${rows[0][0]}\`（${rows[0][1]} 次），优先打磨这条路径。`,
-           `- 冷门操作：${rows.filter((r) => r[1] <= 1).map((r) => `\`${r[0]}\``).join("、") || "暂无"}，考虑合并或下线。`]
+        ? [`- 用得最多的是 \`${label(rows[0][0])}\`（${rows[0][1]} 次），优先打磨这条路径。`,
+           `- 冷门操作：${rows.filter((r) => r[1] <= 1).map((r) => `\`${label(r[0])}\``).join("、") || "暂无"}，考虑合并或下线。`]
         : ["- 还没有统计数据，用几次功能后再生成。"]),
       "",
     ];
-    await ensureFolder(this.app, (this.settings.habitNote || "").split("/").slice(0, -1).join("/") || ".");
-    const existing = this.app.vault.getAbstractFileByPath(normalizePath(this.settings.habitNote));
+    const target = normalizePath(this.settings.habitNote || "使用习惯.md");
+    await ensureFolder(this.app, target.split("/").slice(0, -1).join("/") || ".");
+    const existing = this.app.vault.getAbstractFileByPath(target);
     if (existing) await this.app.vault.modify(existing, lines.join("\n"));
-    else await this.app.vault.create(normalizePath(this.settings.habitNote), lines.join("\n"));
-    new Notice(`已更新习惯笔记：${this.settings.habitNote}`, 6000);
+    else await this.app.vault.create(target, lines.join("\n"));
+    new Notice(`已生成使用习惯分析：${target}`, 6000);
   }
 }
 
