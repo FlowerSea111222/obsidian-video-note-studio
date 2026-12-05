@@ -14,15 +14,17 @@ https://community.obsidian.md/plugins/new
 https://github.com/FlowerSea111222/obsidian-video-note-studio
 ```
 
-**Description**（英文，目录站用英文展示更稳妥）
+**Description**（英文，目录站用英文展示更稳妥；Obsidian 限 250 字符，这条 245）
 ```
-A desktop-first video workflow for Obsidian: a detachable player window, paste-a-link to note conversion (Bilibili / YouTube / Douyin / WeChat / netdisk / web), clickable timestamps that seek the player, AI summaries and translation, image OCR, Canvas breakdown boards, book splitting, Bilibili QR sign-in for account-level video quality, and optional local magpie gateway routing with no API key.
+One native player for Bilibili, Douyin, web links and local files; paste-a-link to notes with clickable timestamps, subtitles or local Whisper, AI deep notes; batch-convert Douyin/Bilibili favorites; built-in PDF reader with select-copy and OCR.
 ```
 
-**中文简介**（若表单允许中文，可替换上面）
+**中文简介**（若表单允许中文，可替换上面；与 manifest.json 里的 description 保持同一句）
 ```
-独立播放器窗口 + 贴链接转笔记 + 时间戳点击跳转播放 + AI 摘要/翻译/OCR/Canvas 拆解 + 拆书 + B站扫码登录 + magpie 免 Key 路由。
+把视频和网页变成能检索的笔记：B站 / 抖音 / 公众号 / 网页链接与本地视频共用同一个原生播放器，支持时间戳、字幕或本地 Whisper 转录、AI 深度笔记、Canvas 拆解与拆书；抖音与 B站收藏可按收藏夹选片批量生成；内置 PDF 阅读器可选中复制，扫描件可 OCR。
 ```
+
+> 这两句是 **1.0.1** 起的对外文案。仓库里的 `manifest.json` / `README.md` 已经改成中文那条；`community-plugins.json` 由 Obsidian Bot 从后台镜像生成，**改不到**，所以后台（community.obsidian.md → 插件详情 → Description）要手动同步成上面任一条，市场列表才会更新。
 
 **Categories**
 ```
@@ -38,8 +40,8 @@ Productivity
 | 仓库 public | ✅ |
 | README.md | ✅ 含功能表、安装、依赖、限制 |
 | LICENSE（MIT） | ✅ |
-| manifest.json 在默认分支 HEAD | ✅ version 0.6.1 |
-| Release tag = manifest version | ✅ 0.6.1 |
+| manifest.json 在默认分支 HEAD | ✅ version 1.0.1 |
+| Release tag = manifest version | ✅ 1.0.1 |
 | Release 资产 main.js / manifest.json / styles.css | ✅ 三个齐全 |
 | id 唯一且不含 obsidian | ✅ video-note-studio |
 | 无默认热键、无 window.app、日志用 console.debug | ✅ |
