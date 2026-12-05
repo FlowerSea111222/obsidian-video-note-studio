@@ -157,6 +157,24 @@ node deploy.mjs      # 同步到本机 Obsidian vault（用 OBSIDIAN_VAULT 覆�
 
 社区分发只需要 `main.js` / `manifest.json` / `styles.css` 三个文件：二维码库与转录脚本（`asr_bridge.py`）都已内嵌在 `main.js` 里，运行时不需要任何包外文件（`tests/dist-load.cjs` 每次都会验一遍）。
 
+## UI 设计规范（改界面前必读）
+
+仓库根目录的 [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 是本插件 UI 的**唯一规范来源**。任何改动 `src/main.js` 界面层或 `styles.css` 的工作（含 AI 辅助开发）都必须先读它、按它执行，评审与验收以它为准。
+
+规范里写了什么：
+
+- **0. 六条硬规则** —— 违反即视为改坏：只用 Obsidian 官方 token、不写死颜色（视频画面叠加层除外）、不引第三方 CSS 框架、按钮与图标规格统一、新增控件先查现成组件、改完必须同步更新文档；
+- **2. Token 体系** —— 插件自有 token 在 `styles.css` 第 0 节声明，取值一律来自 Obsidian 官方 `app.css`；含深/浅色实测值与「什么时候才该新增 token」；
+- **3–8. 组件、布局、命名** —— 按钮、输入框、图标、菜单、弹窗、卡片、列表行、空/加载/错误态、z-index、动效的既有做法，以及现有组件索引（`styles.css` 章节对照）；
+- **9. 新增功能实施手册** —— 新增设置项、按钮、视图、弹窗、卡片、图标、token、设置分区各自的分步做法与「别做什么」。
+
+落地要求：
+
+1. 改界面只动 `src/main.js` + `styles.css`，然后 `npm run build` 生成 `main.js`，**禁止手改产物**；
+2. 新增任何可见控件前，先在 `DESIGN-SYSTEM.md` 第 8 章找现成组件；没有就按第 9 章加，并**同步更新规范文档与组件索引**；
+3. `npm test` 必须全绿（含设置页渲染、三文件独立加载、130 项离线断言）；
+4. UI 相关提交信息里注明对应的规范章节，方便回溯为什么这么写。
+
 ## License
 
 MIT

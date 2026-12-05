@@ -1,12 +1,21 @@
-/* Video Note Studio — 播放器 UI */
-/* 风格：Linear × Apple — 高信息密度、柔光边缘、克制的色彩 */
+/* Video Note Studio — 播放器 UI
+   风格：Obsidian 原生 —— 颜色 / 字号 / 间距 / 圆角全部走 Obsidian 变量，
+   按钮、输入框、下拉、复选框、菜单尽量复用原生元素与原生类，插件只加布局与少量变体。
+   改 UI 前先读仓库根目录的 DESIGN-SYSTEM.md（含 token 速查、优先级规则、Do/Don't、自检清单）。 */
 
 /* ════════════════════════════════════════════════
    0. 设计令牌（Design Tokens）
    所有间距 / 圆角 / 阴影 / 强调色统一从这里取值，
    跟随 Obsidian 主题（亮/暗）自动适配。
+
+   ⚠️ 必须声明在 body 上，不能写 :root。
+   Obsidian 的原生变量（--size-4-* / --radius-* / --font-ui-* / --interactive-accent /
+   --background-modifier-border …）全部声明在 body，:root（html）上取不到，
+   于是 `var(--x)` 在 :root 上求值失败 → 整个 --vns-* token 变成「无效值」，
+   引用它的 border / color / font-size 会被整条丢弃（表现为没有边框、没有强调色）。
+   声明在 body 上则既能继承 html 上的运行时变量，也能读到 body 上的默认值。
    ════════════════════════════════════════════════ */
-:root {
+body {
   /* 间距 —— 映射 Obsidian 原生 --size-4-*，跟随「界面密度」设置 */
   --vns-space-1: var(--size-4-1, 4px);
   --vns-space-2: var(--size-4-2, 8px);
@@ -57,6 +66,9 @@
   /* 边框 */
   --vns-border: var(--background-modifier-border);
   --vns-border-hover: var(--background-modifier-border-hover, var(--background-modifier-border));
+
+  /* 画布底色：视频舞台 / PDF 页面这类「内容画布」固定用中性深色，与主题明暗无关 */
+  --vns-canvas-bg: #2b2b2f;
 
   /* 动效 */
   --vns-ease: cubic-bezier(0.25, 0.6, 0.3, 1);
@@ -110,7 +122,8 @@
 .vns-toolbar {
   display: flex; flex-direction: column; gap: var(--vns-space-2);
   padding: var(--vns-space-3) var(--vns-space-4);
-  background: var(--background-secondary);
+  /* 与 Obsidian 的 view-header 一致：用主背景 + 1px 分隔线，而不是侧栏色 */
+  background: var(--background-primary);
   border-bottom: 1px solid var(--vns-border);
   flex-shrink: 0;
 }
@@ -138,8 +151,15 @@
 .vns-url::placeholder { color: var(--text-faint); }
 
 .vns-btn-group {
-  display: flex; gap: var(--vns-space-2); flex-shrink: 0;
+  display: flex; align-items: center; gap: var(--vns-space-2); flex-shrink: 0;
 }
+/* 工具栏里的纯图标按钮（清除）：用原生 .clickable-icon，只对齐尺寸 */
+.vns-btn-group .clickable-icon {
+  height: var(--vns-control-h);
+  width: var(--vns-control-h);
+  padding: 0;
+}
+.vns-btn-group .clickable-icon svg { width: 16px; height: 16px; }
 
 /* ════════════════════════════════════════════════
    3. 通用按钮（vns-btn）
@@ -154,12 +174,18 @@
   background: var(--interactive-normal);
   color: var(--text-normal);
   cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 6px;
   transition: background var(--vns-speed) var(--vns-ease),
               box-shadow var(--vns-speed) var(--vns-ease),
               transform 80ms var(--vns-ease);
   white-space: nowrap;
   user-select: none;
 }
+/* 图标 + 文字按钮：图标跟文字同色，尺寸跟随 --icon-size */
+.vns-btn-icon,
+.vns-btn-label { display: inline-flex; align-items: center; }
+.vns-btn-icon > svg { flex-shrink: 0; color: currentColor; }
 .vns-btn:hover {
   background: var(--interactive-hover);
   box-shadow: var(--vns-shadow-1);
@@ -307,8 +333,10 @@
   color: #fff;
 }
 .vns-ctl-spacer { flex: 1; }
-.vns-ctl-btn {
-  background: transparent; border: 0; color: #fff;
+/* 选择器必须带 .vns-root 父级：原生 `button:not(.clickable-icon)`（0,1,1）会给按钮
+   垫上主题底色 + --input-shadow，压在视频黑底上就是一块块灰盒子。 */
+.vns-root .vns-ctl-btn {
+  background: transparent; border: 0; box-shadow: none; color: #fff;
   font-size: 13px; line-height: 1;
   min-height: 24px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -316,9 +344,9 @@
   cursor: pointer; opacity: 0.9;
   transition: background var(--vns-speed) var(--vns-ease), opacity var(--vns-speed) var(--vns-ease);
 }
-.vns-ctl-btn:hover { background: rgba(255,255,255,0.16); opacity: 1; }
-.vns-ctl-btn:focus-visible { outline: 2px solid rgba(255,255,255,0.75); outline-offset: 2px; }
-.vns-ctl-play {
+.vns-root .vns-ctl-btn:hover { background: rgba(255,255,255,0.16); box-shadow: none; opacity: 1; }
+.vns-root .vns-ctl-btn:focus-visible { outline: 2px solid rgba(255,255,255,0.75); outline-offset: 2px; }
+.vns-root .vns-ctl-play {
   width: 26px; height: 26px; min-width: 26px;
   padding: 0; border-radius: 50%;
   background: rgba(255, 255, 255, 0.16);
@@ -327,7 +355,7 @@
     transform var(--vns-speed) var(--vns-ease),
     opacity var(--vns-speed) var(--vns-ease);
 }
-.vns-ctl-play:hover { background: rgba(255, 255, 255, 0.26); }
+.vns-root .vns-ctl-play:hover { background: rgba(255, 255, 255, 0.26); box-shadow: none; }
 .vns-ctl-play:active { transform: scale(0.94); }
 /* 0.9.42：播放器控件改用 Obsidian(lucide) 图标（▶ / ⏸ / 🔊 字形风格不统一） */
 .vns-ctl-btn .svg-icon,
@@ -346,7 +374,7 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
-.vns-ctl-rate, .vns-ctl-quality {
+.vns-root .vns-ctl-rate, .vns-root .vns-ctl-quality {
   font-size: 11px; padding: 2px 6px;
   border: 1px solid rgba(255,255,255,0.26);
   border-radius: var(--vns-radius-s);
@@ -435,18 +463,15 @@
 }
 /* webview 音量容器对齐同款 hover 行为 */
 
-/* 画质菜单 */
+/* 画质菜单：容器/条目在 JS 里已加原生 `menu` / `menu-item` 类，
+   底色 / 边框 / 圆角 / 阴影 / 层级全部交给 Obsidian，这里只补定位相关的差异 */
 .vns-quality-menu {
-  position: fixed;
   min-width: 132px;
-  padding: 5px;
-  border-radius: var(--vns-radius-m);
-  background: var(--background-primary);
-  border: 1px solid var(--vns-border);
-  box-shadow: var(--vns-shadow-pop);
-  z-index: var(--vns-z-menu);
+  padding: var(--menu-padding, 6px);
+  overflow-y: auto;
+  max-height: 60vh;
 }
-.vns-quality-item {
+.vns-quality-menu .vns-quality-item {
   padding: 6px 10px;
   font-size: var(--vns-fs-smaller);
   border-radius: var(--vns-radius-s);
@@ -454,12 +479,12 @@
   cursor: pointer;
   transition: background var(--vns-speed) var(--vns-ease);
 }
-.vns-quality-item:hover { background: var(--background-modifier-hover); }
-.vns-quality-item.is-current {
+.vns-quality-menu .vns-quality-item:hover { background: var(--background-modifier-hover); }
+.vns-quality-menu .vns-quality-item.is-current {
   color: var(--vns-accent);
   font-weight: 600;
 }
-.vns-quality-item.is-locked {
+.vns-quality-menu .vns-quality-item.is-locked {
   color: var(--text-faint);
   cursor: not-allowed;
 }
@@ -509,7 +534,7 @@
   margin-top: 0;
   display: flex; align-items: center; gap: var(--vns-space-2);
   padding: 5px var(--vns-space-4);
-  background: var(--background-secondary);
+  background: var(--background-primary);
   border-top: 1px solid var(--vns-border);
   flex-wrap: wrap;
   flex-shrink: 0;
@@ -547,18 +572,8 @@
   box-shadow: var(--vns-shadow-1);
 }
 
-/* 未登录时才出现的 B站登录小按钮 */
-.vns-login-inline {
-  position: absolute;
-  right: var(--vns-space-4);
-  bottom: var(--vns-space-2);
-  font-size: var(--vns-fs-smaller);
-  height: auto;
-  padding: 2px 8px;
-  opacity: 0.75;
-  z-index: 4;
-}
-.vns-login-inline:hover { opacity: 1; box-shadow: none; }
+/* 未登录时才出现的 B站登录按钮：已并入操作条最右侧（见 main.js render()），
+   不再绝对定位浮在概要面板上 */
 
 /* ════════════════════════════════════════════════
    7. 概要面板与时间戳
@@ -851,7 +866,9 @@
 .vns-fav-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: var(--vns-space-3); flex-wrap: wrap;
-  margin-bottom: var(--vns-space-2);
+  padding-bottom: var(--vns-space-3);
+  margin-bottom: var(--vns-space-3);
+  border-bottom: 1px solid var(--vns-border);
 }
 /* 头部下拉强制与按钮同规格（0-3-2 压过主题对 .dropdown 的 font-size/height），
    否则主题把下拉撑大，头部三件控件高低不齐 */
@@ -884,15 +901,32 @@
   border-radius: var(--vns-radius-s);
   transition: border-color var(--vns-speed) var(--vns-ease);
 }
-.vns-fav-head-title { display: flex; align-items: baseline; gap: var(--vns-space-2); }
+.vns-fav-head-title { display: flex; align-items: center; gap: var(--vns-space-2); min-width: 0; }
 .vns-fav-head-title h3 { margin: 0; letter-spacing: 0.2px; }
 .vns-fav-count { font-size: var(--vns-fs-smaller); color: var(--text-faint); }
+/* 平台切换：安静的次要导航（透明底 + 悬停高亮），不跟右侧操作抢视觉重量 */
+.vns-fav-switch {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: var(--vns-control-h-s);
+  padding: 0 var(--size-4-2);
+  margin-inline-start: var(--size-4-1);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--vns-radius-s);
+  color: var(--text-muted);
+  font-size: var(--vns-fs-smaller);
+  cursor: var(--cursor);
+  transition: background-color var(--vns-speed) var(--vns-ease), color var(--vns-speed) var(--vns-ease);
+}
+.vns-fav-switch:hover { background-color: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; }
+.vns-fav-switch svg { width: 14px; height: 14px; }
 .vns-fav-tools { display: flex; align-items: center; gap: var(--vns-space-2); flex-wrap: wrap; }
 
 .vns-fav-bar {
   display: flex; align-items: center; gap: var(--vns-space-2);
   flex-wrap: wrap;
-  margin: var(--vns-space-2) 0 var(--vns-space-3);
+  margin: 0 0 var(--vns-space-3);
 }
 .vns-fav-search {
   flex: 1 1 220px; min-width: 160px;
@@ -939,6 +973,11 @@ select.vns-fav-folder:focus,
 select.vns-fav-folder:focus-visible {
   outline: none;
   border-color: var(--vns-accent-ring);
+}
+/* 收藏夹 / 筛选下拉：选项文字可能很长，限宽避免把工具行撑爆 */
+select.vns-fav-folder,
+select.vns-fav-filter {
+  max-width: 240px;
 }
 
 /* 卡片墙网格 */
@@ -1247,11 +1286,11 @@ select.vns-fav-folder:focus-visible {
 }
 .vns-wv-ctl:hover { opacity: 1; }
 .vns-wv-ctl .vns-ctl-btn {
-  background: transparent; border: none; color: #fff; cursor: pointer;
+  background: transparent; border: none; box-shadow: none; color: #fff; cursor: pointer;
   font-size: 13px; line-height: 1; padding: 6px 8px;
   border-radius: var(--vns-radius-m); min-width: 30px;
 }
-.vns-wv-ctl .vns-ctl-btn:hover { background: rgba(255, 255, 255, 0.16); }
+.vns-wv-ctl .vns-ctl-btn:hover { background: rgba(255, 255, 255, 0.16); box-shadow: none; }
 /* webview 音量条的竖向浮层样式统一在第 306-376 行（与原生播放器一致），此处不再重复定义 */
 
 /* ════════════════════════════════════════════════
@@ -1323,41 +1362,55 @@ select.vns-fav-folder:focus-visible {
 }
 
 /* ==================== 17. 设置页：分区导航与搜索 ==================== */
-.vns-settings .vns-set-head { margin-bottom: 20px; }
-.vns-set-nav { display: flex; flex-wrap: wrap; gap: 6px; }
-.vns-set-nav button {
-  height: var(--vns-control-h-s);
-  padding: 0 14px;
-  border-radius: 999px;
-  font-size: var(--vns-fs-smaller);
-  font-weight: 500;
-  cursor: pointer;
-  background: var(--background-secondary);
+/* 两栏：左侧「搜索 + 分区导航」吸顶，右侧当前分区内容。
+   导航条目直接用 Obsidian 原生 .vertical-tab-nav-item，和设置弹窗左侧栏同一套外观。 */
+.vns-settings .vns-set-head { margin-bottom: var(--vns-space-4); }
+.vns-set-layout {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: var(--vns-space-5);
+  align-items: start;
+}
+.vns-set-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--vns-space-2);
+  min-width: 0;
+}
+.vns-set-main { min-width: 0; }
+.vns-set-nav { display: flex; flex-direction: column; gap: 2px; }
+/* 选择器必须带元素名 + 父级：原生 `button:not(.clickable-icon)`（0,1,1）会给按钮垫主题底色 */
+.vns-settings button.vns-set-nav-item {
+  width: 100%;
+  height: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   color: var(--text-muted);
-  border: 1px solid var(--background-modifier-border);
-  transition: background-color var(--vns-speed) var(--vns-ease),
-    color var(--vns-speed) var(--vns-ease),
-    border-color var(--vns-speed) var(--vns-ease);
+  font-family: var(--font-interface);
+  font-size: var(--vns-fs-small);
+  font-weight: var(--font-normal);
+  text-align: start;
+  cursor: var(--cursor);
 }
-.vns-set-nav button:hover {
-  color: var(--text-normal);
-  border-color: var(--background-modifier-border-hover);
-}
-.vns-set-nav button.is-active {
-  background: var(--vns-accent-soft);
-  border-color: var(--vns-accent-ring);
-  color: var(--vns-accent);
-  font-weight: 600;
-}
-.vns-set-search { margin-top: 10px; }
+.vns-settings button.vns-set-nav-item:hover { background-color: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; }
+.vns-settings button.vns-set-nav-item.is-active { background-color: var(--background-modifier-hover); color: var(--text-normal); font-weight: var(--font-medium); }
+.vns-set-nav-item .vertical-tab-nav-item-icon { color: var(--icon-color); }
+.vns-set-nav-item.is-active .vertical-tab-nav-item-icon { color: var(--text-accent); }
+.vns-set-nav-item .vertical-tab-nav-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vns-set-search { margin-top: 0; }
 .vns-set-search-input {
   width: 100%;
   height: var(--vns-control-h-s);
   padding: 0 12px;
-  border-radius: var(--vns-radius-m);
-  background: var(--background-secondary);
+  border-radius: var(--vns-radius-s);
+  background: var(--background-modifier-form-field);
   color: var(--text-normal);
   border: 1px solid var(--background-modifier-border);
+  font-size: var(--vns-fs-small);
   transition: border-color var(--vns-speed) var(--vns-ease),
     background-color var(--vns-speed) var(--vns-ease);
 }
@@ -1368,10 +1421,50 @@ select.vns-fav-folder:focus-visible {
   box-shadow: 0 0 0 2px var(--vns-accent-ring);
   background: var(--background-primary);
 }
-.vns-set-body { margin-top: 4px; }
+.vns-set-body { margin-top: 0; }
 .vns-set-section { display: none; }
 .vns-set-section.is-active { display: block; }
+/* 分区内的子标题：9→6 分区后每个分区内容变多，用它按语义分组。
+   复用 Obsidian 设置页的分组标题观感（h4 + 一条极淡的分隔线），不用自造视觉。 */
+.vns-set-sub { margin-top: var(--vns-space-5); }
+.vns-set-sub:first-of-type { margin-top: var(--vns-space-2); }
+.vns-set-sub h4 {
+  margin: 0 0 var(--size-4-1);
+  padding-bottom: var(--size-4-1);
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-family: var(--font-interface);
+  font-size: var(--vns-fs-small);
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+  letter-spacing: 0;
+}
+.vns-set-sub-desc {
+  margin-bottom: var(--vns-space-2);
+  font-size: var(--vns-fs-smaller);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+/* revealSetting() 定位到某条设置时的短暂高亮 */
+.vns-set-section .setting-item.is-revealed {
+  background-color: var(--background-modifier-hover);
+  border-radius: var(--vns-radius-s);
+  transition: background-color 400ms var(--vns-ease);
+}
 .vns-settings.is-searching .vns-set-nav { opacity: 0.55; pointer-events: none; }
+/* 窄窗：侧栏降级成一行可横向滚动的标签 */
+@media (max-width: 720px) {
+  .vns-set-layout { grid-template-columns: minmax(0, 1fr); gap: var(--vns-space-3); }
+  .vns-set-side { position: static; }
+  .vns-set-nav { flex-direction: row; overflow-x: auto; padding-bottom: 2px; gap: var(--size-4-1); }
+  /* 必须带 .vns-settings button 前缀：窄窗规则在媒体查询里，但优先级仍要压过
+     上面的 `.vns-settings button.vns-set-nav-item { width: 100% }`（0,2,1），
+     否则每项仍占满整行、只剩第一项可见（已实测）。 */
+  .vns-settings button.vns-set-nav-item {
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
 
 /* ==================== 18. 设置页：模型下拉选择器 ==================== */
 /* 注意：必须用 select.vns-model-select（0-1-1）压过核心/主题的 select.dropdown，
@@ -1531,6 +1624,14 @@ select.vns-model-select {
 .vns-doc-body p { margin: 0.6em 0; }
 .vns-doc-body img { max-width: 100%; }
 .vns-doc-body pre { overflow: auto; }
+/* 文档/弹窗里的按钮行（PDF 退路、视频问答「插入到笔记」等） */
+.vns-doc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vns-space-2);
+  margin-top: var(--vns-space-4);
+}
 
 /* 内置 PDF 阅读器（插件渲染进程内绘制，不使用 webview） */
 .vns-root.vns-reader .vns-stage .vns-pdf-doc {
@@ -1538,7 +1639,7 @@ select.vns-model-select {
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: #2b2b2f;
+  background: var(--vns-canvas-bg);
 }
 .vns-pdf-bar {
   flex: 0 0 auto;
@@ -1835,20 +1936,18 @@ select.vns-model-select {
 .vns-fav-hub-tip { margin-top: 10px; font-size: var(--vns-fs-smaller); color: var(--text-faint); text-align: center; }
 
 /* ==================== 21. 收藏界面：头部/功能条整合 ==================== */
+/* 图标按钮：外观交给原生 .clickable-icon（透明底 + 悬停高亮），这里只定尺寸 */
 .vns-fav-icon-btn {
-  appearance: none;
   width: 26px; height: 26px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--vns-fs-medium); line-height: 1;
-  border: 1px solid var(--vns-border);
+  border: 0;
   border-radius: var(--vns-radius-s);
-  background: var(--interactive-normal);
-  color: var(--text-normal);
-  cursor: pointer;
-  transition: background var(--vns-speed) var(--vns-ease), transform 80ms var(--vns-ease);
+  color: var(--text-muted);
+  cursor: var(--cursor);
+  transition: background-color var(--vns-speed) var(--vns-ease), color var(--vns-speed) var(--vns-ease);
 }
-.vns-fav-icon-btn:hover { background: var(--interactive-hover); }
-.vns-fav-icon-btn:active { transform: translateY(0.5px); }
+.vns-fav-icon-btn:hover { color: var(--text-normal); box-shadow: none; }
+.vns-fav-icon-btn svg { width: 15px; height: 15px; }
 .vns-fav-foot .vns-fav-hint { margin-left: auto; }
 
 /* ============================================================================
@@ -2026,7 +2125,7 @@ select.vns-model-select {
 .vns-fav-hub-tab:focus-visible,
 .vns-fav-card:focus-visible,
 .vns-fav-card .vns-fav-thumb input.vns-fav-check:focus-visible,
-.vns-set-nav button:focus-visible,
+.vns-set-nav-item:focus-visible,
 .vns-pdf-bar button:focus-visible,
 .vns-pdf-selbar button:focus-visible,
 .vns-env-actions button:focus-visible {
@@ -2104,7 +2203,6 @@ select.vns-model-select {
 .vns-ts-row.is-current .vns-ts-time { color: var(--interactive-accent); }
 
 /* ==================== 22. 按钮 lucide 图标与文字对齐（Obsidian 原生风格） ==================== */
-.vns-fav-btn-ico,
 .vns-fav-hub-tab,
 .vns-fav-stat {
   display: inline-flex;

@@ -124,11 +124,13 @@ const plugin = new Proxy(pluginBase, {
 });
 
 const factory = new Function(
-  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub",
+  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon",
   `${clsSrc}\nreturn VnsSettingTab;`
 );
 const VoiceModelSetupModal = class { constructor() {} open() {} };
-const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl);
+// 设置页分区导航用 lucide 图标（模块里从 obsidian 解构出来的 setIcon），这里给个空实现
+const setIcon = (el, name) => { try { el.setText(""); } catch (e) { /* ignore */ } };
+const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl, undefined, setIcon);
 
 let failed = 0;
 for (const magpie of [true, false]) {

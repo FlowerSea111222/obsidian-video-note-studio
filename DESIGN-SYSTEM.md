@@ -1,0 +1,815 @@
+# Video Note Studio — UI 设计规范
+
+> 写给**后续要改这个插件 UI 的人 / 模型**。目标只有一个：改完之后界面仍然像 Obsidian 自带的，
+> 而不是像另一个 App 塞进来的网页。
+>
+> 适用版本：v1.1.4 起（`src/main.js` + `styles.css` 结构）。
+> 配套文件：`styles.css`（样式，按章节编号组织）、`src/main.js`（界面层 DOM 构造）。
+
+**第一次改这个插件？按这个顺序读：**
+
+| 你要做的事 | 读哪几节 |
+| --- | --- |
+| 加一个新功能，要做界面 | **§9 新增功能 UI 实施手册**（先看 §9.0 决策树） |
+| 改某个现有界面的样式 | §0 硬规则 → §3 组件规范 → §6 优先级规则 |
+| 觉得某个颜色 / 字号不对 | §2 Token 体系 |
+| 按钮 / 输入框被原生样式污染 | §6 优先级规则 + §3.1 按钮白名单 |
+| 改完要验收 | §10 自检清单 → §11 验收方式 |
+| 想知道某个类名在哪用 | §8 现有组件索引 |
+
+---
+
+## 0. 六条硬规则（违反即视为改坏）
+
+1. **不写死颜色。** 用 Obsidian 变量（`--background-*` / `--text-*` / `--interactive-*`），
+   或本插件的 `--vns-*` token（它们本身也是映射到 Obsidian 变量的）。
+   *唯一例外*：**内容画布**（视频舞台、PDF 页面、压在封面图上的角标）——这些与主题明暗无关。
+2. **不重画原生控件。** 按钮、输入框、下拉、复选框、菜单、弹窗、滚动条 —— 优先用原生元素 + 原生类
+   （`button` / `input` / `select.dropdown` / `.menu` / `.clickable-icon` / `.modal`）。
+   插件只加**布局**与**少量变体**。
+3. **不用 emoji 当图标。** 一律 `setCtlIcon(el, "<lucide-name>")`（内部 `obsidian.setIcon`）。
+   日志里的 `✅ / ❌` 是**文字状态标记**，不算图标，不要动。
+4. **不用 `!important`。** 压不过原生样式时用**提高选择器优先级**（见 §6）。
+   现存的两处 `!important` 在「减少动效」块里，属于无障碍例外，不要模仿。
+5. **不动功能逻辑。** UI 改造只改外观与结构；改完必须 `npm run build && npm test` 全绿。
+6. **不要"顺手优化"既定决策。** 见 §12，那里列的都是用户明确要求过的东西。
+
+---
+
+## 1. 仓库结构与改动流程
+
+| 路径 | 说明 |
+| --- | --- |
+| `src/main.js` | **源码**（可读，13700+ 行）。界面层都在这里改 |
+| `main.js` | 构建产物（esbuild 压缩，**不要手改**） |
+| `styles.css` | 样式，手写维护，**不参与构建** |
+| `build.mjs` | `src/main.js` → `main.js`，同时产出 `pdfjs.pack` |
+| `deploy.mjs` | 同步到 vault（`node deploy.mjs` / `--check`） |
+| `tests/` | `npm test` = 单元（130）+ 代理（15）+ 产物加载 + 设置页渲染 |
+| `DESIGN-SYSTEM.md` | 本文件。**改 UI 前先读，改完记得回来更新** |
+
+**标准流程**
+
+```bash
+npm install          # 首次需要（esbuild / pdfjs-dist）
+# 改 src/main.js 和/或 styles.css
+npm run build        # 重新生成 main.js（务必执行，否则改的是源码不生效）
+npm test             # 必须全绿
+node deploy.mjs      # 同步到 vault，然后 Obsidian 里 Ctrl+R 重载
+```
+
+> ⚠️ 只改 `styles.css` 也要 `node deploy.mjs`；只改 `src/main.js` 必须先 `npm run build`。
+> `deploy.mjs` 里那句「本插件没有构建步骤」是旧注释，已经过时。
+
+---
+
+## 2. Token 体系
+
+### 2.1 插件自己的 token（`styles.css` 第 0 节，声明在 `body`）
+
+**新代码一律用 `--vns-*`，不要直接写 Obsidian 变量**，这样换主题 / 调密度时只改一处。
+
+> ### ⚠️ token 必须声明在 `body` 上，绝不能写 `:root`
+>
+> Obsidian 的原生变量（`--size-4-*` / `--radius-*` / `--font-ui-*` / `--interactive-accent` /
+> `--background-modifier-border` …）**全部声明在 `body`**，`:root`（html）上取不到。
+> 于是 `var(--x)` 在 `:root` 上求值失败 → 整个 `--vns-*` token 变成「无效值」，
+> 引用它的 `border` / `color` / `font-size` 会被**整条丢弃**（表现为：没有边框、没有强调色、
+> 进度条不上色、字号回落）。带 fallback 的 token（`var(--size-4-1, 4px)`）会静默用 fallback，
+> 所以问题不会一眼看出来。
+>
+> 2026-12-06 修复：token 块选择器从 `:root` 改为 `body`。
+> **改 token 时永远不要把它挪回 `:root`。**
+
+| Token | 映射 | 用途 |
+| --- | --- | --- |
+| `--vns-space-1..5` | `--size-4-1/2/3/4/6` = 4/8/12/16/24px | 间距 |
+| `--vns-radius-s/m/l` | `--radius-s/m/l`（fallback 6/10/14px） | 圆角 |
+| `--vns-fs-smaller/small/medium` | `--font-ui-smaller/small/medium` ≈ 12/13/15px | 界面字号 |
+| `--vns-fs-body` | `--font-text-size` | 阅读器正文 |
+| `--vns-ok / -warn / -bad` | `--color-green / -yellow / -red` | 状态色 |
+| `--vns-accent / -hover` | `--interactive-accent / -hover` | 强调色 |
+| `--vns-accent-soft / -ring / -glow` | accent 按 14% / 30% / 42% 混透明 | 浅底 / 焦点环 / 光晕 |
+| `--vns-border / -hover` | `--background-modifier-border(-hover)` | 边框与分隔线 |
+| `--vns-control-h` / `-s` | 30px / 26px | 控件高度（工具栏 30，收藏界面 26） |
+| `--vns-shadow-1 / -2 / -pop` | 自定义阴影 | 卡片 / 浮层 / 弹出 |
+| `--vns-z-ctl / -menu / -pop / -selbar` | 2 / 20 / 30 / 9000 | 层级（见 §3.12） |
+| `--vns-ease` / `--vns-speed` | `cubic-bezier(.25,.6,.3,1)` / `150ms` | 动效（见 §3.13） |
+| `--vns-canvas-bg` | `#2b2b2f` | **内容画布底色**（PDF 页面等，与主题无关） |
+
+### 2.2 Obsidian 原生 token 速查（深色 / 浅色实测值）
+
+| Token | 深色 | 浅色 |
+| --- | --- | --- |
+| `--background-primary` | `#1C1C1C` | `#ffffff` |
+| `--background-primary-alt` | `#232323` | `#fafafa` |
+| `--background-secondary` | `#282828` | `#f6f6f6` |
+| `--background-modifier-border` | `#333333` | `#e4e4e4` |
+| `--background-modifier-border-hover` | `#3f3f3f` | `#dadada` |
+| `--background-modifier-border-focus` | `#555555` | `#bdbdbd` |
+| `--text-normal` / `-muted` / `-faint` | `#dadada` / `#b3b3b3` / `#666666` | `#222222` / `#5c5c5c` / `#ababab` |
+| `--interactive-normal` / `-hover` | `#333333` / `#3f3f3f` | `#ffffff` / `#fafafa` |
+| `--color-red / -yellow / -green` | `#fb464c` / `#e0de71` / `#44cf6e` | `#e93147` / `#e0ac00` / `#08b94e` |
+| `--radius-s / -m / -l` | 4 / 8 / 12px | 同 |
+| `--font-ui-smaller / -small / -medium` | 12 / 13 / 15px | 同 |
+| `--icon-xs / -s / -m / -l / -xl` | 14 / 16 / 16 / 18 / 32px | 同 |
+
+字体用 `--font-interface`（界面）/ `--font-text`（正文）/ `--font-monospace`（日志），
+**不要写 `font-family: system-ui`**。时间码用 `font-variant-numeric: tabular-nums`。
+
+### 2.3 什么时候该新增 token
+
+先问三个问题，**都答"是"才新增**，否则直接用现有 token 或原生变量：
+
+1. 这个值会在**两处以上**用到吗？（只用一次就写 inline，别污染 token 表）
+2. 它是**设计意图**而不是某个具体数值吗？（「浮层阴影」是意图；「8px」不是）
+3. 它需要**跟随主题**吗？（需要 → 必须映射到 Obsidian 变量，不能写死）
+
+新增时加到 `styles.css` 第 0 节 `body {}` 块里，按现有分组归类并写一行注释说明用途。
+**永远不要在具体规则里就地定义 `--vns-xxx`**（会散落各处、无法统一调整）。
+
+---
+
+## 3. 组件规范
+
+### 3.1 按钮
+
+| 场景 | 写法 |
+| --- | --- |
+| 插件按钮（工具栏 / 操作条 / 弹窗） | `vnsButton(parent, "生成笔记", "", "file-plus")` → `<button class="vns-btn"><span class="vns-btn-icon">svg</span><span class="vns-btn-label">文字</span></button>` |
+| 纯图标按钮 | `createEl("button", { cls: "clickable-icon" })` + `setCtlIcon` + `title` / `aria-label` |
+| 收藏界面等无类名按钮 | 由第 9 节统一收编，不要单独加样式 |
+| 视频叠加层按钮 | `cls: "vns-ctl-btn"`（见 §3.8） |
+| 加载中 | 加 `mod-loading`（原生自带转圈） |
+
+**⚠️ 主按钮不填强调色。** `.vns-btn.is-accent` 与普通按钮**外观完全一致**（同为描边风格），
+这是用户明确要求过的「视觉零差异」。不要"修"成 accent 实心。
+
+#### 🔴 新增容器里的按钮不会自动被统一（最容易漏）
+
+`styles.css` 里「0.9.42 · 按钮统一」块是**父选择器白名单**，只有列在里面的容器，
+其按钮才会拿到统一的 `font-family` / 字色，**`mod-cta` 才会被改成描边风格**：
+
+```
+.vns-root  .vns-actionbar  .vns-bili-content  .vns-fav-view  .vns-fav-tools
+.vns-fav-foot  .vns-fav-actions  .vns-fav-card-actions  .vns-pdf-bar  .vns-feedback-card
+```
+
+**后果**：新写一个 `.vns-xxx-panel` 面板，里面的按钮会吃 UA 默认值（字体不对、
+文字可能变黑），`mod-cta` 会是主题强调色实心——和全站其他按钮不一致。
+
+**做法**：新增带按钮的容器时，**必须把这个容器加进那三个白名单**（普通 / `mod-cta` / `:hover`）。
+或者把新面板挂在 `.vns-root` 里面，蹭它的规则。
+
+### 3.2 输入框 / 下拉 / 复选框
+
+- 文本 / 搜索：原生 `input`，插件只管 `flex` / `min-width` / `height`。
+- 下拉：`select.dropdown`；收藏界面的下拉统一自绘箭头 + 完整盒模型（第 13 节），
+  宽度用 `max-width` 限死（`select.vns-fav-folder` / `select.vns-fav-filter`）。
+- 复选框：选片卡片上的勾选框是**自绘**的（第 13 节，选择器 0-3-1），
+  因为要压过核心 `input[type=checkbox]`（0-1-1）。新增同类控件请复用这套写法。
+
+### 3.3 图标
+
+统一走 `setCtlIcon(el, name)`（`obsidian.setIcon` + emoji 兜底）。常用 Lucide 名：
+
+`play` `pause` `volume-2` `volume-x` `maximize` `camera` `timer` `file-plus` `layout-grid`
+`folder-open` `x` `log-in` `refresh-cw` `arrow-right-left` `thumbs-up` `message-circle` `tv` `music`
+
+**禁止**：`▶ ⏸ 🔊 ⏱ ⛶` 这类 emoji / 符号字符当图标。
+
+#### 图标名必须先验证存在
+
+写错名字不会报错——`setCtlIcon` 会静默回退成 `•` 或 emoji 兜底，看起来像"图标没加载"。
+**用之前先确认这个 lucide 名在当前 Obsidian 版本里存在**：
+
+```bash
+node -e "
+const b=require('fs').readFileSync('D:/obsidian/resources/obsidian.asar');
+for(const n of ['folder-open','notebook-pen','cpu']) console.log(n.padEnd(18), b.includes(Buffer.from('\"'+n+'\"'))?'OK':'MISSING');
+"
+```
+
+> `setCtlIcon` 内部有 emoji 兜底（`pause`→`⏸`、`play`→`▶`、`volume-2`→`🔊` 等），
+> 那是**历史兼容**，不是让你依赖的。兜底出现就说明图标名写错了。
+
+### 3.4 菜单（画质菜单）
+
+容器加原生 `menu`、条目加 `menu-item`，底色 / 边框 / 圆角 / 阴影 / 层级全部交给 Obsidian：
+
+```js
+const menu = createDiv({ cls: "vns-quality-menu menu" });
+menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高清" });
+```
+
+`styles.css` 只补 `min-width` / `padding` / `overflow-y:auto` / `max-height` 与 `.is-current` / `.is-locked` 配色。
+
+### 3.5 弹窗
+
+- 用 Obsidian `Modal`；宽度用 `modalEl.addClass("vns-xxx-modal")` + `width: min(980px, 92vw)`。
+- 表单行优先 `new Setting(containerEl).setName().setDesc().addXxx()`。
+- 底部按钮行：`.vns-login-actions`（flex + `justify-content:flex-end` + gap），主按钮放最后。
+- **注意**：`.modal-content` 上如果同时挂了别的类，别用 `padding: 0` 简写覆盖（第 13 节踩过坑）。
+- **新弹窗必须加进两处白名单**：
+  1. 「按钮统一」块（§3.1）—— 否则按钮字体 / 字色不对。
+  2. 「减少动效」块（§3.13）—— 否则用户开了"减少动效"你的弹窗还在动。
+
+### 3.6 卡片（抖音 / B站 选片墙）
+
+```
+.vns-fav-card            背景 --background-primary，1px --vns-border，圆角 --vns-radius-m
+  :hover                 边框 → --vns-border-hover
+  .is-selected           边框 + 外环 → --vns-accent，标题 → --vns-accent
+  .vns-fav-thumb         封面（抖音 9:13 / B站 16:9），角标压深色半透明底
+  .vns-fav-body          内边距 --vns-space-2，标题 2 行截断
+```
+
+新卡片**优先复用这套**，改比例用 `.vns-bili-grid .vns-fav-thumb { aspect-ratio: 16/9 }` 这种
+"父级 + 覆盖"的方式，不要另起一套卡片样式。
+
+### 3.7 列表行 / 空状态
+
+- 时间戳列表：`.vns-ts-row` 悬停 `--background-modifier-hover`，时间用 `--vns-accent` + `tabular-nums`。
+- 空状态：统一走 `showEmpty(text)`（图标由 `.vns-empty::before` 用 CSS 画，不要再塞 svg）。
+
+### 3.8 视频叠加层（允许写死颜色的地方）
+
+控制条、浮层按钮、角标压在**黑色视频画面**上，必须白字压黑底：
+
+- 控制条底：`linear-gradient(to top, rgba(0,0,0,.86), rgba(0,0,0,.45) 55%, transparent)`
+- 悬停底：`rgba(255,255,255,.16)`；描边：`rgba(255,255,255,.26)`
+- 进度条填充：`--vns-accent`（跟随主题）
+- 浮层底：`rgba(0,0,0,.6)` + `backdrop-filter: blur(8px)`
+
+**这些选择器必须带 `.vns-root` 父级**，否则会被原生 button 样式污染（见 §6）。
+
+### 3.9 内容画布
+
+视频舞台 `#000`、PDF 页面 `var(--vns-canvas-bg)`、封面角标 `rgba(0,0,0,.55)` —— 与主题明暗无关，
+**这是唯一允许写死颜色的一类**。除此之外的裸色值都算违规。
+
+### 3.10 状态：加载 / 空 / 错误 / 禁用
+
+新功能必须把四种状态都做出来，不能只画"成功"那一种：
+
+| 状态 | 做法 |
+| --- | --- |
+| **加载中** | 按钮加原生 `mod-loading`（自带转圈）+ `setDisabled(true)`；长任务用 `new Notice("…", 0)` 配 `n.hide()` |
+| **空** | `showEmpty(text)` 或 `.vns-summary-empty`；文案要说"怎么让它不空"，不要只写"暂无数据" |
+| **错误** | 错误文案**带原因**（`生成失败：${e.message}`），不要只写"失败"；用 `Notice` 时给 8000ms 以上 |
+| **禁用** | 原生 `disabled`；不要自己做 `opacity: .5` 假装禁用 |
+
+**别忘了失败路径要恢复按钮**：`try / catch / finally` 里在 `finally` 复位 `setDisabled(false)`，
+否则一次失败后按钮永久灰掉。仓库里已有标准写法，抄它。
+
+### 3.11 无障碍与键盘
+
+- 纯图标按钮**必须**有 `title` 或 `aria-label`（仓库现状：`title` 29 处 / `aria-label` 7 处，
+  新代码优先补 `aria-label`）。
+- 可聚焦元素要有 `:focus-visible` 焦点环。仓库里是**按组件逐个列**的（§22 块），
+  **新组件要自己加一行**；深色底（播放器）用白环，主题表面用 `--vns-accent` 环。
+- 图标是装饰性的，文字已经说明含义时给 `aria-hidden`；不要让读屏念一遍图标名。
+- 颜色**不能是唯一的状态信号**：成功 / 警告 / 失败除了 `--vns-ok/warn/bad`，
+  还要有文字或图标（体检面板就是「色点 + 名称 + 详情」三层）。
+
+### 3.12 层级（z-index）
+
+只用这四档，**不要自己发明数字**：
+
+| Token | 值 | 用途 |
+| --- | --- | --- |
+| `--vns-z-ctl` | 2 | 播放器控制条（压在视频上，但低于浮层） |
+| `--vns-z-menu` | 20 | 浮层菜单（画质菜单等） |
+| `--vns-z-pop` | 30 | 弹出气泡 |
+| `--vns-z-selbar` | 9000 | PDF 选区工具栏 —— 必须压过 Obsidian 1.15 自带的选区工具栏（其层级 > 60） |
+
+隐藏但需要渲染的 webview 用 `z-index: -1`（见 `.vns-hidden-wv`），不要用 `display: none`
+（webview 会停止加载）。
+
+### 3.13 动效
+
+- 时长统一 `--vns-speed`（150ms），缓动统一 `--vns-ease`。
+  交互反馈（hover / focus）用这个；**位移类动效不要超过 200ms**。
+- 尊重 `prefers-reduced-motion`：`styles.css` 第 17 节是**容器白名单**，
+  新弹窗 / 新浮层**必须加进去**，否则用户开了"减少动效"它照样动。
+- 不要给 `height` / `width` / `top` / `left` 加过渡（触发重排，卡顿）；
+  只过渡 `transform` / `opacity` / `background-color` / `border-color`。
+
+---
+
+## 4. 布局规范
+
+### 4.1 播放器视图
+
+```
+.vns-root                flex 列，height:100%，背景 --background-primary
+├─ .vns-toolbar          输入行：URL 输入框(flex:1) + [播放][本地][×(clickable-icon)]
+├─ .vns-stage-wrap       视频舞台（16:9；webview 模式 72vh）
+├─ .vns-actionbar        [打时间戳][生成笔记][生成 Canvas] ← spacer → [B站登录]
+└─ .vns-summary          flex:1 + 自身滚动；概要 / 时间戳
+```
+
+- 工具栏 / 操作条 / 概要面板**统一用 `--background-primary`**，靠 1px `--vns-border` 分隔
+  （与 Obsidian 的 `view-header` 一致，不要用侧栏色 `--background-secondary`）。
+- 只有 `.vns-summary` 滚动，其余 `flex-shrink: 0`。
+- 操作条三个主按钮靠左，右侧留给状态；**B站登录按钮放最右，只在未登录时出现**。
+
+### 4.2 阅读器模式（`.vns-root.vns-reader`）
+
+公众号 / 网页 / PDF / Markdown 走这套：隐藏工具栏，整块工作区给正文，底部只留三键。
+正文宽度 `--vns-reader-width`、字号 `--vns-reader-font` 由 JS 从设置注入。
+
+### 4.3 响应式
+
+**唯一断点：`720px`**（`styles.css` 第 10 节 + 设置页媒体查询）。
+
+- 窄窗下**降级不隐藏**：侧栏导航变横向可滚动标签、按钮组换行（`flex-wrap`），
+  不要直接 `display: none` 把功能藏掉。
+- 新增横向排列的一组控件时，想一下窄窗下会不会挤成一团或溢出；
+  需要时加 `flex-wrap: wrap` 或 `min-width: 0`。
+- ⚠️ **媒体查询不会提高优先级**——见 §6 真实案例 3。
+
+---
+
+## 5. 命名规范
+
+| 类型 | 规则 | 例 |
+| --- | --- | --- |
+| 插件类 | `.vns-` 前缀 | `.vns-fav-card` `.vns-ctl-btn` |
+| 状态类 | `is-` 前缀 | `.is-active` `.is-selected` `.is-current` `.is-locked` `.is-hidden` `.is-webview` |
+| 局部 token | `--vns-` 前缀 | `--vns-space-2` `--vns-canvas-bg` |
+| JS 局部工具 | `vns` / `setCtlIcon` 前缀 | `vnsButton()` `showEmpty()` |
+
+新增组件：**先在 `styles.css` 里加一节并写注释**，再改 `src/main.js`。
+
+---
+
+## 6. 优先级规则（最容易改坏的地方）
+
+原生样式来自 Obsidian `app.css`，插件样式在其后加载；**同优先级时插件赢**，
+但原生有些规则选择器更"重"，只写一个类名会被压住。
+
+| 要覆盖的东西 | 原生规则（优先级） | 正确写法 |
+| --- | --- | --- |
+| `button` 的背景 / 阴影 | `button:not(.clickable-icon)` = (0,1,1) | `.vns-root .vns-ctl-btn` (0,2,0)；或 `button.vns-xxx` (0,1,1) 且插件样式在后 |
+| `button:hover` | (0,1,1) | `.vns-root .vns-ctl-btn:hover` (0,2,0) |
+| `input[type=checkbox]` 的宽高 / 边框 / 背景 | (0,1,1) | `.vns-fav-card .vns-fav-thumb input.vns-fav-check` (0,3,1) |
+| `input[type=range]` 的 `width:100px` | (0,1,1) | `.vns-root input.vns-ctl-vol-slider` (0,2,1) |
+| `select.dropdown` 的箭头背景图 | (0,1,1) | `select.vns-model-select` / `.vns-fav-bar select` |
+| `svg` 尺寸 | `svg.svg-icon` 用 `var(--icon-size)` | 在父级或自身设 `--icon-size` |
+
+**口诀**：覆盖原生元素（`button` / `input` / `select` / `svg`）时，
+选择器里**必须带元素名或父级**，不要只写一个类名。**禁止 `!important`。**
+
+> 真实案例 1：视频控制条按钮原本只写 `.vns-ctl-btn`（0,1,0），
+> 被 `button:not(.clickable-icon)` 压住 → 按钮在黑底视频上变成一块块灰色主题底 + `--input-shadow`。
+> 加上 `.vns-root` 父级后恢复正常。
+>
+> 真实案例 2：**纯图标 / 安静按钮直接加原生 `clickable-icon` 类**
+> （`.vns-fav-switch`、`.vns-fav-icon-btn`、工具栏「清除」）。
+> 一旦带上这个类，`button:not(.clickable-icon)` 整条不生效，透明底 + 悬停高亮由原生保证，
+> 比自己写覆盖规则更稳。
+>
+> 真实案例 3：**媒体查询里的规则同样要比优先级**。
+> 窄窗降级原本写 `.vns-set-nav-item { width: auto }`（0,1,0），
+> 被上面的 `.vns-settings button.vns-set-nav-item { width: 100% }`（0,2,1）压住 →
+> 6 个导航项各占满一整行，只剩第一项可见。媒体查询**不会**提高优先级，
+> 改成 `.vns-settings button.vns-set-nav-item { width: auto }` 才生效。
+
+---
+
+## 7. Do / Don't
+
+| ✅ Do | ❌ Don't |
+| --- | --- |
+| `background: var(--background-primary)` | `background: #1e1e1e` |
+| `padding: var(--vns-space-2) var(--vns-space-4)` | `padding: 8px 16px` |
+| `border-radius: var(--vns-radius-m)` | `border-radius: 10px` |
+| `font-size: var(--vns-fs-small)` | `font-size: 13px` |
+| `setCtlIcon(btn, "play")` | `btn.setText("▶")` |
+| `vnsButton(parent, "生成笔记", "", "file-plus")` | 手写 `<span>` + `<span>` 拼按钮 |
+| 视频/PDF 画布用 `--vns-canvas-bg` / `#000` | 在普通面板上用白色文字 |
+| 覆盖原生样式时提优先级 | `!important` |
+| 新容器加进「按钮统一」白名单 | 假设按钮会自动继承字体 |
+| 层级用 `--vns-z-*` 四档 | 自己发明 `z-index: 999` |
+| 改完 `npm run build && npm test` | 只改 `src/main.js` 就直接 deploy |
+
+---
+
+## 8. 现有组件索引（`styles.css` 章节）
+
+| 节 | 内容 | 关键类 |
+| --- | --- | --- |
+| 0 | 设计令牌 | `body { --vns-* }` ← **不是 `:root`** |
+| 1 | 根布局与滚动条 | `.vns-root` |
+| 2 | 顶部工具栏 | `.vns-toolbar` `.vns-input-row` `.vns-url` `.vns-btn-group` |
+| 3 | 通用按钮 | `.vns-btn` `.vns-btn-icon` `.vns-btn-label` `.is-accent` `.is-ghost` |
+| 4 | 原生播放器与控制条 | `.vns-player` `.vns-ctl` `.vns-ctl-btn` `.vns-ctl-progress` `.vns-ctl-vol` `.vns-quality-menu` |
+| 5 | 播放器舞台 | `.vns-stage-wrap` `.vns-stage` `.vns-empty` |
+| 6 | 操作条 | `.vns-actionbar` `.vns-actionbar-spacer` |
+| 7 | 概要面板与时间戳 | `.vns-summary` `.vns-ts-list` `.vns-ts-row` |
+| 8 | 设置页 & 登录弹窗 | `.vns-setting-note` `.vns-login-*` |
+| 9 | 弹窗通用小按钮 | 收编无类名 `button` |
+| 10 | 响应式 | `@media` 窄窗（720px） |
+| 11 | 抖音 webview | `.vns-webview-zoom` `.vns-zoom-btn` `.vns-webview-hint` |
+| 12 | 抖音收藏同步面板 | `.vns-fav-wrap` `.vns-fav-log` |
+| 13 | 收藏选片卡片墙 | `.vns-fav-card` `.vns-fav-thumb` `.vns-fav-check` `.vns-fav-chip` |
+| 14 | webview 播放控制条 | `.vns-wv-ctl` `.vns-wv-vol` |
+| 15 | 笔记正文播放器 | `.vns-note-player` `.vns-note-bar` |
+| 16 | 隐藏 webview | `.vns-hidden-wv` `.vns-fav-wv-host`（后者用内联样式） |
+| 17 | 减少动效 | `prefers-reduced-motion`（唯一允许 `!important`，**容器白名单**） |
+| 17–18 | 设置页两栏布局 / 模型下拉 | `.vns-set-layout` `.vns-set-side` `.vns-set-nav-item` `.vns-set-sub` `select.vns-model-select` |
+| 19 | 播放器动效 | `@keyframes vns-*` |
+| — | B站收藏夹窗口 | `.vns-bili-modal` `.vns-bili-grid`（复用 `.vns-fav-*`） |
+| — | 按钮统一（**容器白名单**） | 见 §3.1 |
+| — | 环境体检 / 首次引导 | `.vns-env` `.vns-env-row` `.vns-welcome-modal` |
+| — | 公众号阅读模式 | `.vns-root.vns-reader` |
+| — | 文档 / PDF 阅读视图 | `.vns-doc` `.vns-doc-body` `.vns-doc-row` `.vns-pdf-doc` `.vns-pdf-bar` |
+| 20–21 | 我的收藏 / 收藏界面头部 | `.vns-hub-*` `.vns-fav-head` `.vns-fav-tools` |
+| 22 | 图标文字对齐 + 键盘焦点环 | `.vns-fav-hub-tab` `.vns-fav-stat` + 统一 `:focus-visible` |
+
+`src/main.js` 里对应的构造点：`setCtlIcon()` / `vnsButton()`（工具函数）、
+`VideoPlayerView.render()` / `showEmpty()` / `mountNativePlayer()` / `showQualityMenu()`、
+各 `Modal.onOpen()`、`VnsSettingTab.display()`（含 `sub()` / `revealSetting()`）、`renderNotePlayer()`。
+
+---
+
+## 9. 新增功能 UI 实施手册
+
+### 9.0 先做这个判断
+
+新增功能前，先回答"这个功能需要哪几类界面元素"，再照对应小节做。
+**绝大多数功能只需要前两类。**
+
+| 你要加的界面元素 | 照着做 | 复杂度 |
+| --- | --- | --- |
+| 一个配置项（开关 / 输入 / 下拉） | **§9.1** | 最低，90% 的情况 |
+| 一个按钮 / 图标按钮 | **§9.2** | 低 |
+| 一个新图标 | **§9.6** | 低 |
+| 一个新颜色 / 间距 / 字号 | **§9.7** | 低 |
+| 一个弹窗 | **§9.4** | 中 |
+| 一个卡片 / 列表行 | **§9.5** | 中 |
+| 一个新视图 / 面板 | **§9.3** | 高 |
+| 一个新设置分区 | **§9.8** | 高（尽量别做，先看 §9.1） |
+
+**通用前置检查**（不管哪类都要过）：
+
+1. 这个界面元素**真的需要新样式吗**？先在 §8 索引里找最接近的现有组件，优先复用 / 覆盖。
+2. 它属于"内容画布"还是"界面"？画布才能写死颜色（§3.9）。
+3. 它的按钮 / 弹窗**加进白名单了吗**？（§3.1、§3.5、§3.13）
+4. 四种状态都做了吗？（§3.10）
+5. 窄窗（720px）下会怎样？（§4.3）
+
+### 9.1 新增一个设置项
+
+**第一步：选分区。** 现有 6 个分区，按"用户想做什么"选，不要按代码模块选：
+
+| 分区 | id | 放什么 |
+| --- | --- | --- |
+| 笔记 | `note` | 笔记存哪、怎么生成、正文放什么 |
+| 播放与阅读 | `play` | 播放器行为、视频源（抖音 / B站 / 网页）、PDF 与阅读器 |
+| 转录与环境 | `asr` | 字幕、本地 Whisper、转录依赖与环境体检 |
+| 收藏夹 | `fav` | 抖音 / B站 收藏同步 |
+| 模型 API | `api` | 模型路由、Base URL / Key、模型选择 |
+| 支持与反馈 | `help` | 反馈、自查、使用习惯统计 |
+
+**放不进任何一个？** 先考虑它是不是某个现有分区的子项（用 `sub()` 分组即可）。
+**确实独立才新增分区**，且必须同步 `SECTION_ALIAS`（见 §9.8）。
+
+**第二步：选构件。** 设置页里有四个现成 helper，直接用，**不要自己拼 DOM**：
+
+```js
+// 文本
+text("note", "收件箱目录", "inboxFolder", "贴链接生成的笔记存进这个目录", "Clippings");
+// 开关
+toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote", "说明文字");
+// 固定选项下拉
+selectSetting("asr", "Whisper 模型", "asrModel", "说明", WHISPER_MODELS);
+// 模型下拉（带刷新按钮）
+modelSetting("note", "深度笔记模型", "noteModel", "留空用「对话模型」");
+// 复杂控件 → 原生 Setting
+new Setting(sec("play")).setName("PDF 打开方式")
+  .setDesc("说明文字")
+  .addDropdown((d) => d.addOption("a", "A").setValue(s.x).onChange(async (v) => {
+    s.x = v; await this.plugin.saveSettings();
+  }));
+```
+
+**第三步：写描述文案。** 这是最容易偷懒但最影响体验的地方：
+
+- `setDesc()` 说**这个设置改变什么行为**，不要重复 `setName()`。
+- 有默认值就写出来（「默认 15」「留空 = 跟随收藏笔记目录」）。
+- 有副作用要写清（「会弹出同步窗口」「太短容易触发风控」）。
+- 涉及多步操作（安装依赖、下载模型）用按钮 + 状态回填，别让用户猜。
+
+**第四步：自检。**
+
+- [ ] 分区选对了，且没有和已有项重复（**搜一下字段名，确认没有第二个控件写同一个 setting**）
+- [ ] 需要时用 `sub(分区id, "子标题", "一句话说明")` 分组，别让一个分区平铺十几项
+- [ ] `onChange` 里调了 `this.plugin.saveSettings()`
+- [ ] 新字段在 `DEFAULT_SETTINGS` 里有默认值
+- [ ] 依赖异步状态（探测结果、登录态）的描述用 `Promise.resolve(...).then()` 回填
+
+> ⚠️ **重复设置项是真实踩过的坑**：曾有两个控件写同一个 `pdfEmbedded` 字段
+> （一个开关、一个下拉），改一个另一个不刷新。**新增前务必搜字段名。**
+
+### 9.2 新增一个按钮 / 图标按钮
+
+```js
+// 带文字 + 图标
+const b = vnsButton(parent, "生成笔记", "", "file-plus");
+b.addEventListener("click", fn);
+
+// 纯图标（安静按钮）
+const b = parent.createEl("button", { cls: "clickable-icon" });
+setCtlIcon(b, "refresh-cw");
+b.setAttribute("aria-label", "刷新");
+b.addEventListener("click", fn);
+```
+
+**必查：**
+
+- [ ] 图标名验证过存在（§3.3）
+- [ ] 纯图标按钮有 `aria-label` 或 `title`
+- [ ] **新容器加进「按钮统一」白名单**（§3.1）—— 最容易漏
+- [ ] 异步操作：`setDisabled(true)` + `finally` 里复位（§3.10）
+- [ ] 窄窗下会不会把同行按钮挤出去
+
+### 9.3 新增一个视图 / 面板
+
+1. **挂在 `.vns-root` 下**（能蹭到统一的按钮 / 焦点环 / 减少动效规则）。
+2. 背景用 `--background-primary`，靠 1px `--vns-border` 与相邻区域分隔——
+   **不要用 `--background-secondary`**，那是侧栏色。
+3. 滚动区只设一个（`flex: 1; overflow: auto`），其余 `flex-shrink: 0`。
+4. 宽度不写死，用 `min-width: 0` + `flex` 防溢出。
+5. 样式在 `styles.css` 里**新开一节**，注释写清「用途 / 依赖的原生类 / 覆盖了什么」。
+6. 验收时**必须看窄窗**——新面板是最容易在 720px 塌版的地方。
+
+### 9.4 新增一个弹窗
+
+```js
+class MyModal extends Modal {
+  onOpen() {
+    this.modalEl.addClass("vns-my-modal");        // 1. 挂类
+    const { contentEl } = this;
+    contentEl.createEl("h2", { text: "标题" });
+    // 2. 表单行用 Setting
+    new Setting(contentEl).setName("选项").addToggle(...);
+    // 3. 底部按钮行：主按钮放最后
+    const actions = contentEl.createDiv({ cls: "vns-login-actions" });
+    actions.createEl("button", { text: "取消" }).onclick = () => this.close();
+    actions.createEl("button", { cls: "mod-cta", text: "确定" }).onclick = () => {...};
+  }
+}
+```
+
+**必查：**
+
+- [ ] `modalEl` 挂了 `.vns-xxx-modal` 类，宽度用 `width: min(Npx, 92vw)`
+- [ ] **加进「按钮统一」白名单**（§3.1）—— 否则 `mod-cta` 是强调色实心，和全站不一致
+- [ ] **加进「减少动效」白名单**（§3.13）
+- [ ] 关闭时清理定时器 / 子进程 / 事件监听
+- [ ] 长内容给 `max-height` + `overflow: auto`，别让弹窗超出屏幕
+
+### 9.5 新增一个卡片 / 列表行
+
+**卡片优先复用 `.vns-fav-card` 那一套**（§3.6），只覆盖差异：
+
+```css
+/* 新卡片：复用 + 覆盖，不要另起一套 */
+.vns-my-grid .vns-fav-thumb { aspect-ratio: 4 / 3; }
+.vns-my-grid .vns-fav-card { height: 100%; }
+```
+
+**列表行**参考 `.vns-ts-row`：悬停 `--background-modifier-hover`，
+时间 / 数字用 `tabular-nums`，长文本 `text-overflow: ellipsis`。
+
+**必查：**
+
+- [ ] 悬停 / 选中 / 禁用三种状态都有
+- [ ] 图片有 `aspect-ratio` + `object-fit: cover`，不拉伸
+- [ ] 长标题截断（`-webkit-line-clamp` 或 `ellipsis`），不撑破卡片
+- [ ] 卡片可点击时用 `<button>` 或加 `tabindex` + `:focus-visible`（§3.11）
+
+### 9.6 新增一个图标
+
+1. 想一个语义贴切的名字（`folder-open` 而不是 `folder`）。
+2. **用 §3.3 的脚本验证这个名字在当前 Obsidian 里存在**。
+3. 调用 `setCtlIcon(el, name)`——**不要**自己塞 `<svg>`，也**不要**用 emoji。
+4. 图标尺寸交给 `--icon-size`（父级或自身设），不要写死 `width` / `height`。
+
+### 9.7 新增一个 token
+
+先过 §2.3 的三问。确认要加后：
+
+1. 加到 `styles.css` 第 0 节 `body {}` 块，按现有分组归类。
+2. 写一行注释：用途 + 映射到哪个 Obsidian 变量。
+3. **必须映射到 Obsidian 变量**（或给 fallback），不要写死值。
+4. 用 `var(--vns-xxx)` 引用，**不要**在具体规则里就地定义。
+
+### 9.8 新增一个设置分区（尽量别做）
+
+**先试 `sub()` 分组**——现有 6 个分区 + 15 个子标题，绝大多数需求都能装进去。
+确实需要新分区时：
+
+1. `SECTIONS` 数组加一项 `[id, "中文名", "lucide-icon"]`。
+2. 图标名验证存在（§3.3）。
+3. **同步 `SECTION_ALIAS`**——旧 id 到新 id 的映射表，`openSettingsTo()` 靠它兼容。
+4. 分区内容超过 6 项就加 `sub()` 子标题。
+5. 如果新分区里有**非 `.setting-item` 的自定义块**（卡片、面板），
+   **必须**在 `applyFilter()` 里一起处理，否则搜索时会出现"标题悬着、底下一条没有"的空组。
+6. 检查所有 `openSettingsTo("旧id")` 调用点。
+
+### 9.9 改已有功能的 UI
+
+1. **先截图看现状**（§11），别凭想象改。
+2. 找到对应的 `styles.css` 章节和 `src/main.js` 构造点（§8 索引）。
+3. 改完**对比截图**，确认没有连带影响（共享 class 的其他界面）。
+4. 特别小心**共享类**：`.vns-fav-card` 被抖音和 B站两个界面用，
+   改它会同时影响两边——要么两处都验收，要么用父级限定（`.vns-bili-grid .vns-fav-card`）。
+
+### 9.10 常见反模式（都是真实踩过的坑）
+
+| 反模式 | 后果 | 正确做法 |
+| --- | --- | --- |
+| 新容器里的按钮没进白名单 | 字体不对、文字变黑、`mod-cta` 变成强调色实心 | 加进「按钮统一」三处白名单（§3.1） |
+| 新弹窗没进减少动效白名单 | 用户开了"减少动效"它还在动 | 加进第 17 节（§3.13） |
+| 两个控件写同一个 setting 字段 | 改一个另一个不刷新 | 新增前搜字段名（§9.1） |
+| 只写一个类名覆盖原生元素 | 被 `app.css` 压住，样式不生效 | 带元素名或父级（§6） |
+| 媒体查询里降级规则优先级不够 | 窄窗样式不生效 | 媒体查询不提高优先级，仍要比（§6 案例 3） |
+| token 挪回 `:root` | 整套 `--vns-*` 失效，边框/强调色/字号全丢 | 永远留在 `body`（§2.1） |
+| 图标名写错 | 静默回退成 `•` 或 emoji | 用脚本验证存在（§3.3） |
+| 异步按钮失败后不复位 | 一次失败后按钮永久灰掉 | `finally` 里 `setDisabled(false)`（§3.10） |
+| 用 emoji 当图标 | 字形风格与全站不统一 | `setCtlIcon`（§3.3） |
+| 自己发明 `z-index: 999` | 层级关系失控 | 用 `--vns-z-*` 四档（§3.12） |
+| 新增分区没同步 `SECTION_ALIAS` | `openSettingsTo()` 旧 id 失效 | 同步映射表（§9.8） |
+| 改完只 build 不 test | 测试里的类名 / 分区 id 断言会红 | `npm run build && npm test` |
+
+---
+
+## 10. 提交前自检清单
+
+**Token 与颜色**
+- [ ] **没有把 token 块挪回 `:root`**（§2.1）
+- [ ] 新增的裸色值只出现在**内容画布 / 视频叠加层**（§3.9）
+- [ ] 新 token 加在 `body {}` 块里，且映射到 Obsidian 变量（§9.7）
+
+**组件**
+- [ ] 没有新增 `!important`
+- [ ] 没有新增 emoji 图标；图标名验证过存在
+- [ ] 覆盖 `button` / `input` / `select` / `svg` 时选择器带了元素名或父级，或用了原生 `clickable-icon`
+- [ ] **新容器 / 新弹窗加进了「按钮统一」白名单**（§3.1）
+- [ ] **新弹窗 / 新浮层加进了「减少动效」白名单**（§3.13）
+- [ ] 主按钮没有被改成 accent 实心（§12）
+- [ ] 层级用的是 `--vns-z-*` 四档
+
+**功能完整性**
+- [ ] 加载 / 空 / 错误 / 禁用四种状态都做了（§3.10）
+- [ ] 异步按钮在 `finally` 里复位
+- [ ] 纯图标按钮有 `aria-label` 或 `title`；可聚焦元素有 `:focus-visible`
+- [ ] 新设置项没有和已有项写同一个字段（§9.1）
+- [ ] 新分区同步了 `SECTION_ALIAS`；自定义块在 `applyFilter()` 里被处理
+
+**验证**
+- [ ] `npm run build` 通过、`npm test` 全绿（130 + 15）
+- [ ] 深色 / 浅色两套主题都截图看过（§11）
+- [ ] 窄窗（720px）不塌版、不隐藏功能
+- [ ] 改共享类时，两处界面都验收了
+
+---
+
+## 11. 验收方式（不装插件也能看）
+
+插件 UI 依赖 Obsidian 的变量与原生类，直接打开 `styles.css` 看不出效果。推荐搭一个临时预览台：
+
+1. 从本机 Obsidian 安装目录取出官方样式：`D:\obsidian\resources\obsidian.asar` → `app.css`
+   （asar = 4 字节头 + JSON 头 + 文件体，用 Node 按偏移解出即可）。
+2. 写一个临时 `preview.html`，`link` 引入 `app.css` + 插件 `styles.css`，`body` 上加 `theme-dark` / `theme-light`。
+3. 把要验收的 DOM **照 `src/main.js` 里的类名手写一遍**（工具栏 / 舞台 / 控制条 / 操作条 / 概要 / 菜单 / 卡片 / 弹窗）。
+4. 图标用内联 `<svg class="svg-icon">` 模拟 `setCtlIcon`。
+5. 浏览器截图，深浅各看一遍。
+
+**设置页 / 收藏界面不用手写 DOM**——可以真实渲染：
+
+- 把 `src/main.js` 拷到预览目录，用 `new Function(...)` 抽出 `VnsSettingTab` 类，
+  配一套 Obsidian API 桩（`PluginSettingTab` / `Setting` / `Notice` / `setIcon` / `createDiv` 等），
+  再调 `display()` 渲染。仓库里 `tests/settings-render.cjs` 就是这套桩，可直接参考。
+- 窄窗用注入样式模拟（浏览器窗口改不了尺寸）：
+  `?narrow=1` 时往 `<head>` 插一份与 `@media (max-width: 720px)` 等价的规则。
+  ⚠️ **注入的规则也要带对优先级前缀**，否则和真实媒体查询表现不一致（§6 案例 3）。
+
+**预览台注意事项**
+
+- 浏览器会缓存 `styles.css`，改完要加 `?v=时间戳` 强制刷新。
+- 截图里出现的绿色箭头是**鼠标指针**，不是 UI 元素，别当成 bug 修。
+- 预览文件属于临时产物，**不要提交进仓库**。
+- 最后仍要 `node deploy.mjs` → Obsidian 里 `Ctrl+R` 做真实环境复核。
+
+---
+
+## 12. 既定决策备忘（不要"顺手优化"掉）
+
+| 决策 | 出处 | 说明 |
+| --- | --- | --- |
+| **token 声明在 `body` 而不是 `:root`** | `styles.css` §0 | 见 §2.1 警告框，改回去会让整套 token 失效 |
+| **主按钮不填强调色** | `styles.css` §3 注释 | `.vns-btn.is-accent` 与普通按钮外观完全一致，用户要求「视觉零差异」 |
+| 视频舞台 / PDF 页面固定深色 | §3.9 | 内容画布与主题无关 |
+| 播放器控件用 lucide 图标 | `setCtlIcon()` | emoji 字形与整体风格不统一；保留 emoji 兜底 |
+| 空状态图标用 CSS `::before` 画 | `.vns-empty::before` | 不要改成 JS 塞 svg |
+| 选片卡片勾选框自绘 | §13 | 需要压过核心 `input[type=checkbox]` |
+| 收藏界面下拉自绘箭头 | §13 | 主题箭头背景图会平铺成一排 |
+| 设置页导航用原生 `.vertical-tab-nav-item` | §17 | 与 Obsidian 设置弹窗左侧栏同一套外观 |
+| 减少动效块里的 `!important` | §17 | 无障碍需要，别删 |
+| 设置页分区按「用户想做什么」分 | §9.1 | 不按代码模块分；超过 6 项用 `sub()` 分组而不是拆新分区 |
+| 工具栏 / 操作条用 `--background-primary` | §4.1 | 与 Obsidian `view-header` 一致，不用侧栏色 |
+
+---
+
+## 13. 合并记录
+
+### 第一轮（v1.1.4，Obsidian 原生风格合并）
+
+**`src/main.js`**
+- 新增 `vnsButton()`（图标 + 文字按钮）；工具栏 / 操作条按钮补 Lucide 图标。
+- 「清除」改为原生 `.clickable-icon` + `x` 图标。
+- B站登录按钮从「绝对定位浮在概要面板右下角」改为**并入操作条最右侧**，加 `log-in` 图标。
+- 新增 `showEmpty(text)`，替换 7 处散落的空状态构造。
+- 画质菜单加原生 `menu` / `menu-item` 类。
+- 标签页标题去掉 `▶ ` 前缀（图标由 `getIcon()` 提供）。
+
+**`styles.css`**
+- **修复**：`.vns-ctl-btn` 家族加 `.vns-root` 父级 —— 原来被原生
+  `button:not(.clickable-icon)` 压住，视频控制条按钮在黑底上渲染成灰色主题底 + 阴影。
+- 画质菜单改用原生 `.menu` 外观（去掉重复的底色 / 边框 / 阴影 / 层级）。
+- 补齐缺失样式：`.vns-doc-row`（PDF 退路、视频问答按钮行）。
+- 补 `select.vns-fav-filter` 限宽；删除已不再使用的 `.vns-login-inline`。
+- 工具栏 / 操作条背景 `--background-secondary` → `--background-primary`。
+- 新增 `--vns-canvas-bg` token，PDF 画布不再写死色值。
+- 文件头注释从「Linear × Apple」改为「Obsidian 原生」并指向本文件。
+
+### 第二轮（收藏夹头部 + 设置页整理 + token 修复）
+
+**`styles.css`**
+- 🔴 **修复 token 全部失效**：token 块选择器 `:root` → `body`（详见 §2.1 的警告框）。
+  修复后边框 / 分隔线 / 强调色 / 进度条 / 字号全部恢复跟随主题。
+- 收藏夹头部：加 1px 分隔线；新增 `.vns-fav-switch`（平台切换，安静按钮）；
+  `.vns-fav-icon-btn` 改为原生 `.clickable-icon` 外观（去掉边框和底色）。
+- 设置页：改为两栏（左侧「搜索 + 分区导航」吸顶，右侧内容），
+  导航条目用原生 `.vertical-tab-nav-item` + Lucide 图标；≤720px 降级为横向可滚动标签。
+- 删除已不再使用的 `.vns-fav-btn-ico`。
+
+**`src/main.js`**
+- 抖音 / B站 收藏夹：平台切换按钮从右侧工具区**移到标题旁**，文案改为目标平台名
+  （「B站收藏」/「抖音收藏」），样式改为安静按钮。
+- 刷新 / 登录图标按钮加原生 `clickable-icon` 类。
+- 设置页：`SECTIONS` 增加图标；导航按钮改用 `.vns-set-nav-item` + 图标 + 标题结构；
+  新增 `.vns-set-layout` / `.vns-set-side` / `.vns-set-main` 两栏容器；
+  「没有匹配」提示改插到内容栏；切换分区时自动把当前项滚动到可见。
+
+**`tests/settings-render.cjs`**
+- 夹具补 `setIcon`（设置页导航现在用到模块级的 `setIcon`）。
+
+### 第三轮（设置页分区合并 9 → 6）
+
+分区原则：**按「用户想做什么」分，不按代码模块分**（详见 §9.1）。
+一个分区里超过 6 项就用 `sub()` 加子标题分组，不要再拆新分区。
+
+| 分区 | id | 合并来源 | 子标题分组 |
+| --- | --- | --- | --- |
+| 笔记 | `note` | 原「笔记与目录」+「笔记生成」 | 存放位置 / 生成方式 / 笔记内容 |
+| 播放与阅读 | `play` | 原「视频源与播放」+「阅读器」+ basic 里的播放器行为 | 播放器行为 / B站 / 抖音与网页 / PDF 与阅读器 |
+| 转录与环境 | `asr` | 原「转录（Whisper）」+「环境体检」 | 字幕与转录 / 本地 Whisper / 转录后校对 / 依赖与模型文件 / 环境体检 |
+| 收藏夹 | `fav` | 不变 | 抖音收藏 / B站收藏 |
+| 模型 API | `api` | 不变 | — |
+| 支持与反馈 | `help` | 原「反馈与支持」+ basic 里的使用习惯统计 | 自查 / 使用习惯统计 |
+
+**为什么这样合**
+- 「环境体检」探测的 python / faster-whisper / opencc / 语音模型 / yt-dlp **全是转录依赖**，
+  单独占一栏只会让人多跳一次。
+- 「阅读器」只有 6 项，且和播放器共用「打开方式」这类语义，并入播放。
+- 「笔记与目录」里塞了播放器行为和使用习惯统计，职责错位 —— 各归各位。
+
+**清理掉的重复项**
+- 删除 `video` 分区的「PDF 用内置阅读器」开关：它和 `reader` 分区的「PDF 打开方式」下拉
+  **写同一个 `pdfEmbedded` 字段**，改一个另一个不刷新。保留下拉（它还会写
+  `pdfEmbeddedMigrated`，避免被自动迁移覆盖）。
+- 体检面板的「填 Python 路径」原本跳 `asr` 分区，合并后同分区跳转没意义，
+  改为 `revealSetting("Python 路径")` 滚动定位 + 短暂高亮。
+
+**兼容性**
+`SECTIONS` 上方有 `SECTION_ALIAS` 表，旧 id（`basic` / `gen` / `video` / `reader` / `env`）
+仍可用于 `openSettingsTo()`，会被映射到新分区。**新增分区时记得同步这张表。**
+
+**搜索过滤要照顾子标题**
+`.vns-set-sub`、`.vns-env`、`.vns-feedback-card` 都不是 `.setting-item`。
+`applyFilter()` 里必须一起处理，否则会出现「子标题悬在上面、底下一条都没有」的空组。
+判定规则：子标题后面跟着的同组节点里只要还有可见项才显示。
+
+**修掉的窄窗 bug**
+窄窗降级规则 `.vns-set-nav-item { width: auto }`（0,1,0）被
+`.vns-settings button.vns-set-nav-item { width: 100% }`（0,2,1）压住，
+6 个导航项各占满一行只剩第一项可见。媒体查询不提高优先级，
+改成带 `.vns-settings button` 前缀后生效（§6 案例 3）。
+
+**`tests/run.cjs`**
+- H1 断言里的分区 id `video` → `play`（改分区后必须同步测试）。

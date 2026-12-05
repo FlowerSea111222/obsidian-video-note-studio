@@ -2451,6 +2451,17 @@ function setCtlIcon(el, name) {
   }
 }
 
+/** 图标 + 文字按钮：图标走 lucide，文字包在 .vns-btn-label 里便于后续 setText */
+function vnsButton(parent, label, cls, icon) {
+  const b = parent.createEl("button", { cls: `vns-btn ${cls || ""}` });
+  if (icon) {
+    const ic = b.createSpan({ cls: "vns-btn-icon" });
+    setCtlIcon(ic, icon);
+  }
+  if (label) b.createSpan({ cls: "vns-btn-label", text: label });
+  return b;
+}
+
 /** 复制到剪贴板（Electron 剪贴板 → execCommand 兜底），返回是否成功 */
 async function copyTextToClipboard(text) {
   const value = String(text == null ? "" : text);
@@ -2833,7 +2844,7 @@ class VideoPlayerView extends ItemView {
   }
 
   getViewType() { return VIEW_TYPE_PLAYER; }
-  getDisplayText() { return this.link ? `▶ ${this.link.title || this.link.url}` : "Video Note Studio"; }
+  getDisplayText() { return this.link ? (this.link.title || this.link.url) : "Video Note Studio"; }
   getIcon() { return "play-circle"; }
 
   async onOpen() {
@@ -2866,8 +2877,8 @@ class VideoPlayerView extends ItemView {
     root.addClass("vns-root");
 
     const toolbar = root.createDiv({ cls: "vns-toolbar" });
-    const btn = (parent, label, fn, cls) => {
-      const b = parent.createEl("button", { cls: `vns-btn ${cls || ""}`, text: label });
+    const btn = (parent, label, fn, cls, icon) => {
+      const b = vnsButton(parent, label, cls, icon);
       b.addEventListener("click", fn);
       return b;
     };
@@ -2880,42 +2891,52 @@ class VideoPlayerView extends ItemView {
     });
     this.urlInput.addEventListener("keydown", (e) => { if (e.key === "Enter") this.load(this.urlInput.value); });
     const sourceBtns = inputRow.createDiv({ cls: "vns-btn-group" });
-    btn(sourceBtns, "播放", () => this.load(this.urlInput.value), "is-accent");
-    btn(sourceBtns, "本地", () => this.plugin.pickLocalVideo((sel) => this.loadLocalPicked(sel)));
-    btn(sourceBtns, "清除", () => this.clearAll(), "is-ghost");
+    btn(sourceBtns, "播放", () => this.load(this.urlInput.value), "is-accent", "play");
+    btn(sourceBtns, "本地", () => this.plugin.pickLocalVideo((sel) => this.loadLocalPicked(sel)), "", "folder-open");
+    // 清除：纯图标按钮，用原生 .clickable-icon（透明底 + 悬停高亮）
+    const clearBtn = sourceBtns.createEl("button", { cls: "clickable-icon" });
+    clearBtn.setAttribute("aria-label", "清除");
+    clearBtn.title = "清除当前视频";
+    setCtlIcon(clearBtn, "x");
+    clearBtn.addEventListener("click", () => this.clearAll());
 
     // 播放器（紧贴输入区下方，尽量上移）——视频标题等信息改为贴在播放器下方，不再单独占一行
     this.stageWrap = root.createDiv({ cls: "vns-stage-wrap" });
     this.stage = this.stageWrap.createDiv({ cls: "vns-stage" });
-    this.stage.createDiv({ cls: "vns-empty", text: "粘贴链接或选择本地视频开始" });
-
-    // B站登录按钮仅在未登录时提示；已登录不显示
-    this.biliLoginBtn = root.createEl("button", {
-      cls: "vns-btn is-ghost vns-login-inline",
-      text: "B站登录",
-    });
-    this.biliLoginBtn.title = "扫码登录后，播放器使用你的账号清晰度（具体画质取决于视频与账号权限）";
-    this.biliLoginBtn.addEventListener("click", () => this.openBiliLogin());
-    this._syncBiliLoginBtn();
+    this.showEmpty("粘贴链接或选择本地视频开始");
 
     // ─── 播放器下方：操作按钮行 ───
     this.actionBar = root.createDiv({ cls: "vns-actionbar" });
-    const actionBtn = (label, fn, cls) => {
-      const b = this.actionBar.createEl("button", { cls: `vns-btn ${cls || ""}`, text: label });
+    const actionBtn = (label, fn, cls, icon) => {
+      const b = vnsButton(this.actionBar, label, cls, icon);
       b.addEventListener("click", fn);
       return b;
     };
-    actionBtn("打时间戳", () => this.captureTimestamp(), "is-accent");
-    actionBtn("生成笔记", () => this.plugin.importLink(this.link ? this.link.url : this.urlInput.value, { player: this }));
-    actionBtn("生成 Canvas", () => this.generateCanvas());
+    actionBtn("打时间戳", () => this.captureTimestamp(), "is-accent", "timer");
+    actionBtn("生成笔记", () => this.plugin.importLink(this.link ? this.link.url : this.urlInput.value, { player: this }), "", "file-plus");
+    actionBtn("生成 Canvas", () => this.generateCanvas(), "", "layout-grid");
     // 三个按钮统一靠左：右侧留给属性/状态（垫一个把剩下的空间吃掉）
     this.actionBar.createDiv({ cls: "vns-actionbar-spacer" });
+
+    // B站登录按钮仅在未登录时提示；已登录不显示。
+    // 放在操作条最右侧（原来绝对定位浮在概要面板右下角，会压住内容）
+    this.biliLoginBtn = vnsButton(this.actionBar, "B站登录", "", "log-in");
+    this.biliLoginBtn.title = "扫码登录后，播放器使用你的账号清晰度（具体画质取决于视频与账号权限）";
+    this.biliLoginBtn.addEventListener("click", () => this.openBiliLogin());
+    this._syncBiliLoginBtn();
 
     // ─── 播放器下方空白区：显示当前视频笔记的「概要 / 要点」 ───
     this.summaryPanel = root.createDiv({ cls: "vns-summary" });
     this.summaryPanel.createDiv({ cls: "vns-summary-empty", text: "概要会显示在这里（生成笔记后自动载入）" });
 
     // 底部状态栏已移除（用户不需要时间显示）
+  }
+
+  /** 舞台空状态（图标由 .vns-empty::before 画，这里只统一入口） */
+  showEmpty(text) {
+    if (!this.stage) return;
+    this.stage.empty();
+    this.stage.createDiv({ cls: "vns-empty", text });
   }
 
   /** 读取笔记并解析出「概要 / 要点」两段 */
@@ -3098,7 +3119,7 @@ class VideoPlayerView extends ItemView {
 
     // 清空 UI
     if (this.urlInput) this.urlInput.value = "";
-    if (this.stage) { this.stage.empty(); this.stage.createDiv({ cls: "vns-empty", text: "粘贴链接或选择本地视频开始" }); }
+    if (this.stage) this.showEmpty("粘贴链接或选择本地视频开始");
     this.updateMeta(null);
     this.updateClock();
     this.setStatus("已清除");
@@ -3126,8 +3147,7 @@ class VideoPlayerView extends ItemView {
         link = await this.plugin.resolveShortLink(link.url);
       } catch (e) {
         new Notice(e.message, 8000);
-        this.stage.empty();
-        this.stage.createDiv({ cls: "vns-empty", text: e.message });
+        this.showEmpty(e.message);
         return;
       }
     }
@@ -3685,8 +3705,7 @@ class VideoPlayerView extends ItemView {
       const msg = (e && e.message) || String(e);
       this.setStatus("打不开：" + msg);
       new Notice(`打不开这个文件：${msg}`, 9000);
-      this.stage.empty();
-      this.stage.createDiv({ cls: "vns-empty", text: "文件不可读：" + msg });
+      this.showEmpty("文件不可读：" + msg);
     }
   }
 
@@ -3759,7 +3778,7 @@ class VideoPlayerView extends ItemView {
       }
       // 磁盘上的文件（不在 vault 里）：交给本机媒体服务
       if (/^[A-Za-z]:[\\/]/.test(String(link.url || ""))) { this.loadLocalPath(link.url, startAt); return; }
-      this.stage.createDiv({ cls: "vns-empty", text: "文件不可读" });
+      this.showEmpty("文件不可读");
       this.setStatus("文件不可读");
       return;
     }
@@ -3776,10 +3795,7 @@ class VideoPlayerView extends ItemView {
         this.loadSummaryPanel().catch(() => {});
         return;
       }
-      this.stage.createDiv({
-        cls: "vns-empty",
-        text: "抖音已关闭内嵌播放：可在设置里打开「抖音使用内嵌浏览器播放」；生成笔记不受影响。",
-      });
+      this.showEmpty("抖音已关闭内嵌播放：可在设置里打开「抖音使用内嵌浏览器播放」；生成笔记不受影响。");
       this.setStatus("抖音内嵌播放已关闭");
       return;
     }
@@ -3807,7 +3823,7 @@ class VideoPlayerView extends ItemView {
     const src = embedFor(link, startAt);
     this.urlInput.value = link.url;
     if (!src) {
-      this.stage.createDiv({ cls: "vns-empty", text: `${link.kind} 类型的链接无法内嵌播放，可「生成笔记」后跳浏览器观看` });
+      this.showEmpty(`${link.kind} 类型的链接无法内嵌播放，可「生成笔记」后跳浏览器观看`);
       this.setStatus("不支持内嵌播放");
       return;
     }
@@ -4838,10 +4854,10 @@ class VideoPlayerView extends ItemView {
 
   showQualityMenu(qualities, currentQn) {
     this.hideQualityMenu();
-    const menu = createDiv({ cls: "vns-quality-menu" });
+    const menu = createDiv({ cls: "vns-quality-menu menu" });
     for (const q of qualities) {
       const item = menu.createDiv({
-        cls: `vns-quality-item ${q.qn === currentQn ? "is-current" : ""} ${q.available === false ? "is-locked" : ""}`,
+        cls: `vns-quality-item menu-item ${q.qn === currentQn ? "is-current" : ""} ${q.available === false ? "is-locked" : ""}`,
         text: q.available === false ? `${q.label} （需登录/会员）` : q.label,
       });
       item.addEventListener("click", () => {
@@ -5372,14 +5388,15 @@ class DouyinFavGalleryModal extends Modal {
     const t = head.createDiv({ cls: "vns-fav-head-title" });
     t.createEl("h3", { text: "抖音收藏" });
     this.countEl = t.createSpan({ cls: "vns-fav-count", text: "0 条" });
-
-    // 头部右侧：平台切换 + 收藏夹选择 + 生成笔记（主按钮）
-    const tools = head.createDiv({ cls: "vns-fav-tools" });
-    const biliBtn = tools.createEl("button", { cls: "vns-fav-btn-ico" });
+    // 平台切换放在标题旁（次要导航），不跟右侧的「收藏夹 / 生成笔记」抢位置
+    const biliBtn = t.createEl("button", { cls: "clickable-icon vns-fav-switch" });
     setIcon(biliBtn, "arrow-right-left");
-    biliBtn.createSpan({ text: "平台" });
+    biliBtn.createSpan({ text: "B站收藏" });
     biliBtn.title = "切换到 B站 收藏夹";
     biliBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("bili"); };
+
+    // 头部右侧：收藏夹选择 + 生成笔记（主按钮）
+    const tools = head.createDiv({ cls: "vns-fav-tools" });
     this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
     this.fillFolderSel();
     this.folderSel.onchange = () => this.switchSource(this.folderSel.value);
@@ -5422,7 +5439,7 @@ class DouyinFavGalleryModal extends Modal {
     this.sortSel = null;
     this.modeSel = null;
 
-    const refreshBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "刷新列表" } });
+    const refreshBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新列表" } });
     setIcon(refreshBtn, "refresh-cw");
     refreshBtn.title = "刷新列表";
     refreshBtn.onclick = () => {
@@ -5441,7 +5458,7 @@ class DouyinFavGalleryModal extends Modal {
       this.loadPage({ force: true });
     };
 
-    const connectBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "连接抖音或登录" } });
+    const connectBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "连接抖音或登录" } });
     setIcon(connectBtn, "log-in");
     connectBtn.title = "连接抖音 / 登录";
     connectBtn.onclick = () => this.plugin.openFavSync();
@@ -6137,12 +6154,13 @@ class BiliFavModal extends Modal {
     const headTitle = head.createDiv({ cls: "vns-fav-head-title" });
     headTitle.createEl("h3", { text: "B站收藏" });
     this.countEl = headTitle.createSpan({ cls: "vns-fav-count", text: "载入中…" });
-    const tools = head.createDiv({ cls: "vns-fav-tools" });
-    const hubBtn = tools.createEl("button", { cls: "vns-fav-btn-ico" });
+    // 平台切换放在标题旁（次要导航），不跟右侧的「收藏夹 / 生成笔记」抢位置
+    const hubBtn = headTitle.createEl("button", { cls: "clickable-icon vns-fav-switch" });
     setIcon(hubBtn, "arrow-right-left");
-    hubBtn.createSpan({ text: "平台" });
+    hubBtn.createSpan({ text: "抖音收藏" });
     hubBtn.title = "切换到抖音收藏";
     hubBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("douyin"); };
+    const tools = head.createDiv({ cls: "vns-fav-tools" });
     this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
     this.folderSel.onchange = () => {
       this.folderId = String(this.folderSel.value || "");
@@ -6173,16 +6191,16 @@ class BiliFavModal extends Modal {
     }
     this.sortSel.onchange = () => { this.sortBy = String(this.sortSel.value || "default"); this.renderGrid(); };
 
-    this.reloadBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "刷新收藏夹列表" } });
+    this.reloadBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新收藏夹列表" } });
     setIcon(this.reloadBtn, "refresh-cw");
     this.reloadBtn.title = "刷新收藏夹列表";
     this.reloadBtn.onclick = () => { this.loadFolders(true); };
-    this.loginBtn = bar.createEl("button", { cls: "vns-fav-icon-btn", attr: { "aria-label": "B站登录" } });
+    this.loginBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "B站登录" } });
     setIcon(this.loginBtn, "log-in");
     this.loginBtn.title = "B站登录（设置 → 视频源与播放）";
     this.loginBtn.onclick = () => {
       try { this.close(); } catch (e) { /* ignore */ }
-      this.plugin.openSettingsTo("video");
+      this.plugin.openSettingsTo("play");
     };
 
     this.gridEl = this.contentEl.createDiv({ cls: "vns-fav-grid vns-bili-grid" });
@@ -6242,7 +6260,7 @@ class BiliFavModal extends Modal {
       const box = this.gridEl.createDiv({ cls: "vns-fav-empty" });
       box.createDiv({ text: msg });
       const btn = box.createEl("button", { text: "打开设置去登录 B站" });
-      btn.onclick = () => { try { this.close(); } catch (e2) { /* ignore */ } this.plugin.openSettingsTo("video"); };
+      btn.onclick = () => { try { this.close(); } catch (e2) { /* ignore */ } this.plugin.openSettingsTo("play"); };
     }
   }
 
@@ -6560,9 +6578,9 @@ class VnsWelcomeModal extends Modal {
 
     const actions = c.createDiv({ cls: "vns-welcome-actions" });
     const env = actions.createEl("button", { cls: "mod-cta", text: "打开环境体检" });
-    env.onclick = () => { this.close(); this.plugin.openSettingsTo("env"); };
+    env.onclick = () => { this.close(); this.plugin.openSettingsTo("asr"); };
     const settingsBtn = actions.createEl("button", { text: "打开插件设置" });
-    settingsBtn.onclick = () => { this.close(); this.plugin.openSettingsTo("basic"); };
+    settingsBtn.onclick = () => { this.close(); this.plugin.openSettingsTo("note"); };
     const done = actions.createEl("button", { text: "开始用" });
     done.onclick = () => this.close();
   }
@@ -6592,29 +6610,46 @@ class VnsSettingTab extends PluginSettingTab {
     const s = this.plugin.settings;
 
     // ---------- 顶部：标题 / 分区导航 / 搜索 ----------
+    // 分区图标用 lucide（与 Obsidian 设置页左侧栏一致），避免一排同权重药丸按钮挤成两行
+    // 分区按「用户想做什么」分，不按代码模块分：
+    //   笔记 = 存哪 + 怎么生成；播放 = 播放器行为 + 视频源 + PDF/阅读器；
+    //   转录 = 环境体检 + 字幕/Whisper（体检探测的全是转录依赖，本来就该在一起）；
+    //   支持 = 反馈 + 使用统计。
+    // 分区内再用 h4 子标题分组，避免一个分区里十几项平铺。
     const SECTIONS = [
-      ["basic", "笔记与目录"],
-      ["gen", "笔记生成"],
-      ["video", "视频源与播放"],
-      ["asr", "转录（Whisper）"],
-      ["env", "环境体检"],
-      ["fav", "收藏夹（抖音 / B站）"],
-      ["reader", "阅读器"],
-      ["api", "模型 API"],
-      ["help", "反馈与支持"],
+      ["note", "笔记", "notebook-pen"],
+      ["play", "播放与阅读", "play-circle"],
+      ["asr", "转录与环境", "mic"],
+      ["fav", "收藏夹", "bookmark"],
+      ["api", "模型 API", "cpu"],
+      ["help", "支持与反馈", "life-buoy"],
     ];
-    if (!SECTIONS.some(([id]) => id === this._setSec)) this._setSec = "basic";
+    // 旧分区 id → 新分区 id：openSettingsTo() 的历史调用点还在用旧名字
+    const SECTION_ALIAS = {
+      basic: "note", gen: "note",
+      video: "play", reader: "play",
+      env: "asr", whisper: "asr",
+      support: "help",
+    };
+    if (SECTION_ALIAS[this._setSec]) this._setSec = SECTION_ALIAS[this._setSec];
+    if (!SECTIONS.some(([id]) => id === this._setSec)) this._setSec = "note";
 
     const head = containerEl.createDiv({ cls: "vns-set-head" });
     head.createEl("h2", { text: "Video Note Studio" });
-    const nav = head.createDiv({ cls: "vns-set-nav" });
-    const searchWrap = head.createDiv({ cls: "vns-set-search" });
+
+    // 两栏：左侧「搜索 + 分区导航」（吸顶），右侧「当前分区内容」
+    const layout = containerEl.createDiv({ cls: "vns-set-layout" });
+    const side = layout.createDiv({ cls: "vns-set-side" });
+    const main = layout.createDiv({ cls: "vns-set-main" });
+
+    const searchWrap = side.createDiv({ cls: "vns-set-search" });
     const searchInput = searchWrap.createEl("input", {
       cls: "vns-set-search-input",
-      attr: { type: "search", placeholder: "搜索设置项（跨分区过滤）…" },
+      attr: { type: "search", placeholder: "搜索设置项…" },
     });
+    const nav = side.createDiv({ cls: "vns-set-nav" });
 
-    const body = containerEl.createDiv({ cls: "vns-set-body" });
+    const body = main.createDiv({ cls: "vns-set-body" });
     const sections = {};
     for (const [id, title] of SECTIONS) {
       const el = body.createDiv({ cls: "vns-set-section" });
@@ -6622,23 +6657,33 @@ class VnsSettingTab extends PluginSettingTab {
       el.createEl("h3", { text: title });
       sections[id] = el;
     }
-
     const showSection = (id) => {
       this._setSec = id;
       for (const [sid] of SECTIONS) sections[sid].toggleClass("is-active", sid === id);
-      for (const btn of nav.querySelectorAll("button")) btn.toggleClass("is-active", btn.dataset.sec === id);
+      for (const btn of nav.querySelectorAll(".vns-set-nav-item")) {
+        const on = btn.dataset.sec === id;
+        btn.toggleClass("is-active", on);
+        // 窄窗下导航是一行横向滚动条，确保当前分区可见
+        if (on && typeof btn.scrollIntoView === "function") {
+          try { btn.scrollIntoView({ block: "nearest", inline: "center" }); } catch (e) { /* ignore */ }
+        }
+      }
     };
 
     const applyFilter = (raw) => {
       const kw = String(raw || "").trim().toLowerCase();
+      // 子标题（.vns-set-sub）与自定义卡片（体检面板、反馈卡）不是 .setting-item，
+      // 搜索时要一起参与显隐，否则会出现「标题悬在上面、底下一条都没有」的空组。
+      const setGroupVisible = (secEl, visible) => { secEl.style.display = visible ? "" : "none"; };
       if (!kw) {
         for (const [sid] of SECTIONS) {
           sections[sid].style.display = "";
           for (const item of sections[sid].querySelectorAll(".setting-item")) item.style.display = "";
+          for (const g of sections[sid].querySelectorAll(".vns-set-sub, .vns-env, .vns-feedback-card")) setGroupVisible(g, true);
         }
         containerEl.removeClass("is-searching");
         // 清掉上一轮搜索留下的「没有匹配」提示
-        const empty = containerEl.querySelector(".vns-set-empty");
+        const empty = main.querySelector(".vns-set-empty");
         if (empty) empty.style.display = "none";
         showSection(this._setSec);
         return;
@@ -6652,16 +6697,35 @@ class VnsSettingTab extends PluginSettingTab {
           item.style.display = match ? "" : "none";
           if (match) hit = true;
         }
+        // 自定义卡片整体按文本匹配（体检面板 / 反馈卡没有 setting-item 结构）
+        for (const card of sections[sid].querySelectorAll(".vns-env, .vns-feedback-card")) {
+          const match = (card.textContent || "").toLowerCase().includes(kw);
+          setGroupVisible(card, match);
+          if (match) hit = true;
+        }
+        // 子标题：只有它后面跟着的分组里还有可见项时才显示
+        for (const g of sections[sid].querySelectorAll(".vns-set-sub")) {
+          let visible = false;
+          let node = g.nextElementSibling;
+          while (node && !node.classList.contains("vns-set-sub")) {
+            if (node.classList.contains("setting-item")) {
+              if (node.style.display !== "none") { visible = true; break; }
+            } else if (node.classList.contains("vns-env") || node.classList.contains("vns-feedback-card")) {
+              if (node.style.display !== "none") { visible = true; break; }
+            }
+            node = node.nextElementSibling;
+          }
+          setGroupVisible(g, visible);
+        }
         sections[sid].style.display = hit ? "block" : "none";
         sections[sid].toggleClass("is-active", hit);
         if (hit) anyHit = true;
       }
       // 一条都没匹配时给个明确提示，否则整页空白会让人以为插件坏了。
-      // 插到搜索框后面（containerEl 顶部），跟着导航永远可见；插到分区容器里会被 display:none 藏掉。
-      const body = containerEl;
-      let empty = body.querySelector(".vns-set-empty");
+      // 插到内容栏顶部（跟着搜索框永远可见）；插到分区容器里会被 display:none 藏掉。
+      let empty = main.querySelector(".vns-set-empty");
       if (!anyHit) {
-        if (!empty) empty = body.createDiv({ cls: "vns-set-empty" });
+        if (!empty) empty = main.createDiv({ cls: "vns-set-empty" });
         empty.setText(`没有匹配「${String(raw).trim()}」的设置项`);
         empty.style.display = "";
       } else if (empty) {
@@ -6669,9 +6733,12 @@ class VnsSettingTab extends PluginSettingTab {
       }
     };
 
-    for (const [id, title] of SECTIONS) {
-      const btn = nav.createEl("button", { cls: "vns-set-nav-btn", text: title });
+    for (const [id, title, icon] of SECTIONS) {
+      const btn = nav.createEl("button", { cls: "vns-set-nav-item vertical-tab-nav-item" });
       btn.dataset.sec = id;
+      const ic = btn.createSpan({ cls: "vertical-tab-nav-item-icon" });
+      setIcon(ic, icon);
+      btn.createSpan({ cls: "vertical-tab-nav-item-title", text: title });
       btn.addEventListener("click", () => {
         searchInput.value = "";
         applyFilter("");
@@ -6683,6 +6750,27 @@ class VnsSettingTab extends PluginSettingTab {
 
     // ---------- 分区容器与公共构件 ----------
     const sec = (id) => sections[id];
+    /** 分区内的子标题：把十几项平铺的设置按「存放位置 / 生成方式 / 内容」这类语义分组 */
+    const sub = (id, title, desc) => {
+      const el = sec(id).createDiv({ cls: "vns-set-sub" });
+      el.createEl("h4", { text: title });
+      if (desc) el.createDiv({ cls: "vns-set-sub-desc", text: desc });
+      return el;
+    };
+    /** 在当前分区里按名称定位某条设置（体检面板的「填 Python 路径」这类同分区跳转用） */
+    const revealSetting = (name) => {
+      for (const item of main.querySelectorAll(".setting-item")) {
+        const label = item.querySelector(".setting-item-name");
+        if (!label || label.textContent.trim() !== name) continue;
+        item.scrollIntoView({ block: "center", behavior: "smooth" });
+        item.addClass("is-revealed");
+        setTimeout(() => item.removeClass("is-revealed"), 1600);
+        const input = item.querySelector("input, select, textarea");
+        if (input) { try { input.focus(); } catch (e) { /* ignore */ } }
+        return true;
+      }
+      return false;
+    };
     const text = (id, name, key, desc, ph) => new Setting(sec(id)).setName(name).setDesc(desc || "")
       .addText((t) => t.setPlaceholder(ph || "").setValue(s[key] ?? "")
         .onChange(async (v) => { s[key] = v.trim(); await this.plugin.saveSettings(); }));
@@ -6763,44 +6851,21 @@ class VnsSettingTab extends PluginSettingTab {
       return setting;
     };
 
-    // ---------- ① 笔记与目录 ----------
-    text("basic", "收件箱目录", "inboxFolder", "贴链接生成的笔记存进这个目录", "Clippings");
-    text("basic", "Canvas 目录", "canvasFolder", "「生成 Canvas」的拆解白板存进这个目录", "Canvas");
-    text("basic", "OCR 目录", "ocrFolder", "图片识别转写出的笔记存进这个目录", "Clippings/OCR");
-    text("basic", "拆书目录", "bookFolder", "「拆书」结果（章节笔记 + 白板）存进这个目录", "Books");
-    new Setting(sec("basic")).setName("播放器打开方式")
-      .setDesc("点开链接时播放器怎么出现：分屏 = 与笔记并排；新标签页 = 独占一页；独立窗口 = 悬浮小窗")
-      .addDropdown((d) => d.addOption("split", "分屏（与笔记并排）").addOption("tab", "新标签页").addOption("window", "独立窗口")
-        .setValue(s.playerSplit).onChange(async (v) => { s.playerSplit = v; await this.plugin.saveSettings(); }));
-    new Setting(sec("basic")).setName("时间戳点击行为")
-      .setDesc("笔记里 [0:29] 这类时间戳点下去的效果")
-      .addDropdown((d) => d.addOption("inapp", "在播放器里跳转到该时间").addOption("browser", "打开网页并定位")
-        .setValue(s.timestampMode || "inapp").onChange(async (v) => { s.timestampMode = v; await this.plugin.saveSettings(); }));
-    toggle("basic", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote",
-      "打开带视频链接的笔记时，自动在播放器里加载该视频，不抢走你正在用的窗口");
-    toggle("basic", "记录使用习惯", "habitEnabled", "把插件里的常用操作统计成一份笔记，供后续改进参考");
-    text("basic", "习惯笔记路径", "habitNote", "使用习惯统计写入的 Markdown 文件路径", "_meta/使用习惯.md");
-    new Setting(sec("basic")).setName("AI 分析使用习惯")
-      .setDesc("让模型读一遍操作统计，输出「使用画像 / 高频路径 / 摩擦点 / 改进建议」，并写进上面的习惯笔记（没配模型就只写统计）")
-      .addButton((b) => b.setButtonText("生成分析").setCta().onClick(async () => {
-        b.setDisabled(true);
-        try { await this.plugin.writeHabitNote(); } catch (e) { new Notice(`生成失败：${(e && e.message) || e}`, 9000); }
-        finally { b.setDisabled(false); }
-      }));
-    new Setting(sec("basic")).setName("清空使用习惯").setDesc("只清空统计数据，不删除已生成的笔记")
-      .addButton((b) => b.setButtonText("清空").setWarning().onClick(async () => {
-        s.habits = { counters: {}, events: [] };
-        await this.plugin.saveSettings();
-        new Notice("使用习惯已清空");
-      }));
+    // ---------- ① 笔记：存放位置 + 生成方式 ----------
+    sub("note", "存放位置", "各类笔记与白板存进库里的哪个目录");
+    text("note", "收件箱目录", "inboxFolder", "贴链接生成的笔记存进这个目录", "Clippings");
+    text("note", "Canvas 目录", "canvasFolder", "「生成 Canvas」的拆解白板存进这个目录", "Canvas");
+    text("note", "OCR 目录", "ocrFolder", "图片识别转写出的笔记存进这个目录", "Clippings/OCR");
+    text("note", "拆书目录", "bookFolder", "「拆书」结果（章节笔记 + 白板）存进这个目录", "Books");
+    text("note", "剪藏标签", "clipperTags", "兼容 Web Clipper 时写入笔记 frontmatter 的 tags", "clippings");
 
-    // ---------- ② 笔记生成 ----------
-    toggle("gen", "生成笔记时自动摘要", "autoSummarize", "视频加载完成就自动生成概要与要点，不必手动点「生成笔记」");
-    toggle("gen", "深度笔记", "deepNotes",
+    sub("note", "生成方式", "笔记由模型生成时的行为；模型本身在「模型 API」分区配置");
+    toggle("note", "生成笔记时自动摘要", "autoSummarize", "视频加载完成就自动生成概要与要点，不必手动点「生成笔记」");
+    toggle("note", "深度笔记", "deepNotes",
       "笔记包含带时间戳的章节大纲、关键概念、金句与行动清单，长视频分段提炼不丢内容；关闭则只生成「概要 + 要点」两节");
-    modelSetting("gen", "深度笔记模型", "noteModel", "留空用「对话模型」；要更好的笔记质量就刷新列表后选更强的模型");
-    modelSetting("gen", "备用模型", "fallbackModel", "主模型失败（限流 / 超时 / 额度用完）时自动换这个再试一次；留空则不回退");
-    new Setting(sec("gen")).setName("深度笔记提示词模板")
+    modelSetting("note", "深度笔记模型", "noteModel", "留空用「对话模型」；要更好的笔记质量就刷新列表后选更强的模型");
+    modelSetting("note", "备用模型", "fallbackModel", "主模型失败（限流 / 超时 / 额度用完）时自动换这个再试一次；留空则不回退");
+    new Setting(sec("note")).setName("深度笔记提示词模板")
       .setDesc("留空用内置的六节模板（概要 / 章节 / 要点 / 概念 / 金句 / 行动清单）。想换风格就整个改掉，变量不用写，材料与标题会自动拼在后面。")
       .addTextArea((t) => {
         t.inputEl.rows = 8;
@@ -6808,28 +6873,42 @@ class VnsSettingTab extends PluginSettingTab {
           .setValue(s.promptDeep || "")
           .onChange(async (v) => { s.promptDeep = v; await this.plugin.saveSettings(); });
       });
-    toggle("gen", "笔记正文保留时间戳", "noteBodyTs",
+    toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "笔记生成完顺便生成一张拆解白板（章节 → 要点连线图）");
+    toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat",
+      "生成或补全笔记时沿用 Obsidian Web Clipper 的 clippings 字段与标签，与剪藏笔记统一管理");
+
+    sub("note", "笔记内容", "正文里放什么、要不要翻译");
+    toggle("note", "笔记正文保留时间戳", "noteBodyTs",
       "关闭后时间戳只在播放器下方（章节 + 逐字稿）出现，正文更干净；打开则正文的章节与要点也带可点击时间戳");
-    toggle("gen", "笔记正文附完整逐字稿", "noteBodyTranscript",
+    toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript",
       "默认关闭：逐字稿在播放器下方查看即可，还能点时间戳定位；打开则在正文末尾追加一份折叠的完整逐字稿");
-    toggle("gen", "自动翻译为中文", "autoTranslate", "英文视频或文章在摘要下方追加中文译文");
-    selectSetting("gen", "翻译目标语言", "translateTo",
+    toggle("note", "自动翻译为中文", "autoTranslate", "英文视频或文章在摘要下方追加中文译文");
+    selectSetting("note", "翻译目标语言", "translateTo",
       "自动翻译的输出语言；这个值会直接拼进模型的系统提示，所以用下拉选，避免写错语言代码",
       WHISPER_LANGS.filter(([v]) => v));
-    toggle("gen", "生成笔记时自动画 Canvas", "autoCanvas", "笔记生成完顺便生成一张拆解白板（章节 → 要点连线图）");
-    toggle("gen", "兼容 Web Clipper 剪藏", "clipperCompat",
-      "生成或补全笔记时沿用 Obsidian Web Clipper 的 clippings 字段与标签，与剪藏笔记统一管理");
-    text("gen", "剪藏标签", "clipperTags", "兼容模式下写入笔记 frontmatter 的 tags", "clippings");
 
-    // ---------- ③ 视频源与播放 ----------
-    new Setting(sec("video")).setName("B站账号")
+    // ---------- ② 播放与阅读：播放器行为 + 视频源 + PDF/阅读器 ----------
+    sub("play", "播放器行为", "点开链接时播放器怎么出现、笔记里的时间戳怎么跳");
+    new Setting(sec("play")).setName("播放器打开方式")
+      .setDesc("点开链接时播放器怎么出现：分屏 = 与笔记并排；新标签页 = 独占一页；独立窗口 = 悬浮小窗")
+      .addDropdown((d) => d.addOption("split", "分屏（与笔记并排）").addOption("tab", "新标签页").addOption("window", "独立窗口")
+        .setValue(s.playerSplit).onChange(async (v) => { s.playerSplit = v; await this.plugin.saveSettings(); }));
+    new Setting(sec("play")).setName("时间戳点击行为")
+      .setDesc("笔记里 [0:29] 这类时间戳点下去的效果")
+      .addDropdown((d) => d.addOption("inapp", "在播放器里跳转到该时间").addOption("browser", "打开网页并定位")
+        .setValue(s.timestampMode || "inapp").onChange(async (v) => { s.timestampMode = v; await this.plugin.saveSettings(); }));
+    toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote",
+      "打开带视频链接的笔记时，自动在播放器里加载该视频，不抢走你正在用的窗口");
+
+    sub("play", "B站", "账号清晰度与播放器内核");
+    new Setting(sec("play")).setName("B站账号")
       .setDesc(this.plugin.hasBiliLogin()
         ? `已登录${this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname ? `：${this.plugin.settings.biliUser.uname}` : ""}；视频使用账号可用清晰度`
         : "扫码登录后，B站播放器使用你的账号可用清晰度")
       .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "管理登录" : "扫码登录").onClick(() => {
         new BiliLoginModal(this.app, this.plugin, async () => this.display()).open();
       }));
-    new Setting(sec("video")).setName("B站播放")
+    new Setting(sec("play")).setName("B站播放")
       .setDesc("默认用内嵌播放器（稳定）；想用原生控制条可开启下方实验开关")
       .addButton((b) => b.setButtonText("测试直链").onClick(async () => {
         b.setDisabled(true);
@@ -6839,63 +6918,21 @@ class VnsSettingTab extends PluginSettingTab {
         } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
         finally { b.setDisabled(false); }
       }));
-    toggle("video", "PDF 用内置阅读器", "pdfEmbedded",
-      "开（默认）：PDF 直接在插件里渲染（pdf.js，不走 webview）；关：复制到库内用 Obsidian 自带的 PDF 阅读器打开");
-
-    // ---------- 阅读器 ----------
-    new Setting(sec("reader")).setName("PDF 打开方式")
-      .setDesc("内置阅读器：在插件里直接渲染，可翻页/缩放/选中文字；复制到库内：用 Obsidian 自带的 PDF 阅读器，可批注、可搜索")
-      .addDropdown((d) => d
-        .addOption("embedded", "内置阅读器（推荐）")
-        .addOption("copy", "复制到库内用 Obsidian 打开")
-        .setValue(s.pdfEmbedded === false ? "copy" : "embedded")
-        .onChange(async (v) => {
-          s.pdfEmbedded = v === "embedded";
-          s.pdfEmbeddedMigrated = true;   // 用户手动选过，不再自动迁移
-          await this.plugin.saveSettings();
-        }));
-    new Setting(sec("reader")).setName("PDF 色彩")
-      .setDesc("标准：按 PDF 内嵌的 ICC 配置做色彩管理（最接近印刷色）；高对比：关闭 ICC 转换，颜色更浓、更接近屏幕观感（文件看起来偏淡时用这个）")
-      .addDropdown((d) => d
-        .addOption("auto", "标准（景随文件 ICC）")
-        .addOption("noicc", "高对比（关闭 ICC）")
-        .setValue(s.pdfColor === "noicc" ? "noicc" : "auto")
-        .onChange(async (v) => {
-          s.pdfColor = v === "noicc" ? "noicc" : "auto";
-          await this.plugin.saveSettings();
-        }));
-    text("reader", "阅读器正文字号", "readerFontSize", "Markdown / 纯文本阅读视图的字号（px），默认 15", "15");
-    text("reader", "阅读器正文宽度", "readerWidth", "阅读视图正文最大宽度（px），默认 760；窄一点更好读", "760");
-    new Setting(sec("reader")).setName("PDF 引擎包地址")
-      .setDesc("引擎不再随插件主文件分发。留空时依次找：插件目录里的 pdfjs.pack → 这里填的地址 → npm 镜像。首次使用时下载一次并缓存到插件目录，之后离线可用。")
-      .addText((t) => t
-        .setPlaceholder("https://…/pdfjs.pack（可留空）")
-        .setValue(s.pdfPackUrl || "")
-        .onChange(async (v) => { s.pdfPackUrl = v.trim(); await this.plugin.saveSettings(); }))
-      .addButton((b) => b.setButtonText("现在下载").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          await this.plugin.ensurePdfjsFiles();
-          new Notice("PDF 引擎已就绪", 4000);
-        } catch (e) {
-          new Notice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
-        } finally { b.setDisabled(false); }
-      }));
-    new Setting(sec("reader")).setName("沉浸阅读")
-      .setDesc("公众号 / 普通网页链接会自动进入沉浸阅读（占满右工作区、底部右侧三个按钮），无需额外设置；文档与 PDF 用上面的字号与宽度。");
-    toggle("video", "B站使用原生播放器", "biliNative",
+    toggle("play", "B站使用原生播放器", "biliNative",
       "和抖音同一个播放器：倍速/音量/全屏/键盘都能用；走 playurl 直链，失败会自动回退内嵌播放器（默认开）");
-    toggle("video", "抖音使用内嵌浏览器播放", "douyinWebview",
+
+    sub("play", "抖音与网页", "抖音页面禁止被 iframe 嵌入，播放方式需要单独配置");
+    toggle("play", "抖音使用内嵌浏览器播放", "douyinWebview",
       "抖音页面禁止被 iframe 嵌入，内嵌播放依赖 Electron webview；关闭后只能生成笔记，不能内嵌播放");
-    toggle("video", "抖音用直链原生播放", "douyinNative",
+    toggle("play", "抖音用直链原生播放", "douyinNative",
       "解析抖音直链交给原生播放器：秒开，键盘 / 倍速 / 音量 / 全屏都可靠，但看不到评论区；直链失效自动回退官方页面，播放器上也可手动切换");
-    toggle("video", "普通网页用内嵌浏览器打开", "webviewPages",
+    toggle("play", "普通网页用内嵌浏览器打开", "webviewPages",
       "公众号 / 网盘等普通网页也用 webview 打开，能播出被 iframe 拦住的网页视频；关闭则退回 iframe 或提示");
-    toggle("video", "抖音默认沉浸模式", "douyinImmersive",
+    toggle("play", "抖音默认沉浸模式", "douyinImmersive",
       "打开抖音页面时隐藏头尾与评论区，只留视频本体；播放器右上角「退出沉浸」可随时恢复整页");
-    toggle("video", "沉浸模式按视频比例适配", "douyinAspectFit",
+    toggle("play", "沉浸模式按视频比例适配", "douyinAspectFit",
       "沉浸时把播放区缩放为视频真实比例：画面完整、上下黑边消失；关闭则播放区固定大小。播放器右上角「比例」可随时切换");
-    new Setting(sec("video")).setName("抖音 Cookie")
+    new Setting(sec("play")).setName("抖音 Cookie")
       .setDesc(`${this.plugin.douyinCookieInfo()}。打开抖音播放页或生成笔记时自动抓取，供 yt-dlp / 转录使用`)
       .addButton((b) => b.setButtonText("重新抓取").onClick(async () => {
         b.setDisabled(true);
@@ -6914,9 +6951,54 @@ class VnsSettingTab extends PluginSettingTab {
         this.display();
       }));
 
-    // ---------- ④ 转录（Whisper） ----------
+    // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放） ----------
+    sub("play", "PDF 与阅读器", "PDF 怎么打开、阅读视图的字号与宽度");
+    new Setting(sec("play")).setName("PDF 打开方式")
+      .setDesc("内置阅读器：在插件里直接渲染，可翻页/缩放/选中文字；复制到库内：用 Obsidian 自带的 PDF 阅读器，可批注、可搜索")
+      .addDropdown((d) => d
+        .addOption("embedded", "内置阅读器（推荐）")
+        .addOption("copy", "复制到库内用 Obsidian 打开")
+        .setValue(s.pdfEmbedded === false ? "copy" : "embedded")
+        .onChange(async (v) => {
+          s.pdfEmbedded = v === "embedded";
+          s.pdfEmbeddedMigrated = true;   // 用户手动选过，不再自动迁移
+          await this.plugin.saveSettings();
+        }));
+    new Setting(sec("play")).setName("PDF 色彩")
+      .setDesc("标准：按 PDF 内嵌的 ICC 配置做色彩管理（最接近印刷色）；高对比：关闭 ICC 转换，颜色更浓、更接近屏幕观感（文件看起来偏淡时用这个）")
+      .addDropdown((d) => d
+        .addOption("auto", "标准（景随文件 ICC）")
+        .addOption("noicc", "高对比（关闭 ICC）")
+        .setValue(s.pdfColor === "noicc" ? "noicc" : "auto")
+        .onChange(async (v) => {
+          s.pdfColor = v === "noicc" ? "noicc" : "auto";
+          await this.plugin.saveSettings();
+        }));
+    text("play", "阅读器正文字号", "readerFontSize", "Markdown / 纯文本阅读视图的字号（px），默认 15", "15");
+    text("play", "阅读器正文宽度", "readerWidth", "阅读视图正文最大宽度（px），默认 760；窄一点更好读", "760");
+    new Setting(sec("play")).setName("PDF 引擎包地址")
+      .setDesc("引擎不再随插件主文件分发。留空时依次找：插件目录里的 pdfjs.pack → 这里填的地址 → npm 镜像。首次使用时下载一次并缓存到插件目录，之后离线可用。")
+      .addText((t) => t
+        .setPlaceholder("https://…/pdfjs.pack（可留空）")
+        .setValue(s.pdfPackUrl || "")
+        .onChange(async (v) => { s.pdfPackUrl = v.trim(); await this.plugin.saveSettings(); }))
+      .addButton((b) => b.setButtonText("现在下载").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          await this.plugin.ensurePdfjsFiles();
+          new Notice("PDF 引擎已就绪", 4000);
+        } catch (e) {
+          new Notice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
+        } finally { b.setDisabled(false); }
+      }));
+    new Setting(sec("play")).setName("沉浸阅读")
+      .setDesc("公众号 / 普通网页链接会自动进入沉浸阅读（占满右工作区、底部右侧三个按钮），无需额外设置；文档与 PDF 用上面的字号与宽度。");
+
+    // ---------- ③ 转录与环境 ----------
+    sub("asr", "字幕与转录", "优先用平台自带字幕；没有字幕时才考虑本地 Whisper");
     text("asr", "yt-dlp 路径", "ytDlpPath", "用于抓取 B站 / YouTube 字幕；留空则不做转录", "yt-dlp");
     text("asr", "优先字幕语言", "subsLangs", "逗号分隔，按顺序尝试", "zh-Hans,zh-CN,zh,en");
+    sub("asr", "本地 Whisper", "没有平台字幕时用本机 Python + faster-whisper 转录；装好依赖后下面有体检面板");
     toggle("asr", "没有字幕时用本地 Whisper 转录", "asrEnabled",
       "调用插件内置的 asr_bridge.py，需要本机已装 Python + faster-whisper（下方可一键安装）");
     text("asr", "Python 路径", "pythonPath", "运行 asr_bridge.py 的 Python 解释器", "python");
@@ -6935,6 +7017,7 @@ class VnsSettingTab extends PluginSettingTab {
         t.inputEl.rows = 4;
         t.inputEl.style.width = "100%";
       });
+    sub("asr", "转录后校对", "让模型修同音错字与专有名词、补标点，不改写句意");
     toggle("asr", "转录后用模型校对错别字", "asrProofread",
       "把转录交给大模型，只改同音错字和专有名词、补标点断句，不改写句意、保留时间戳");
     modelSetting("asr", "校对用的模型", "asrProofreadModel", "留空用默认快模型；校对只做改错和标点，选慢的推理模型反而更耗时");
@@ -6954,6 +7037,7 @@ class VnsSettingTab extends PluginSettingTab {
       const voiceText = this.plugin.modelStatusText(s.asrModel);
       if (voiceText) voiceModelSetting.setDesc(voiceText);
     } catch (e) { /* ignore */ }
+    sub("asr", "依赖与模型文件", "一键安装 Python 依赖、下载语音模型权重");
     const depsSetting = new Setting(sec("asr")).setName("Python 依赖")
       .setDesc("faster-whisper + opencc（转录必需）；GPU 加速需另装约 1 GB 的 CUDA 运行库")
       .addButton((b) => b.setButtonText("安装/更新").onClick(async () => {
@@ -6992,9 +7076,12 @@ class VnsSettingTab extends PluginSettingTab {
     }).catch(() => {});
     text("asr", "模型存放目录", "modelDir", "留空 = 用户目录下 .vns/models；下载或手动放好权重后，转录直接使用", "");
 
-    // ---------- ⑤ 环境体检：可选的「额外下载」逐项给状态框 ----------
+    // ---------- ③-b 环境体检：可选的「额外下载」逐项给状态框 ----------
+    // 体检探测的 python / faster-whisper / opencc / 语音模型 / yt-dlp 全是转录依赖，
+    // 所以并进「转录与环境」分区，不再单独占一栏。
+    sub("asr", "环境体检", "一次性探测所有可选增强是否就位，缺哪个点哪个");
     {
-      const envSec = sec("env");
+      const envSec = sec("asr");
       const card = envSec.createDiv({ cls: "vns-env" });
       card.createDiv({
         cls: "vns-env-intro",
@@ -7056,10 +7143,13 @@ class VnsSettingTab extends PluginSettingTab {
             mkAct("去配置", true, () => this.plugin.openSettingsTo("api"));
           }
           if (row.id === "python" && !row.ok) {
-            mkAct("填 Python 路径", false, () => this.plugin.openSettingsTo("asr"));
+            // 体检面板现在就在「转录与环境」分区里，跳分区没意义，直接滚到那一项
+            mkAct("填 Python 路径", false, () => {
+              if (!revealSetting("Python 路径")) this.plugin.openSettingsTo("asr");
+            });
           }
           if (row.id === "accounts") {
-            mkAct("B站登录", false, () => { try { this.plugin.openSettingsTo("video"); } catch (e) { /* ignore */ } });
+            mkAct("B站登录", false, () => { try { this.plugin.openSettingsTo("play"); } catch (e) { /* ignore */ } });
             mkAct("抖音登录", false, () => this.plugin.openFavSync());
           }
         }
@@ -7085,6 +7175,8 @@ class VnsSettingTab extends PluginSettingTab {
     }
 
     // ---------- ⑤ 抖音收藏 ----------
+    // ---------- ④ 收藏夹 ----------
+    sub("fav", "抖音收藏", "把抖音收藏夹里的视频批量转成笔记");
     new Setting(sec("fav")).setName("收藏笔记目录")
       .setDesc("留空 = 按收藏夹分类各建目录，放在库根目录；填了则统一放进该目录，再按分类分文件夹")
       .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(this.plugin.settings.favFolder || "")
@@ -7151,6 +7243,7 @@ class VnsSettingTab extends PluginSettingTab {
     const biliWho = (this.plugin.settings.biliCookies || {}).SESSDATA
       ? `已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? "：" + this.plugin.settings.biliUser.uname : ""}`
       : "未登录（先用下面「B站登录」扫码，登录后才能读收藏夹）";
+    sub("fav", "B站收藏", "和抖音并列的第二个来源，走同一个播放器与笔记链路");
     new Setting(sec("fav")).setName("B站收藏夹").setDesc(`读 B站 的收藏夹，挑片播放/生成笔记（走同一个播放器）。当前：${biliWho}`)
       .addButton((b) => b.setButtonText("打开 B站收藏夹").setCta().onClick(() => this.plugin.openBiliFav()))
       .addButton((b) => b.setButtonText("刷新登录态").onClick(async () => {
@@ -7169,7 +7262,7 @@ class VnsSettingTab extends PluginSettingTab {
       .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
         .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
 
-    // ---------- ⑥ 模型 API ----------
+    // ---------- ⑤ 模型 API ----------
     new Setting(sec("api")).setName("使用 magpie 路由")
       .setDesc("直连本机 magpie 网关（OpenAI 兼容），无需 API Key；开启后忽略下方 Base URL / Key / 模型")
       .addToggle((t) => t.setValue(!!s.magpieEnabled).onChange(async (v) => { s.magpieEnabled = v; await this.plugin.saveSettings(); this.display(); }));
@@ -7236,7 +7329,7 @@ class VnsSettingTab extends PluginSettingTab {
         }));
     }
 
-    // ---------- ⑦ 反馈与支持 ----------
+    // ---------- ⑥ 支持与反馈 ----------
     const FEEDBACK_MAIL = "1379350278@qq.com";
     const helpSec = sec("help");
     const fbCard = helpSec.createDiv({ cls: "vns-feedback-card" });
@@ -7288,9 +7381,29 @@ class VnsSettingTab extends PluginSettingTab {
         const ok = await copyTextToClipboard(FEEDBACK_MAIL);
         new Notice(ok ? `邮箱已复制：${FEEDBACK_MAIL}` : `邮箱：${FEEDBACK_MAIL}`, 6000);
       }));
+
+    sub("help", "自查", "反馈前先看这几条，多数「不生效」都是重启就能解决");
     new Setting(helpSec).setName("常见自查").setDesc("改了设置不生效？插件升级后需要重启 Obsidian（Ctrl+R 只重载界面，不会重载插件代码）");
     new Setting(helpSec).setName("日志").setDesc("打开「帮助 → 开发者工具 → 控制台」，插件日志都以 [video-note-studio] / [vns] 开头，反馈时一起贴上更快");
     new Setting(helpSec).setName("当前版本").setDesc(`Video Note Studio ${(this.plugin.manifest && this.plugin.manifest.version) || "?"}`);
+
+    // 使用习惯统计：原来塞在「笔记与目录」分区，和目录/播放器混在一起，挪到这里
+    sub("help", "使用习惯统计", "把常用操作统计成一份笔记，供后续改进参考；只记操作计数，不记笔记内容");
+    toggle("help", "记录使用习惯", "habitEnabled", "把插件里的常用操作统计成一份笔记，供后续改进参考");
+    text("help", "习惯笔记路径", "habitNote", "使用习惯统计写入的 Markdown 文件路径", "_meta/使用习惯.md");
+    new Setting(helpSec).setName("AI 分析使用习惯")
+      .setDesc("让模型读一遍操作统计，输出「使用画像 / 高频路径 / 摩擦点 / 改进建议」，并写进上面的习惯笔记（没配模型就只写统计）")
+      .addButton((b) => b.setButtonText("生成分析").setCta().onClick(async () => {
+        b.setDisabled(true);
+        try { await this.plugin.writeHabitNote(); } catch (e) { new Notice(`生成失败：${(e && e.message) || e}`, 9000); }
+        finally { b.setDisabled(false); }
+      }));
+    new Setting(helpSec).setName("清空使用习惯").setDesc("只清空统计数据，不删除已生成的笔记")
+      .addButton((b) => b.setButtonText("清空").setWarning().onClick(async () => {
+        s.habits = { counters: {}, events: [] };
+        await this.plugin.saveSettings();
+        new Notice("使用习惯已清空");
+      }));
   }
 
 }
@@ -10642,7 +10755,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 打开插件设置并定位到某个分区（设置页「反馈」里的邮箱/登录跳转都用它） */
   openSettingsTo(sec) {
-    const id = sec || "basic";
+    const id = sec || "note";
     try {
       if (this.app.setting && typeof this.app.setting.open === "function") this.app.setting.open();
       const tab = this.app.setting && this.app.setting.openTabById ? this.app.setting.openTabById(this.manifest.id) : null;
