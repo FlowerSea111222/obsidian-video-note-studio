@@ -6,7 +6,12 @@
 > - 测试规模：`tests/run.cjs` **130 项** + `tests/proxy.cjs` **15 项代理行为测试** + `tests/dist-load.cjs`（三文件独立加载 + **真跑一遍 PDF 引擎解包**）+ `tests/settings-render.cjs`（设置页渲染）；`npm test` 串跑这四条。
 > - 源码 `src/main.js` 约 **1.3 万行**；`node build.mjs` 产出 `main.js`（**约 400 KB**）。
 >
-> **发版必读：产物是两个文件，不是一个**
+> **发版必读 ①：tag 必须用裸版本号（`1.1.2`，不是 `v1.1.2`）**
+>
+> Obsidian 更新器按 manifest 的 version 拼 `releases/download/<version>/<file>`，带 `v` 会 404——
+> 症状是「本地没问题，别的设备检查更新没反应」。
+>
+> **发版必读 ②：产物是两个文件，不是一个**
 >
 > - `main.js`（约 400 KB）：插件本体 + 206 个 PDF 文件的 SHA-256 清单。
 > - `pdfjs.pack`（约 3.3 MB）：PDF 引擎包，**必须作为 Release 资产一起上传**。

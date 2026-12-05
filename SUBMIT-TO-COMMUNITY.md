@@ -3,6 +3,18 @@
 > 官方流程（已核对 docs.obsidian.md）：**不支持提 PR**，只能用 community.obsidian.md 的网站表单提交。
 > 需要登录一个 Obsidian 账号，并绑定 GitHub 账号做仓库所有权验证。
 
+
+## 发版约定（踩过的坑，务必照做）
+
+- **tag 必须用裸版本号**：`1.1.2`，**不要写成 `v1.1.2`**。
+  Obsidian 的插件更新器按 manifest 里的 version 直接拼下载地址
+  `https://github.com/<repo>/releases/download/<version>/main.js`，
+  带 `v` 前缀会 404，表现为「别的设备点了检查更新也没反应 / 更新失败」。
+- **每次发版要传 4 个资产**：`manifest.json`、`main.js`、`styles.css`、`pdfjs.pack`。
+  pdf.js 引擎已外置，缺 `pdfjs.pack` 时插件仍能装，但第一次打开 PDF 会去下载。
+- 仓库根目录的 `manifest.json` / `main.js` / `styles.css` 也要和该版本一致（社区市场可能从根目录取）。
+- `versions.json` 记录「插件版本 → 需要的 Obsidian 版本」，改动 minAppVersion 时同步。
+
 ## 入口
 
 https://community.obsidian.md/plugins/new
