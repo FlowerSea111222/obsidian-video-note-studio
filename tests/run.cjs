@@ -507,6 +507,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /逐字稿：\\n/.test(src));
   ok("R10 pdf.js 引擎外置：清单 + 多来源获取", /PDFJS_FILES_SHA/.test(src) && /acquirePdfjsTar/.test(src)
     && /pdfjs\.pack/.test(src) && /registry\.npmmirror\.com/.test(src) && /pdfPackUrl/.test(src));
+  /* ---------------- R11 抖音收藏选片：默认选中第一个收藏夹并自动加载 ---------------- */
+  ok("R11 选片界面默认选中第一个收藏夹", /maybeAutoPickFolder\(list\)/.test(src)
+    && /if \(this\.picked\) return false;/.test(src)
+    && /this\.switchSource\(String\(first\.id\)\)/.test(src));
+  const picker = sliceMethod("maybeAutoPickFolder");
+  ok("R11 接口分支与 DOM 分支都走默认选中", (src.match(/maybeAutoPickFolder\(this\.folders\)/g) || []).length >= 2
+    && picker.indexOf("switchSource") >= 0);
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }

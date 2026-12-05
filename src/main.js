@@ -5537,6 +5537,20 @@ class DouyinFavGalleryModal extends Modal {
     this.folderSel.value = this.picked ? this.source : "__none";
   }
 
+  /** 默认选中收藏夹列表里的第一个并自动加载（用户手动选过就不再抢） */
+  maybeAutoPickFolder(list) {
+    if (this.picked) return false;
+    const arr = (list || []).filter((f) => f && f.id);
+    if (!arr.length) return false;
+    const first = arr[0];
+    if (this.folderSel) {
+      try { this.folderSel.value = String(first.id); } catch (e) { /* ignore */ }
+    }
+    this.setStatus(`默认载入收藏夹「${first.name || "收藏夹"}」${first.total ? `（共 ${first.total} 条）` : ""}…`);
+    this.switchSource(String(first.id)).catch(() => {});
+    return true;
+  }
+
   async ensureFolderWv() {
     if (!this.fwv) {
       try { this.fwv = this.plugin.getFavWebviews().fwv; } catch (e) { /* ignore */ }
@@ -5586,6 +5600,9 @@ class DouyinFavGalleryModal extends Modal {
           this.fillFolderSel();
           this.plugin.putFavCache({ folders: apiList.folders }).catch(() => {});
           try { this.plugin.prefetchFavFolders(wv).catch(() => {}); } catch (e) { /* ignore */ }
+          if (!this.maybeAutoPickFolder(this.folders)) {
+            this.setStatus(`收藏夹 ${this.folders.length} 个｜选一个，或选「全部收藏」`);
+          }
           return;
         }
       } catch (e) { /* 接口失败走 DOM 扫描兜底 */ }
@@ -5610,10 +5627,8 @@ class DouyinFavGalleryModal extends Modal {
         this.fillFolderSel();
         this.plugin.putFavCache({ folders: list }).catch(() => {});
         try { this.plugin.prefetchFavFolders(wv).catch(() => {}); } catch (e) { /* ignore */ }
-        // 默认选中第一个收藏夹（用户没手动选过时）
-        if (!this.picked && list.length) {
-          this.switchSource(String(list[0].id)).catch(() => {});
-        }
+        // 默认选中收藏夹列表里的第一个（用户没手动选过时）
+        this.maybeAutoPickFolder(this.folders);
         const cur = (this.statusEl && this.statusEl.textContent) || "";
         if (/正在连接抖音|已连上抖音/.test(cur)) {
           this.setStatus(this.picked
