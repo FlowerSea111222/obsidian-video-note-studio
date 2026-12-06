@@ -2,7 +2,7 @@ const obsidian = require("obsidian");
 const { createDiv } = obsidian;
 const {
   Plugin, ItemView, WorkspaceLeaf, Notice, PluginSettingTab, Setting, Modal,
-  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer, setIcon,
+  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer, setIcon, Platform,
 } = obsidian;
 
 let cp = null;
@@ -2738,6 +2738,58 @@ function uniquePath(app, folder, base, ext = "md") {
     n += 1;
   }
   return path;
+}
+
+// ---------------------------------------------------------------------------
+// 本机密钥加密（Electron safeStorage → Windows DPAPI / macOS 钥匙串 / libsecret）
+// 参考 obsidian-copilot 的 src/encryptionService.ts（MIT）的「桌面前缀 + base64」做法，
+// 但**不采用**它那套「硬编码密钥 + WebCrypto」的兜底层：那只是混淆，不是加密。
+// 这里的原则：拿不到系统钥匙串就宁可不落盘，绝不把明文写进 data.json。
+// ---------------------------------------------------------------------------
+const SECRET_PREFIX = "vns_enc_v1:";
+const SECRET_FIELDS = ["llmApiKey"];
+
+function getSafeStorage() {
+  try {
+    if (typeof Platform === "object" && Platform && Platform.isDesktopApp === false) return null;
+    const electron = require("electron");
+    const ss = (electron && electron.safeStorage) ||
+      (electron && electron.remote && electron.remote.safeStorage);
+    if (!ss || typeof ss.encryptString !== "function" || typeof ss.decryptString !== "function") return null;
+    if (typeof ss.isEncryptionAvailable === "function" && !ss.isEncryptionAvailable()) return null;
+    return ss;
+  } catch (e) {
+    return null;
+  }
+}
+
+function isEncryptedSecret(value) {
+  return typeof value === "string" && value.startsWith(SECRET_PREFIX);
+}
+
+/** 明文 → 密文；拿不到系统钥匙串时返回 ""（调用方必须拒绝落盘） */
+function encryptSecret(plain) {
+  if (!plain) return "";
+  const ss = getSafeStorage();
+  if (!ss) return "";
+  try {
+    const buf = ss.encryptString(String(plain));
+    return SECRET_PREFIX + Buffer.from(buf).toString("base64");
+  } catch (e) {
+    return "";
+  }
+}
+
+/** 密文 → 明文；解不开返回 null（区别于空字符串） */
+function decryptSecret(enc) {
+  if (!isEncryptedSecret(enc)) return null;
+  const ss = getSafeStorage();
+  if (!ss) return null;
+  try {
+    return ss.decryptString(Buffer.from(enc.slice(SECRET_PREFIX.length), "base64"));
+  } catch (e) {
+    return null;
+  }
 }
 
 const DEFAULT_SETTINGS = {
@@ -6542,6 +6594,47 @@ class VnsSettingTab extends PluginSettingTab {
     const text = (id, name, key, desc, ph) => new Setting(sec(id)).setName(name).setDesc(desc || "")
       .addText((t) => t.setPlaceholder(ph || "").setValue(s[key] ?? "")
         .onChange(async (v) => { s[key] = v.trim(); await this.plugin.saveSettings(); }));
+    /**
+     * 密码型字段（API Key 这类）：磁盘上存密文，界面只显示状态、不回显明文。
+     * 交互：粘贴 → 保存（立即加密落盘）→ 输入框清空；清除则删掉本机密文。
+     */
+    const secretSetting = (id, name, key, desc) => {
+      const setting = new Setting(sec(id)).setName(name).setDesc(desc || "");
+      const row = setting.controlEl.createDiv({ cls: "vns-secret-row" });
+      const input = row.createEl("input", {
+        cls: "vns-secret-input",
+        attr: { type: "password", placeholder: "粘贴 API Key（留空表示不修改）", autocomplete: "off", spellcheck: "false" },
+      });
+      const saveBtn = row.createEl("button", { cls: "vns-secret-btn", text: "保存" });
+      const clearBtn = row.createEl("button", { cls: "vns-secret-btn", text: "清除" });
+      const state = setting.descEl.createDiv({ cls: "vns-secret-state" });
+      const paint = () => {
+        const has = !!s[key];
+        const available = !!getSafeStorage();
+        state.setText(has
+          ? (available ? "已保存 · 系统钥匙串加密（仅本机，不上传）" : "仅在内存中；本机钥匙串不可用，无法加密落盘")
+          : "未设置");
+        state.toggleClass("is-empty", !has);
+      };
+      paint();
+      saveBtn.addEventListener("click", async () => {
+        const v = input.value.trim();
+        if (!v) { new Notice("先粘贴 API Key，再点「保存」"); return; }
+        if (!getSafeStorage()) { new Notice("当前环境拿不到系统钥匙串（safeStorage），为安全起见不保存明文密钥", 12000); return; }
+        s[key] = v;
+        input.value = "";
+        await this.plugin.saveSettings();
+        paint();
+        new Notice("已加密保存到本机（data.json 里只有密文）", 6000);
+      });
+      clearBtn.addEventListener("click", async () => {
+        s[key] = "";
+        input.value = "";
+        await this.plugin.saveSettings();
+        paint();
+        new Notice("已清除本机保存的 API Key", 6000);
+      });
+    };
     const toggle = (id, name, key, desc) => new Setting(sec(id)).setName(name).setDesc(desc || "")
       .addToggle((t) => t.setValue(!!s[key])
         .onChange(async (v) => { s[key] = v; await this.plugin.saveSettings(); }));
@@ -7024,7 +7117,7 @@ class VnsSettingTab extends PluginSettingTab {
 
     // ---------- ⑤ 模型 API ----------
     new Setting(sec("api")).setName("使用 magpie 路由")
-      .setDesc("直连本机 magpie 网关（OpenAI 兼容），无需 API Key；开启后忽略下方 Base URL / Key / 模型")
+      .setDesc("直连本机 magpie 网关（OpenAI 兼容），无需 API Key；开启后优先走 magpie，下面的直连配置保留，关掉开关即切回直连")
       .addToggle((t) => t.setValue(!!s.magpieEnabled).onChange(async (v) => { s.magpieEnabled = v; await this.plugin.saveSettings(); this.display(); }));
     if (s.magpieEnabled) {
       text("api", "magpie 地址", "magpieBaseUrl", "本机 magpie 网关的 OpenAI 兼容入口",
@@ -7073,9 +7166,12 @@ class VnsSettingTab extends PluginSettingTab {
           } catch (e) { new Notice(`magpie 不可用：${e.message}`, 12000); }
           finally { b.setDisabled(false); }
         }));
-    } else {
+    }
+    {
+      sub("api", "直连模型服务（OpenAI 兼容）", "粘贴服务商给的 API Key 即可接入；密钥用系统钥匙串加密后只存本机，插件不上传");
       text("api", "Base URL", "llmBaseUrl", "OpenAI 兼容接口地址，例如 https://api.deepseek.com/v1", "https://api.deepseek.com/v1");
-      text("api", "API Key", "llmApiKey", "只保存在本机 data.json，不上传", "");
+      secretSetting("api", "API Key", "llmApiKey",
+        "加密保存到本机（Windows DPAPI / macOS 钥匙串），只有本机客户端能解；插件不上传、也不回显明文");
       modelSetting("api", "对话模型", "llmModel", "用于摘要 / 翻译 / 拆书 / Canvas；点「刷新」从服务商拉取模型列表");
       modelSetting("api", "视觉模型", "visionModel", "用于 OCR；留空则 OCR 不可用");
       new Setting(sec("api")).setName("测试模型连接").setDesc("发一条最小请求，确认 Base URL / Key / 模型名可用")
@@ -8404,6 +8500,20 @@ class VideoNoteStudio extends Plugin {
   async loadSettings() {
     const raw = await this.loadData();
     this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
+    // 密钥字段：磁盘只存密文，内存里用明文；老版本留下的明文配置在下次保存时自动换成密文
+    this.secretStatus = { available: !!getSafeStorage(), migrated: false, failed: false };
+    for (const f of SECRET_FIELDS) {
+      const v = this.settings[f];
+      if (!v) continue;
+      if (isEncryptedSecret(v)) {
+        const plain = decryptSecret(v);
+        if (plain === null) { this.settings[f] = ""; this.secretStatus.failed = true; }
+        else this.settings[f] = plain;
+      } else {
+        this.secretStatus.migrated = true;   // 明文：内存留着用，落盘时加密
+      }
+    }
+    if (this.secretStatus.migrated) this.saveSettings().catch(() => {});
     // 0.9.42：只有「全新安装」才弹欢迎页；老用户升级上来不打扰（把 onboarded 直接置真）
     if (this.settings.onboarded === undefined) {
       const isFresh = !raw || Object.keys(raw || {}).length <= 3;
@@ -8427,7 +8537,27 @@ class VideoNoteStudio extends Plugin {
     this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();
   }
-  async saveSettings() { await this.saveData(this.settings); }
+  async saveSettings() {
+    const data = Object.assign({}, this.settings);
+    for (const f of SECRET_FIELDS) {
+      const v = this.settings[f];
+      if (!v) { data[f] = ""; continue; }
+      if (isEncryptedSecret(v)) { data[f] = v; continue; }
+      const enc = encryptSecret(v);
+      if (!enc) {
+        // 拿不到系统钥匙串：这次不把明文写盘（只在本进程内存里生效），并提示一次
+        delete data[f];
+        if (this.secretStatus) this.secretStatus.available = false;
+        if (!this._secretWarned) {
+          this._secretWarned = true;
+          new Notice("当前环境拿不到系统钥匙串，API Key 没有写入磁盘（只在本次运行有效）", 12000);
+        }
+        continue;
+      }
+      data[f] = enc;
+    }
+    await this.saveData(data);
+  }
 
   fail(e) {
     console.error("[video-note-studio]", e);
@@ -8702,7 +8832,7 @@ class VideoNoteStudio extends Plugin {
     // 诊断/自检类命令会把本机信息写到磁盘，必须先在设置里打开「开发诊断模式」。
     // 否则任意 Markdown 链接或外部页面只要拼一个 vns:// 就能触发抓取与落盘。
     const DEBUG_CMDS = new Set(["upgrade", "playerdom", "playerprobe", "folderpage", "folderapi",
-      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag"]);
+      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset"]);
     const cmd = (params && params.cmd) || "";
     if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
       new Notice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
@@ -8720,6 +8850,32 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "gallery") { await this.openFavGallery(); return; }
     if (params && params.cmd === "probe") { await this.runProbe(params.u); return; }
     if (params && params.cmd === "selftest") { await this.runSelfTest(); return; }
+    if (params && params.cmd === "secretset") {
+      // 自检：写入（或清空）API Key，并报告磁盘上到底是密文还是明文
+      this.settings.llmApiKey = params.v || "";
+      await this.saveSettings();
+      const raw = (await this.loadData()) || {};
+      const disk = String(raw.llmApiKey || "");
+      const ss = getSafeStorage();
+      const probe = "vns-probe-" + Date.now();
+      const enc = encryptSecret(probe);
+      const out = {
+        at: new Date().toISOString(),
+        codeVersion: "secret-r1",
+        safeStorage: !!ss,
+        roundtrip: !!enc && decryptSecret(enc) === probe,
+        setValue: !!params.v,
+        diskEncrypted: isEncryptedSecret(disk),
+        diskLen: disk.length,
+        diskHasPlain: !!disk && !isEncryptedSecret(disk),
+        memLen: String(this.settings.llmApiKey || "").length,
+      };
+      try {
+        require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-secret.json"), JSON.stringify(out, null, 2));
+      } catch (e) { /* ignore */ }
+      new Notice(out.diskEncrypted ? "密钥已加密落盘" : (out.setValue ? "密钥未落盘，见 vns-secret.json" : "密钥已清空"), 6000);
+      return;
+    }
     if (params && params.cmd === "favsync") { this.openFavSync({ limit: parseInt(params.l || "0", 10) || undefined, mode: params.mode || undefined }); return; }
     if (params && params.cmd === "fav") { await this.runDouyinFavDiag(params); return; }
     if (params && params.cmd === "diag") { await this.runDouyinDiag(); return; }
@@ -10151,7 +10307,34 @@ class VideoNoteStudio extends Plugin {
       tab.display();
       out.settingsNodes = el.childElementCount;
       out.settingsHtmlLen = el.innerHTML.length;
+      // 界面里绝不能出现密钥明文（设置页 HTML 会被自检/反馈带出去）
+      const key = String(this.settings.llmApiKey || "");
+      out.settingsHtmlHasSecret = !!key && el.innerHTML.includes(key);
+      const secretRow = el.querySelector(".vns-secret-row");
+      const secretInput = el.querySelector(".vns-secret-input");
+      try { require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-settings.html"), el.innerHTML); } catch (e) { /* ignore */ }
+      out.secretUI = {
+        row: !!secretRow,
+        inputType: secretInput ? secretInput.getAttribute("type") : "",
+        stateText: (el.querySelector(".vns-secret-state") || {}).textContent || "",
+      };
     } catch (e) { out.settingsError = String((e && e.message) || e); out.settingsStack = String(e && e.stack || "").slice(0, 600); }
+    try {
+      const ss = getSafeStorage();
+      const probe = "vns-probe-key";
+      const enc = encryptSecret(probe);
+      const raw = (await this.loadData()) || {};
+      const disk = String(raw.llmApiKey || "");
+      out.secret = {
+        safeStorage: !!ss,
+        roundtrip: !!enc && decryptSecret(enc) === probe,
+        prefix: SECRET_PREFIX,
+        configured: !!this.settings.llmApiKey,
+        diskEncrypted: isEncryptedSecret(disk),
+        diskHasPlain: !!disk && !isEncryptedSecret(disk),
+        status: this.secretStatus || null,
+      };
+    } catch (e) { out.secretError = String((e && e.message) || e); }
     try {
       const idx = await this.loadFavIndex();
       out.favIndexCount = Object.keys(idx).length;

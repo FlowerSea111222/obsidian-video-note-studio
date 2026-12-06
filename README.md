@@ -73,6 +73,18 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 
 插件本体只分发 `main.js` / `manifest.json` / `styles.css`（三个文件合计约 3.7 MB），二维码库、转录脚本与 **pdf.js** 都已内嵌进 `main.js`，不需要额外文件、也不用 `npm install`。PDF 引擎在**首次打开 PDF 时**才解到插件目录的 `pdfjs/`，解出后按 **SHA-256 校验**；媒体服务只监听 `127.0.0.1`、带每次会话随机生成的令牌。ffmpeg 仅 yt-dlp 的音频场景需要，本插件不直接调用。
 
+## 模型接入（两种方式）
+
+| 方式 | 适合谁 | 怎么配 | 密钥存哪 |
+| --- | --- | --- | --- |
+| magpie 网关 | 本机已经跑着 magpie | 打开「使用 magpie 路由」，填地址、选模型 | 不涉及密钥 |
+| 直连服务商 API | 手上有 DeepSeek / OpenAI / 通义等 key | Base URL + 粘贴 API Key + 选模型 | 系统钥匙串加密后存 `data.json`（密文） |
+
+- 两套配置在设置页**始终都能看到、都能填**；都填时优先走 magpie，关掉「使用 magpie 路由」就切回直连。
+- API Key 用 Electron `safeStorage` 加密（Windows 走 DPAPI、macOS 走钥匙串、Linux 走 libsecret），只有当前系统账户能解。`data.json` 里只有 `vns_enc_v1:` 开头的密文，插件不会把它上传到任何服务器，设置页也不回显明文。
+- 粘贴后点「保存」即加密落盘；点「清除」删掉本机密文。换机器或重装系统后旧密文解不开，重新粘贴一次即可。
+- 拿不到系统钥匙串的环境（例如移动端）会拒绝保存密钥，只在本次运行的内存里使用，不会退化成明文写盘。
+
 ## 时间戳跳转播放
 
 笔记里生成的每一行都是 `- [0:29](obsidian://vns?u=…&t=29)`：
@@ -189,6 +201,16 @@ MIT
 - 收藏夹读取、Cookie 抓取仍然用后台隐藏的 webview，与播放无关。
 
 ## 更新日志
+
+### 1.1.9
+
+> 模型可以粘贴 API Key 直连了，密钥用系统钥匙串加密，只存本机。
+
+- **两种接入方式并存**：「使用 magpie 路由」与「直连模型服务」在设置页始终同时可见；都填时优先 magpie，关掉开关即切回直连。
+- **API Key 加密保存**：改用 Electron `safeStorage`（Windows DPAPI / macOS 钥匙串 / Linux libsecret）加密后再写 `data.json`，磁盘上只有 `vns_enc_v1:` 开头的密文。设置页改为密码框 + 状态行，不回显明文，也不会写进自检或反馈内容。
+- **旧配置自动迁移**：老版本明文存下的 Key，下次启动自动加密回写。
+- **拒绝明文兜底**：拿不到系统钥匙串的环境宁可本次不落盘，也不写明文。
+- 新增 `.vns-secret-row` / `.vns-secret-input` / `.vns-secret-btn` / `.vns-secret-state` 样式；测试新增 6 项（共 142 项）。
 
 ### 1.1.8
 

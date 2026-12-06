@@ -168,6 +168,11 @@ node deploy.mjs      # 同步到 vault，然后 Obsidian 里 Ctrl+R 重载
   宽度用 `max-width` 限死（`select.vns-fav-folder` / `select.vns-fav-filter`）。
 - 复选框：选片卡片上的勾选框是**自绘**的（第 13 节，选择器 0-3-1），
   因为要压过核心 `input[type=checkbox]`（0-1-1）。新增同类控件请复用这套写法。
+- **密钥字段（API Key / token / secret）一律用 `secretSetting(id, name, key, desc)`**，
+  禁止用 `text()`：后者会把明文写进 `value`，自检与反馈复制都会带出去。
+  `secretSetting` = `input[type=password]` + 「保存 / 清除」+ `.vns-secret-state` 状态行，
+  保存走 `saveSettings()`，由 `SECRET_FIELDS` 列表决定哪些字段加密落盘（`vns_enc_v1:` 密文）。
+  新增密钥字段：加到 `SECRET_FIELDS`，界面用 `secretSetting`，不要在别处 `JSON.stringify(settings)`。
 
 ### 3.3 图标
 
@@ -418,6 +423,7 @@ menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高�
 | 15 | 笔记正文播放器 | `.vns-note-player` `.vns-note-bar` |
 | 16 | 隐藏 webview | `.vns-hidden-wv` `.vns-fav-wv-host`（后者用内联样式） |
 | 17 | 减少动效 | `prefers-reduced-motion`（唯一允许 `!important`，**容器白名单**） |
+| 18 | 密钥输入行 | `.vns-secret-row` `.vns-secret-input` `.vns-secret-btn` `.vns-secret-state`（落盘为密文） |
 | 17–18 | 设置页单栏布局 / 模型下拉 | `.vns-set-search` `.vns-set-section` `.vns-set-sub` `select.vns-model-select` |
 | 19 | 播放器动效 | `@keyframes vns-*` |
 | — | B站收藏夹窗口 | `.vns-bili-modal` `.vns-bili-grid`（复用 `.vns-fav-*`） |

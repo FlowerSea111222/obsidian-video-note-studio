@@ -525,6 +525,24 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R12 直链失败会重解析并给浏览器兜底",
     /_douyinReResolved/.test(src) && /vns-empty-btn/.test(src) && /在浏览器打开/.test(src));
 
+  /* ---------------- R13 模型 API Key：本机加密保存 ---------------- */
+  ok("R13 存在系统钥匙串加密工具",
+    /const SECRET_PREFIX = "vns_enc_v1:"/.test(src) && /function getSafeStorage\(\)/.test(src) &&
+    /function encryptSecret\(/.test(src) && /function decryptSecret\(/.test(src));
+  ok("R13 safeStorage 走 Electron，且拒绝无钥匙串时写明文",
+    /require\("electron"\)/.test(src) && /safeStorage/.test(src) && /remote\.safeStorage/.test(src) &&
+    /拿不到系统钥匙串/.test(src));
+  ok("R13 保存设置时对密钥字段加密（不落明文）",
+    /const SECRET_FIELDS = \["llmApiKey"\]/.test(src) &&
+    /const enc = encryptSecret\(v\)/.test(src) && /delete data\[f\]/.test(src));
+  ok("R13 加载设置时解密，并把旧明文迁移成密文",
+    /decryptSecret\(v\)/.test(src) && /migrated = true/.test(src) && /if \(this\.secretStatus\.migrated\)/.test(src));
+  ok("R13 API Key 不再用明文输入框渲染",
+    !/text\("api", "API Key", "llmApiKey"/.test(src) && /secretSetting\("api", "API Key", "llmApiKey"/.test(src) &&
+    /vns-secret-state/.test(src));
+  ok("R13 自检会报告界面是否泄露密钥明文",
+    /settingsHtmlHasSecret/.test(src));
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
