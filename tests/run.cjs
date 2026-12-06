@@ -543,6 +543,17 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R13 自检会报告界面是否泄露密钥明文",
     /settingsHtmlHasSecret/.test(src));
 
+  /* ---------------- R14 设置页 UI（按设计规范） ---------------- */
+  ok("R14 设置页头部：版本徽标 + 副标题",
+    /vns-set-head-row/.test(src) && /vns-set-version/.test(src) && /vns-set-head-desc/.test(src));
+  ok("R14 设置页搜索框：放大镜图标由 setIcon 提供",
+    /vns-set-search-icon/.test(src) && /setIcon\(searchIcon, "search"\)/.test(src));
+  ok("R14 分区标题带 lucide 图标与数量徽标",
+    /vns-set-section-icon/.test(src) && /vns-set-section-count/.test(src) &&
+    /paintBadges/.test(src) && /for \(const \[id, title, icon\] of SECTIONS\)/.test(src));
+  ok("R14 徽标轮询到数量稳定，不做一次性假设",
+    /_badgeTries < 15/.test(src) && /sig !== _badgePrev/.test(src));
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }

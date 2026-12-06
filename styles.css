@@ -1359,11 +1359,46 @@ select.vns-fav-filter {
 /* 单栏：不设侧栏，六个分区纵向排布；顶部只留一个搜索框过滤全部设置项。
    外部跳转（openSettingsTo）改为滚动定位到目标分区。 */
 .vns-settings .vns-set-head { margin-bottom: var(--vns-space-4); }
-.vns-set-search { margin-bottom: var(--vns-space-4); }
+.vns-set-head-row {
+  display: flex;
+  align-items: center;
+  gap: var(--vns-space-3);
+}
+.vns-set-head-row h2 { margin: 0; }
+.vns-set-version {
+  padding: 1px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--vns-radius-s);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--vns-fs-smaller);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+.vns-set-head-desc {
+  margin: var(--vns-space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--vns-fs-small);
+}
+/* 搜索框：左侧放大镜图标（span 内嵌 lucide svg，不占输入框宽度） */
+.vns-set-search {
+  position: relative;
+  margin-bottom: var(--vns-space-4);
+}
+.vns-set-search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-faint);
+  pointer-events: none;
+  display: flex;
+}
+.vns-set-search-icon svg { width: 14px; height: 14px; }
 .vns-set-search-input {
   width: 100%;
-  height: var(--vns-control-h-s);
-  padding: 0 12px;
+  height: var(--vns-control-h-m, 34px);
+  padding: 0 12px 0 30px;
   border-radius: var(--vns-radius-s);
   background: var(--background-modifier-form-field);
   color: var(--text-normal);
@@ -1380,8 +1415,37 @@ select.vns-fav-filter {
   background: var(--background-primary);
 }
 .vns-set-body { margin-top: 0; }
-/* 分区之间用间距分隔（h3 自带层级，不加边框） */
-.vns-set-section + .vns-set-section { margin-top: var(--vns-space-5); }
+/* 分区之间用间距分隔；分区标题= lucide 图标 + h3 + 数量徽标，底部一条极淡分隔线 */
+.vns-set-section + .vns-set-section { margin-top: var(--vns-space-6, 32px); }
+.vns-set-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--vns-space-2);
+  margin-bottom: var(--vns-space-3);
+  padding-bottom: var(--vns-space-2);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.vns-set-section-icon {
+  display: flex;
+  color: var(--text-faint);
+}
+.vns-set-section-icon svg { width: 16px; height: 16px; }
+.vns-set-section-head h3 {
+  margin: 0;
+  font-size: var(--vns-fs-medium, var(--font-ui-medium));
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+.vns-set-section-count {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: var(--vns-radius-s);
+  background: var(--background-secondary);
+  color: var(--text-faint);
+  font-size: var(--vns-fs-smaller);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
 /* 分区内的子标题：9→6 分区后每个分区内容变多，用它按语义分组。
    复用 Obsidian 设置页的分组标题观感（h4 + 一条极淡的分隔线），不用自造视觉。 */
 .vns-set-sub { margin-top: var(--vns-space-5); }

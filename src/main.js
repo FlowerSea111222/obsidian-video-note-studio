@@ -6476,22 +6476,34 @@ class VnsSettingTab extends PluginSettingTab {
     if (!SECTIONS.some(([id]) => id === this._setSec)) this._setSec = "note";
 
     const head = containerEl.createDiv({ cls: "vns-set-head" });
-    head.createEl("h2", { text: "Video Note Studio" });
+    const headRow = head.createDiv({ cls: "vns-set-head-row" });
+    headRow.createEl("h2", { text: "Video Note Studio" });
+    const ver = (this.plugin.manifest && this.plugin.manifest.version) || "";
+    if (ver) headRow.createSpan({ cls: "vns-set-version", text: `v${ver}` });
+    head.createEl("p", {
+      cls: "vns-set-head-desc",
+      text: "视频笔记与转录 · B站 / 抖音 / 网页 一站式收录",
+    });
 
     // 单栏：不设侧栏，六个分区纵向排布；顶部只留一个搜索框过滤全部设置项。
     // 外部跳转（openSettingsTo）不再切分区，改为滚动定位（见 scrollToSection）。
     const searchWrap = containerEl.createDiv({ cls: "vns-set-search" });
+    const searchIcon = searchWrap.createSpan({ cls: "vns-set-search-icon" });
+    setIcon(searchIcon, "search");
     const searchInput = searchWrap.createEl("input", {
       cls: "vns-set-search-input",
-      attr: { type: "search", placeholder: "搜索设置项…" },
+      attr: { type: "search", placeholder: "搜索设置项…（例如：转录、收藏、Key、封面）" },
     });
 
     const body = containerEl.createDiv({ cls: "vns-set-body" });
     const sections = {};
-    for (const [id, title] of SECTIONS) {
+    for (const [id, title, icon] of SECTIONS) {
       const el = body.createDiv({ cls: "vns-set-section" });
       el.dataset.sec = id;
-      el.createEl("h3", { text: title });
+      const h3 = el.createDiv({ cls: "vns-set-section-head" });
+      const h3icon = h3.createSpan({ cls: "vns-set-section-icon" });
+      setIcon(h3icon, icon || "settings");
+      h3.createEl("h3", { text: title });
       sections[id] = el;
     }
     /** 外部跳转（openSettingsTo）与重渲染回位用：滚到某个分区顶部 */
@@ -6560,6 +6572,24 @@ class VnsSettingTab extends PluginSettingTab {
         empty.style.display = "none";
       }
     };
+
+    // 分区标题右侧的小徽标：该分区设置项数量。
+    // display() 里有 await，渲染分多拍完成，所以轮询到数量稳定为止（最多 3s）。
+    let _badgeTimer = 0, _badgeTries = 0, _badgePrev = "";
+    const paintBadges = () => {
+      const sig = SECTIONS.map(([sid]) => sections[sid].querySelectorAll(".setting-item").length).join(",");
+      for (const [sid] of SECTIONS) {
+        const n = sections[sid].querySelectorAll(".setting-item").length;
+        const headEl = sections[sid].querySelector(".vns-set-section-head");
+        if (!headEl) continue;
+        let badge = headEl.querySelector(".vns-set-section-count");
+        if (!badge) badge = headEl.createSpan({ cls: "vns-set-section-count" });
+        if (n) badge.setText(String(n)); else badge.setText("");
+      }
+      _badgeTries += 1;
+      if (_badgeTries < 15 && sig !== _badgePrev) { _badgePrev = sig; _badgeTimer = window.setTimeout(paintBadges, 200); }
+    };
+    paintBadges();
 
     searchInput.addEventListener("input", () => applyFilter(searchInput.value));
     // 从 openSettingsTo() 进来（或一次重渲染后回位）时滚到当前分区；
@@ -10299,10 +10329,12 @@ class VideoNoteStudio extends Plugin {
 
   /** 自检：伪渲染设置页 + 检查关键方法存在，结果写临时文件 */
   async runSelfTest() {
-    const out = { at: new Date().toISOString(), codeVersion: "selftest-r1" };
+    const out = { at: new Date().toISOString(), codeVersion: "selftest-r2" };
+    let settingsEl = null;   // 第一个 try 里渲染的设置页游离 DOM（第二个 try 的延时快照要用）
     try {
       const tab = new VnsSettingTab(this.app, this);
       const el = document.createElement("div");
+      settingsEl = el;
       tab.containerEl = el;
       tab.display();
       out.settingsNodes = el.childElementCount;
@@ -10312,7 +10344,6 @@ class VideoNoteStudio extends Plugin {
       out.settingsHtmlHasSecret = !!key && el.innerHTML.includes(key);
       const secretRow = el.querySelector(".vns-secret-row");
       const secretInput = el.querySelector(".vns-secret-input");
-      try { require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-settings.html"), el.innerHTML); } catch (e) { /* ignore */ }
       out.secretUI = {
         row: !!secretRow,
         inputType: secretInput ? secretInput.getAttribute("type") : "",
@@ -10345,6 +10376,19 @@ class VideoNoteStudio extends Plugin {
     try {
       const fsx = require("fs");
       fsx.writeFileSync(require("path").join(require("os").tmpdir(), "vns-selftest.json"), JSON.stringify(out, null, 2));
+      // 延时快照：设置页分区徽标是 setTimeout(0) 后补的，同步快照里看不到
+      setTimeout(() => {
+        try {
+          if (!settingsEl) return;
+          out.settingsHtmlLenLate = settingsEl.innerHTML.length;
+          out.sectionCounts = Array.from(settingsEl.querySelectorAll(".vns-set-section")).map((s) => ({
+            sec: s.dataset.sec,
+            count: (s.querySelector(".vns-set-section-count") || {}).textContent || "",
+          }));
+          fsx.writeFileSync(require("path").join(require("os").tmpdir(), "vns-settings.html"), settingsEl.innerHTML);
+          fsx.writeFileSync(require("path").join(require("os").tmpdir(), "vns-selftest.json"), JSON.stringify(out, null, 2));
+        } catch (e2) { /* ignore */ }
+      }, 900);
     } catch (e) { /* ignore */ }
   }
 
