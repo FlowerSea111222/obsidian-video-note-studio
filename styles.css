@@ -1355,47 +1355,11 @@ select.vns-fav-filter {
   .vns-fav-card:hover .vns-fav-thumb img { transform: none; }
 }
 
-/* ==================== 17. 设置页：分区导航与搜索 ==================== */
-/* 两栏：左侧「搜索 + 分区导航」吸顶，右侧当前分区内容。
-   导航条目直接用 Obsidian 原生 .vertical-tab-nav-item，和设置弹窗左侧栏同一套外观。 */
+/* ==================== 17. 设置页：搜索与分区 ==================== */
+/* 单栏：不设侧栏，六个分区纵向排布；顶部只留一个搜索框过滤全部设置项。
+   外部跳转（openSettingsTo）改为滚动定位到目标分区。 */
 .vns-settings .vns-set-head { margin-bottom: var(--vns-space-4); }
-.vns-set-layout {
-  display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
-  gap: var(--vns-space-5);
-  align-items: start;
-}
-.vns-set-side {
-  position: sticky;
-  top: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--vns-space-2);
-  min-width: 0;
-}
-.vns-set-main { min-width: 0; }
-.vns-set-nav { display: flex; flex-direction: column; gap: 2px; }
-/* 选择器必须带元素名 + 父级：原生 `button:not(.clickable-icon)`（0,1,1）会给按钮垫主题底色 */
-.vns-settings button.vns-set-nav-item {
-  width: 100%;
-  height: auto;
-  padding: var(--size-4-1) var(--size-4-2);
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  color: var(--text-muted);
-  font-family: var(--font-interface);
-  font-size: var(--vns-fs-small);
-  font-weight: var(--font-normal);
-  text-align: start;
-  cursor: var(--cursor);
-}
-.vns-settings button.vns-set-nav-item:hover { background-color: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; }
-.vns-settings button.vns-set-nav-item.is-active { background-color: var(--background-modifier-hover); color: var(--text-normal); font-weight: var(--font-medium); }
-.vns-set-nav-item .vertical-tab-nav-item-icon { color: var(--icon-color); }
-.vns-set-nav-item.is-active .vertical-tab-nav-item-icon { color: var(--text-accent); }
-.vns-set-nav-item .vertical-tab-nav-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vns-set-search { margin-top: 0; }
+.vns-set-search { margin-bottom: var(--vns-space-4); }
 .vns-set-search-input {
   width: 100%;
   height: var(--vns-control-h-s);
@@ -1416,8 +1380,8 @@ select.vns-fav-filter {
   background: var(--background-primary);
 }
 .vns-set-body { margin-top: 0; }
-.vns-set-section { display: none; }
-.vns-set-section.is-active { display: block; }
+/* 分区之间用间距分隔（h3 自带层级，不加边框） */
+.vns-set-section + .vns-set-section { margin-top: var(--vns-space-5); }
 /* 分区内的子标题：9→6 分区后每个分区内容变多，用它按语义分组。
    复用 Obsidian 设置页的分组标题观感（h4 + 一条极淡的分隔线），不用自造视觉。 */
 .vns-set-sub { margin-top: var(--vns-space-5); }
@@ -1444,22 +1408,6 @@ select.vns-fav-filter {
   border-radius: var(--vns-radius-s);
   transition: background-color 400ms var(--vns-ease);
 }
-.vns-settings.is-searching .vns-set-nav { opacity: 0.55; pointer-events: none; }
-/* 窄窗：侧栏降级成一行可横向滚动的标签 */
-@media (max-width: 720px) {
-  .vns-set-layout { grid-template-columns: minmax(0, 1fr); gap: var(--vns-space-3); }
-  .vns-set-side { position: static; }
-  .vns-set-nav { flex-direction: row; overflow-x: auto; padding-bottom: 2px; gap: var(--size-4-1); }
-  /* 必须带 .vns-settings button 前缀：窄窗规则在媒体查询里，但优先级仍要压过
-     上面的 `.vns-settings button.vns-set-nav-item { width: 100% }`（0,2,1），
-     否则每项仍占满整行、只剩第一项可见（已实测）。 */
-  .vns-settings button.vns-set-nav-item {
-    width: auto;
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-}
-
 /* ==================== 18. 设置页：模型下拉选择器 ==================== */
 /* 注意：必须用 select.vns-model-select（0-1-1）压过核心/主题的 select.dropdown，
    并显式接管 appearance 与 background-*，否则主题的箭头背景图会被平铺成一排箭头 */
@@ -2118,7 +2066,6 @@ select.vns-model-select {
 .vns-fav-hub-tab:focus-visible,
 .vns-fav-card:focus-visible,
 .vns-fav-card .vns-fav-thumb input.vns-fav-check:focus-visible,
-.vns-set-nav-item:focus-visible,
 .vns-pdf-bar button:focus-visible,
 .vns-pdf-selbar button:focus-visible,
 .vns-env-actions button:focus-visible {

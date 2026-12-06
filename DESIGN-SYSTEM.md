@@ -321,9 +321,9 @@ menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高�
 
 ### 4.3 响应式
 
-**唯一断点：`720px`**（`styles.css` 第 10 节 + 设置页媒体查询）。
+**唯一断点：`720px`**（`styles.css` 第 10 节）。
 
-- 窄窗下**降级不隐藏**：侧栏导航变横向可滚动标签、按钮组换行（`flex-wrap`），
+- 窄窗下**降级不隐藏**：按钮组换行（`flex-wrap`），
   不要直接 `display: none` 把功能藏掉。
 - 新增横向排列的一组控件时，想一下窄窗下会不会挤成一团或溢出；
   需要时加 `flex-wrap: wrap` 或 `min-width: 0`。
@@ -418,7 +418,7 @@ menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高�
 | 15 | 笔记正文播放器 | `.vns-note-player` `.vns-note-bar` |
 | 16 | 隐藏 webview | `.vns-hidden-wv` `.vns-fav-wv-host`（后者用内联样式） |
 | 17 | 减少动效 | `prefers-reduced-motion`（唯一允许 `!important`，**容器白名单**） |
-| 17–18 | 设置页两栏布局 / 模型下拉 | `.vns-set-layout` `.vns-set-side` `.vns-set-nav-item` `.vns-set-sub` `select.vns-model-select` |
+| 17–18 | 设置页单栏布局 / 模型下拉 | `.vns-set-search` `.vns-set-section` `.vns-set-sub` `select.vns-model-select` |
 | 19 | 播放器动效 | `@keyframes vns-*` |
 | — | B站收藏夹窗口 | `.vns-bili-modal` `.vns-bili-grid`（复用 `.vns-fav-*`） |
 | — | 按钮统一（**容器白名单**） | 见 §3.1 |
@@ -718,7 +718,8 @@ class MyModal extends Modal {
 | 空状态图标用 CSS `::before` 画 | `.vns-empty::before` | 不要改成 JS 塞 svg |
 | 选片卡片勾选框自绘 | §13 | 需要压过核心 `input[type=checkbox]` |
 | 收藏界面下拉自绘箭头 | §13 | 主题箭头背景图会平铺成一排 |
-| 设置页导航用原生 `.vertical-tab-nav-item` | §17 | 与 Obsidian 设置弹窗左侧栏同一套外观 |
+| 设置页单栏（无侧栏导航） | §17 | 用户明确要求去掉左侧导航栏；分区纵向排布，`openSettingsTo()` 改为滚动定位 |
+| 反馈邮件附使用习惯分析 | §17 | mailto 协议带不了附件：正文带模型提炼的建议段，md 文件落盘后在资源管理器定位拖入，全文复制进剪贴板兜底 |
 | 减少动效块里的 `!important` | §17 | 无障碍需要，别删 |
 | 设置页分区按「用户想做什么」分 | §9.1 | 不按代码模块分；超过 6 项用 `sub()` 分组而不是拆新分区 |
 | 工具栏 / 操作条用 `--background-primary` | §4.1 | 与 Obsidian `view-header` 一致，不用侧栏色 |
@@ -813,3 +814,29 @@ class MyModal extends Modal {
 
 **`tests/run.cjs`**
 - H1 断言里的分区 id `video` → `play`（改分区后必须同步测试）。
+
+### 第四轮（设置页去掉左侧导航栏，改单栏）
+
+用户明确要求：设置页不要左侧那一栏（搜索 + 分区导航）。改动：
+
+- **布局**：`.vns-set-layout` 两栏 grid、`.vns-set-side`（吸顶侧栏）、`.vns-set-nav`
+  与 `.vns-set-nav-item` 全部删除。六个分区（`SECTIONS` id 不变）纵向排布，
+  分区之间用 `--vns-space-5` 间距分隔；搜索框保留，挪到标题下方通栏。
+- **分区切换语义变化**：不再有「当前分区」，搜索时命中的分区保留、未命中的整区隐藏，
+  清空搜索恢复全部。`_setSec` 仅用于**滚动定位**：`openSettingsTo()` → `setSection()` →
+  `display()` 渲染后 `scrollIntoView(block:"start")` 到目标分区；重渲染回位同理。
+- **顺带删除**：`.vns-settings.is-searching`（只为压暗导航存在）、
+  窄窗导航降级媒体查询、`.vns-set-nav-item` 的 `:focus-visible` 条目。
+- **结构照旧**：`sub()` 子标题、`revealSetting()`、`applyFilter()` 对自定义块
+  （`.vns-env` / `.vns-feedback-card` / `.vns-set-sub`）的显隐处理都保留。
+- `openSettingsTo()` / `SECTION_ALIAS` / 六个分区 id 完全不动，外部跳转点无需改。
+
+### 第五轮（反馈邮件附使用习惯分析）
+
+用户要求：在邮箱反馈处加一段建议——用内置的「AI 分析使用习惯」功能总结，把生成的 md 文件随邮件发送。改动：
+
+- **`writeHabitNote()` 拆分**：分析文本生成抽为 `buildHabitMd()`（返回 `{ text, target, analysis, rows }`，不落盘），`writeHabitNote()` 与新流程共用，行为不变。
+- **新增 `sendFeedbackWithHabits(mail)`**：无统计数据时提示中止；否则 `buildHabitMd()` → 落盘 → 从 `analysis` 里抠「改进建议」一节（遇下一节标题/空行止，≤8 行，失败退回 top 统计概括）→ mailto 正文 = 建议段 + 简要统计 + 文件路径说明；`electron.shell.showItemInFolder()` 在资源管理器里定位 md，全文复制进剪贴板兜底。mailto 协议本身带不了附件，文件由用户拖入。
+- **反馈卡**：新增按钮「写邮件（附使用习惯分析）」（生成中禁用防重复点击）；tip 补一句引导文案。
+- `HABIT_LABELS` 新增 `"habit-feedback": "写反馈邮件（附使用习惯）"`，让这次操作也进统计。
+- 无新样式；`.vns-feedback-actions` 容器照旧。

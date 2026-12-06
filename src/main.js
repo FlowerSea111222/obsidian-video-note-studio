@@ -2424,6 +2424,7 @@ const HABIT_LABELS = {
   "distill-book": "拆书",
   "enrich-clippings": "补全旧剪藏",
   "write-habits": "生成使用习惯笔记",
+  "habit-feedback": "写反馈邮件（附使用习惯）",
   "open-fav-hub": "打开我的收藏",
   "open-fav-gallery": "抖音收藏选片",
   "open-bili-fav": "B站收藏选片",
@@ -6425,19 +6426,15 @@ class VnsSettingTab extends PluginSettingTab {
     const head = containerEl.createDiv({ cls: "vns-set-head" });
     head.createEl("h2", { text: "Video Note Studio" });
 
-    // 两栏：左侧「搜索 + 分区导航」（吸顶），右侧「当前分区内容」
-    const layout = containerEl.createDiv({ cls: "vns-set-layout" });
-    const side = layout.createDiv({ cls: "vns-set-side" });
-    const main = layout.createDiv({ cls: "vns-set-main" });
-
-    const searchWrap = side.createDiv({ cls: "vns-set-search" });
+    // 单栏：不设侧栏，六个分区纵向排布；顶部只留一个搜索框过滤全部设置项。
+    // 外部跳转（openSettingsTo）不再切分区，改为滚动定位（见 scrollToSection）。
+    const searchWrap = containerEl.createDiv({ cls: "vns-set-search" });
     const searchInput = searchWrap.createEl("input", {
       cls: "vns-set-search-input",
       attr: { type: "search", placeholder: "搜索设置项…" },
     });
-    const nav = side.createDiv({ cls: "vns-set-nav" });
 
-    const body = main.createDiv({ cls: "vns-set-body" });
+    const body = containerEl.createDiv({ cls: "vns-set-body" });
     const sections = {};
     for (const [id, title] of SECTIONS) {
       const el = body.createDiv({ cls: "vns-set-section" });
@@ -6445,16 +6442,11 @@ class VnsSettingTab extends PluginSettingTab {
       el.createEl("h3", { text: title });
       sections[id] = el;
     }
-    const showSection = (id) => {
-      this._setSec = id;
-      for (const [sid] of SECTIONS) sections[sid].toggleClass("is-active", sid === id);
-      for (const btn of nav.querySelectorAll(".vns-set-nav-item")) {
-        const on = btn.dataset.sec === id;
-        btn.toggleClass("is-active", on);
-        // 窄窗下导航是一行横向滚动条，确保当前分区可见
-        if (on && typeof btn.scrollIntoView === "function") {
-          try { btn.scrollIntoView({ block: "nearest", inline: "center" }); } catch (e) { /* ignore */ }
-        }
+    /** 外部跳转（openSettingsTo）与重渲染回位用：滚到某个分区顶部 */
+    const scrollToSection = (id) => {
+      const el = sections[id];
+      if (el && typeof el.scrollIntoView === "function") {
+        try { el.scrollIntoView({ block: "start", behavior: "smooth" }); } catch (e) { /* ignore */ }
       }
     };
 
@@ -6469,14 +6461,11 @@ class VnsSettingTab extends PluginSettingTab {
           for (const item of sections[sid].querySelectorAll(".setting-item")) item.style.display = "";
           for (const g of sections[sid].querySelectorAll(".vns-set-sub, .vns-env, .vns-feedback-card")) setGroupVisible(g, true);
         }
-        containerEl.removeClass("is-searching");
         // 清掉上一轮搜索留下的「没有匹配」提示
-        const empty = main.querySelector(".vns-set-empty");
+        const empty = body.querySelector(".vns-set-empty");
         if (empty) empty.style.display = "none";
-        showSection(this._setSec);
         return;
       }
-      containerEl.addClass("is-searching");
       let anyHit = false;
       for (const [sid] of SECTIONS) {
         let hit = false;
@@ -6506,14 +6495,13 @@ class VnsSettingTab extends PluginSettingTab {
           setGroupVisible(g, visible);
         }
         sections[sid].style.display = hit ? "block" : "none";
-        sections[sid].toggleClass("is-active", hit);
         if (hit) anyHit = true;
       }
       // 一条都没匹配时给个明确提示，否则整页空白会让人以为插件坏了。
-      // 插到内容栏顶部（跟着搜索框永远可见）；插到分区容器里会被 display:none 藏掉。
-      let empty = main.querySelector(".vns-set-empty");
+      // 插到内容栏末尾（跟着搜索框永远可见）；插到分区容器里会被 display:none 藏掉。
+      let empty = body.querySelector(".vns-set-empty");
       if (!anyHit) {
-        if (!empty) empty = main.createDiv({ cls: "vns-set-empty" });
+        if (!empty) empty = body.createDiv({ cls: "vns-set-empty" });
         empty.setText(`没有匹配「${String(raw).trim()}」的设置项`);
         empty.style.display = "";
       } else if (empty) {
@@ -6521,20 +6509,12 @@ class VnsSettingTab extends PluginSettingTab {
       }
     };
 
-    for (const [id, title, icon] of SECTIONS) {
-      const btn = nav.createEl("button", { cls: "vns-set-nav-item vertical-tab-nav-item" });
-      btn.dataset.sec = id;
-      const ic = btn.createSpan({ cls: "vertical-tab-nav-item-icon" });
-      setIcon(ic, icon);
-      btn.createSpan({ cls: "vertical-tab-nav-item-title", text: title });
-      btn.addEventListener("click", () => {
-        searchInput.value = "";
-        applyFilter("");
-        showSection(id);
-      });
-    }
     searchInput.addEventListener("input", () => applyFilter(searchInput.value));
-    showSection(this._setSec);
+    // 从 openSettingsTo() 进来（或一次重渲染后回位）时滚到当前分区；
+    // 普通打开时默认 note 在最顶上，不必滚。
+    if (this._setSec && this._setSec !== "note") {
+      setTimeout(() => scrollToSection(this._setSec), 0);
+    }
 
     // ---------- 分区容器与公共构件 ----------
     const sec = (id) => sections[id];
@@ -6547,7 +6527,7 @@ class VnsSettingTab extends PluginSettingTab {
     };
     /** 在当前分区里按名称定位某条设置（体检面板的「填 Python 路径」这类同分区跳转用） */
     const revealSetting = (name) => {
-      for (const item of main.querySelectorAll(".setting-item")) {
+      for (const item of body.querySelectorAll(".setting-item")) {
         const label = item.querySelector(".setting-item-name");
         if (!label || label.textContent.trim() !== name) continue;
         item.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -7119,7 +7099,7 @@ class VnsSettingTab extends PluginSettingTab {
     fbMail.createSpan({ cls: "vns-feedback-mail-value", text: FEEDBACK_MAIL });
     fbCard.createEl("p", {
       cls: "vns-feedback-tip",
-      text: "这个插件是边用边改出来的：遇到 bug、想要新功能、或者哪里别扭，欢迎发邮件。附上「哪个视频 / 点了什么 / 报什么错（截图更好）」会定位得快很多。",
+      text: "这个插件是边用边改出来的：遇到 bug、想要新功能、或者哪里别扭，欢迎发邮件。附上「哪个视频 / 点了什么 / 报什么错（截图更好）」会定位得快很多。不知道说什么？点「写邮件（附使用习惯分析）」，插件会按你的操作统计让模型提炼一段使用建议写进邮件，并生成一份习惯分析 md（在弹出的资源管理器里把它拖进邮件附件即可）。",
     });
     const fbActions = fbCard.createDiv({ cls: "vns-feedback-actions" });
     const fbCopy = fbActions.createEl("button", { cls: "mod-cta", text: "复制邮箱" });
@@ -7133,6 +7113,17 @@ class VnsSettingTab extends PluginSettingTab {
         window.open(`mailto:${FEEDBACK_MAIL}?subject=${encodeURIComponent("Video Note Studio 反馈")}`);
       } catch (e) {
         new Notice(`系统没有默认邮件客户端，邮箱：${FEEDBACK_MAIL}`, 8000);
+      }
+    };
+    const fbHabit = fbActions.createEl("button", { text: "写邮件（附使用习惯分析）" });
+    fbHabit.onclick = async () => {
+      fbHabit.disabled = true;
+      try {
+        await this.plugin.sendFeedbackWithHabits(FEEDBACK_MAIL);
+      } catch (e) {
+        new Notice(`生成失败：${(e && e.message) || e}`, 9000);
+      } finally {
+        fbHabit.disabled = false;
       }
     };
     const fbDiag = fbActions.createEl("button", { text: "复制诊断信息" });
@@ -13515,7 +13506,8 @@ class VideoNoteStudio extends Plugin {
     this._habitTimer = setTimeout(() => this.saveSettings().catch(() => {}), 2000);
   }
 
-  async writeHabitNote() {
+  /** 生成使用习惯分析文本（统计 + 可选的模型分析），不落盘；writeHabitNote 与反馈邮件共用 */
+  async buildHabitMd() {
     const h = this.settings.habits || { counters: {}, events: [] };
     const rows = Object.entries(h.counters || {}).sort((a, b) => b[1] - a[1]);
     const events = Array.isArray(h.events) ? h.events.slice(0, 60) : [];
@@ -13580,11 +13572,77 @@ class VideoNoteStudio extends Plugin {
       "",
     ];
     const target = normalizePath(this.settings.habitNote || "使用习惯.md");
+    return { text: lines.join("\n"), target, analysis, rows };
+  }
+
+  async writeHabitNote() {
+    const { text, target } = await this.buildHabitMd();
     await ensureFolder(this.app, target.split("/").slice(0, -1).join("/") || ".");
     const existing = this.app.vault.getAbstractFileByPath(target);
-    if (existing) await this.app.vault.modify(existing, lines.join("\n"));
-    else await this.app.vault.create(target, lines.join("\n"));
+    if (existing) await this.app.vault.modify(existing, text);
+    else await this.app.vault.create(target, text);
     new Notice(`已生成使用习惯分析：${target}`, 6000);
+  }
+
+  /** 反馈邮件（附使用习惯分析）：正文带一段按操作统计 + 模型分析提炼的建议；mailto 协议带不了附件，md 文件落盘后在资源管理器里定位，拖进邮件即可（md 全文同时复制进剪贴板兜底） */
+  async sendFeedbackWithHabits(mail) {
+    const h = this.settings.habits || { counters: {} };
+    const total = Object.values(h.counters || {}).reduce((a, v) => a + v, 0);
+    if (!total) {
+      new Notice("使用习惯统计还是空的：先用几次功能，再来生成附分析的反馈邮件", 8000);
+      return;
+    }
+    this.recordHabit("habit-feedback");
+    const { text, target, analysis, rows } = await this.buildHabitMd();
+    await ensureFolder(this.app, target.split("/").slice(0, -1).join("/") || ".");
+    const existing = this.app.vault.getAbstractFileByPath(target);
+    if (existing) await this.app.vault.modify(existing, text);
+    else await this.app.vault.create(target, text);
+
+    // 从模型分析里抠「改进建议」一段作为邮件正文；没有模型分析时退回用高频统计概括
+    let advice = "";
+    const ls = String(analysis || "").split("\n");
+    const i = ls.findIndex((l) => l.includes("改进建议"));
+    if (i >= 0) {
+      const head = ls[i].trim().replace(/^#{1,6}\s*/, "").replace(/^(\d+[.、)]\s*)?改进建议[：:]?\s*/, "");
+      const out = head ? [head] : [];
+      for (let j = i + 1; j < ls.length && out.length < 8; j++) {
+        const l = ls[j].trim();
+        if (/^(?:\d+[.、)]\s*|#{1,6}\s|\*\*\d)/.test(l) && out.length) break;
+        if (l) out.push(l.replace(/^- /, "· "));
+        else if (out.length) break;
+      }
+      advice = out.join("\n");
+    }
+    const label = (k) => HABIT_LABELS[k] || k;
+    const top = rows.slice(0, 5).map(([k, v]) => `${label(k)} ${v} 次`).join("、");
+    const body = [
+      "你好，这是我在使用 Video Note Studio 时的一点反馈。",
+      "",
+      "【使用建议】（按我的操作统计 + 模型分析提炼）",
+      advice || `- 最常用的功能：${top}`,
+      "",
+      `【简要统计】共 ${total} 次操作，最高频：${top}`,
+      "",
+      `完整分析已存为库内文件：${target}（全文已在剪贴板，邮件里请附上该文件）`,
+      "",
+      "—— 由 Video Note Studio「写邮件（附使用习惯分析）」生成",
+    ].join("\n");
+    try {
+      window.open(`mailto:${mail}?subject=${encodeURIComponent("Video Note Studio 使用反馈（附使用习惯分析）")}&body=${encodeURIComponent(body)}`);
+    } catch (e) {
+      new Notice(`系统没有默认邮件客户端。收件邮箱：${mail}`, 8000);
+    }
+    try {
+      const electron = require("electron");
+      const abs = require("path").join(this.app.vault.adapter.getBasePath(), target);
+      if (typeof electron.shell.showItemInFolder === "function") electron.shell.showItemInFolder(abs);
+      else await electron.shell.openPath(abs);
+      await copyTextToClipboard(text);
+      new Notice(`分析已生成：${target}（全文已复制到剪贴板，请在邮件里拖入该文件作附件）`, 9000);
+    } catch (e) {
+      new Notice(`已生成 ${target}，请到库里找到它拖进邮件附件`, 8000);
+    }
   }
 }
 
