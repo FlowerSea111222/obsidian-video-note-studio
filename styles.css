@@ -121,7 +121,8 @@ body {
    ════════════════════════════════════════════════ */
 .vns-toolbar {
   display: flex; flex-direction: column; gap: var(--vns-space-2);
-  padding: var(--vns-space-3) var(--vns-space-4);
+  /* 顶部收窄：贴近视图头部的导航行，行距不要太大 */
+  padding: 6px var(--vns-space-4) 10px;
   /* 与 Obsidian 的 view-header 一致：用主背景 + 1px 分隔线，而不是侧栏色 */
   background: var(--background-primary);
   border-bottom: 1px solid var(--vns-border);
@@ -132,8 +133,8 @@ body {
   display: flex; align-items: center; gap: var(--vns-space-2);
 }
 .vns-url {
-  flex: 1; min-width: 0;
-  height: var(--vns-control-h);
+  flex: 1 1 auto; min-width: 0;
+  height: var(--vns-control-h-s);
   padding: 0 12px;
   font-size: var(--vns-fs-small); line-height: 1.5;
   background: var(--background-primary);
@@ -155,8 +156,8 @@ body {
 }
 /* 工具栏里的纯图标按钮（清除）：用原生 .clickable-icon，只对齐尺寸 */
 .vns-btn-group .clickable-icon {
-  height: var(--vns-control-h);
-  width: var(--vns-control-h);
+  height: var(--vns-control-h-s);
+  width: var(--vns-control-h-s);
   padding: 0;
 }
 .vns-btn-group .clickable-icon svg { width: 16px; height: 16px; }
@@ -166,9 +167,9 @@ body {
    统一高度 30px、圆角 6px、focus 环、禁用态
    ════════════════════════════════════════════════ */
 .vns-btn {
-  height: var(--vns-control-h);
-  padding: 0 14px;
-  font-size: var(--vns-fs-smaller); font-weight: 500; line-height: 20px;
+  height: var(--vns-control-h-s);
+  padding: 0 10px;
+  font-size: var(--vns-fs-smaller); font-weight: 500; line-height: 1;
   border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-s);
   background: var(--interactive-normal);
@@ -216,15 +217,16 @@ body {
   background: var(--interactive-hover);
   box-shadow: var(--vns-shadow-1);
 }
+/* 次要按钮（is-ghost）与普通按钮同一套背景边框，仅文字稍淡作层次 */
 .vns-btn.is-ghost {
-  background: transparent;
+  background: var(--interactive-normal);
   color: var(--text-muted);
-  border-color: transparent;
+  border-color: var(--vns-border);
 }
 .vns-btn.is-ghost:hover {
-  background: var(--background-modifier-hover);
+  background: var(--interactive-hover);
   color: var(--text-normal);
-  box-shadow: none;
+  box-shadow: var(--vns-shadow-1);
 }
 
 /* ════════════════════════════════════════════════
@@ -781,12 +783,10 @@ body {
 /* ════════════════════════════════════════════════
    10. 响应式：窄窗
    ════════════════════════════════════════════════ */
+/* 顶部输入行不参与窄窗折行：无论窗口/侧栏多窄，都保持基准图的单行布局
+   （输入框自适应收缩 + ▶ 播放 / 📁 本地 / ✕ 三个按钮同一行），不再堆成两行 */
 @media (max-width: 600px) {
-  .vns-input-row { flex-direction: column; align-items: stretch; }
-  .vns-url { height: 34px; }
-  .vns-btn-group { justify-content: flex-end; }
   .vns-actionbar { padding: 8px 12px; }
-  .vns-toolbar { padding: 10px 12px; }
 }
 
 /* 极窄窗（手机竖屏 / 侧栏）：让倍速、画质、音量换到第二行，
@@ -924,7 +924,7 @@ body {
 }
 .vns-fav-search {
   flex: 1 1 220px; min-width: 160px;
-  height: var(--vns-control-h);
+  height: var(--vns-control-h-s);
   padding: 0 12px;
   font-size: var(--vns-fs-smaller);
   border: 1px solid var(--vns-border);
@@ -1555,7 +1555,28 @@ select.vns-model-select {
    （.vns-reader 由 main.js 在 weixin 链接时加在 .vns-root 上）
    ════════════════════════════════════════════════ */
 .vns-root.vns-reader { padding: 0; gap: 0; }
-.vns-root.vns-reader .vns-toolbar { display: none; }
+/* 顶部输入栏（贴链接/播放/本地/清除）在阅读模式同样保留，与播放器工作区一致。
+   这里显式锁定：阅读器（公众号/网页）与文档/PDF 阅读器下，顶部工具栏的布局、
+   内边距、控件高度都与播放器完全相同——不因根容器 padding 归零而变形。 */
+.vns-root.vns-reader .vns-toolbar,
+.vns-root.vns-reader-doc .vns-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vns-space-2);
+  padding: 6px var(--vns-space-4) 10px;
+  background: var(--background-primary);
+  border-bottom: 1px solid var(--vns-border);
+  flex-shrink: 0;
+}
+/* 输入行永远单行：输入框自适应收缩，按钮组不换行、不被挤压 */
+.vns-root .vns-input-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--vns-space-2);
+}
+.vns-root .vns-btn-group { flex-wrap: nowrap; flex-shrink: 0; }
 .vns-root.vns-reader .vns-stage-wrap {
   flex: 1 1 auto;
   min-height: 0;
@@ -1570,7 +1591,8 @@ select.vns-model-select {
   min-height: 0;
   aspect-ratio: auto;
   border-radius: 0;
-  background: #fff;
+  /* 跟随主题背景（原硬编码 #fff 在深色主题下与 UI 割裂，且四周露出深色边） */
+  background: var(--background-primary);
 }
 .vns-root.vns-reader .vns-stage webview,
 .vns-root.vns-reader .vns-stage iframe {
@@ -1668,22 +1690,29 @@ select.vns-model-select {
 .vns-pdf-btn {
   background: var(--interactive-normal);
   color: var(--text-normal);
-  border: 1px solid var(--background-modifier-border);
+  border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-s);
-  min-height: 24px;
-  padding: 2px 8px;
+  /* 与顶部工具栏同一套控件规格：26px 高、描边、同一 hover/active */
+  height: var(--vns-control-h-s);
+  padding: 0 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-interface);
   font-size: var(--vns-fs-smaller);
+  font-weight: 500;
   line-height: 1;
   cursor: pointer;
   box-shadow: none;
   white-space: nowrap;
   flex: 0 0 auto;
+  transition: background var(--vns-speed) var(--vns-ease),
+              box-shadow var(--vns-speed) var(--vns-ease),
+              transform 80ms var(--vns-ease);
+  user-select: none;
 }
-.vns-pdf-btn:hover { background: var(--interactive-hover); color: var(--text-normal); }
+.vns-pdf-btn:hover { background: var(--interactive-hover); color: var(--text-normal); box-shadow: var(--vns-shadow-1); }
+.vns-pdf-btn:active { box-shadow: none; transform: translateY(0.5px); }
 .vns-pdf-btn:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .vns-pdf-btn:disabled { opacity: 0.4; cursor: default; }
 /* 复制类按钮加一点点强调，别埋在控件堆里找不到 */
@@ -1695,11 +1724,12 @@ select.vns-model-select {
 }
 .vns-pdf-page-no {
   width: 46px;
+  height: var(--vns-control-h-s);
   background: var(--interactive-normal);
-  border: 1px solid var(--background-modifier-border);
+  border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-s);
   color: var(--text-normal);
-  padding: 1px 4px;
+  padding: 0 4px;
   font-size: var(--vns-fs-smaller);
   text-align: center;
 }
@@ -2255,3 +2285,130 @@ select.vns-model-select {
   color: var(--text-success);
 }
 .vns-secret-state.is-empty { color: var(--text-faint); }
+
+/* ---------- 阅读视图：只显示正文 ---------- */
+.vns-reader .vns-reader-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--vns-space-5) 24px 96px;
+  max-width: var(--vns-reader-width, 760px);
+  margin: 0 auto;
+  width: 100%;
+  font-size: var(--vns-reader-font, 15px);
+  line-height: 1.85;
+  color: var(--text-normal);
+}
+.vns-reader .vns-reader-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--vns-radius-s);
+}
+.vns-reader .vns-reader-body h1,
+.vns-reader .vns-reader-body h2,
+.vns-reader .vns-reader-body h3 {
+  line-height: 1.4;
+  margin: 1.4em 0 .6em;
+}
+.vns-reader .vns-reader-body p { margin: 0 0 1em; }
+.vns-reader .vns-reader-body blockquote {
+  margin: 1em 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--vns-border);
+  color: var(--text-muted);
+}
+.vns-reader .vns-reader-body pre {
+  overflow-x: auto;
+  padding: var(--vns-space-3);
+  border-radius: var(--vns-radius-m);
+  background: var(--background-secondary);
+}
+.vns-reader .vns-reader-body table { width: 100%; border-collapse: collapse; }
+.vns-reader .vns-reader-body td, .vns-reader .vns-reader-body th {
+  border: 1px solid var(--vns-border);
+  padding: 6px 10px;
+}
+.vns-reader .vns-reader-body a { color: var(--link-color); text-decoration: none; }
+.vns-reader .vns-reader-body a:hover { text-decoration: underline; }
+.vns-reader .vns-reader-loading {
+  color: var(--text-muted);
+  font-size: var(--vns-fs-smaller);
+  padding: var(--vns-space-4) 0;
+}
+
+/* 注入的第三方正文：压掉一切可能盖住阅读器的定位/浮动与溢出裁剪 */
+.vns-reader .vns-reader-body { position: relative; z-index: 2; pointer-events: auto; }
+.vns-reader .vns-reader-body * {
+  position: static !important;
+  float: none !important;
+  max-width: 100% !important;
+}
+.vns-reader .vns-reader-body [style] { display: revert; }
+
+/* 正文容器：铺满阅读区并自己滚动（之前依赖 flex:1，父级没给高度时 overflow-y:auto 不生效，
+   表现为「文字都在但滚不动」） */
+.vns-reader .vns-stage { overflow: hidden; }
+.vns-reader .vns-reader-body {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+  z-index: 2;
+  max-width: none;
+  margin: 0;
+  padding: var(--vns-space-5) max(24px, calc((100% - var(--vns-reader-width, 760px)) / 2)) 120px;
+  font-size: var(--vns-reader-font, 15px);
+  line-height: 1.85;
+}
+.vns-reader .vns-reader-body * { pointer-events: auto; }
+.vns-reader .vns-reader-body a { cursor: pointer; }
+
+/* 正文配色归一：站点自带的 color/内联样式被剥掉后，部分元素仍带 color:transparent、
+   -webkit-text-fill-color 或 opacity，表现为「文字发白、只有表格图片正常」 */
+.vns-reader .vns-reader-body,
+.vns-reader .vns-reader-body *:not(a):not(code):not(pre) {
+  color: var(--text-normal) !important;
+  -webkit-text-fill-color: var(--text-normal) !important;
+  opacity: 1 !important;
+  text-shadow: none !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  mix-blend-mode: normal !important;
+}
+.vns-reader .vns-reader-body a {
+  color: var(--link-color) !important;
+  -webkit-text-fill-color: var(--link-color) !important;
+  opacity: 1 !important;
+}
+.vns-reader .vns-reader-body code,
+.vns-reader .vns-reader-body pre {
+  color: var(--code-normal, var(--text-normal)) !important;
+  -webkit-text-fill-color: var(--code-normal, var(--text-normal)) !important;
+  opacity: 1 !important;
+}
+.vns-reader .vns-reader-body pre { background: var(--background-secondary) !important; }
+.vns-reader .vns-reader-body table { background: transparent !important; }
+.vns-reader .vns-reader-body th, .vns-reader .vns-reader-body td {
+  color: var(--text-normal) !important;
+  -webkit-text-fill-color: var(--text-normal) !important;
+}
+
+/* 兜底：滤色/滤镜也会让文字发白；同时给正文一个确定的背景，避免透出下层 */
+.vns-reader .vns-reader-body { background: var(--background-primary); }
+.vns-reader .vns-reader-body,
+.vns-reader .vns-reader-body * { filter: none !important; -webkit-filter: none !important; }
+
+/* ==================== 23. 阅读模式配色兜底 ==================== */
+/* Shadow DOM 正文宿主：直接用主题变量（取不到计算色时兜底），
+   且与 .vns-reader .vns-stage 同色，杜绝"正文透明露出深色 stage"的拼色 */
+.vns-reader .vns-reader-body,
+.vns-reader .vns-reader-body .vns-doc-host,
+.vns-reader .vns-reader-body .vns-doc-host:not(:defined) {
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
+/* ==================== 24. 链接输入弹窗（与播放器顶部输入行同款） ==================== */
+.vns-url-modal { width: min(620px, 92vw); }
+.vns-url-modal .modal-content { padding: 10px 14px; }

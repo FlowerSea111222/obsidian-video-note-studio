@@ -1,4 +1,4 @@
-﻿// Video Note Studio —— 离线单元测试（不启动 Obsidian）
+// Video Note Studio —— 离线单元测试（不启动 Obsidian）
 // 运行: node tests/run.cjs
 // 覆盖: 分发包独立性静态检查 / parseVtt 行为等价 / 时间戳解析 / 语音模型下载 / 搜索防抖 / 目录与分段
 const fs = require("fs");
@@ -155,11 +155,15 @@ const VOICE_MODEL_HINT = { tiny: 76, base: 145, small: 484, medium: 1530, "large
 let requestUrlImpl = async () => { throw new Error("offline"); };
 let runProcessImpl = async () => "ok";
 const runProcessLog = [];
-const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
+const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require", "nodeFs", "nodePath", "nodeOs", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
   VOICE_MODEL_HINT,
   (o) => requestUrlImpl(o),
   (...a) => { runProcessLog.push(a); return runProcessImpl(...a); },
-  require
+  require,
+  // 源码已把 fs/path/os 提升为顶层常量，这里同步注入（原来注入的是 require）
+  require("fs"),
+  require("path"),
+  require("os")
 );
 
 (async () => {
@@ -336,7 +340,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("J1c 抖音不走阅读模式（保留沉浸布局）", line.indexOf("douyin") < 0);
   }
   const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
-  ok("J2 阅读模式隐藏输入栏/概要，只留底部按钮", /\.vns-root\.vns-reader \.vns-toolbar \{ display: none; \}/.test(css) && /\.vns-root\.vns-reader \.vns-summary \{ display: none; \}/.test(css));
+  ok("J2 阅读模式保留顶部输入栏，隐藏概要，底部按钮可用", !/\.vns-root\.vns-reader \.vns-toolbar \{ display: none; \}/.test(css) && /\.vns-root\.vns-reader \.vns-summary \{ display: none; \}/.test(css));
   ok("J3 阅读模式让内容区撑满", /\.vns-root\.vns-reader \.vns-stage-wrap \{[\s\S]*?flex: 1 1 auto;/.test(css) && /\.vns-root\.vns-reader \.vns-stage\b[\s\S]*?height: 100%;/.test(css));
   ok("J4 阅读模式保留打时间戳/生成笔记/生成 Canvas", (() => {
     const bar = /this\.actionBar = root\.createDiv\(\{ cls: "vns-actionbar" \}\);([\s\S]*?)this\.summaryPanel/.exec(src);
@@ -507,6 +511,43 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /逐字稿：\\n/.test(src));
   ok("R10 pdf.js 引擎外置：清单 + 多来源获取", /PDFJS_FILES_SHA/.test(src) && /acquirePdfjsTar/.test(src)
     && /pdfjs\.pack/.test(src) && /registry\.npmmirror\.com/.test(src) && /pdfPackUrl/.test(src));
+
+  /* ---------------- S. 网页抓取的登录态处理 ---------------- */
+  ok("S1 抓网页用真实浏览器 UA，不再自报 Obsidian", /const BROWSER_UA = "Mozilla\/5\.0[^"]*Chrome\/\d/.test(src)
+    && !/Windows NT 10\.0; Win64; x64\) Obsidian"/.test(src)
+    && /"Accept-Language": "zh-CN/.test(src));
+  ok("S2 请求会带上目标站点的 cookie", /async cookiesFor\(url\)/.test(src)
+    && /fromPartition\(WEB_PARTITION\)/.test(src)
+    && /Cookie: cookie/.test(src));
+  ok("S3 能识别登录墙 / 空壳页", /const LOGIN_WALL_RE = /.test(src)
+    && /function looksLikeLoginWall\(html\)/.test(src)
+    && /登录后\(查看\|阅读/.test(src)
+    && /dense\.length < 240/.test(src));
+  ok("S4 登录墙时退回带登录态的 webview 渲染", /async fetchHtmlViaWebview\(url/.test(src)
+    && /wv\.setAttribute\("partition", WEB_PARTITION\)/.test(src)
+    && /executeJavaScript\("document\.documentElement \? document\.documentElement\.outerHTML/.test(src)
+    && /looksLikeLoginWall\(html\)\) \{[\s\S]{0,200}fetchHtmlViaWebview/.test(src));
+  ok("S5 抓不到正文时明确提示怎么登录，而不是生成空笔记", /meta\.walled = true/.test(src)
+    && /这篇可能需要登录才能看全文/.test(src));
+  ok("S6 webview 用完即移除（不泄漏）", /try \{ wv\.remove\(\); \} catch \(e\) \{ \/\* ignore \*\/ \}[\s\S]{0,120}try \{ box\.remove\(\); \}/.test(src));
+  ok("S7 网页笔记只取正文：站点选择器 + 密度打分 + 剔除导航/推荐/评论", /const MAIN_SELECTORS = /.test(src)
+    && /"#js_content"/.test(src) && /const JUNK_SELECTOR = /.test(src)
+    && /function extractMainText\(html\)/.test(src)
+    && /clone\.querySelectorAll\(JUNK_SELECTOR\)/.test(src)
+    && /const main = extractMainText\(meta\.html\);/.test(src));
+  ok("S8 有正文时不再重复写「简介」", /const hasArticleBody = !!article && article\.length > 200;/.test(src)
+    && /if \(!hasArticleBody && meta\.description/.test(src));
+  ok("S9 阅读视图默认只显示正文", /readerMode: "body"/.test(src)
+    && /async mountReaderBody\(link\)/.test(src)
+    && /\(this\.plugin\.settings\.readerMode \|\| "body"\) === "body"/.test(src)
+    && /addOption\("body", "只显示正文/.test(src));
+  ok("S10 正文 HTML 注入前会消毒", /function extractMainHtml\(html, baseUrl\)/.test(src)
+    && /name\.startsWith\("on"\)/.test(src)
+    && src.includes("(javascript|data)")
+    && /absUrl\(src, baseUrl\)/.test(src)
+    && /script,style,noscript,iframe,object,embed,link,meta,form/.test(src));
+  ok("S11 抽不到正文时回退原网页而不是留白", /没能只提取正文，已回退到原网页/.test(src)
+    && /this\.mountWebview\(link, 0\)/.test(src));
   /* ---------------- R11 抖音收藏选片：默认选中第一个收藏夹并自动加载 ---------------- */
   ok("R11 选片界面默认选中第一个收藏夹", /maybeAutoPickFolder\(list\)/.test(src)
     && /if \(this\.picked\) return false;/.test(src)

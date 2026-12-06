@@ -202,6 +202,23 @@ MIT
 
 ## 更新日志
 
+
+### 1.1.11
+
+> 网页/公众号阅读与抓取的一整轮修复：从「抓不全、抓不到、显示乱」到「默认只给正文」。
+
+- **网页抓取带上登录态**：请求改用真实 Chrome UA（原来 UA 里带 `Obsidian`，知乎/CSDN/掘金会直接判成非浏览器）并附上目标站点 Cookie（从 `persist:vns-web` 分区取，也就是你在阅读视图里登录过的那个分区）。
+- **登录墙自动兜底**：正文太短或命中「登录后查看 / 扫码登录 / 继续阅读全文 / 完成安全验证」等特征时，自动改用带登录态的隐藏 webview 渲染整页再提取；仍然拿不到就明确提示「打开阅读视图登录一次」，不再默默生成空笔记。
+- **笔记只抓正文**：新增站点选择器（`#js_content`、`#content_views`、`article`、`.markdown-body` 等 13 个）＋「正文字数 − 链接字数 × 2」密度打分；导航、推荐、评论、分享、赞赏、分页、二维码等容器一律剔除。有正文时不再重复写「简介」。
+- **正文带标题与作者**：`extractArticleMeta` 从整页抽 `og:title` / `#activity-name` / `<h1>`、`meta[name=author]` / `#js_name` / `.author-name`、`article:published_time`，阅读视图渲染成标题 + 作者·日期，笔记正文也带上。`fetchMeta` 不再把 `og:site_name` 当作者（以前「作者」经常变成「知乎」）。
+- **阅读视图默认只显示正文**：新增设置「网页阅读视图：只显示正文 / 原网页」，默认前者。正文在 **Shadow DOM** 里渲染——Obsidian 主题规则进不来、站点样式也污染不到插件；颜色取 Obsidian 阅读区的 `computedStyle` 实际值，深浅主题都对。
+- **修复阅读器滚不动**：正文容器改 `position: absolute; inset: 0; overflow-y: auto`，不再依赖父级 flex 给高度（原来 `flex:1` + `overflow:auto` 在父级没高度时等于没写）。
+- **修复阅读器点不动**：注入的第三方 HTML 一律剥掉全部内联样式（站点常带 `position: fixed` 透明遮罩、`height:100vh; overflow:hidden`）；链接改三级兜底打开（`electron.shell.openExternal` → `window.open`）。
+- **修复切到正文模式卡住**：`dom-ready` 监听晚于 `src` 赋值导致事件丢失；`executeJavaScript` 在 webview 没接上 guest page 时可能永不 settle，而超时检查串在 `await` 之后永远执行不到。现在每次调用单独限时 + 独立硬超时（8s）+ 每秒刷新提示。
+- **修复 cookie/请求无超时**：`session.cookies.get` 与 `requestUrl` 都可能无限等待，分别加 1.5s / 20s 上限。
+- **修复知乎手机号登录收不到验证码**：webview 没设 `useragent`，Electron 默认 UA 暴露 `Electron`/`Obsidian`，被风控静默拒绝发码。阅读视图与隐藏渲染器都改成普通 Chrome UA。
+- 测试：`tests/run.cjs` 157 项（新增 S1–S11 覆盖 UA/Cookie、登录墙识别、webview 兜底、正文提取、阅读视图模式、HTML 消毒）。
+
 ### 1.1.10
 
 > 设置页按设计规范做了一轮视觉整理。
