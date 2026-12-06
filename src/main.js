@@ -6587,7 +6587,7 @@ class VnsSettingTab extends PluginSettingTab {
         if (n) badge.setText(String(n)); else badge.setText("");
       }
       _badgeTries += 1;
-      if (_badgeTries < 15 && sig !== _badgePrev) { _badgePrev = sig; _badgeTimer = window.setTimeout(paintBadges, 200); }
+      if (_badgeTries < 15 && sig !== _badgePrev) { _badgePrev = sig; _badgeTimer = setTimeout(paintBadges, 200); }
     };
     paintBadges();
 
@@ -7261,7 +7261,7 @@ class VnsSettingTab extends PluginSettingTab {
       const douyin = this.plugin.douyinCookieHeader() ? "有 Cookie" : "无 Cookie";
       const lines = [
         `Video Note Studio ${ver}`,
-        `Obsidian ${(window.app && window.app.version) || (this.app && this.app.appVersion) || "?"}`,
+        `Obsidian ${(typeof window !== "undefined" && window.app && window.app.version) || (this.app && this.app.appVersion) || "?"}`,
         `平台 ${navigator.platform || "?"} / Electron ${(navigator.userAgent.match(/Electron\/[\d.]+/) || ["?"])[0]}`,
         `B站登录：${bili}`,
         `抖音 Cookie：${douyin}`,

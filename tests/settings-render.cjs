@@ -53,6 +53,8 @@ class Setting {
   constructor(container) {
     this.container = container;
     this.controlEl = makeEl("div");
+    // Obsidian 的 Setting 还有 descEl（说明文字容器），1.1.10 起设置页会往里插状态标记
+    this.descEl = makeEl("div");
     this.name = "";
     this.buttons = [];
     this.texts = [];
@@ -124,13 +126,15 @@ const plugin = new Proxy(pluginBase, {
 });
 
 const factory = new Function(
-  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon",
+  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage",
   `${clsSrc}\nreturn VnsSettingTab;`
 );
 const VoiceModelSetupModal = class { constructor() {} open() {} };
 // 设置页分区导航用 lucide 图标（模块里从 obsidian 解构出来的 setIcon），这里给个空实现
 const setIcon = (el, name) => { try { el.setText(""); } catch (e) { /* ignore */ } };
-const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl, undefined, setIcon);
+// 离线环境没有系统钥匙串：返回 null 与真实行为一致（设置页据此提示「无法加密落盘」）
+const getSafeStorage = () => null;
+const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl, undefined, setIcon, getSafeStorage);
 
 let failed = 0;
 for (const magpie of [true, false]) {
