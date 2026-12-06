@@ -2798,11 +2798,7 @@ const DEFAULT_SETTINGS = {
   pdfSelHint: false,      // PDF 选中复制的一次性提示
   biliCookies: {},
   biliUser: null,
-  douyinWebview: true,
-  douyinNative: true,
   webviewPages: true,
-  douyinImmersive: true,
-  douyinAspectFit: true,
   wvVolume: 1,
   douyinCookieHeader: "",
   douyinCookieAt: 0,
@@ -3785,18 +3781,8 @@ class VideoPlayerView extends ItemView {
 
     if (link.kind === "douyin") {
       this.urlInput.value = link.url;
-      // 0.9.9：直链原生播放优先（秒开、键盘/倍速/音量天然可用）；失败或用户点「抖音原页」时回退内嵌原页
-      if (this.plugin.settings.douyinNative !== false) {
-        this.loadDouyinNative(link, startAt);
-        return;
-      }
-      if (this.plugin.settings.douyinWebview !== false) {
-        this.mountWebview(link, startAt);
-        this.loadSummaryPanel().catch(() => {});
-        return;
-      }
-      this.showEmpty("抖音已关闭内嵌播放：可在设置里打开「抖音使用内嵌浏览器播放」；生成笔记不受影响。");
-      this.setStatus("抖音内嵌播放已关闭");
+      // 抖音一律走直链原生播放：内嵌浏览器裁切 / 沉浸那套已移除
+      this.loadDouyinNative(link, startAt);
       return;
     }
 
@@ -3839,9 +3825,10 @@ class VideoPlayerView extends ItemView {
     const id = m ? m[1] : (raw.match(/(\d{6,})/) || [])[1];
     this.douyinUrls = null;
     this.douyinUrlIdx = 0;
+    this._douyinReResolved = false;
     if (!id) {
-      new Notice("抖音链接里没有作品 id，改用原页播放", 6000);
-      this.switchToDouyinWebview(startAt);
+      new Notice("抖音链接里没有作品 id，无法解析直链", 6000);
+      this.setStatus("链接里没有作品 id");
       return;
     }
     this.setStatus("获取抖音直链…");
@@ -3852,56 +3839,20 @@ class VideoPlayerView extends ItemView {
     this.douyinUrlIdx = 0;
     if (!this.douyinUrls.length) {
       console.debug("[vns] 抖音直链解析失败", r && r.err);
-      this.setStatus("直链失败，已切抖音原页");
-      new Notice(`抖音直链取不到${(r && r.err) ? `（${r.err}）` : ""}，已切到抖音原页播放`, 8000);
-      this.switchToDouyinWebview(startAt);
+      this.setStatus("抖音直链取不到");
+      new Notice(`抖音直链取不到${(r && r.err) ? `（${r.err}）` : ""}，可到浏览器里看`, 8000);
+      this.showEmpty("抖音直链没取到：先在抖音里登录一次再试，或直接到浏览器打开这条视频。");
+      const openBtn = this.stage.createEl("button", { cls: "vns-empty-btn", text: "在浏览器打开" });
+      openBtn.addEventListener("click", () => { try { window.open(link.url); } catch (e) { /* ignore */ } });
       return;
     }
     this.mountNativePlayer(this.douyinUrls[0], {
       startAt,
       title: link.title,
       poster: (r && r.cover) || "",
-      extraButtons: [{
-        label: "抖音原页",
-        title: "切到抖音原页（可看评论、点赞、作者主页）",
-        fn: () => this.switchToDouyinWebview(),
-      }],
     });
     this.loadSummaryPanel().catch(() => {});
-    this.setStatus("直链播放 · 点「抖音原页」可看评论");
-  }
-
-  /** 原生直链 → 抖音内嵌原页 */
-  switchToDouyinWebview(startAt) {
-    if (!this.link) return;
-    const t = typeof startAt === "number" ? startAt : (this.currentTime() || 0);
-    if (this.timer) { clearInterval(this.timer); this.timer = null; }
-    this.destroyPlayerChrome();
-    this.destroyWebviewControls();
-    this.hideQualityMenu();
-    if (this.iframeEl) { try { this.iframeEl.remove(); } catch (e) { /* ignore */ } this.iframeEl = null; }
-    if (this.videoEl) { try { this.videoEl.pause(); } catch (e) { /* ignore */ } }
-    this.videoEl = null;
-    this.audioEl = null;
-    this.douyinUrls = null;
-    this.stage.empty();
-    this.resetStageAspect();
-    this.mountWebview(this.link, t > 1 ? t : undefined);
-    this.loadSummaryPanel().catch(() => {});
-  }
-
-  /** 抖音内嵌原页 → 直链原生播放 */
-  async switchToDouyinNative(startAt) {
-    if (!this.link) return;
-    const t = typeof startAt === "number" ? startAt : (this.currentTime() || 0);
-    if (this.timer) { clearInterval(this.timer); this.timer = null; }
-    this.destroyWebviewControls();
-    this.hideQualityMenu();
-    if (this.webviewEl) { try { this.webviewEl.remove(); } catch (e) { /* ignore */ } this.webviewEl = null; }
-    this.webviewWarnEl = null;
-    this.stage.empty();
-    this.stage.removeClass("is-webview");
-    await this.loadDouyinNative(this.link, t > 1 ? t : undefined);
+    this.setStatus("直链播放");
   }
 
   /** 抖音直链失效：换下一条；全部用完返回 false */
@@ -4077,12 +4028,10 @@ class VideoPlayerView extends ItemView {
 
   /** 内嵌 webview 播放：抖音、以及 iframe 常被 X-Frame-Options / 反嵌脚本挡住的普通网页 */
   mountWebview(link, startAt) {
-    const url = link.kind === "douyin" && link.id
-      ? `https://www.douyin.com/video/${link.id}`
-      : link.url;
+    const url = link.url;
     link.url = url;
     this.stage.addClass("is-webview");
-    const hint = link.kind === "douyin" ? "抖音官方页面加载中…" : "网页加载中（内嵌浏览器，可播放被 iframe 拦截的视频）…";
+    const hint = "网页加载中（内嵌浏览器，可播放被 iframe 拦截的视频）…";
     this.webviewWarnEl = this.stage.createDiv({ cls: "vns-webview-hint", text: hint });
     this.webviewEl = this.plugin.createDouyinWebview(this.stage, url, link.kind);
     this.webviewEl.addEventListener("did-fail-load", (ev) => {
@@ -4090,23 +4039,15 @@ class VideoPlayerView extends ItemView {
       if (this.webviewWarnEl) this.webviewWarnEl.setText(`页面加载失败：${ev && ev.errorDescription}`);
     });
     this.webviewEl.addEventListener("dom-ready", () => {
-      this.applyWebviewZoom(link.kind === "douyin" ? (this.plugin.settings.douyinZoom || 0.8) : 1);
       this.applySavedVolume();
       this.installWebviewKeys();
       setTimeout(() => this.installWebviewKeys(), 1200);
       setTimeout(() => this.applySavedVolume(), 2500);
-      if (link.kind === "douyin" && this.plugin.settings.douyinImmersive !== false) {
-        this.setImmersive(true, { remember: false });
-      }
       this.onWebviewReady(link, startAt);
     });
     this.webviewEl.addEventListener("did-finish-load", () => {
       this.installWebviewKeys();
     });
-    this.webviewEl.addEventListener("did-navigate-in-page", () => {
-      if (this.immersive) setTimeout(() => this.setImmersive(true, { remember: false }), 800);
-    });
-    this.mountWebviewZoomBar(link);
     this.mountWebviewControls();
     this.startTick(1000);
     this.updateClock();
@@ -4116,168 +4057,6 @@ class VideoPlayerView extends ItemView {
   startTick(ms) {
     if (this.timer) { try { clearInterval(this.timer); } catch (e) { /* ignore */ } }
     this.timer = setInterval(() => this.tick(), ms);
-  }
-
-  /** 抖音页面很"高"，默认缩到 0.8 才看得到整块视频；这里给一组缩放按钮 */
-  mountWebviewZoomBar(link) {
-    const bar = this.stage.createDiv({ cls: "vns-webview-zoom" });
-    const mk = (label, title, fn) => {
-      const b = bar.createEl("button", { cls: "vns-zoom-btn", text: label });
-      if (title) b.title = title;
-      b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
-      return b;
-    };
-    mk("−", "缩小页面", () => this.applyWebviewZoom((this.webviewZoom || 1) * 0.9));
-    mk("+", "放大页面", () => this.applyWebviewZoom((this.webviewZoom || 1) * 1.1));
-    mk("适配", "缩到能看见整页（整块视频）", () => this.applyWebviewZoom(link.kind === "douyin" ? 0.8 : 1));
-    this.cropBtn = mk("比例", "沉浸时播放区按视频真实比例适配（画面完整、不带黑边）；再点恢复固定播放区", () => this.toggleWebviewCrop());
-    this.cropBtn.toggleClass("is-active", this.plugin.settings.douyinAspectFit !== false);
-    this.immersiveBtn = mk("沉浸", "只留视频：隐藏页面头尾/评论区，黑边按「裁切」处理", () => this.setImmersive(!this.immersive));
-    mk("全屏", "把播放器区域全屏", () => this.toggleFullscreen(this.stageWrap));
-    this.syncImmersiveBtn();
-  }
-
-  syncImmersiveBtn() {
-    if (!this.immersiveBtn) return;
-    this.immersiveBtn.setText(this.immersive ? "退出沉浸" : "沉浸");
-    this.immersiveBtn.toggleClass("is-active", !!this.immersive);
-  }
-
-  /** 沉浸去黑边：开=播放区按视频比例适配（完整显示不裁内容），关=固定播放区（可能带黑边） */
-  toggleWebviewCrop() {
-    this.plugin.settings.douyinAspectFit = this.plugin.settings.douyinAspectFit === false;
-    this.plugin.saveSettings().catch(() => {});
-    if (this.cropBtn) this.cropBtn.toggleClass("is-active", this.plugin.settings.douyinAspectFit !== false);
-    if (!this.plugin.settings.douyinAspectFit) this.resetStageAspect();
-    new Notice(this.plugin.settings.douyinAspectFit ? "沉浸画面：按视频比例适配（不裁内容）" : "沉浸画面：固定播放区（可能带黑边）", 2500);
-  }
-
-  /**
-   * 沉浸模式：只留 <video>。三层手段，黑幕只是兜底：
-   * 1. 沿 video→body 祖先链清掉 transform/filter 等会让 position:fixed 失效的属性
-   *    （否则 video 浮不出容器，页面头尾/评论区照旧露着），并给链上每一级抬 z-index；
-   * 2. 把链上每一级的兄弟节点（页面头尾 / 评论区 / 播放器控制条）visibility:hidden，
-   *    相当于把页面剥得只剩播放链；
-   * 3. 全屏黑幕盖住一切漏网内容。
-   * 画面始终 contain 完整显示（一根像素不裁）；黑边由播放区按视频真实比例适配消掉（fitStageToAspect）。
-   * 抖音 SPA 会重渲染（切下个视频、评论区懒加载），注入常驻定时器每秒补妆；
-   * 退出沉浸 = reload 整页，页面内不会留任何东西。
-   */
-  async setImmersive(on, opts = {}) {
-    const remember = opts.remember !== false;
-    this.immersive = !!on;
-    if (remember) {
-      this.plugin.settings.douyinImmersive = !!on;
-      this.plugin.saveSettings().catch(() => {});
-    }
-    this.syncImmersiveBtn();
-    const wv = this.webviewEl;
-    if (!wv) return;
-    if (!on) {
-      this.resetStageAspect();
-      try { wv.reload(); } catch (e) { /* ignore */ }
-      return;
-    }
-    const script = `(() => {
-      const CURTAIN_Z = 2147483000, CHAIN_Z = 2147483200, VIDEO_Z = 2147483600;
-      const hidden = [];
-      const CLEAR = { transform: 'none', filter: 'none', 'backdrop-filter': 'none', perspective: 'none', 'will-change': 'auto', contain: 'none', isolation: 'auto', zoom: 'normal' };
-      // 挑「最能播」的视频：有真实尺寸里面积最大的（querySelector 可能撞上预加载的空 video）
-      const best = () => {
-        const vids = Array.from(document.querySelectorAll('video'));
-        const good = vids.filter((x) => x.videoWidth > 0 && x.videoHeight > 0)
-          .sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight));
-        return good[0] || vids[0] || null;
-      };
-      const apply = () => {
-        const v = best();
-        if (!v) return 'no-video';
-        // 3) 黑幕：盖住漏网内容（不删 DOM，避免打断 React / 播放逻辑）
-        let curtain = document.getElementById('__vns_curtain');
-        if (!curtain) {
-          curtain = document.createElement('div');
-          curtain.id = '__vns_curtain';
-          document.body.appendChild(curtain);
-        }
-        curtain.style.cssText = 'position:fixed;inset:0;background:#000;z-index:' + CURTAIN_Z + ';';
-        // 先把上一轮藏掉的元素放出来：万一被 React 回收进播放链，不能再是隐藏态
-        while (hidden.length) { const el = hidden.pop(); try { el.style.visibility = ''; } catch (e) {} }
-        // 1) + 2)：沿祖先链清 fixed 陷阱、抬层级、藏兄弟
-        let el = v;
-        while (el && el !== document.body) {
-          const parent = el.parentElement;
-          if (!parent) break;
-          for (const sib of parent.children) {
-            if (sib === el || sib.contains(el) || sib.id === '__vns_curtain') continue;
-            const tag = sib.tagName;
-            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'NOSCRIPT') continue;
-            if (sib.style.visibility !== 'hidden') { sib.style.visibility = 'hidden'; hidden.push(sib); }
-          }
-          if (el !== v) {
-            el.style.setProperty('z-index', String(CHAIN_Z), 'important');
-            if (getComputedStyle(el).position === 'static') el.style.setProperty('position', 'relative', 'important');
-          }
-          for (const p in CLEAR) el.style.setProperty(p, CLEAR[p], 'important');
-          el = parent;
-        }
-        // video 本体：铺满视口，contain 完整显示不裁内容（黑边由播放区比例适配消掉）
-        v.style.setProperty('position', 'fixed', 'important');
-        v.style.setProperty('inset', '0', 'important');
-        v.style.setProperty('width', '100vw', 'important');
-        v.style.setProperty('height', '100vh', 'important');
-        v.style.setProperty('object-fit', 'contain', 'important');
-        v.style.setProperty('z-index', String(VIDEO_Z), 'important');
-        v.style.setProperty('background', '#000', 'important');
-        // 控制条也被藏了，点画面切播放
-        if (!v.__vnsClick) {
-          v.__vnsClick = true;
-          v.addEventListener('click', () => { if (v.paused) v.play().catch(() => {}); else v.pause(); });
-        }
-        document.documentElement.style.setProperty('overflow', 'hidden', 'important');
-        document.body.style.setProperty('overflow', 'hidden', 'important');
-        return 'ok';
-      };
-      const first = apply();
-      if (window.__vnsImmersiveTimer) clearInterval(window.__vnsImmersiveTimer);
-      window.__vnsImmersiveTimer = setInterval(apply, 1000);
-      const v0 = best();
-      return JSON.stringify({ ok: first === 'ok', aspect: v0 && v0.videoHeight ? v0.videoWidth / v0.videoHeight : 0 });
-    })()`;
-    try {
-      const r = await wv.executeJavaScript(script, true);
-      let j = null;
-      try { j = typeof r === "string" && r.startsWith("{") ? JSON.parse(r) : null; } catch (e) { /* 兼容旧返回 */ }
-      if (!j || !j.ok) {
-        if (this.webviewWarnEl) this.webviewWarnEl.setText("沉浸模式：页面上还没出现 <video>，稍后会自动重试");
-      } else {
-        if (j.aspect > 0.05 && this.plugin.settings.douyinAspectFit !== false) this.fitStageToAspect(j.aspect);
-        if (this.webviewWarnEl) this.webviewWarnEl.setText("沉浸模式：只显示视频（完整画面不裁内容，点画面暂停/续播，再点「退出沉浸」恢复整页）");
-      }
-    } catch (e) { console.debug("[vns] 沉浸模式注入失败", e.message); }
-  }
-
-  applyWebviewZoom(z) {
-    this.webviewZoom = Math.min(2, Math.max(0.35, Number(z) || 1));
-    try {
-      if (this.webviewEl && typeof this.webviewEl.setZoomFactor === "function") {
-        this.webviewEl.setZoomFactor(this.webviewZoom);
-      }
-    } catch (e) { /* webview 可能还没挂载完 */ }
-    this.plugin.settings.douyinZoom = this.webviewZoom;
-    this.plugin.saveSettings().catch(() => {});
-  }
-
-  /** 沉浸去黑边：播放区缩放成视频真实比例（画面 contain 完整显示，一根像素不裁） */
-  fitStageToAspect(aspect) {
-    if (!this.stage || !this.stageWrap || !isFinite(aspect) || aspect <= 0.05) return;
-    if (this.stageAspect && Math.abs(this.stageAspect - aspect) < 0.01) return;
-    this.stageAspect = aspect;
-    const availH = Math.min(Math.max(window.innerHeight * 0.72, 420), 980); // 与 .is-webview 的 clamp 同参
-    const availW = this.stageWrap.clientWidth || 800;
-    let h = availH, w = h * aspect;
-    if (w > availW) { w = availW; h = w / aspect; }
-    this.stage.style.width = `${Math.round(w)}px`;
-    this.stage.style.height = `${Math.round(h)}px`;
   }
 
   resetStageAspect() {
@@ -4301,9 +4080,6 @@ class VideoPlayerView extends ItemView {
     const poll = async () => {
       if (!this.webviewEl || this.webviewEl !== wv || !this.link) return;
       const st = await this.plugin.readDouyinState(wv);
-      if (this.immersive && this.plugin.settings.douyinAspectFit !== false && st.vw > 0 && st.vh > 0) {
-        this.fitStageToAspect(st.vw / st.vh);
-      }
       const media = this.plugin.pickDouyinMedia(st);
       if (media) {
         this.link.mediaUrl = media;
@@ -4421,9 +4197,6 @@ class VideoPlayerView extends ItemView {
     this.wvPlayBtn = mk("", "播放 / 暂停（空格）", () => this.webviewTogglePlay());
     setCtlIcon(this.wvPlayBtn, "pause");
     this.wvFwdBtn = mk("+5s", "前进 5 秒（→）", () => this.webviewSeek((this.lastKnownTime || 0) + 5));
-    if (this.link && this.link.kind === "douyin") {
-      mk("直链播放", "切回直链原生播放（更快，无评论区）", () => this.switchToDouyinNative());
-    }
     const volWrap = bar.createDiv({ cls: "vns-wv-vol" });
     this.wvMuteBtn = mk("", "静音（M）", () => this.webviewToggleMute());
     setCtlIcon(this.wvMuteBtn, "volume-2");
@@ -4638,12 +4411,15 @@ class VideoPlayerView extends ItemView {
     this.videoEl.addEventListener("error", () => {
       if (this.link && this.link.kind === "douyin" && this.douyinUrls) {
         if (this.retryDouyinUrl()) { this.setStatus("换一条直链重试…"); return; }
-        if (this.plugin.settings.douyinNative !== false) {
-          new Notice("抖音直链失效，已切到抖音原页播放", 6000);
-          this.setStatus("直链失效，已切原页");
-          this.switchToDouyinWebview();
+        if (!this._douyinReResolved) {
+          this._douyinReResolved = true;
+          new Notice("抖音直链失效，正在重新解析…", 4000);
+          this.setStatus("直链失效，重新解析…");
+          this.loadDouyinNative(this.link, this.lastKnownTime || 0);
           return;
         }
+        new Notice("抖音直链还是取不到：稍后再试，或直接到浏览器观看", 6000);
+        this.setStatus("直链失效");
       }
       if (this.link && this.link.kind === "bilibili") {
         try {
@@ -4942,9 +4718,6 @@ class VideoPlayerView extends ItemView {
           try { st = raw ? JSON.parse(raw) : null; } catch (e) { /* 兼容旧返回 */ }
           if (st && typeof st === "object") {
             if (typeof st.t === "number" && st.t >= 0) this.lastKnownTime = st.t;
-            if (this.immersive && this.plugin.settings.douyinAspectFit !== false && st.w > 0 && st.h > 0) {
-              this.fitStageToAspect(st.w / st.h);
-            }
           } else if (typeof raw === "number" && raw >= 0) {
             this.lastKnownTime = raw;
           }
@@ -6936,17 +6709,9 @@ class VnsSettingTab extends PluginSettingTab {
     toggle("play", "B站使用原生播放器", "biliNative",
       "和抖音同一个播放器：倍速/音量/全屏/键盘都能用；走 playurl 直链，失败会自动回退内嵌播放器（默认开）");
 
-    sub("play", "抖音与网页", "抖音页面禁止被 iframe 嵌入，播放方式需要单独配置");
-    toggle("play", "抖音使用内嵌浏览器播放", "douyinWebview",
-      "抖音页面禁止被 iframe 嵌入，内嵌播放依赖 Electron webview；关闭后只能生成笔记，不能内嵌播放");
-    toggle("play", "抖音用直链原生播放", "douyinNative",
-      "解析抖音直链交给原生播放器：秒开，键盘 / 倍速 / 音量 / 全屏都可靠，但看不到评论区；直链失效自动回退官方页面，播放器上也可手动切换");
+    sub("play", "抖音与网页", "抖音固定用直链原生播放（本插件不再内嵌抖音网页）；普通网页可选内嵌浏览器");
     toggle("play", "普通网页用内嵌浏览器打开", "webviewPages",
       "公众号 / 网盘等普通网页也用 webview 打开，能播出被 iframe 拦住的网页视频；关闭则退回 iframe 或提示");
-    toggle("play", "抖音默认沉浸模式", "douyinImmersive",
-      "打开抖音页面时隐藏头尾与评论区，只留视频本体；播放器右上角「退出沉浸」可随时恢复整页");
-    toggle("play", "沉浸模式按视频比例适配", "douyinAspectFit",
-      "沉浸时把播放区缩放为视频真实比例：画面完整、上下黑边消失；关闭则播放区固定大小。播放器右上角「比例」可随时切换");
     new Setting(sec("play")).setName("抖音 Cookie")
       .setDesc(`${this.plugin.douyinCookieInfo()}。打开抖音播放页或生成笔记时自动抓取，供 yt-dlp / 转录使用`)
       .addButton((b) => b.setButtonText("重新抓取").onClick(async () => {
@@ -10363,6 +10128,22 @@ class VideoNoteStudio extends Plugin {
       });
       const fences = Array.from(root.querySelectorAll("pre > code")).map((c) => String(c.textContent || "").slice(0, 40)).filter((t) => t.indexOf("vns-player") >= 0);
       out.rawFences = fences.length;
+      // 播放器视图（不是笔记里的播放器）：直链失败时这里应该只有 .vns-empty，不该有 webview
+      const pv = Array.from(this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER) || [])
+        .map((l) => l.view).find((v) => v && v.stage);
+      if (pv) {
+        out.playerView = {
+          linkKind: (pv.link && pv.link.kind) || "",
+          linkUrl: (pv.link && pv.link.url) || "",
+          stageClasses: pv.stage.className,
+          children: Array.from(pv.stage.children).map((c) => (c.tagName || "").toLowerCase() + "." + (c.className || "")),
+          hasVideo: !!pv.stage.querySelector("video"),
+          hasWebview: !!pv.stage.querySelector("webview"),
+          webviewSrc: (() => { const w = pv.stage.querySelector("webview"); try { return w && w.getURL ? w.getURL() : (w && w.getAttribute("src")) || ""; } catch (e) { return ""; } })(),
+          douyinUrls: (pv.douyinUrls || []).length,
+          status: (pv.statusEl && pv.statusEl.textContent) || "",
+        };
+      }
     }
     try {
       require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "vns-player-dom.json"), JSON.stringify(out, null, 2));
@@ -12793,14 +12574,12 @@ class VideoNoteStudio extends Plugin {
 
   /** 用独立小窗打开抖音页面，抓播放地址 + Cookie（生成笔记时用） */
   async captureDouyinMedia(link, opts = {}) {
-    if (this.settings.douyinWebview === false) return null;
     const modal = new DouyinCaptureModal(this.app, this, link, opts);
     return new Promise((resolve) => { modal.onDone = resolve; modal.open(); });
   }
 
   /** 只为拿 Cookie：打开抖音首页，抓完即关 */
   async probeDouyinCookies(url) {
-    if (this.settings.douyinWebview === false) this.settings.douyinWebview = true;
     return this.captureDouyinMedia(
       { kind: "douyin", id: "", url: url || "https://www.douyin.com/" },
       { cookieOnly: true },

@@ -515,6 +515,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R11 接口分支与 DOM 分支都走默认选中", (src.match(/maybeAutoPickFolder\(this\.folders\)/g) || []).length >= 2
     && picker.indexOf("switchSource") >= 0);
 
+  /* ---------------- R12 抖音播放：只保留直链原生，移除浏览器裁切 --------------- */
+  ok("R12 抖音不再走内嵌 webview 播放/裁切",
+    !/mountWebviewZoomBar|applyWebviewZoom|setImmersive|switchToDouyinWebview|switchToDouyinNative/.test(src));
+  ok("R12 抖音内嵌相关设置项已移除",
+    !/douyinWebview|douyinNative|douyinImmersive|douyinAspectFit|douyinZoom/.test(src));
+  ok('R12 抖音链接直接走直链原生播放',
+    /if \(link\.kind === "douyin"\) \{[\s\S]{0,400}?this\.loadDouyinNative\(link, startAt\);/.test(src));
+  ok("R12 直链失败会重解析并给浏览器兜底",
+    /_douyinReResolved/.test(src) && /vns-empty-btn/.test(src) && /在浏览器打开/.test(src));
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
