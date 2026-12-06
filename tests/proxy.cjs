@@ -46,7 +46,7 @@ function ok(name, cond, extra) {
 }
 
 const factory = new Function(
-  "require", "console",
+  "require", "console", "nodeFs", "nodePath", "nodeOs",
   `${mimeFn}\n${proxyFn}\nreturn function(){ return ensureMediaProxy.call(this); };`,
 );
 const plugin = {
@@ -55,7 +55,8 @@ const plugin = {
   register() {},
   manifest: { id: "video-note-studio" },
 };
-const runProxy = factory(require, { debug() {}, log() {}, error: console.error });
+// 源码已把 fs/path/os 提升为顶层常量，这里同步注入（原来只注入 require）
+const runProxy = factory(require, { debug() {}, log() {}, error: console.error }, fs, path, require("os"));
 
 function get(port, pathAndQuery, headers) {
   return new Promise((resolve) => {
