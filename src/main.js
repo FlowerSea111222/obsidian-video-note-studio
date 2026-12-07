@@ -3055,7 +3055,8 @@ const DEFAULT_SETTINGS = {
   playProgress: {},     // 每个视频的上次位置 { key: { t, d, at } }，只留最近 300 条
   pdfPackUrl: "https://github.com/FlowerSea111222/obsidian-video-note-studio/releases/latest/download/pdfjs.pack",  // PDF 引擎包地址；留空则用插件目录里的 pdfjs.pack，再退回 npm 镜像
   fallbackModel: "",    // 主模型失败（限流/超时/额度）时自动换这个
-  promptDeep: "",       // 深度笔记的提示词模板；留空用内置的六节模板
+  promptDeep: "",       // 视频笔记（深度笔记）的提示词模板；留空用内置模板
+  promptDeepArticle: "", // 文章笔记（网页/公众号/网盘）的提示词模板；留空用内置模板
   readerFontSize: 15,   // 文档阅读器正文字号（px）
   readerWidth: 760,     // 文档阅读器正文最大宽度（px）
   readerMode: "body",   // 网页/公众号阅读视图：body = 只显示正文（默认）；page = 显示原网页
@@ -3423,9 +3424,10 @@ class VideoPlayerView extends ItemView {
     this.setStatus("已清除");
   }
 
-  async load(input, startAt) {
+  async load(input, startAt, opts) {
     const raw = String(input || "").trim();
     if (!raw) return;
+    this._forceReader = !!(opts && opts.reader);
     this.plugin.recordHabit("player-load");
     let link = detectLink(raw);
     // 抖音链接会被 detectLink 规范化成 https://www.douyin.com/video/<id>，这里不要用原始分享链接覆盖它
@@ -4119,7 +4121,9 @@ class VideoPlayerView extends ItemView {
     if (["web", "weixin", "netdisk"].includes(link.kind)) {
       this.urlInput.value = link.url;
       // 默认只显示正文；想要原网页就在设置里切回「原网页」
-      if ((this.plugin.settings.readerMode || "body") === "body") {
+      // 从笔记里点 source 进来时强制正文（opts.reader），不受设置影响
+      if (this._forceReader || (this.plugin.settings.readerMode || "body") === "body") {
+        this._forceReader = false;
         this.mountReaderBody(link);
         this.loadSummaryPanel().catch(() => {});
         return;
@@ -7141,13 +7145,21 @@ class VnsSettingTab extends PluginSettingTab {
       "笔记包含带时间戳的章节大纲、关键概念、金句与行动清单，长视频分段提炼不丢内容；关闭则只生成「概要 + 要点」两节");
     modelSetting("note", "深度笔记模型", "noteModel", "留空用「对话模型」；要更好的笔记质量就刷新列表后选更强的模型");
     modelSetting("note", "备用模型", "fallbackModel", "主模型失败（限流 / 超时 / 额度用完）时自动换这个再试一次；留空则不回退");
-    new Setting(sec("note")).setName("深度笔记提示词模板")
-      .setDesc("留空用内置的六节模板（概要 / 章节 / 要点 / 概念 / 金句 / 行动清单）。想换风格就整个改掉，变量不用写，材料与标题会自动拼在后面。")
+    new Setting(sec("note")).setName("视频笔记提示词模板")
+      .setDesc("管视频笔记的框架。留空用内置模板（概要 / 章节 / 要点 / 概念 / 金句 / 行动清单）。想换风格就整个改掉，变量不用写，材料与标题会自动拼在后面。")
       .addTextArea((t) => {
         t.inputEl.rows = 8;
         t.setPlaceholder("留空 = 使用内置模板")
           .setValue(s.promptDeep || "")
           .onChange(async (v) => { s.promptDeep = v; await this.plugin.saveSettings(); });
+      });
+    new Setting(sec("note")).setName("文章笔记提示词模板")
+      .setDesc("管网页 / 公众号 / 网盘笔记的框架，和视频那套互不影响。留空用内置模板（概要 / 要点 / 概念 / 行动清单，不带时间戳）。")
+      .addTextArea((t) => {
+        t.inputEl.rows = 8;
+        t.setPlaceholder("留空 = 使用内置模板")
+          .setValue(s.promptDeepArticle || "")
+          .onChange(async (v) => { s.promptDeepArticle = v; await this.plugin.saveSettings(); });
       });
     toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "笔记生成完顺便生成一张拆解白板（章节 → 要点连线图）");
     toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat",
@@ -8996,7 +9008,7 @@ class VideoNoteStudio extends Plugin {
     return leaf;
   }
 
-  /** 打开笔记时自动加载对应视频（笔记绑定播放器） */
+  /** 打开笔记时自动加载对应内容：视频进播放器，网页文章在右侧打开阅读视图 */
   async maybeAutoOpenPlayer(file) {
     if (!this.settings.autoOpenPlayerOnNote) return;
     if (!(file instanceof TFile) || file.extension !== "md") return;
@@ -9006,13 +9018,17 @@ class VideoNoteStudio extends Plugin {
       fm = cache && cache.frontmatter;
     } catch (e) { /* ignore */ }
     const raw = fm && (fm.source || fm.Source || fm.url);
-    const url = raw ? this.resolveVideoUrl(String(raw)) : null;
+    if (!raw) return;
+    const video = this.resolveVideoUrl(String(raw));
+    const article = video ? null : this.resolveArticleUrl(String(raw));
+    const url = video || article;
     if (!url) return;
-    // 同一篇笔记 + 同一视频只自动加载一次，避免来回切标签页时反复重载
+    // 同一篇笔记 + 同一链接只自动加载一次，避免来回切标签页时反复重载
     if (this._autoOpenedFor === file.path && this._autoOpenedUrl === url) return;
     this._autoOpenedFor = file.path;
     this._autoOpenedUrl = url;
-    await this.playVideoUrl(url, { silent: true });
+    if (article) await this.openArticleReader(url, { silent: true });
+    else await this.playVideoUrl(url, { silent: true });
   }
 
   /** 设置页「测试直链」：把 B站 解析链路每步结果都报出来 */
@@ -9159,7 +9175,7 @@ class VideoNoteStudio extends Plugin {
     return rows;
   }
 
-  /** 点击笔记属性里的 source（视频链接）→ 用插件播放器打开 */
+  /** 点击笔记属性里的 source → 视频走播放器，网页/公众号文章在右侧分栏打开阅读视图 */
   registerSourceClick() {
     // 阅读视图 / 属性面板里的链接点击
     this.registerDomEvent(document, "click", (ev) => {
@@ -9167,14 +9183,16 @@ class VideoNoteStudio extends Plugin {
       if (!a) return;
       const href = a.getAttribute("href") || a.getAttribute("data-href") || "";
       if (!href) return;
-      const url = this.resolveVideoUrl(href);
-      if (!url) return;
+      const hit = this.resolveSourceUrl(href);
+      if (!hit) return;
+      // 文章只在 source 属性里拦；笔记正文里的普通链接照旧走 Obsidian 默认行为
+      if (["web", "weixin", "netdisk"].includes(hit.kind) && !a.closest('.metadata-property[data-property-key="source"]')) return;
       ev.preventDefault();
       ev.stopPropagation();
-      this.playVideoUrl(url);
+      this.openSourceUrl(hit);
     }, true);
 
-    // 属性面板（Properties）里 source 字段的原始文本值，点击也可播
+    // 属性面板（Properties）里 source 字段的原始文本值，点击也可播 / 也可看正文
     this.registerDomEvent(document, "click", (ev) => {
       const el = ev.target;
       if (!el || !el.closest) return;
@@ -9184,12 +9202,42 @@ class VideoNoteStudio extends Plugin {
       if (key !== "source") return;
       const valueEl = prop.querySelector(".metadata-property-value a, .metadata-property-value");
       const raw = valueEl ? (valueEl.getAttribute("href") || valueEl.textContent || "") : "";
-      const url = this.resolveVideoUrl(raw);
-      if (!url) return;
+      const hit = this.resolveSourceUrl(raw);
+      if (!hit) return;
       ev.preventDefault();
       ev.stopPropagation();
-      this.playVideoUrl(url);
+      this.openSourceUrl(hit);
     }, true);
+  }
+
+  /** source 链接分类：视频平台交给播放器，网页文章交给阅读视图 */
+  resolveSourceUrl(raw) {
+    const video = this.resolveVideoUrl(raw);
+    if (video) return { url: video, kind: detectLink(video).kind };
+    const article = this.resolveArticleUrl(raw);
+    return article ? { url: article, kind: detectLink(article).kind } : null;
+  }
+
+  openSourceUrl(hit) {
+    if (!hit) return;
+    if (["web", "weixin", "netdisk"].includes(hit.kind)) return this.openArticleReader(hit.url);
+    return this.playVideoUrl(hit.url);
+  }
+
+  /** 网页文章：在右侧分栏弹出阅读视图（已有播放器 leaf 就复用，不挤掉当前笔记） */
+  async openArticleReader(url, opts) {
+    const silent = !!(opts && opts.silent);
+    let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
+    if (!leaf) {
+      leaf = this.app.workspace.getLeaf("split", "vertical");
+      // 自动打开（打开笔记时）不要抢焦点，静默建在右侧
+      await leaf.setViewState({ type: VIEW_TYPE_PLAYER, active: !silent });
+    }
+    if (!silent) this.app.workspace.revealLeaf(leaf);
+    const view = leaf && leaf.view;
+    if (!(view instanceof VideoPlayerView)) return;
+    if (view.urlInput) view.urlInput.value = url;
+    await view.load(url, 0, { reader: true });
   }
 
   /** 播放器下方面板的数据（概要 + 时间戳）存放在隐藏目录 .vns/panels */
@@ -9235,6 +9283,20 @@ class VideoNoteStudio extends Plugin {
     const kind = detectLink(s).kind;
     if (!["bilibili", "youtube", "douyin", "direct", "short"].includes(kind)) return null;
     return s;
+  }
+
+  /** 文章链接（网页 / 公众号 / 网盘）：点击 source 时在右侧阅读视图打开 */
+  resolveArticleUrl(raw) {
+    let s = String(raw || "").trim();
+    if (!s) return null;
+    if (s.startsWith("obsidian://")) {
+      try {
+        const u = new URL(s);
+        s = decodeURIComponent(u.searchParams.get("url") || u.searchParams.get("u") || "");
+      } catch (e) { return null; }
+    }
+    if (!/^https?:\/\//i.test(s)) return null;
+    return ["web", "weixin", "netdisk"].includes(detectLink(s).kind) ? s : null;
   }
 
   /** 用播放器 leaf 打开并播放给定链接 */
@@ -13656,6 +13718,8 @@ class VideoNoteStudio extends Plugin {
     const sys = "你是严谨的中文视频笔记编辑。只依据给定材料，不编造事实与时间。输出 Markdown，始终使用简体中文，不要使用繁体字。";
     const body = String(text || "");
     const withTs = !!opts.withTimestamps;
+    // 文章笔记用自己那套模板，和视频笔记分开
+    const isArticle = !!opts.article;
 
     // 长转录先按 9000 字符切段，各段提炼要点（map），再据此写整篇（reduce），避免 2 万字符截断丢内容
     const chunks = [];
@@ -13708,8 +13772,9 @@ class VideoNoteStudio extends Plugin {
         "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n" +
         "## 概念\n2-6 行，每行 `- **术语**：一句话解释`。\n" +
         "## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";
-    // 设置里改过就用自定义模板；空着用上面的内置模板
-    const ask = String(this.settings.promptDeep || "").trim() || defaultAsk;
+    // 设置里改过就用自定义模板；空着用上面的内置模板。视频 / 文章各用各的模板，互不影响
+    const custom = isArticle ? this.settings.promptDeepArticle : this.settings.promptDeep;
+    const ask = String(custom || "").trim() || defaultAsk;
 
     const out = await chat(this.settings, [
       { role: "system", content: sys },
@@ -13901,7 +13966,9 @@ class VideoNoteStudio extends Plugin {
 
     let summary = "";
     if (this.settings.autoSummarize && this.hasLlm() && bodyText) {
-      try { summary = await this.summarize(meta, bodyText); } catch (e) { summary = `> 摘要生成失败：${e.message}`; }
+      // 文章用「文章笔记提示词模板」，视频用自己的那套（见 summarizeDeep）
+      const isArticle = ["web", "weixin", "netdisk"].includes(link.kind);
+      try { summary = await this.summarize(meta, bodyText, { article: isArticle }); } catch (e) { summary = `> 摘要生成失败：${e.message}`; }
     }
 
     // 平台没给标题（抖音常见）时，从摘要/转录里起一个像样的标题，别拿 URL 当标题
@@ -13960,15 +14027,20 @@ class VideoNoteStudio extends Plugin {
     // duration / platform / published / has_transcript / note_status
     const fm = ["---", `title: ${fmValue(meta.title)}`, `source: ${fmValue(link.url)}`];
     if (meta.author) fm.push(`author: [${fmValue(meta.author)}]`);
-    if (link.id) fm.push(`video_id: ${link.id}`);
-    const platform = platformOf(link);
-    if (platform) fm.push(`platform: ${platform}`);
-    const dur = Number(meta.duration || (link && link.duration) || 0);
-    if (dur > 0) fm.push(`duration: ${Math.round(dur)}`);
-    if (meta.published) fm.push(`published: ${fmValue(String(meta.published).slice(0, 32))}`);
-    fm.push(`has_transcript: ${(parts.transcript && parts.transcript.length) ? "true" : "false"}`);
-    fm.push(`note_status: ${parts.summary ? "complete" : "stub"}`);
-    fm.push(`created: ${today}`);
+    // 文章笔记（网页 / 公众号 / 网盘）只留 title / source / author / tags；
+    // 视频类才需要 video_id、platform、duration、published、has_transcript、note_status、created
+    const isArticleNote = ["web", "weixin", "netdisk"].includes(link.kind);
+    if (!isArticleNote) {
+      if (link.id) fm.push(`video_id: ${link.id}`);
+      const platform = platformOf(link);
+      if (platform) fm.push(`platform: ${platform}`);
+      const dur = Number(meta.duration || (link && link.duration) || 0);
+      if (dur > 0) fm.push(`duration: ${Math.round(dur)}`);
+      if (meta.published) fm.push(`published: ${fmValue(String(meta.published).slice(0, 32))}`);
+      fm.push(`has_transcript: ${(parts.transcript && parts.transcript.length) ? "true" : "false"}`);
+      fm.push(`note_status: ${parts.summary ? "complete" : "stub"}`);
+      fm.push(`created: ${today}`);
+    }
     fm.push("tags:");
     for (const t of tags) fm.push(`  - ${t}`);
     fm.push("---", "");
@@ -13977,7 +14049,10 @@ class VideoNoteStudio extends Plugin {
     // 不再写「播放」提示块；来源链接放在 frontmatter 的 source，点击可触发播放（见 registerObsidianProtocolHandler / 点击拦截）
 
     // 网页类已经有正文时，og:description 基本就是开头一段，再写一遍只会显得杂
-    const hasArticleBody = !!article && article.length > 200;
+    // 注意：正文在 parts.article 里，不能直接写 article（那是 importLink 的局部变量，
+    // 这里引用会抛 ReferenceError: article is not defined，导致所有链接生成笔记都失败）
+    const articleBody = String((parts && parts.article) || "");
+    const hasArticleBody = articleBody.length > 200;
     if (!hasArticleBody && meta.description && String(meta.description).trim()) {
       body.push("## 简介", "", String(meta.description).trim().slice(0, 2000), "");
     }
@@ -13991,14 +14066,26 @@ class VideoNoteStudio extends Plugin {
       body.push("## 分P", "", ...meta.pages.map((p) => `- ${p}`), "");
     }
     if (parts.summary) {
-      const sp = splitSummary(parts.summary);
-      if (sp.points) body.push("## 要点", "", sp.points.trim(), "");
+      // 模板里写几节，笔记里就出现几节：按模型输出的 ## 小节原样落盘，顺序不变
+      const sec = splitSections(parts.summary);
+      if (sec.order.length) {
+        for (const name of sec.order) {
+          // 概要只在播放器 / 阅读面板显示，不写进正文（它已经进了 savePanelData）
+          if (/^概\s*要$/.test(name)) continue;
+          const text = String(sec.map[name] || "").trim();
+          if (!text) continue;   // 没内容的小节整节省略（模板提示词里也是这个约定）
+          body.push(`## ${name}`, "", text, "");
+        }
+      } else {
+        // 模型没按 ## 分节：整段当作正文摘要，别丢内容
+        body.push(String(parts.summary).trim(), "");
+      }
     }
     if (parts.article) {
       body.push("## 正文", "", parts.article.trim().slice(0, 12000), "");
     }
     // 「概要」与「时间戳」不再写进笔记：它们在播放器下方面板显示
-    if (!parts.summary && !parts.transcript.length && !parts.article) {
+    if (!parts.summary && !(parts.transcript || []).length && !articleBody) {
       body.push("> [!warning] 没拿到正文：平台字幕没有，本地转录未成功，也没配模型。", "");
       if (this.settings.lastAsrError) {
         body.push(`> 本地转录报错：\`${String(this.settings.lastAsrError).slice(0, 200)}\``, "");

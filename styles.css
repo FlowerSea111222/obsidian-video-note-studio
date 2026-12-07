@@ -122,11 +122,14 @@ body {
 .vns-toolbar {
   display: flex; flex-direction: column; gap: var(--vns-space-2);
   /* 顶部收窄：贴近视图头部的导航行，行距不要太大 */
-  padding: 6px var(--vns-space-4) 10px;
+  padding: 3px var(--vns-space-4) 8px;
   /* 与 Obsidian 的 view-header 一致：用主背景 + 1px 分隔线，而不是侧栏色 */
   background: var(--background-primary);
   border-bottom: 1px solid var(--vns-border);
   flex-shrink: 0;
+  /* 工具栏只放输入行这一行，不允许被任何后代撑高或换行 */
+  flex-wrap: nowrap;
+  overflow: visible;
 }
 
 .vns-input-row {
@@ -134,7 +137,7 @@ body {
 }
 .vns-url {
   flex: 1 1 auto; min-width: 0;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   padding: 0 12px;
   font-size: var(--vns-fs-small); line-height: 1.5;
   background: var(--background-primary);
@@ -156,9 +159,10 @@ body {
 }
 /* 工具栏里的纯图标按钮（清除）：用原生 .clickable-icon，只对齐尺寸 */
 .vns-btn-group .clickable-icon {
-  height: var(--vns-control-h-s);
-  width: var(--vns-control-h-s);
+  height: var(--vns-control-h);
+  width: var(--vns-control-h);
   padding: 0;
+  box-shadow: none; /* 核心 input-shadow 内阴影 */
 }
 .vns-btn-group .clickable-icon svg { width: 16px; height: 16px; }
 
@@ -167,7 +171,7 @@ body {
    统一高度 30px、圆角 6px、focus 环、禁用态
    ════════════════════════════════════════════════ */
 .vns-btn {
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   padding: 0 10px;
   font-size: var(--vns-fs-smaller); font-weight: 500; line-height: 1;
   border: 1px solid var(--vns-border);
@@ -190,6 +194,7 @@ body {
 .vns-btn:hover {
   background: var(--interactive-hover);
   box-shadow: var(--vns-shadow-1);
+  filter: none; /* 核心 hover 有 --hover-filter 滤镜，显式关闭保持描边风格纯净 */
 }
 .vns-btn:active {
   box-shadow: none;
@@ -561,7 +566,7 @@ body {
   padding: 0 10px;
   font-size: var(--vns-fs-smaller);
   font-weight: 500;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -575,6 +580,7 @@ body {
 .vns-actionbar .vns-btn:hover {
   background: var(--interactive-hover);
   box-shadow: var(--vns-shadow-1);
+  filter: none; /* 核心 hover 有 --hover-filter 滤镜，显式关闭保持描边风格纯净 */
 }
 /* 主按钮：配色已统一为描边风格（见 .vns-btn.is-accent），此处仅保证 hover 一致 */
 .vns-actionbar .vns-btn.is-accent {
@@ -725,7 +731,7 @@ body {
 .vns-fav-card-actions button,
 .vns-note-bar button {
   appearance: none;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   padding: 0 10px;
   font-size: var(--vns-fs-smaller); font-weight: 500; line-height: 1;
   font-family: var(--font-interface);
@@ -868,10 +874,10 @@ body {
    否则主题把下拉撑大，头部三件控件高低不齐 */
 .vns-fav-head .vns-fav-tools select.vns-fav-folder {
   box-sizing: border-box;
-  height: var(--vns-control-h-s);
-  min-height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
+  min-height: var(--vns-control-h);
   font-size: var(--vns-fs-smaller);
-  line-height: calc(var(--vns-control-h-s) - 2px);
+  line-height: calc(var(--vns-control-h) - 2px);
   padding: 0 26px 0 10px;
   max-width: 240px;
 }
@@ -880,10 +886,10 @@ body {
 .vns-fav-bar select,
 .vns-fav-tools select {
   box-sizing: border-box;
-  height: var(--vns-control-h-s);
-  min-height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
+  min-height: var(--vns-control-h);
   font-size: var(--vns-fs-smaller);
-  line-height: calc(var(--vns-control-h-s) - 2px);
+  line-height: calc(var(--vns-control-h) - 2px);
   padding: 0 26px 0 10px;
   color: var(--text-normal);
   background-color: var(--interactive-normal);
@@ -901,7 +907,7 @@ body {
 /* 平台切换：安静的次要导航（透明底 + 悬停高亮），不跟右侧操作抢视觉重量 */
 .vns-fav-switch {
   display: inline-flex; align-items: center; gap: 6px;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   padding: 0 var(--size-4-2);
   margin-inline-start: var(--size-4-1);
   background: transparent;
@@ -924,12 +930,13 @@ body {
 }
 .vns-fav-search {
   flex: 1 1 220px; min-width: 160px;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   padding: 0 12px;
   font-size: var(--vns-fs-smaller);
   border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-s);
   background: var(--background-primary);
+  box-shadow: none; /* 核心 input-shadow 内阴影会漏入 */
 }
 .vns-fav-search:focus {
   border-color: var(--vns-accent);
@@ -944,10 +951,10 @@ select.vns-fav-folder {
   box-sizing: border-box;
   appearance: none;
   -webkit-appearance: none;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   padding: 0 26px 0 10px;
   font-size: var(--vns-fs-smaller);
-  line-height: calc(var(--vns-control-h-s) - 2px);
+  line-height: calc(var(--vns-control-h) - 2px);
   font-family: var(--font-interface);
   color: var(--text-normal);
   background-color: var(--interactive-normal);
@@ -957,6 +964,7 @@ select.vns-fav-folder {
   background-size: 11px 11px;
   border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-s);
+  box-shadow: none; /* 核心 input-shadow 内阴影 */
   transition: border-color var(--vns-speed) var(--vns-ease);
 }
 .vns-fav-bar select:focus,
@@ -1121,6 +1129,15 @@ select.vns-fav-filter {
 .vns-fav-card .vns-fav-thumb input.vns-fav-check::after {
   content: "";
   position: absolute; inset: 0;
+  /* Obsidian 核心 :checked::after 会塞进来 width/height: var(--checkbox-size)、
+     -1px 位移（inset-inline-start）和 mask 裁剪，必须全部显式覆盖，
+     否则对勾被画成 18×18 偏移盒 → 显示偏移（用户实测对勾不在框正中心） */
+  width: 100%; height: 100%;
+  top: 0; right: 0; bottom: 0; left: 0;
+  inset-inline-start: 0; inset-inline-end: 0;
+  -webkit-mask: none; mask: none;
+  -webkit-mask-image: none; mask-image: none;
+  -webkit-mask-size: auto; mask-size: auto;
   background: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E") center / 12px no-repeat;
   opacity: 0;
   transform: scale(0.5);
@@ -1191,7 +1208,7 @@ select.vns-fav-filter {
 }
 .vns-fav-card-actions button {
   flex: 1;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   padding: 0 10px;
   font-size: var(--vns-fs-smaller);
   font-weight: 500;
@@ -1478,7 +1495,7 @@ select.vns-fav-filter {
 select.vns-model-select {
   appearance: none;
   -webkit-appearance: none;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   max-width: 240px;
   min-width: 140px;
   padding: 0 26px 0 10px;
@@ -1563,12 +1580,13 @@ select.vns-model-select {
   display: flex;
   flex-direction: column;
   gap: var(--vns-space-2);
-  padding: 6px var(--vns-space-4) 10px;
+  padding: 3px var(--vns-space-4) 8px;
   background: var(--background-primary);
   border-bottom: 1px solid var(--vns-border);
   flex-shrink: 0;
 }
-/* 输入行永远单行：输入框自适应收缩，按钮组不换行、不被挤压 */
+/* 输入行永远单行：输入框自适应收缩，按钮组不换行、不被挤压。
+   min-width 给输入框兜底，侧栏再窄也保持「输入框 + 三键」同一行，不折行、不裁掉按钮。 */
 .vns-root .vns-input-row {
   display: flex;
   flex-direction: row;
@@ -1576,6 +1594,7 @@ select.vns-model-select {
   align-items: center;
   gap: var(--vns-space-2);
 }
+.vns-root .vns-input-row > .vns-url { min-width: 96px; }
 .vns-root .vns-btn-group { flex-wrap: nowrap; flex-shrink: 0; }
 .vns-root.vns-reader .vns-stage-wrap {
   flex: 1 1 auto;
@@ -1693,7 +1712,7 @@ select.vns-model-select {
   border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-s);
   /* 与顶部工具栏同一套控件规格：26px 高、描边、同一 hover/active */
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   padding: 0 10px;
   display: inline-flex;
   align-items: center;
@@ -1724,7 +1743,7 @@ select.vns-model-select {
 }
 .vns-pdf-page-no {
   width: 46px;
-  height: var(--vns-control-h-s);
+  height: var(--vns-control-h);
   background: var(--interactive-normal);
   border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-s);
@@ -1973,7 +1992,7 @@ select.vns-model-select {
 /* ==================== 21. 收藏界面：头部/功能条整合 ==================== */
 /* 图标按钮：外观交给原生 .clickable-icon（透明底 + 悬停高亮），这里只定尺寸 */
 .vns-fav-icon-btn {
-  width: 26px; height: 26px; padding: 0;
+  width: 30px; height: 30px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border: 0;
   border-radius: var(--vns-radius-s);
@@ -2105,7 +2124,7 @@ select.vns-model-select {
 .vns-env-name { font-size: var(--vns-fs-small); font-weight: 600; color: var(--text-normal); }
 .vns-env-detail { font-size: var(--vns-fs-smaller); line-height: 1.6; color: var(--text-muted); word-break: break-all; }
 .vns-env-actions { display: flex; gap: 6px; flex: 0 0 auto; }
-.vns-env-actions button { height: var(--vns-control-h-s); padding: 0 10px; font-size: var(--vns-fs-smaller); }
+.vns-env-actions button { height: var(--vns-control-h); padding: 0 10px; font-size: var(--vns-fs-smaller); }
 .vns-env-status { font-size: var(--vns-fs-smaller); color: var(--text-faint); }
 
 /* ============================================================================
@@ -2412,3 +2431,16 @@ select.vns-model-select {
 /* ==================== 24. 链接输入弹窗（与播放器顶部输入行同款） ==================== */
 .vns-url-modal { width: min(620px, 92vw); }
 .vns-url-modal .modal-content { padding: 10px 14px; }
+
+/* ==================== 25. 视图导航行与插件工具栏的行距收紧 ==================== */
+/* 只作用于插件视图：把 Obsidian view-header 的上下留白都压掉，
+   导航行与标签栏、与下方链接输入栏都贴紧（各界面共用同一 toolbar，自动一致） */
+.workspace-leaf-content:has(> .view-content > .vns-root) .view-header {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  height: auto; /* 核心 height: var(--view-header-height) 是固定值，显式放开让压缩生效 */
+}
+.workspace-leaf-content:has(> .view-content > .vns-root) .view-header .view-header-nav-buttons,
+.workspace-leaf-content:has(> .view-content > .vns-root) .view-header .view-actions {
+  height: 30px;
+}

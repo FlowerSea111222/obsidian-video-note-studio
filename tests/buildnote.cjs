@@ -1,0 +1,126 @@
+// 运行时回归：buildNote() 不能再抛 ReferenceError。
+// 背景：buildNote 曾直接引用裸 article（importLink 的局部变量），
+// 于是任何链接（网页文章 / 视频）生成笔记都在这里炸掉，用户只看到
+// 「出错了：article is not defined」。源码正则测试抓不到这种作用域错误，
+// 这里直接在 stub 环境里加载产物 main.js 并调用真实方法。
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const vm = require("vm");
+
+const ROOT = path.resolve(__dirname, "..");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vns-buildnote-"));
+fs.copyFileSync(path.join(ROOT, "main.js"), path.join(tmp, "main.js"));
+
+class Dummy {
+  constructor() { this.app = { workspace: {}, vault: {} }; }
+  addCommand() {} addRibbonIcon() {} addSettingTab() {} registerView() {} registerEvent() {}
+  registerDomEvent() {} registerObsidianProtocolHandler() {} registerMarkdownPostProcessor() {}
+  registerEditorExtension() {} addStatusBarItem() { return { setText() {} }; }
+}
+const SettingStub = class {
+  setName() { return this; } setDesc() { return this; } addButton() { return this; }
+  addText() { return this; } addToggle() { return this; } addDropdown() { return this; }
+  addTextArea() { return this; } addExtraButton() { return this; } addSlider() { return this; }
+  addSearch() { return this; } setHeading() { return this; } addComponent() { return this; }
+};
+const el = () => ({
+  createEl: () => el(), createDiv: () => el(), empty() {}, addClass() {}, removeClass() {},
+  setText() {}, setAttr() {}, style: {}, classList: { add() {}, remove() {} }, appendChild() {},
+});
+const obsidianStub = {
+  Plugin: Dummy, ItemView: Dummy, Modal: Dummy, PluginSettingTab: Dummy, Setting: SettingStub,
+  Notice: class { constructor() {} hide() {} },
+  FuzzySuggestModal: Dummy, TFile: class {}, TFolder: class {}, TAbstractFile: class {},
+  normalizePath: (x) => String(x || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""),
+  requestUrl: async () => ({ status: 200, text: "", json: {} }),
+  createDiv: el, setIcon() {}, MarkdownRenderer: { render: async () => {} },
+  Platform: { isDesktopApp: true, isMobile: false, isWin: true, isMacOS: false, isLinux: false },
+};
+
+const src = fs.readFileSync(path.join(tmp, "main.js"), "utf8");
+const sandbox = {
+  require: (id) => {
+    if (id === "obsidian") return obsidianStub;
+    if (id === "electron") return { shell: {}, ipcRenderer: {}, remote: undefined };
+    return require(id);
+  },
+  module: { exports: {} },
+  exports: {},
+  console: { log() {}, debug() {}, warn() {}, error() {} },
+  process, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
+  TextEncoder, TextDecoder, URL, URLSearchParams,
+  navigator: { clipboard: { readText: async () => "" } },
+  document: { createElement: () => el() },
+  window: {},
+};
+sandbox.exports = sandbox.module.exports;
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox, { filename: "main.js" });
+
+const Exported = sandbox.module.exports.default || sandbox.module.exports;
+const inst = Object.create(Exported.prototype);
+inst.app = { vault: {}, workspace: {}, metadataCache: {} };
+inst.settings = { clipperCompat: true, clipperTags: "clippings", inboxFolder: "Clippings", lastAsrError: "" };
+
+const link = { kind: "web", url: "https://example.com/post", id: "" };
+const meta = { title: "测试文章", author: "作者", published: "2026-12-01", duration: 0, description: "这是 og:description", html: "<html></html>" };
+const article = "正".repeat(600);
+
+let failed = false;
+const ok = (name, cond, extra) => {
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${extra ? "  " + extra : ""}`);
+  if (!cond) failed = true;
+};
+
+// 1) 网页文章（有正文）：不能抛错，正文进笔记，「简介」不重复写
+try {
+  const md = inst.buildNote(link, meta, { transcript: [], article, summary: "" });
+  ok("B1 网页文章 buildNote 不抛错", typeof md === "string" && md.length > 0);
+  ok("B2 有正文时写入「## 正文」", md.includes("\n## 正文\n"));
+  ok("B3 有正文时不再写「## 简介」", !md.includes("\n## 简介\n"));
+  ok("B4 frontmatter 带 source", /^source: "?https:\/\/example\.com\/post"?$/m.test(md), md.split("\n").find((l) => l.startsWith("source:")));
+  // 文章笔记只保留 title / source / author / tags 四个属性
+  const fmBlock = (md.match(/^---\n([\s\S]*?)\n---/) || [])[1] || "";
+  const keys = fmBlock.split("\n").filter((l) => /^[A-Za-z_][\w-]*:/.test(l)).map((l) => l.split(":")[0]);
+  ok("B9 文章笔记只留四个属性", JSON.stringify(keys) === JSON.stringify(["title", "source", "author", "tags"]), keys.join(","));
+  ok("B10 文章笔记不含视频字段", !/^(published|duration|platform|has_transcript|note_status|created|video_id):/m.test(fmBlock));
+} catch (e) {
+  ok("B1 网页文章 buildNote 不抛错", false, `${e.constructor.name}: ${e.message}`);
+}
+
+// 2) 视频（有字幕、无正文）：不能抛错，且不能写「正文」
+try {
+  const md = inst.buildNote({ kind: "bilibili", url: "https://www.bilibili.com/video/BV1xx411c7mD", id: "BV1xx411c7mD" },
+    { title: "视频标题", author: "UP", duration: 120, description: "", html: "" },
+    { transcript: [[0, "第一句"]], article: "", summary: "## 概要\n测试" });
+  ok("B5 视频 buildNote 不抛错", typeof md === "string" && md.length > 0);
+  ok("B6 视频笔记不写「## 正文」", !md.includes("\n## 正文\n"));
+  ok("B7 视频笔记带 duration", /^duration: 120$/m.test(md));
+} catch (e) {
+  ok("B5 视频 buildNote 不抛错", false, `${e.constructor.name}: ${e.message}`);
+}
+
+// 3) 完全没内容：给警告块而不是空白笔记
+try {
+  const md = inst.buildNote(link, { title: "空", description: "" }, { transcript: [], article: "", summary: "" });
+  ok("B8 无内容时写 warning 块", md.includes("没拿到正文"));
+} catch (e) {
+  ok("B8 无内容时写 warning 块", false, `${e.constructor.name}: ${e.message}`);
+}
+
+// 4) 模板里写几节，笔记里就出现几节（自定义小节原样落盘、空小节省略、顺序不变）
+try {
+  const summary = "## 概要\n一句话概括\n\n## 金句\n> 这是原话\n\n## 空小节\n\n## 行动清单\n- 做一件小事";
+  const md = inst.buildNote(link, meta, { transcript: [], article, summary });
+  ok("B11 自定义小节原样出现", md.includes("\n## 金句\n") && md.includes("\n## 行动清单\n"));
+  ok("B12 没有内容的小节被省略", !md.includes("空小节"));
+  ok("B13 小节顺序与模板一致", md.indexOf("## 金句") < md.indexOf("## 行动清单"));
+  ok("B14 概要只在面板、不进正文", !md.includes("\n## 概要\n"));
+} catch (e) {
+  ok("B11 自定义小节原样出现", false, `${e.constructor.name}: ${e.message}`);
+}
+
+fs.rmSync(tmp, { recursive: true, force: true });
+if (failed) process.exitCode = 1;

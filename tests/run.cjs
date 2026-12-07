@@ -535,8 +535,12 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /function extractMainText\(html\)/.test(src)
     && /clone\.querySelectorAll\(JUNK_SELECTOR\)/.test(src)
     && /const main = extractMainText\(meta\.html\);/.test(src));
-  ok("S8 有正文时不再重复写「简介」", /const hasArticleBody = !!article && article\.length > 200;/.test(src)
-    && /if \(!hasArticleBody && meta\.description/.test(src));
+  // 回归：buildNote 里曾经直接引用裸 article（那是 importLink 的局部变量），
+  // 运行时抛 ReferenceError: article is not defined，导致所有链接生成笔记都失败。
+  ok("S8 有正文时不再重复写「简介」", /const articleBody = String\(\(parts && parts\.article\) \|\| ""\);/.test(src)
+    && /const hasArticleBody = articleBody\.length > 200;/.test(src)
+    && /if \(!hasArticleBody && meta\.description/.test(src)
+    && !/const hasArticleBody = !!article/.test(src));
   ok("S9 阅读视图默认只显示正文", /readerMode: "body"/.test(src)
     && /async mountReaderBody\(link\)/.test(src)
     && /\(this\.plugin\.settings\.readerMode \|\| "body"\) === "body"/.test(src)
@@ -548,6 +552,23 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /script,style,noscript,iframe,object,embed,link,meta,form/.test(src));
   ok("S11 抽不到正文时回退原网页而不是留白", /没能只提取正文，已回退到原网页/.test(src)
     && /this\.mountWebview\(link, 0\)/.test(src));
+  ok("S12 点笔记里的 source 在右侧分栏打开文章阅读视图", /async openArticleReader\(url, opts\)/.test(src)
+    && /getLeaf\("split", "vertical"\)/.test(src)
+    && /view\.load\(url, 0, \{ reader: true \}\)/.test(src)
+    && /resolveArticleUrl\(raw\)/.test(src)
+    && /\["web", "weixin", "netdisk"\]\.includes\(hit\.kind\)/.test(src));
+  ok("S13 文章笔记只保留 title/source/author/tags", /const isArticleNote = \["web", "weixin", "netdisk"\]\.includes\(link\.kind\)/.test(src)
+    && /if \(!isArticleNote\) \{/.test(src)
+    && /fm\.push\("tags:"\)/.test(src));
+  ok("S14 打开文章笔记时右侧自动打开阅读视图", /const article = video \? null : this\.resolveArticleUrl\(String\(raw\)\)/.test(src)
+    && /if \(article\) await this\.openArticleReader\(url, \{ silent: true \}\)/.test(src)
+    && /const silent = !!\(opts && opts\.silent\)/.test(src)
+    && /active: !silent/.test(src));
+  ok("S15 视频 / 文章笔记模板两套分开", /promptDeepArticle: ""/.test(src)
+    && /"视频笔记提示词模板"/.test(src)
+    && /"文章笔记提示词模板"/.test(src)
+    && /const custom = isArticle \? this\.settings\.promptDeepArticle : this\.settings\.promptDeep;/.test(src)
+    && /await this\.summarize\(meta, bodyText, \{ article: isArticle \}\)/.test(src));
   /* ---------------- R11 抖音收藏选片：默认选中第一个收藏夹并自动加载 ---------------- */
   ok("R11 选片界面默认选中第一个收藏夹", /maybeAutoPickFolder\(list\)/.test(src)
     && /if \(this\.picked\) return false;/.test(src)
