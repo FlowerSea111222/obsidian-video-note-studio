@@ -122,5 +122,15 @@ try {
   ok("B11 自定义小节原样出现", false, `${e.constructor.name}: ${e.message}`);
 }
 
+// 5) 抖音收藏笔记：概要同样只进面板，不进正文
+try {
+  const md = inst.buildFavNote({ id: "7703506018650574121", author: "作者", type: "video", desc: "文案内容" },
+    { title: "收藏笔记", summary: "## 概要\n这是概要OVERVIEW_ONLY\n\n## 要点\n- 一条要点\n\n## 金句\n> 原话" });
+  ok("B15 收藏笔记不写「## 概要」", !md.includes("## 概要") && !md.includes("OVERVIEW_ONLY"));
+  ok("B16 收藏笔记保留其它小节", md.includes("## 要点") && md.includes("## 金句"));
+} catch (e) {
+  ok("B15 收藏笔记不写「## 概要」", false, `${e.constructor.name}: ${e.message}`);
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failed) process.exitCode = 1;

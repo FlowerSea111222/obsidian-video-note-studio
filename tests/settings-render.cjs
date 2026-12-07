@@ -127,7 +127,8 @@ const plugin = new Proxy(pluginBase, {
 
 const factory = new Function(
   "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage",
-  `${clsSrc}\nreturn VnsSettingTab;`
+  `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = " + JSON.stringify(DEFAULT_PROMPT_DEEP_TS) + ";var DEFAULT_PROMPT_DEEP_ARTICLE = " + JSON.stringify(DEFAULT_PROMPT_DEEP_ARTICLE) + ";
+return VnsSettingTab;`
 );
 const VoiceModelSetupModal = class { constructor() {} open() {} };
 // 设置页分区导航用 lucide 图标（模块里从 obsidian 解构出来的 setIcon），这里给个空实现

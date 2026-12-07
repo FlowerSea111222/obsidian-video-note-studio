@@ -2616,7 +2616,21 @@ function extractMainText(html) {
  * 阅读视图里第三方 HTML 的样式表：放进 Shadow DOM，双向隔离。
  * 只依赖继承进来的主题变量，所以深/浅主题都能对。
  */
-const READER_SHADOW_CSS = [
+// 深度笔记内置提示词模板（视频带时间戳版 / 文章版）——设置页为空时回显这套，生成时也用它
+const DEFAULT_PROMPT_DEEP_TS =
+  "请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：\n" +
+  "## 概要\n3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。\n" +
+  "## 章节\n3-8 行，每行 `- [mm:ss] 小标题 — 一句话说明这一段讲了什么`，时间必须取自材料里出现过的 [mm:ss]，不要编造。\n" +
+  "## 要点\n6-10 条，每条 1-2 句，写具体观点/步骤/数字/结论，禁止「介绍了…」这类空话；每条以 [mm:ss] 开头，时间只能取自材料。\n" +
+  "## 概念\n2-6 行，每行 `- **术语**：一句话解释`（材料里出现的工具、方法、专有名词）。\n" +
+  "## 金句\n1-4 行，每行 `> 原话`（值得原样保留的判断或结论，必须是材料里的原话）。\n" +
+  "## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";
+const DEFAULT_PROMPT_DEEP_ARTICLE =
+  "请只输出下面这些小节（没有内容的小节整节省略）：\n" +
+  "## 概要\n2-4 句：这段内容到底在讲什么。\n" +
+  "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n" +
+  "## 概念\n2-6 行，每行 `- **术语**：一句话解释`。\n" +
+  "## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";const READER_SHADOW_CSS = [
   ":host { display: block; }",
   ".vns-doc-host { color: var(--text-normal); font-size: var(--vns-reader-font, 15px); line-height: 1.85; font-family: var(--font-text); word-break: break-word; }",
   ".vns-doc-host * { color: inherit; -webkit-text-fill-color: currentColor; background-color: transparent; background-image: none; opacity: 1; text-shadow: none; filter: none; }",
@@ -3042,8 +3056,6 @@ function decryptSecret(enc) {
 
 const DEFAULT_SETTINGS = {
   inboxFolder: "Clippings",
-  playerSplit: "split",
-  timestampMode: "inapp",
   ytDlpPath: "yt-dlp",
   asrEnabled: true,
   biliNative: true,   // 0.9.25 起默认用原生播放器（与抖音同一个组件），失败自动回退内嵌
@@ -3073,7 +3085,6 @@ const DEFAULT_SETTINGS = {
   asrProofreadModel: "",
   noteModel: "",
   deepNotes: true,
-  noteBodyTs: false,
   noteBodyTranscript: false,
   favAsrMaxMin: 30,
   lastAsrError: "",
@@ -3113,10 +3124,8 @@ const DEFAULT_SETTINGS = {
   favLightTranscribe: true, // 轻模式也给抖音视频做本地转录（字幕轨没有，时间戳只能转录出来）
   favPrefetch: true,   // 打开收藏窗口后在后台预取最近用过的收藏夹第 1 页，下次点开秒出卡片
   favPrefetchMax: 6,   // 一次预取几个夹（1-12），只取每个夹的第 1 页
-  favApiShortcut: true,   // 直连接口失败过一次后 10 分钟内直接走兜底，不再每次先等签名器
   favCoverCache: true,   // 收藏卡片封面下载到本地缓存目录，第二次打开秒出图
   favCacheDir: ".vns",   // 收藏缓存目录（库内相对路径）；封面存 <该目录>/covers/
-  favApiPlain: true,      // 收藏夹接口先试「不带签名的精简参数」，被拒就自动退回签名路径
   favLimit: 20,
   favPageDelayMin: 6,
   favPageDelayMax: 12,
@@ -5190,7 +5199,7 @@ class VideoPlayerView extends ItemView {
     if (!this.link) { new Notice("先加载一个视频"); return; }
     const t = await this.plugin.askTime(this.currentTime(), this.currentDuration());
     if (t === null) return;
-    const url = tsLink(this.link, t, this.plugin.settings.timestampMode);
+    const url = tsLink(this.link, t, "inapp");
     const line = `- [${fmtTime(t)}](${url}) `;
     await this.plugin.insertIntoActiveNote(line, this.link);
     this.plugin.recordHabit("timestamp");
@@ -5209,7 +5218,7 @@ class VideoPlayerView extends ItemView {
       canvas.getContext("2d").drawImage(this.videoEl, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL("image/png");
       const path = await this.plugin.saveFrameImage(this.link, t, dataUrl);
-      const url = tsLink(this.link, t, this.plugin.settings.timestampMode);
+      const url = tsLink(this.link, t, "inapp");
       const line = `![[${path}]]\n- [${fmtTime(t)}](${url}) 截图`;
       await this.plugin.insertIntoActiveNote(line, this.link);
       this.plugin.recordHabit("frame");
@@ -5946,7 +5955,7 @@ class DouyinFavGalleryModal extends Modal {
       let via = "";
       if (inFolder) {
         // 直连失败过一次 → 10 分钟内直接走兜底：签名器等待每次 30 秒起步，比兜底还慢
-        const apiDown = this.plugin.settings.favApiShortcut !== false &&
+        const apiDown =
           Number(this.plugin._favApiDownUntil || 0) > Date.now() && !opts.force;
         const wv2 = this.fwv || this.wv;
         if (apiDown) {
@@ -6874,17 +6883,28 @@ class VnsSettingTab extends PluginSettingTab {
       text: "视频笔记与转录 · B站 / 抖音 / 网页 一站式收录",
     });
 
-    // 单栏：不设侧栏，六个分区纵向排布；顶部只留一个搜索框过滤全部设置项。
+    // 单栏：不设侧栏，六个分区纵向排布，顶部直接进入第一分区。
     // 外部跳转（openSettingsTo）不再切分区，改为滚动定位（见 scrollToSection）。
-    const searchWrap = containerEl.createDiv({ cls: "vns-set-search" });
-    const searchIcon = searchWrap.createSpan({ cls: "vns-set-search-icon" });
-    setIcon(searchIcon, "search");
-    const searchInput = searchWrap.createEl("input", {
-      cls: "vns-set-search-input",
-      attr: { type: "search", placeholder: "搜索设置项…（例如：转录、收藏、Key、封面）" },
-    });
 
     const body = containerEl.createDiv({ cls: "vns-set-body" });
+
+    // 说明只保留「需要额外下载 / 安装资源」的那几条，其余收起（设置页更清爽）。
+    // 用延时是因为设置项在 display() 后半段才逐个创建。
+    const KEEP_DESC = /下载|安装|依赖|模型文件|引擎|镜像|Python|GPU|CUDA|faster-whisper|pdfjs/i;
+    const stripDescs = () => {
+      try {
+        if (!body || typeof body.querySelectorAll !== "function") return;
+        for (const el of body.querySelectorAll(".setting-item-description, .vns-set-sub-desc")) {
+          // API Key 这类把状态标记塞在说明里的，整块保留
+          if (el.querySelector && el.querySelector(".vns-secret-state")) continue;
+          if (KEEP_DESC.test(el.textContent || "")) continue;
+          if (typeof el.remove === "function") el.remove();
+          else el.style.display = "none";
+        }
+      } catch (e) { /* 过滤失败不影响设置页 */ }
+    };
+    setTimeout(stripDescs, 0);
+
     const sections = {};
     for (const [id, title, icon] of SECTIONS) {
       const el = body.createDiv({ cls: "vns-set-section" });
@@ -6903,64 +6923,6 @@ class VnsSettingTab extends PluginSettingTab {
       }
     };
 
-    const applyFilter = (raw) => {
-      const kw = String(raw || "").trim().toLowerCase();
-      // 子标题（.vns-set-sub）与自定义卡片（体检面板、反馈卡）不是 .setting-item，
-      // 搜索时要一起参与显隐，否则会出现「标题悬在上面、底下一条都没有」的空组。
-      const setGroupVisible = (secEl, visible) => { secEl.style.display = visible ? "" : "none"; };
-      if (!kw) {
-        for (const [sid] of SECTIONS) {
-          sections[sid].style.display = "";
-          for (const item of sections[sid].querySelectorAll(".setting-item")) item.style.display = "";
-          for (const g of sections[sid].querySelectorAll(".vns-set-sub, .vns-env, .vns-feedback-card")) setGroupVisible(g, true);
-        }
-        // 清掉上一轮搜索留下的「没有匹配」提示
-        const empty = body.querySelector(".vns-set-empty");
-        if (empty) empty.style.display = "none";
-        return;
-      }
-      let anyHit = false;
-      for (const [sid] of SECTIONS) {
-        let hit = false;
-        for (const item of sections[sid].querySelectorAll(".setting-item")) {
-          const match = (item.textContent || "").toLowerCase().includes(kw);
-          item.style.display = match ? "" : "none";
-          if (match) hit = true;
-        }
-        // 自定义卡片整体按文本匹配（体检面板 / 反馈卡没有 setting-item 结构）
-        for (const card of sections[sid].querySelectorAll(".vns-env, .vns-feedback-card")) {
-          const match = (card.textContent || "").toLowerCase().includes(kw);
-          setGroupVisible(card, match);
-          if (match) hit = true;
-        }
-        // 子标题：只有它后面跟着的分组里还有可见项时才显示
-        for (const g of sections[sid].querySelectorAll(".vns-set-sub")) {
-          let visible = false;
-          let node = g.nextElementSibling;
-          while (node && !node.classList.contains("vns-set-sub")) {
-            if (node.classList.contains("setting-item")) {
-              if (node.style.display !== "none") { visible = true; break; }
-            } else if (node.classList.contains("vns-env") || node.classList.contains("vns-feedback-card")) {
-              if (node.style.display !== "none") { visible = true; break; }
-            }
-            node = node.nextElementSibling;
-          }
-          setGroupVisible(g, visible);
-        }
-        sections[sid].style.display = hit ? "block" : "none";
-        if (hit) anyHit = true;
-      }
-      // 一条都没匹配时给个明确提示，否则整页空白会让人以为插件坏了。
-      // 插到内容栏末尾（跟着搜索框永远可见）；插到分区容器里会被 display:none 藏掉。
-      let empty = body.querySelector(".vns-set-empty");
-      if (!anyHit) {
-        if (!empty) empty = body.createDiv({ cls: "vns-set-empty" });
-        empty.setText(`没有匹配「${String(raw).trim()}」的设置项`);
-        empty.style.display = "";
-      } else if (empty) {
-        empty.style.display = "none";
-      }
-    };
 
     // 分区标题右侧的小徽标：该分区设置项数量。
     // display() 里有 await，渲染分多拍完成，所以轮询到数量稳定为止（最多 3s）。
@@ -6980,7 +6942,6 @@ class VnsSettingTab extends PluginSettingTab {
     };
     paintBadges();
 
-    searchInput.addEventListener("input", () => applyFilter(searchInput.value));
     // 从 openSettingsTo() 进来（或一次重渲染后回位）时滚到当前分区；
     // 普通打开时默认 note 在最顶上，不必滚。
     if (this._setSec && this._setSec !== "note") {
@@ -6988,12 +6949,14 @@ class VnsSettingTab extends PluginSettingTab {
     }
 
     // ---------- 分区容器与公共构件 ----------
-    const sec = (id) => sections[id];
-    /** 分区内的子标题：把十几项平铺的设置按「存放位置 / 生成方式 / 内容」这类语义分组 */
+    /** 当前挂载点：sub() 之后为该组的卡片容器（选项进同一块背景框） */
+    let mount = null;
+    const sec = (id) => (mount && mount.dataset && mount.dataset.sec === id) ? mount : sections[id];
+    /** 分区内的分组：只作为卡片容器（中标题已按用户要求去掉），之后的设置项全部挂进这块卡 */
     const sub = (id, title, desc) => {
-      const el = sec(id).createDiv({ cls: "vns-set-sub" });
-      el.createEl("h4", { text: title });
-      if (desc) el.createDiv({ cls: "vns-set-sub-desc", text: desc });
+      const el = sections[id].createDiv({ cls: "vns-set-group" });
+      el.dataset.sec = id;
+      mount = el;
       return el;
     };
     /** 在当前分区里按名称定位某条设置（体检面板的「填 Python 路径」这类同分区跳转用） */
@@ -7132,63 +7095,46 @@ class VnsSettingTab extends PluginSettingTab {
     };
 
     // ---------- ① 笔记：存放位置 + 生成方式 ----------
-    sub("note", "存放位置", "各类笔记与白板存进库里的哪个目录");
-    text("note", "收件箱目录", "inboxFolder", "贴链接生成的笔记存进这个目录", "Clippings");
-    text("note", "Canvas 目录", "canvasFolder", "「生成 Canvas」的拆解白板存进这个目录", "Canvas");
-    text("note", "OCR 目录", "ocrFolder", "图片识别转写出的笔记存进这个目录", "Clippings/OCR");
-    text("note", "拆书目录", "bookFolder", "「拆书」结果（章节笔记 + 白板）存进这个目录", "Books");
-    text("note", "剪藏标签", "clipperTags", "兼容 Web Clipper 时写入笔记 frontmatter 的 tags", "clippings");
+    sub("note", "存放位置", "");
+    text("note", "收件箱目录", "inboxFolder", "", "Clippings");
+    text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
+    text("note", "OCR 目录", "ocrFolder", "", "Clippings/OCR");
+    text("note", "拆书目录", "bookFolder", "", "Books");
+    text("note", "剪藏标签", "clipperTags", "", "clippings");
 
-    sub("note", "生成方式", "笔记由模型生成时的行为；模型本身在「模型 API」分区配置");
-    toggle("note", "生成笔记时自动摘要", "autoSummarize", "视频加载完成就自动生成概要与要点，不必手动点「生成笔记」");
-    toggle("note", "深度笔记", "deepNotes",
-      "笔记包含带时间戳的章节大纲、关键概念、金句与行动清单，长视频分段提炼不丢内容；关闭则只生成「概要 + 要点」两节");
-    modelSetting("note", "深度笔记模型", "noteModel", "留空用「对话模型」；要更好的笔记质量就刷新列表后选更强的模型");
-    modelSetting("note", "备用模型", "fallbackModel", "主模型失败（限流 / 超时 / 额度用完）时自动换这个再试一次；留空则不回退");
+    sub("note", "生成方式", "");
+    toggle("note", "生成笔记时自动摘要", "autoSummarize", "");
+    toggle("note", "深度笔记", "deepNotes", "");
+    modelSetting("note", "深度笔记模型", "noteModel", "");
+    modelSetting("note", "备用模型", "fallbackModel", "");
     new Setting(sec("note")).setName("视频笔记提示词模板")
-      .setDesc("管视频笔记的框架。留空用内置模板（概要 / 章节 / 要点 / 概念 / 金句 / 行动清单）。想换风格就整个改掉，变量不用写，材料与标题会自动拼在后面。")
+      .setDesc("")
       .addTextArea((t) => {
-        t.inputEl.rows = 8;
-        t.setPlaceholder("留空 = 使用内置模板")
-          .setValue(s.promptDeep || "")
+        t.inputEl.rows = 10; t.inputEl.addClass("vns-prompt-area");
+        t.setValue(s.promptDeep || DEFAULT_PROMPT_DEEP_TS)
           .onChange(async (v) => { s.promptDeep = v; await this.plugin.saveSettings(); });
       });
     new Setting(sec("note")).setName("文章笔记提示词模板")
-      .setDesc("管网页 / 公众号 / 网盘笔记的框架，和视频那套互不影响。留空用内置模板（概要 / 要点 / 概念 / 行动清单，不带时间戳）。")
+      .setDesc("")
       .addTextArea((t) => {
-        t.inputEl.rows = 8;
-        t.setPlaceholder("留空 = 使用内置模板")
-          .setValue(s.promptDeepArticle || "")
+        t.inputEl.rows = 10; t.inputEl.addClass("vns-prompt-area");
+        t.setValue(s.promptDeepArticle || DEFAULT_PROMPT_DEEP_ARTICLE)
           .onChange(async (v) => { s.promptDeepArticle = v; await this.plugin.saveSettings(); });
       });
-    toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "笔记生成完顺便生成一张拆解白板（章节 → 要点连线图）");
-    toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat",
-      "生成或补全笔记时沿用 Obsidian Web Clipper 的 clippings 字段与标签，与剪藏笔记统一管理");
+    toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
+    toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat", "");
 
-    sub("note", "笔记内容", "正文里放什么、要不要翻译");
-    toggle("note", "笔记正文保留时间戳", "noteBodyTs",
-      "关闭后时间戳只在播放器下方（章节 + 逐字稿）出现，正文更干净；打开则正文的章节与要点也带可点击时间戳");
-    toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript",
-      "默认关闭：逐字稿在播放器下方查看即可，还能点时间戳定位；打开则在正文末尾追加一份折叠的完整逐字稿");
-    toggle("note", "自动翻译为中文", "autoTranslate", "英文视频或文章在摘要下方追加中文译文");
-    selectSetting("note", "翻译目标语言", "translateTo",
-      "自动翻译的输出语言；这个值会直接拼进模型的系统提示，所以用下拉选，避免写错语言代码",
+    sub("note", "笔记内容", "");
+    toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript", "");
+    toggle("note", "自动翻译为中文", "autoTranslate", "");
+    selectSetting("note", "翻译目标语言", "translateTo", "",
       WHISPER_LANGS.filter(([v]) => v));
 
     // ---------- ② 播放与阅读：播放器行为 + 视频源 + PDF/阅读器 ----------
-    sub("play", "播放器行为", "点开链接时播放器怎么出现、笔记里的时间戳怎么跳");
-    new Setting(sec("play")).setName("播放器打开方式")
-      .setDesc("点开链接时播放器怎么出现：分屏 = 与笔记并排；新标签页 = 独占一页；独立窗口 = 悬浮小窗")
-      .addDropdown((d) => d.addOption("split", "分屏（与笔记并排）").addOption("tab", "新标签页").addOption("window", "独立窗口")
-        .setValue(s.playerSplit).onChange(async (v) => { s.playerSplit = v; await this.plugin.saveSettings(); }));
-    new Setting(sec("play")).setName("时间戳点击行为")
-      .setDesc("笔记里 [0:29] 这类时间戳点下去的效果")
-      .addDropdown((d) => d.addOption("inapp", "在播放器里跳转到该时间").addOption("browser", "打开网页并定位")
-        .setValue(s.timestampMode || "inapp").onChange(async (v) => { s.timestampMode = v; await this.plugin.saveSettings(); }));
-    toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote",
-      "打开带视频链接的笔记时，自动在播放器里加载该视频，不抢走你正在用的窗口");
+    sub("play", "播放器行为", "");
+    toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote", "");
 
-    sub("play", "B站", "账号清晰度与播放器内核");
+    sub("play", "B站", "");
     new Setting(sec("play")).setName("B站账号")
       .setDesc(this.plugin.hasBiliLogin()
         ? `已登录${this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname ? `：${this.plugin.settings.biliUser.uname}` : ""}；视频使用账号可用清晰度`
@@ -7197,7 +7143,7 @@ class VnsSettingTab extends PluginSettingTab {
         new BiliLoginModal(this.app, this.plugin, async () => this.display()).open();
       }));
     new Setting(sec("play")).setName("B站播放")
-      .setDesc("默认用内嵌播放器（稳定）；想用原生控制条可开启下方实验开关")
+      .setDesc("")
       .addButton((b) => b.setButtonText("测试直链").onClick(async () => {
         b.setDisabled(true);
         try {
@@ -7206,14 +7152,12 @@ class VnsSettingTab extends PluginSettingTab {
         } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
         finally { b.setDisabled(false); }
       }));
-    toggle("play", "B站使用原生播放器", "biliNative",
-      "和抖音同一个播放器：倍速/音量/全屏/键盘都能用；走 playurl 直链，失败会自动回退内嵌播放器（默认开）");
+    toggle("play", "B站使用原生播放器", "biliNative", "");
 
-    sub("play", "抖音与网页", "抖音固定用直链原生播放（本插件不再内嵌抖音网页）；普通网页可选内嵌浏览器");
-    toggle("play", "普通网页用内嵌浏览器打开", "webviewPages",
-      "公众号 / 网盘等普通网页也用 webview 打开，能播出被 iframe 拦住的网页视频；关闭则退回 iframe 或提示");
+    sub("play", "抖音与网页", "");
+    toggle("play", "普通网页用内嵌浏览器打开", "webviewPages", "");
     new Setting(sec("play")).setName("抖音 Cookie")
-      .setDesc(`${this.plugin.douyinCookieInfo()}。打开抖音播放页或生成笔记时自动抓取，供 yt-dlp / 转录使用`)
+      .setDesc("")
       .addButton((b) => b.setButtonText("重新抓取").onClick(async () => {
         b.setDisabled(true);
         try {
@@ -7232,9 +7176,9 @@ class VnsSettingTab extends PluginSettingTab {
       }));
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放） ----------
-    sub("play", "PDF 与阅读器", "PDF 怎么打开、阅读视图的字号与宽度");
+    sub("play", "PDF 与阅读器", "");
     new Setting(sec("play")).setName("PDF 打开方式")
-      .setDesc("内置阅读器：在插件里直接渲染，可翻页/缩放/选中文字；复制到库内：用 Obsidian 自带的 PDF 阅读器，可批注、可搜索")
+      .setDesc("")
       .addDropdown((d) => d
         .addOption("embedded", "内置阅读器（推荐）")
         .addOption("copy", "复制到库内用 Obsidian 打开")
@@ -7245,7 +7189,7 @@ class VnsSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         }));
     new Setting(sec("play")).setName("PDF 色彩")
-      .setDesc("标准：按 PDF 内嵌的 ICC 配置做色彩管理（最接近印刷色）；高对比：关闭 ICC 转换，颜色更浓、更接近屏幕观感（文件看起来偏淡时用这个）")
+      .setDesc("")
       .addDropdown((d) => d
         .addOption("auto", "标准（景随文件 ICC）")
         .addOption("noicc", "高对比（关闭 ICC）")
@@ -7254,10 +7198,10 @@ class VnsSettingTab extends PluginSettingTab {
           s.pdfColor = v === "noicc" ? "noicc" : "auto";
           await this.plugin.saveSettings();
         }));
-    text("play", "阅读器正文字号", "readerFontSize", "Markdown / 纯文本阅读视图的字号（px），默认 15", "15");
-    text("play", "阅读器正文宽度", "readerWidth", "阅读视图正文最大宽度（px），默认 760；窄一点更好读", "760");
+    text("play", "阅读器正文字号", "readerFontSize", "", "15");
+    text("play", "阅读器正文宽度", "readerWidth", "", "760");
     new Setting(sec("play")).setName("网页阅读视图")
-      .setDesc("只显示正文：抓取后抽出正文渲染，导航/推荐/评论都不显示（默认）；原网页：直接显示完整网页，保留原有交互")
+      .setDesc("")
       .addDropdown((d) => d
         .addOption("body", "只显示正文（推荐）")
         .addOption("page", "原网页")
@@ -7279,24 +7223,23 @@ class VnsSettingTab extends PluginSettingTab {
         } finally { b.setDisabled(false); }
       }));
     new Setting(sec("play")).setName("沉浸阅读")
-      .setDesc("公众号 / 普通网页链接会自动进入沉浸阅读（占满右工作区、底部右侧三个按钮），无需额外设置；文档与 PDF 用上面的字号与宽度。");
+      .setDesc("");
 
     // ---------- ③ 转录与环境 ----------
-    sub("asr", "字幕与转录", "优先用平台自带字幕；没有字幕时才考虑本地 Whisper");
-    text("asr", "yt-dlp 路径", "ytDlpPath", "用于抓取 B站 / YouTube 字幕；留空则不做转录", "yt-dlp");
-    text("asr", "优先字幕语言", "subsLangs", "逗号分隔，按顺序尝试", "zh-Hans,zh-CN,zh,en");
+    sub("asr", "字幕与转录", "");
+    text("asr", "yt-dlp 路径", "ytDlpPath", "", "yt-dlp");
+    text("asr", "优先字幕语言", "subsLangs", "", "zh-Hans,zh-CN,zh,en");
     sub("asr", "本地 Whisper", "没有平台字幕时用本机 Python + faster-whisper 转录；装好依赖后下面有体检面板");
     toggle("asr", "没有字幕时用本地 Whisper 转录", "asrEnabled",
       "调用插件内置的 asr_bridge.py，需要本机已装 Python + faster-whisper（下方可一键安装）");
     text("asr", "Python 路径", "pythonPath", "运行 asr_bridge.py 的 Python 解释器", "python");
     selectSetting("asr", "Whisper 模型", "asrModel",
       "越大越准也越慢；中文长视频推荐 small / medium，有 GPU 再上 large-v3", WHISPER_MODELS);
-    selectSetting("asr", "转录语言", "asrLanguage",
-      "指定语言比自动检测更快更稳；不确定就留「自动检测」", WHISPER_LANGS);
+    selectSetting("asr", "转录语言", "asrLanguage", "", WHISPER_LANGS);
     selectSetting("asr", "Whisper 设备", "asrDevice",
       "有 NVIDIA 显卡选 GPU（需装 CUDA 运行库）；出问题就切回 CPU", WHISPER_DEVICES);
     new Setting(sec("asr")).setName("语音识别热词／术语表")
-      .setDesc("每行一个（Figma、Obsidian、Agent、MCP…）。作为 initial_prompt 交给 Whisper，专有名词的错字会明显减少")
+      .setDesc("")
       .addTextArea((t) => {
         t.setPlaceholder("Figma\nObsidian\nAgent")
           .setValue(this.plugin.settings.asrGlossary || "")
@@ -7304,10 +7247,9 @@ class VnsSettingTab extends PluginSettingTab {
         t.inputEl.rows = 4;
         t.inputEl.style.width = "100%";
       });
-    sub("asr", "转录后校对", "让模型修同音错字与专有名词、补标点，不改写句意");
-    toggle("asr", "转录后用模型校对错别字", "asrProofread",
-      "把转录交给大模型，只改同音错字和专有名词、补标点断句，不改写句意、保留时间戳");
-    modelSetting("asr", "校对用的模型", "asrProofreadModel", "留空用默认快模型；校对只做改错和标点，选慢的推理模型反而更耗时");
+    sub("asr", "转录后校对", "");
+    toggle("asr", "转录后用模型校对错别字", "asrProofread", "");
+    modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
     text("asr", "自动转录时长上限（分钟）", "favAsrMaxMin",
       "超过时长的视频不做自动转录（本地转录较慢）；GPU + large-v3 可放宽到 120", "30");
     new Setting(sec("asr")).setName("测试本地转录").setDesc("检查 Python、faster-whisper 与 asr_bridge.py 是否就位")
@@ -7366,7 +7308,7 @@ class VnsSettingTab extends PluginSettingTab {
     // ---------- ③-b 环境体检：可选的「额外下载」逐项给状态框 ----------
     // 体检探测的 python / faster-whisper / opencc / 语音模型 / yt-dlp 全是转录依赖，
     // 所以并进「转录与环境」分区，不再单独占一栏。
-    sub("asr", "环境体检", "一次性探测所有可选增强是否就位，缺哪个点哪个");
+    sub("asr", "环境体检", "");
     {
       const envSec = sec("asr");
       const card = envSec.createDiv({ cls: "vns-env" });
@@ -7455,7 +7397,7 @@ class VnsSettingTab extends PluginSettingTab {
           try { await rerender(); } finally { b.setDisabled(false); b.setButtonText("重新检测"); }
         }));
       new Setting(envSec).setName("首次使用引导")
-        .setDesc("重新打开「新电脑第一次装好要看什么」的欢迎页（含环境体检摘要）")
+        .setDesc("")
         .addButton((b) => b.setButtonText("打开引导").onClick(() => new VnsWelcomeModal(this.app, this.plugin).open()));
       // 异步填充（探测要起子进程，不阻塞设置页渲染）
       Promise.resolve().then(() => rerender()).catch(() => {});
@@ -7463,9 +7405,9 @@ class VnsSettingTab extends PluginSettingTab {
 
     // ---------- ⑤ 抖音收藏 ----------
     // ---------- ④ 收藏夹 ----------
-    sub("fav", "抖音收藏", "把抖音收藏夹里的视频批量转成笔记");
+    sub("fav", "抖音收藏", "");
     new Setting(sec("fav")).setName("收藏笔记目录")
-      .setDesc("留空 = 按收藏夹分类各建目录，放在库根目录；填了则统一放进该目录，再按分类分文件夹")
+      .setDesc("")
       .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(this.plugin.settings.favFolder || "")
         .onChange(async (v) => { this.plugin.settings.favFolder = v.trim(); await this.plugin.saveSettings(); }));
     new Setting(sec("fav")).setName("附件目录").setDesc("封面、配图、视频存放在这里（重量模式会下载视频文件）")
@@ -7480,7 +7422,7 @@ class VnsSettingTab extends PluginSettingTab {
     toggle("fav", "轻量模式也转录（生成时间戳）", "favLightTranscribe",
       "抖音没有字幕轨，时间戳只能靠本地转录：开启后轻量同步也会跑一次 Whisper（只下音频不下载视频）；关闭则轻量笔记只有概要、没有时间戳");
     new Setting(sec("fav")).setName("缓存目录")
-      .setDesc("收藏列表缓存、封面缓存存放的库内相对路径（默认 .vns）；封面存在 <该目录>/covers/。只接受库内路径，绝对路径会退回 .vns")
+      .setDesc("")
       .addText((t) => t.setPlaceholder(".vns").setValue(this.plugin.settings.favCacheDir || ".vns")
         .onChange(async (v) => {
           this.plugin.settings.favCacheDir = (v || "").trim() || ".vns";
@@ -7488,50 +7430,51 @@ class VnsSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
           this.plugin.loadCoverIndex().catch(() => {});
         }));
-    toggle("fav", "封面缓存到本地", "favCoverCache",
-      "收藏卡片封面下载一份到缓存目录：下次打开收藏夹图片秒出，也不再占抖音 CDN 带宽。每张约 30–150KB，最多留 600 张，超出自动淘汰最旧的");
-    toggle("fav", "直连失败后快速走兜底", "favApiShortcut",
-      "直连接口失败过一次后，10 分钟内直接走页面兜底，不再每条都先等签名器（每次 30 秒起步）；关闭则每次读取前都重新尝试直连");
-    toggle("fav", "直连接口用精简参数", "favApiPlain",
-      "先按抖音页面自身的最小请求（只靠 cookie、不带签名）调收藏夹接口：通了就不用等签名器 30 秒，首次进夹明显更快；被拒会自动退回签名路径，并在 15 分钟内不再试");
-    toggle("fav", "后台预取收藏夹首屏", "favPrefetch",
-      "打开抖音收藏窗口后，后台把最近用过的几个收藏夹的第 1 页（20 条）先拉进缓存：下次点开分类卡片秒出。只取 6 个夹、请求间隔 1.5 秒，遇风控自动停；关闭则完全现读");
-    new Setting(sec("fav")).setName("每次同步条数").setDesc("一次最多转换多少条收藏（1-200），已转换过的自动跳过")
+    // 合并开关：一个开关同时控制「封面缓存」与「后台预取」（都是打开收藏夹时的加速项）
+    new Setting(sec("fav")).setName("收藏夹加速（缓存 + 预取）")
+      .setDesc("封面缓存到本地：卡片封面下载一份到缓存目录，下次打开图片秒出、不占抖音 CDN 带宽（每张约 30–150KB，最多留 600 张）；后台预取：打开收藏窗口后把最近用过的几个收藏夹第 1 页先拉进缓存，点开分类卡片秒出。关闭则两者都停，完全现读")
+      .addToggle((t) => t.setValue(this.plugin.settings.favCoverCache !== false && this.plugin.settings.favPrefetch !== false)
+        .onChange(async (v) => {
+          this.plugin.settings.favCoverCache = v;
+          this.plugin.settings.favPrefetch = v;
+          await this.plugin.saveSettings();
+        }));
+    new Setting(sec("fav")).setName("每次同步条数").setDesc("")
       .addText((t) => t.setValue(String(this.plugin.settings.favLimit || 20))
         .onChange(async (v) => {
           const n = Math.max(1, Math.min(200, parseInt(v, 10) || 20));
           this.plugin.settings.favLimit = n;
           await this.plugin.saveSettings();
         }));
-    new Setting(sec("fav")).setName("翻页间隔（秒）").setDesc("两页之间随机等待的范围，太短容易触发风控")
+    new Setting(sec("fav")).setName("翻页间隔（秒）").setDesc("")
       .addText((t) => t.setValue(String(this.plugin.settings.favPageDelayMin || 6))
         .onChange(async (v) => { this.plugin.settings.favPageDelayMin = Math.max(1, parseInt(v, 10) || 6); await this.plugin.saveSettings(); }))
       .addText((t) => t.setValue(String(this.plugin.settings.favPageDelayMax || 12))
         .onChange(async (v) => { this.plugin.settings.favPageDelayMax = Math.max(1, parseInt(v, 10) || 12); await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("启动时自动同步").setDesc("Obsidian 启动时，若距上次同步超过 12 小时自动跑一次（会弹出同步窗口）")
+    new Setting(sec("fav")).setName("启动时自动同步").setDesc("")
       .addToggle((t) => t.setValue(!!this.plugin.settings.favAutoSync)
         .onChange(async (v) => { this.plugin.settings.favAutoSync = v; await this.plugin.saveSettings(); }));
     new Setting(sec("fav")).setName("定时同步间隔（分钟）")
-      .setDesc("0 = 关闭；大于 0 时 Obsidian 开着就按间隔自动同步（会弹出同步窗口）。官方插件建议 ≥10 分钟、每批 5 条以内，太快易触发风控")
+      .setDesc("")
       .addText((t) => t.setValue(String(this.plugin.settings.favEveryMin || 0))
         .onChange(async (v) => {
           this.plugin.settings.favEveryMin = Math.max(0, Math.min(1440, parseInt(v, 10) || 0));
           await this.plugin.saveSettings();
         }));
-    const favNow = new Setting(sec("fav")).setName("立即同步").setDesc("打开收藏同步面板，可在窗口里登录抖音")
+    const favNow = new Setting(sec("fav")).setName("立即同步").setDesc("")
       .addButton((b) => b.setButtonText("同步收藏").setCta().onClick(() => this.plugin.openFavSync()));
     this.plugin.loadFavIndex().then((idx) => {
       const n = Object.keys(idx || {}).length;
       const at = this.plugin.settings.favLastSync ? new Date(this.plugin.settings.favLastSync).toLocaleString() : "从未";
-      favNow.setDesc(`已同步 ${n} 条 ｜ 上次同步：${at} ｜ 打开面板后可在窗口里登录抖音`);
+      favNow.setDesc("");
     }).catch(() => {});
 
     // ---- ⑤-b B站收藏夹（和抖音并列的第二个来源） ----
     const biliWho = (this.plugin.settings.biliCookies || {}).SESSDATA
       ? `已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? "：" + this.plugin.settings.biliUser.uname : ""}`
       : "未登录（先用下面「B站登录」扫码，登录后才能读收藏夹）";
-    sub("fav", "B站收藏", "和抖音并列的第二个来源，走同一个播放器与笔记链路");
-    new Setting(sec("fav")).setName("B站收藏夹").setDesc(`读 B站 的收藏夹，挑片播放/生成笔记（走同一个播放器）。当前：${biliWho}`)
+    sub("fav", "B站收藏", "");
+    new Setting(sec("fav")).setName("B站收藏夹").setDesc("")
       .addButton((b) => b.setButtonText("打开 B站收藏夹").setCta().onClick(() => this.plugin.openBiliFav()))
       .addButton((b) => b.setButtonText("刷新登录态").onClick(async () => {
         b.setDisabled(true);
@@ -7545,19 +7488,19 @@ class VnsSettingTab extends PluginSettingTab {
           new Notice(`读取失败：${(e && e.message) || e}`, 8000);
         } finally { b.setDisabled(false); }
       }));
-    new Setting(sec("fav")).setName("B站收藏笔记目录").setDesc("默认放在上方「收藏笔记目录」下的 B站收藏/<收藏夹名>/；留空就用收藏笔记目录")
+    new Setting(sec("fav")).setName("B站收藏笔记目录").setDesc("")
       .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
         .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
 
     // ---------- ⑤ 模型 API ----------
     new Setting(sec("api")).setName("使用 magpie 路由")
-      .setDesc("直连本机 magpie 网关（OpenAI 兼容），无需 API Key；开启后优先走 magpie，下面的直连配置保留，关掉开关即切回直连")
+      .setDesc("")
       .addToggle((t) => t.setValue(!!s.magpieEnabled).onChange(async (v) => { s.magpieEnabled = v; await this.plugin.saveSettings(); this.display(); }));
     if (s.magpieEnabled) {
-      text("api", "magpie 地址", "magpieBaseUrl", "本机 magpie 网关的 OpenAI 兼容入口",
+      text("api", "magpie 地址", "magpieBaseUrl", "",
         "http://127.0.0.1:3425/v1");
       // 模型选择：下拉列表 + 刷新按钮
-      const modelSetting = new Setting(sec("api")).setName("magpie 模型").setDesc("选择路由组或具体模型");
+      const modelSetting = new Setting(sec("api")).setName("magpie 模型").setDesc("");
       const select = modelSetting.controlEl.createEl("select", { cls: "dropdown vns-model-select" });
       const currentModel = s.magpieModel || "auto/deepseek-v4.1-flash";
       const cachedModels = (this.plugin.magpieModels || []);
@@ -7591,7 +7534,7 @@ class VnsSettingTab extends PluginSettingTab {
         finally { b.setDisabled(false); b.setButtonText("刷新"); }
       }));
 
-      new Setting(sec("api")).setName("测试 magpie 连接").setDesc("发一条最小请求，确认网关可用")
+      new Setting(sec("api")).setName("测试 magpie 连接").setDesc("")
         .addButton((b) => b.setButtonText("测试").onClick(async () => {
           b.setDisabled(true);
           try {
@@ -7602,13 +7545,12 @@ class VnsSettingTab extends PluginSettingTab {
         }));
     }
     {
-      sub("api", "直连模型服务（OpenAI 兼容）", "粘贴服务商给的 API Key 即可接入；密钥用系统钥匙串加密后只存本机，插件不上传");
-      text("api", "Base URL", "llmBaseUrl", "OpenAI 兼容接口地址，例如 https://api.deepseek.com/v1", "https://api.deepseek.com/v1");
-      secretSetting("api", "API Key", "llmApiKey",
-        "加密保存到本机（Windows DPAPI / macOS 钥匙串），只有本机客户端能解；插件不上传、也不回显明文");
-      modelSetting("api", "对话模型", "llmModel", "用于摘要 / 翻译 / 拆书 / Canvas；点「刷新」从服务商拉取模型列表");
-      modelSetting("api", "视觉模型", "visionModel", "用于 OCR；留空则 OCR 不可用");
-      new Setting(sec("api")).setName("测试模型连接").setDesc("发一条最小请求，确认 Base URL / Key / 模型名可用")
+      sub("api", "直连模型服务（OpenAI 兼容）", "");
+      text("api", "Base URL", "llmBaseUrl", "", "https://api.deepseek.com/v1");
+      secretSetting("api", "API Key", "llmApiKey", "");
+      modelSetting("api", "对话模型", "llmModel", "");
+      modelSetting("api", "视觉模型", "visionModel", "");
+      new Setting(sec("api")).setName("测试模型连接").setDesc("")
         .addButton((b) => b.setButtonText("测试").onClick(async () => {
           b.setDisabled(true);
           try {
@@ -7677,29 +7619,18 @@ class VnsSettingTab extends PluginSettingTab {
       const ok = await copyTextToClipboard(lines.join("\n"));
       new Notice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
     };
-    new Setting(helpSec).setName("反馈邮箱").setDesc(`${FEEDBACK_MAIL} ｜ 附上复现步骤（视频链接 + 点了什么 + 报错文案）最好定位`)
-      .addButton((b) => b.setButtonText("复制").onClick(async () => {
-        const ok = await copyTextToClipboard(FEEDBACK_MAIL);
-        new Notice(ok ? `邮箱已复制：${FEEDBACK_MAIL}` : `邮箱：${FEEDBACK_MAIL}`, 6000);
-      }));
-
-    sub("help", "自查", "反馈前先看这几条，多数「不生效」都是重启就能解决");
-    new Setting(helpSec).setName("常见自查").setDesc("改了设置不生效？插件升级后需要重启 Obsidian（Ctrl+R 只重载界面，不会重载插件代码）");
-    new Setting(helpSec).setName("日志").setDesc("打开「帮助 → 开发者工具 → 控制台」，插件日志都以 [video-note-studio] / [vns] 开头，反馈时一起贴上更快");
-    new Setting(helpSec).setName("当前版本").setDesc(`Video Note Studio ${(this.plugin.manifest && this.plugin.manifest.version) || "?"}`);
-
     // 使用习惯统计：原来塞在「笔记与目录」分区，和目录/播放器混在一起，挪到这里
-    sub("help", "使用习惯统计", "把常用操作统计成一份笔记，供后续改进参考；只记操作计数，不记笔记内容");
-    toggle("help", "记录使用习惯", "habitEnabled", "把插件里的常用操作统计成一份笔记，供后续改进参考");
-    text("help", "习惯笔记路径", "habitNote", "使用习惯统计写入的 Markdown 文件路径", "_meta/使用习惯.md");
+    sub("help", "使用习惯统计", "");
+    toggle("help", "记录使用习惯", "habitEnabled", "");
+    text("help", "习惯笔记路径", "habitNote", "", "_meta/使用习惯.md");
     new Setting(helpSec).setName("AI 分析使用习惯")
-      .setDesc("让模型读一遍操作统计，输出「使用画像 / 高频路径 / 摩擦点 / 改进建议」，并写进上面的习惯笔记（没配模型就只写统计）")
+      .setDesc("")
       .addButton((b) => b.setButtonText("生成分析").setCta().onClick(async () => {
         b.setDisabled(true);
         try { await this.plugin.writeHabitNote(); } catch (e) { new Notice(`生成失败：${(e && e.message) || e}`, 9000); }
         finally { b.setDisabled(false); }
       }));
-    new Setting(helpSec).setName("清空使用习惯").setDesc("只清空统计数据，不删除已生成的笔记")
+    new Setting(helpSec).setName("清空使用习惯").setDesc("")
       .addButton((b) => b.setButtonText("清空").setWarning().onClick(async () => {
         s.habits = { counters: {}, events: [] };
         await this.plugin.saveSettings();
@@ -9000,7 +8931,7 @@ class VideoNoteStudio extends Plugin {
   async openPlayer(silent) {
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
     if (!leaf) {
-      const mode = this.settings.playerSplit === "window" ? "window" : this.settings.playerSplit === "tab" ? "tab" : "split";
+      const mode = "split";   // 播放器固定分屏打开（原设置项已删除）
       leaf = this.app.workspace.getLeaf(mode);
       await leaf.setViewState({ type: VIEW_TYPE_PLAYER, active: !silent });
     }
@@ -10940,7 +10871,7 @@ class VideoNoteStudio extends Plugin {
     if (this.settings.favPrefetch === false) return { ok: true, skipped: "off" };
     if (!wv) return { ok: false, skipped: "no-wv" };
     if (this._favPrefetchBusy) return { ok: true, skipped: "busy" };
-    if (this.settings.favApiShortcut !== false && Number(this._favApiDownUntil || 0) > Date.now()) {
+    if (Number(this._favApiDownUntil || 0) > Date.now()) {
       return { ok: true, skipped: "api-down" };   // 直连刚失败过，别让预取白白占着签名器等 30 秒
     }
     this._favPrefetchBusy = true;
@@ -11825,7 +11756,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 调 __vnsApi：先试不带签名的精简参数，不行再退回签名路径；成败都记 probe，便于判断风控口味 */
   async callDouyinApi(wv, path, extra) {
-    const plainOn = this.settings.favApiPlain !== false && Number(this._favPlainDownUntil || 0) < Date.now();
+    const plainOn = Number(this._favPlainDownUntil || 0) < Date.now();
     if (!plainOn) return this.rawCallDouyinApi(wv, path, extra);
     const r1 = await this.rawCallDouyinApi(wv, path, Object.assign({}, extra || {}, { __plain: true }));
     if (r1 && r1.ok) {
@@ -11868,7 +11799,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 确保页面装好请求器：精简参数模式不需要签名器，装一次就够；否则等签名器就绪（最多 3 次 / 45 秒） */
   async ensureDouyinApi(wv, waitMs) {
-    const plainOn = this.settings.favApiPlain !== false && Number(this._favPlainDownUntil || 0) < Date.now();
+    const plainOn = Number(this._favPlainDownUntil || 0) < Date.now();
     let last = null;
     if (plainOn) {
       last = await this.installDouyinApi(wv).catch((e) => ({ ok: false, err: String((e && e.message) || e) }));
@@ -12066,15 +11997,14 @@ class VideoNoteStudio extends Plugin {
       body.push(...item.imgs.slice(0, 9).map((u) => `![](${u})`), "");
     }
 
-    // 深度笔记按 概要 → 章节 → 要点 → 关键概念 → 金句 → 行动清单 排列，缺哪节就跳过
+    // 深度笔记按 章节 → 要点 → 关键概念 → 金句 → 行动清单 排列，缺哪节就跳过
+    // 概要不写进正文：它只进 .vns/panels 面板数据，在播放器下方显示
     const sec = splitSections(extra.summary || "");
     const sp = splitSummary(extra.summary || "");
     const outline = sec.get("章节", "大纲");
     const hasSummary = Boolean(sp.overview || sp.points || outline);
-    if (sp.overview) body.push("## 概要", "", sp.overview.trim(), "");
-    // 时间戳只放播放器面板，正文只留提炼；想在正文里带时间戳可在设置打开
-    const bodyTs = this.settings.noteBodyTs === true;
-    const fmtPts = (t) => (bodyTs ? this.tagFavPoints(t, url) : this.plainPoints(t));
+    // 时间戳只放播放器面板（固定行为，正文只留提炼文字）
+    const fmtPts = (t) => this.plainPoints(t);
     if (outline) body.push("## 章节", "", fmtPts(outline), "");
     if (sp.points) body.push("## 要点", "", fmtPts(sp.points), "");
     const concept = sec.get("概念", "关键概念", "概念/术语");
@@ -12738,12 +12668,6 @@ class VideoNoteStudio extends Plugin {
       });
     } catch (e) { /* ignore */ }
     return this._mediaProxyPort;
-  }
-
-  /** 本机服务的查询串令牌；供所有 127.0.0.1 地址拼接 */
-  async proxyTokenParam() {
-    await this.ensureMediaProxy();
-    return "t=" + this._proxyToken;
   }
 
   /** 把 CDN 地址换成走本机代理的地址 */
@@ -13759,19 +13683,7 @@ class VideoNoteStudio extends Plugin {
       material = body.slice(0, 20000);
     }
 
-    const defaultAsk = withTs
-      ? "请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：\n" +
-        "## 概要\n3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。\n" +
-        "## 章节\n3-8 行，每行 `- [mm:ss] 小标题 — 一句话说明这一段讲了什么`，时间必须取自材料里出现过的 [mm:ss]，不要编造。\n" +
-        "## 要点\n6-10 条，每条 1-2 句，写具体观点/步骤/数字/结论，禁止「介绍了…」这类空话；每条以 [mm:ss] 开头，时间只能取自材料。\n" +
-        "## 概念\n2-6 行，每行 `- **术语**：一句话解释`（材料里出现的工具、方法、专有名词）。\n" +
-        "## 金句\n1-4 行，每行 `> 原话`（值得原样保留的判断或结论，必须是材料里的原话）。\n" +
-        "## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。"
-      : "请只输出下面这些小节（没有内容的小节整节省略）：\n" +
-        "## 概要\n2-4 句：这段内容到底在讲什么。\n" +
-        "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n" +
-        "## 概念\n2-6 行，每行 `- **术语**：一句话解释`。\n" +
-        "## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";
+    const defaultAsk = withTs ? DEFAULT_PROMPT_DEEP_TS : DEFAULT_PROMPT_DEEP_ARTICLE;
     // 设置里改过就用自定义模板；空着用上面的内置模板。视频 / 文章各用各的模板，互不影响
     const custom = isArticle ? this.settings.promptDeepArticle : this.settings.promptDeep;
     const ask = String(custom || "").trim() || defaultAsk;
@@ -14322,7 +14234,7 @@ class VideoNoteStudio extends Plugin {
       new Notice(`补全 ${f.basename}…`, 1500);
       const transcript = await this.fetchTranscript(link);
       if (!transcript.length) continue;
-      const section = ["", "## 时间戳", "", ...transcript.map(([t, s]) => `- [${fmtTime(t)}](${tsLink(link, t, this.settings.timestampMode)}) ${s}`), ""].join("\n");
+      const section = ["", "## 时间戳", "", ...transcript.map(([t, s]) => `- [${fmtTime(t)}](${tsLink(link, t, "inapp")}) ${s}`), ""].join("\n");
       await this.app.vault.process(f, (d) => `${d.trimEnd()}\n${section}`);
       done += 1;
     }

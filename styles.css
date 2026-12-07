@@ -1496,20 +1496,23 @@ select.vns-model-select {
   appearance: none;
   -webkit-appearance: none;
   height: var(--vns-control-h);
-  max-width: 240px;
-  min-width: 140px;
+  width: 240px;            /* 所有模型下拉统一一个长度 */
+  box-sizing: border-box;
   padding: 0 26px 0 10px;
   border-radius: var(--vns-radius-s);
   font-size: var(--vns-fs-smaller);
   background-color: var(--background-secondary);
   color: var(--text-normal);
   border: 1px solid var(--background-modifier-border);
+  text-align: center;
+  text-align-last: center; /* 框内文字居中 */
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23999' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
   background-size: 12px 12px;
   transition: border-color var(--vns-speed) var(--vns-ease);
 }
+select.vns-model-select option { text-align: center; }
 .vns-model-select:focus,
 .vns-model-select:focus-visible {
   outline: none;
@@ -2443,4 +2446,60 @@ select.vns-model-select {
 .workspace-leaf-content:has(> .view-content > .vns-root) .view-header .view-header-nav-buttons,
 .workspace-leaf-content:has(> .view-content > .vns-root) .view-header .view-actions {
   height: 30px;
+}
+
+/* ==================== 26. 压掉核心 button 的 min-height（行距问题的最终根源） ==================== */
+/* 核心 button 有 min-height: var(--input-height)（36px）：我们写的 height: 26/30px 全被它撑爆，
+   按钮实际渲染 36px 高（46 物理px）——这就是"按钮怎么改都看不到变化"的根源 */
+.vns-btn, .vns-ctl-btn, .vns-url,
+.vns-btn-group .clickable-icon,
+.vns-fav-tools button, .vns-fav-foot button, .vns-fav-actions button,
+.vns-fav-card-actions button, .vns-note-bar button,
+.vns-fav-icon-btn, .vns-fav-hub-tab, .vns-set-nav-btn,
+.vns-pdf-bar button, .vns-actionbar .vns-btn {
+  min-height: 0;
+}
+
+/* ==================== 27. 设置页控件高度统一（压掉核心 min-height: 36px） ==================== */
+/* Setting 组件生成的按钮/输入/下拉不带 .vns-btn 类，核心 button/input 的
+   min-height: var(--input-height)（36px）把它们撑高——"背景框太高"的根源 */
+.vns-settings .setting-item button,
+.vns-settings .setting-item input:not([type="checkbox"]):not([type="textarea"]),
+.vns-settings .setting-item select {
+  min-height: 0;
+  height: var(--vns-control-h);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* ==================== 28. 设置项卡片压扁（核心 1.15 卡片化 padding 16px 太厚） ==================== */
+/* Obsidian 1.15 起设置项原生卡片化：background + padding: var(--size-4-4)（16px），
+   卡片高度 = 内容 + 32px——用户要求压薄。只作用于本插件设置页 */
+/* 一个大类一块卡片：卡片是 .vns-set-group 容器（标题在框外），
+   组内设置项透明，项间细分隔线 */
+.vns-settings .vns-set-group {
+  background: var(--setting-items-background, var(--background-secondary));
+  border: var(--setting-items-border-width, 1px) solid var(--setting-items-border-color, var(--background-modifier-border));
+  border-radius: var(--setting-items-radius, var(--vns-radius-m));
+  padding: 4px 0 2px;
+  margin-bottom: 14px;
+}
+
+.vns-settings .vns-set-group .setting-item {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 7px 14px;
+  margin-bottom: 0;
+  align-items: center;
+}
+.vns-settings .vns-set-group .setting-item + .setting-item {
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+/* ==================== 29. 提示词模板 textarea 加宽 ==================== */
+.vns-settings .setting-item .vns-prompt-area {
+  width: 460px;
+  min-width: 460px;
+  max-width: 460px;
 }
