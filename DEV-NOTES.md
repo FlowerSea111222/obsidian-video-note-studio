@@ -564,3 +564,17 @@ wrap.addEventListener("mouseleave", () => { clearTimeout(idleTimer); wrap.remove
 
 自检：`obsidian://vns?cmd=ctlauto&u=<视频链接>`（需开发诊断模式）→ `%TEMP%\vns-ctlauto.json`，
 输出 `idleTimeline`（每 250ms 采一次，期望 `00000111111`）、`afterLeave`、`barHoverIdle` 等，实测 `pass: true`。
+
+### 13.1 正文播放器：原生控件条换自绘（1.1.30）
+
+`renderNotePlayer()` 原来用 `createEl("video", { attr: { controls: "controls" } })`。Chromium 内置控件条的显隐是
+内部逻辑：**只有播放中、且鼠标离开视频元素**才淡出，暂停就常驻；DOM 里也没有可操作的 panel 节点，
+`::-webkit-media-controls-panel { opacity: 0 }` 之类的 CSS 不可靠。所以只改右侧播放器的自绘条并没有解决这处。
+
+改法：去掉 `controls`，在同一 `.vns-note-stage` 里加 `.vns-note-ctl`（进度条 `.vns-note-prog` + 一行按钮），
+用 `stage.is-ctl-idle` 类控制淡出（CSS 在 styles.css 第 15 节），逻辑与右侧播放器完全一致：
+`mousemove` 唤醒 + 1.5s 计时、`mouseleave` 立即收起、`ctl` 悬停不收、`:focus-within` 强显。
+
+自检：`obsidian://vns?cmd=notectl`（需开发诊断模式）→ `%TEMP%\vns-notectl.json`。它会临时建一篇
+`_meta/vns-notectl-test.md`（带 ```vns-player 围栏）打开来测，测完删除。实测
+`nativeControls:false, progBar:true, buttons:3, idleTimeline:"00000111111", afterLeave:true, pass:true`。

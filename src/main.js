@@ -9344,7 +9344,7 @@ class VideoNoteStudio extends Plugin {
     // 诊断/自检类命令会把本机信息写到磁盘，必须先在设置里打开「开发诊断模式」。
     // 否则任意 Markdown 链接或外部页面只要拼一个 vns:// 就能触发抓取与落盘。
     const DEBUG_CMDS = new Set(["upgrade", "playerdom", "playerprobe", "folderpage", "folderapi",
-      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto"]);
+      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto", "notectl"]);
     const cmd = (params && params.cmd) || "";
     if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
       new Notice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
@@ -9355,6 +9355,7 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "playerprobe") { await this.runPlayerProbe(params.id); return; }
     if (params && params.cmd === "perfprobe") { await this.runPlayPerfProbe(params.id); return; }
     if (params && params.cmd === "ctlauto") { await this.runCtlAutoProbe(params.u || ""); return; }
+    if (params && params.cmd === "notectl") { await this.runNoteCtlProbe(); return; }
     if (params && params.cmd === "folderpage") { await this.runFolderPageProbe(); return; }
     if (params && params.cmd === "folderapi") { await this.runFolderApiProbe(); return; }
     if (params && params.cmd === "favswitch") { await this.runFavSwitchSelftest(Number(params.i)); return; }
@@ -9627,8 +9628,22 @@ class VideoNoteStudio extends Plugin {
   async renderNotePlayer(src, el) {
     const wrap = el.createDiv({ cls: "vns-note-player" });
     const stage = wrap.createDiv({ cls: "vns-note-stage" });
-    const video = stage.createEl("video", { attr: { controls: "controls", playsinline: "playsinline", preload: "metadata" } });
-    video.setAttribute("controls", "");
+    // 不用原生 controls：Chromium 内置控件条只在「播放中且鼠标离开视频」时才会自己淡出，
+    // 暂停就永远挂在画面上，也没法用 CSS 关掉。这里整套自绘，显隐才可控。
+    const video = stage.createEl("video", { attr: { playsinline: "playsinline", preload: "metadata" } });
+    const ctl = stage.createDiv({ cls: "vns-note-ctl" });
+    const prog = ctl.createDiv({ cls: "vns-note-prog" });
+    const progFill = prog.createDiv({ cls: "vns-note-prog-fill" });
+    const row = ctl.createDiv({ cls: "vns-note-row" });
+    const playBtn = row.createEl("button", { cls: "vns-note-btn", attr: { "aria-label": "播放 / 暂停" } });
+    setCtlIcon(playBtn, "play");
+    const timeEl = row.createSpan({ cls: "vns-note-time", text: "0:00 / 0:00" });
+    row.createDiv({ cls: "vns-note-spacer" });
+    const muteBtn = row.createEl("button", { cls: "vns-note-btn", attr: { "aria-label": "静音" } });
+    setCtlIcon(muteBtn, "volume-2");
+    const vol = row.createEl("input", { cls: "vns-note-vol", attr: { type: "range", min: "0", max: "100", value: "100", "aria-label": "音量" } });
+    const fsBtn = row.createEl("button", { cls: "vns-note-btn", attr: { "aria-label": "全屏" } });
+    setCtlIcon(fsBtn, "maximize");
     const bar = wrap.createDiv({ cls: "vns-note-bar" });
     const hint = bar.createSpan({ cls: "vns-note-hint", text: "" });
     const refresh = bar.createEl("button", { text: "刷新链接" });
@@ -9686,6 +9701,75 @@ class VideoNoteStudio extends Plugin {
       hint.setText("播放失败：直链可能已过期，点「刷新链接」重新取");
     });
     refresh.onclick = () => { tried = 0; load(true); };
+
+    // ---- 自绘控制条：播放/暂停、进度、时间、音量、全屏 ----
+    const paint = () => {
+      const dur = isFinite(video.duration) ? video.duration : 0;
+      const cur = video.currentTime || 0;
+      progFill.style.width = dur ? `${Math.min(100, (cur / dur) * 100)}%` : "0%";
+      timeEl.setText(`${fmtTime(cur)} / ${dur ? fmtTime(dur) : "0:00"}`);
+    };
+    const togglePlay = () => {
+      if (video.paused) video.play().catch(() => {});
+      else video.pause();
+    };
+    playBtn.onclick = (ev) => { ev.preventDefault(); togglePlay(); };
+    muteBtn.onclick = (ev) => {
+      ev.preventDefault();
+      video.muted = !video.muted;
+      setCtlIcon(muteBtn, video.muted ? "volume-x" : "volume-2");
+    };
+    vol.oninput = () => {
+      const v = Number(vol.value) / 100;
+      video.volume = v;
+      video.muted = v === 0;
+      setCtlIcon(muteBtn, video.muted ? "volume-x" : "volume-2");
+    };
+    fsBtn.onclick = (ev) => {
+      ev.preventDefault();
+      try {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else stage.requestFullscreen();
+      } catch (e) { /* ignore */ }
+    };
+    video.addEventListener("click", togglePlay);
+    video.addEventListener("dblclick", (ev) => { ev.preventDefault(); fsBtn.onclick(ev); });
+    video.addEventListener("play", () => setCtlIcon(playBtn, "pause"));
+    video.addEventListener("pause", () => setCtlIcon(playBtn, "play"));
+    video.addEventListener("timeupdate", paint);
+    video.addEventListener("durationchange", paint);
+    video.addEventListener("progress", paint);
+    video.addEventListener("loadedmetadata", paint);
+    let dragging = false;
+    const seekAt = (ev) => {
+      const r = prog.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
+      if (isFinite(video.duration)) video.currentTime = ratio * video.duration;
+      paint();
+    };
+    prog.addEventListener("mousedown", (ev) => { dragging = true; seekAt(ev); ev.preventDefault(); });
+    window.addEventListener("mousemove", (ev) => { if (dragging) seekAt(ev); });
+    window.addEventListener("mouseup", () => { dragging = false; });
+
+    // ---- 自动隐藏：光标静止 1.5s 或移出播放区就收起；停在控制条上不收 ----
+    let idleTimer = null;
+    let overCtl = false;
+    const hideCtl = () => { clearTimeout(idleTimer); stage.addClass("is-ctl-idle"); };
+    const wakeCtl = () => {
+      stage.removeClass("is-ctl-idle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { if (!overCtl && !dragging) hideCtl(); }, 1500);
+    };
+    stage.addEventListener("mousemove", wakeCtl);
+    stage.addEventListener("mousedown", wakeCtl);
+    stage.addEventListener("mouseleave", hideCtl);
+    ctl.addEventListener("mouseenter", () => { overCtl = true; stage.removeClass("is-ctl-idle"); clearTimeout(idleTimer); });
+    ctl.addEventListener("mouseleave", () => { overCtl = false; wakeCtl(); });
+    video.addEventListener("play", wakeCtl);
+    video.addEventListener("pause", wakeCtl);
+    stage.addClass("is-ctl-idle");
+    paint();
+
     if (hot) {
       // 已经有画面：缓存超过软期限时后台刷新，用户无感
       if (Date.now() - Number(hot.at || 0) > PLAY_CACHE_SOFT) setTimeout(() => { load(true).catch(() => {}); }, 1200);
@@ -9925,6 +10009,74 @@ class VideoNoteStudio extends Plugin {
       out.error = String((e && e.message) || e);
     }
     try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-ctlauto.json"), JSON.stringify(out, null, 2)); } catch (e) { /* ignore */ }
+    return out;
+  }
+
+  /** 正文播放器自检：确认原生控件已去掉、自绘控制条能自动隐藏 */
+  async runNoteCtlProbe() {
+    const out = { codeVersion: "notectl-r1", at: new Date().toISOString() };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    try {
+      // 库里可能已经被清空，所以临时造一篇带 ```vns-player 的笔记来测，测完删掉
+      const tmpPath = "_meta/vns-notectl-test.md";
+      let file = this.app.vault.getAbstractFileByPath(tmpPath);
+      if (!file) {
+        const folder = this.app.vault.getAbstractFileByPath("_meta");
+        if (!folder) { try { await this.app.vault.createFolder("_meta"); } catch (e) { /* 已存在 */ } }
+        file = await this.app.vault.create(tmpPath,
+          "# 控制条自检\n\n```vns-player\nhttps://www.douyin.com/video/7714723097256971563\n```\n");
+      }
+      out.file = file.path;
+      {
+        await this.app.workspace.getLeaf(false).openFile(file);
+        await sleep(3000);
+        const players = Array.from(document.querySelectorAll(".vns-note-player"));
+        out.playerCount = players.length;
+        const pv = players[players.length - 1];
+        out.live = !!(pv && pv.isConnected);
+        if (!pv) out.error = "正文播放器没渲染出来";
+        else {
+          const stage = pv.querySelector(".vns-note-stage");
+          const ctl = pv.querySelector(".vns-note-ctl");
+          const video = pv.querySelector("video");
+          out.hasStage = !!stage; out.hasCtl = !!ctl; out.hasVideo = !!video;
+          out.nativeControls = !!(video && video.hasAttribute("controls"));   // 期望 false
+          out.progBar = !!(pv.querySelector(".vns-note-prog-fill"));
+          out.buttons = Array.from(pv.querySelectorAll(".vns-note-btn")).length; // 期望 3
+          const idle = () => !!(stage && stage.classList.contains("is-ctl-idle"));
+          out.idleAtStart = idle();
+
+          stage.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+          const samples = [];
+          for (let i = 0; i < 11; i++) { await sleep(250); samples.push(idle() ? 1 : 0); }
+          out.idleTimeline = samples.join("");
+          out.afterMove = samples[0] === 1;   // 期望 false
+
+          stage.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+          await sleep(60);
+          out.beforeLeave = idle();           // 期望 false
+          stage.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+          await sleep(120);
+          out.afterLeave = idle();            // 期望 true
+
+          ctl.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+          await sleep(1700);
+          out.ctlHoverIdle = idle();           // 期望 false
+
+          out.cssOpacity = (() => { try { return getComputedStyle(ctl).opacity; } catch (e) { return ""; } })();
+          out.pass = out.nativeControls === false && out.progBar && out.buttons === 3
+            && out.afterMove === false && /^0+1+$/.test(out.idleTimeline || "")
+            && out.afterLeave === true && out.ctlHoverIdle === false;
+        }
+      }
+      try {
+        const tf = this.app.vault.getAbstractFileByPath("_meta/vns-notectl-test.md");
+        if (tf) await this.app.vault.delete(tf, true);
+      } catch (e) { /* ignore */ }
+    } catch (e) {
+      out.error = String((e && e.message) || e);
+    }
+    try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-notectl.json"), JSON.stringify(out, null, 2)); } catch (e) { /* ignore */ }
     return out;
   }
 

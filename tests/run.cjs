@@ -671,6 +671,22 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && !/\.vns-player:hover \.vns-ctl/.test(css)
     && /\.vns-player\.vns-ui-idle \.vns-ctl \{ opacity: 0;/.test(css));
 
+  /* ---------------- R18 正文播放器：去掉原生控件，自绘进度条 ---------------- */
+  ok("R18 正文播放器不再用原生 controls",
+    /const video = stage\.createEl\("video", \{ attr: \{ playsinline/.test(src)
+    && !/createEl\("video", \{ attr: \{ controls:/.test(src)
+    && /out\.nativeControls === false/.test(src));
+  ok("R18 自绘进度条 + 播放/静音/全屏三个按钮",
+    /\.vns-note-ctl/.test(src) && /\.vns-note-prog-fill/.test(src)
+    && /createEl\("button", \{ cls: "vns-note-btn"/.test(src));
+  ok("R18 正文控制条同样 1.5s / 移出自隐藏，悬停控制条不收",
+    /idleTimer = setTimeout\(\(\) => \{ if \(!overCtl && !dragging\) hideCtl\(\); \}, 1500\);/.test(src)
+    && /stage\.addEventListener\("mouseleave", hideCtl\);/.test(src)
+    && /ctl\.addEventListener\("mouseenter", \(\) => \{ overCtl = true;/.test(src));
+  ok("R18 正文控制条隐藏态有 CSS，键盘 focus-within 仍显形",
+    /\.vns-note-player \.vns-note-stage\.is-ctl-idle \.vns-note-ctl \{/.test(css)
+    && /\.vns-note-player \.vns-note-stage:focus-within \.vns-note-ctl \{ opacity: 1;/.test(css));
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
