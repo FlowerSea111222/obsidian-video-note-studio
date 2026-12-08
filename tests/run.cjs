@@ -631,6 +631,28 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R15 播放器路线没拿到真直链时用详情接口兜底",
     /isRealPlayUrl\(cap\.mediaUrl\) \? cap\.mediaUrl : ""/.test(src) && /播放器只抓到占位片/.test(src));
 
+  /* ---------------- R16 打开笔记提速：直链缓存 + 预热 + 不阻塞渲染 ---------------- */
+  ok("R16 直链有 20 分钟缓存（内存 + 磁盘）",
+    /const PLAY_CACHE_TTL = 20 \* 60 \* 1000/.test(src)
+    && /playCachePath\(\) \{ return "\.vns\/douyin-play-cache\.json"; \}/.test(src)
+    && /async putPlayCache\(id, data\)/.test(src)
+    && /async loadPlayCache\(\)/.test(src));
+  ok("R16 缓存偏旧时先返回旧直链、后台刷新",
+    /const PLAY_CACHE_SOFT = 5 \* 60 \* 1000/.test(src)
+    && /resolveDouyinPlay\(key, \{ force: true \}\)\.catch/.test(src));
+  ok("R16 同一作品的并发解析合并成一个请求",
+    /_playInflight\.has\(key\)\) return this\._playInflight\.get\(key\)/.test(src)
+    && /_playInflight\.set\(key, task\)/.test(src));
+  ok("R16 启动时预热取直链的隐藏 webview",
+    src.includes("// 预热「取直链」用的隐藏 webview")
+    && /ensureHiddenWv\(\)\.catch\(\(\) => \{\}\); \}, 4000\);/.test(src));
+  ok("R16 正文播放器命中缓存立刻出画面，不等网络",
+    /hot = idm \? this\.playCached\(idm\) : null/.test(src)
+    && /video\.src = hot\.urls\[0\]/.test(src)
+    && /缓存直链，秒开/.test(src));
+  ok("R16 file-open 防抖 400ms，先渲染笔记再开播放器",
+    /_autoOpenTimer = setTimeout\(\(\) => \{\n\s+if \(this\.app\.workspace\.getActiveFile\(\) !== file\) return;/.test(src));
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }

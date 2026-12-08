@@ -476,3 +476,28 @@ python asr_bridge.py --url <视频页> --media-url <直链> --referer https://ww
 ```
 
 拿 `urlsFull[0]`（548 字符）直接跑桥 → 6 段中文逐字稿，`device: "cpu"`。
+
+## 11. 打开笔记提速：直链缓存 + 预热 + 晚开播放器（2026-12-08）
+
+打开一篇抖音笔记原来要等 4–8 秒（右侧播放器一直空着、下面的概要/时间戳也跟着晚出来），拆开看是四件事叠在一起：
+
+1. 每次打开都**重新解析直链**（页内 fetch 走 `aweme/detail`，网络好的时候也要 300–800ms，差的时候几秒）；
+2. 解析前要**建隐藏 webview 并等它加载完抖音**（首次 5–10 秒，`waitFavSigner` 最多等 60 秒）；
+3. 正文里的 ```` ```vns-player ```` 代码块和右侧播放器**各自解析一次**，同一作品重复请求；
+4. `file-open` 里立刻 `playVideoUrl()`，和笔记首屏渲染**抢主线程**。
+
+对应的四个改动（都在 `src/main.js`）：
+
+- **直链缓存**：`PLAY_CACHE_TTL = 20 分钟`、`PLAY_CACHE_SOFT = 5 分钟`；内存 `this._playCache` + 磁盘 `.vns/douyin-play-cache.json`（`{id: {at, urls, cover, dur, desc, author}}`）。命中直接返回。
+- **软过期**：缓存超过 5 分钟时**先返回旧直链**让画面立刻出来，同时 `resolveDouyinPlay(id, {force:true})` 在后台刷新（抖音直链 1–2 小时才真失效，5 分钟就重取纯属浪费）。
+- **并发去重**：`this._playInflight`（Map<id, Promise>），正文播放器和右侧播放器同时要同一个 id 时只发一次请求。
+- **预热**：`onLayoutReady` 里 4 秒后 `ensureHiddenWv()`，把隐藏 webview 提前拉起来（原来只在用户点开笔记时才建）。
+- **不阻塞**：`file-open` 改成 400ms 防抖 + 切走就不开（`getActiveFile() !== file` 直接 return），先把笔记渲染出来再开播放器；正文播放器命中缓存时**同步**设 `poster` + `src`，没命中才 `setTimeout(..., 30)` 去解析。
+
+实测（`obsidian://vns?cmd=perfprobe&id=<id>`，需 debugMode，结果写 `%TEMP%\vns-perf.json`）：
+
+```json
+{ "prewarmMs": 0, "signer": true, "coldMs": 393, "coldUrls": 8, "warmMs": 0, "warmUrls": 8, "cached": true, "cachedCover": true }
+```
+
+`coldMs` 是**已经预热好**之后强刷一次的真实网络耗时（393ms）；`warmMs: 0` 是缓存命中——打开同一篇笔记第二次起是 0 延迟，连封面都不用等。测试加 R16 六项（缓存/软过期/inflight/预热/秒开/防抖），共 172 项全绿。

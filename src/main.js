@@ -2335,6 +2335,11 @@ function isRealPlayUrl(u) {
   return typeof u === "string" && /^https?:/i.test(u) && u.indexOf("douyin-pc-web/") < 0 && u.indexOf("/uuu_") < 0;
 }
 
+/** 抖音直链缓存有效期：20 分钟内直接复用（抖音直链通常 1-2 小时后失效） */
+const PLAY_CACHE_TTL = 20 * 60 * 1000;
+/** 超过这个时间先返回旧直链秒开，同时在后台刷新 */
+const PLAY_CACHE_SOFT = 5 * 60 * 1000;
+
 const VIEW_TYPE_PLAYER = "vns-player";
 
 /** 抖音 webview 用独立持久分区：登录态 / Cookie 跨重启保留 */
@@ -8470,8 +8475,13 @@ class VideoNoteStudio extends Plugin {
     this.bridgePath = this.resolveBridgePath();
     this.ensureBridgeFile();
     this.registerSourceClick();
+    // 先把笔记渲染出来，再开右侧播放器（400ms 防抖）：两件事不再抢主线程
     this.registerEvent(this.app.workspace.on("file-open", (file) => {
-      this.maybeAutoOpenPlayer(file).catch((e) => console.debug("[vns] 自动打开播放器失败", e));
+      clearTimeout(this._autoOpenTimer);
+      this._autoOpenTimer = setTimeout(() => {
+        if (this.app.workspace.getActiveFile() !== file) return;
+        this.maybeAutoOpenPlayer(file).catch((e) => console.debug("[vns] 自动打开播放器失败", e));
+      }, 400);
     }));
     this.addRibbonIcon("play-circle", "打开视频播放器", () => this.openPlayer());    this.addSettingTab(new VnsSettingTab(this.app, this));
     this.addRibbonIcon("bookmark", "我的收藏：选片生成笔记（抖音 / B站）", () => { this.openFavHub(); });
@@ -8521,6 +8531,8 @@ class VideoNoteStudio extends Plugin {
       }
       // 稍等启动稳定后预热收藏页：等用户真去点选片时，页面已经登录好了
       setTimeout(() => { try { this.warmFavWebviews(); } catch (e) { /* ignore */ } }, 8000);
+      // 预热「取直链」用的隐藏 webview：之后打开笔记只花一次 fetch 的时间
+      setTimeout(() => { this.ensureHiddenWv().catch(() => {}); }, 4000);
     });
     this.registerInterval(window.setInterval(() => this.maybeTimerSync(), 60 * 1000));
     this.registerEvent(this.app.vault.on("rename", (f, old) => this.reindexFile(f, old)));
@@ -9294,7 +9306,7 @@ class VideoNoteStudio extends Plugin {
     // 诊断/自检类命令会把本机信息写到磁盘，必须先在设置里打开「开发诊断模式」。
     // 否则任意 Markdown 链接或外部页面只要拼一个 vns:// 就能触发抓取与落盘。
     const DEBUG_CMDS = new Set(["upgrade", "playerdom", "playerprobe", "folderpage", "folderapi",
-      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset"]);
+      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe"]);
     const cmd = (params && params.cmd) || "";
     if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
       new Notice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
@@ -9303,6 +9315,7 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "upgrade") { const r = await this.upgradeDouyinNotes(); try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-upgrade.json"), JSON.stringify(r)); } catch (e) {} return; }
     if (params && params.cmd === "playerdom") { await this.runPlayerDomProbe(); return; }
     if (params && params.cmd === "playerprobe") { await this.runPlayerProbe(params.id); return; }
+    if (params && params.cmd === "perfprobe") { await this.runPlayPerfProbe(params.id); return; }
     if (params && params.cmd === "folderpage") { await this.runFolderPageProbe(); return; }
     if (params && params.cmd === "folderapi") { await this.runFolderApiProbe(); return; }
     if (params && params.cmd === "favswitch") { await this.runFavSwitchSelftest(Number(params.i)); return; }
@@ -9587,6 +9600,18 @@ class VideoNoteStudio extends Plugin {
       openBtn.remove();
     }
 
+    // 命中直链缓存：立刻出画面（封面 + 直链），解析放到空闲时再说
+    const idm = (/douyin\.com|iesdouyin\.com/.test(src)
+      ? ((src.match(/(?:video|note)\/(\d{6,})/) || src.match(/(\d{6,})/) || [])[1] || "")
+      : "");
+    let hot = null;
+    try { hot = idm ? this.playCached(idm) : null; } catch (e) { hot = null; }
+    if (hot) {
+      if (hot.cover) video.setAttribute("poster", hot.cover);
+      video.src = hot.urls[0];
+      hint.setText("已载入（缓存直链，秒开）");
+    }
+
     let lastUrls = [];
     let tried = 0;
     const load = async (silent) => {
@@ -9622,7 +9647,12 @@ class VideoNoteStudio extends Plugin {
       hint.setText("播放失败：直链可能已过期，点「刷新链接」重新取");
     });
     refresh.onclick = () => { tried = 0; load(true); };
-    await load(false);
+    if (hot) {
+      // 已经有画面：缓存超过软期限时后台刷新，用户无感
+      if (Date.now() - Number(hot.at || 0) > PLAY_CACHE_SOFT) setTimeout(() => { load(true).catch(() => {}); }, 1200);
+    } else {
+      setTimeout(() => { load(false).catch(() => {}); }, 30);
+    }
   }
 
   /** 给历史笔记补上正文播放器（只处理有 douyin_id 的笔记，幂等） */
@@ -9674,7 +9704,76 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 现取某个抖音作品的播放直链（新鲜，带签名），失败返回 {err} */
-  async resolveDouyinPlay(id) {
+  /** 直链缓存文件（内存 + 磁盘）：同一作品 20 分钟内复用，打开笔记秒出画面 */
+  playCachePath() { return ".vns/douyin-play-cache.json"; }
+
+  async loadPlayCache() {
+    if (this._playCache) return this._playCache;
+    this._playCache = new Map();
+    try {
+      const a = this.app.vault.adapter;
+      if (await a.exists(this.playCachePath())) {
+        const j = JSON.parse((await a.read(this.playCachePath())) || "{}");
+        for (const k of Object.keys(j || {})) {
+          const v = j[k];
+          if (v && v.at && Array.isArray(v.urls) && v.urls.length) this._playCache.set(String(k), v);
+        }
+      }
+    } catch (e) { /* 缓存坏了就当没有 */ }
+    return this._playCache;
+  }
+
+  playCached(id, maxAgeMs) {
+    const c = this._playCache && this._playCache.get(String(id));
+    if (!c || !Array.isArray(c.urls) || !c.urls.length) return null;
+    if (Date.now() - Number(c.at || 0) > (maxAgeMs || PLAY_CACHE_TTL)) return null;
+    return c;
+  }
+
+  async putPlayCache(id, data) {
+    if (!data || !Array.isArray(data.urls) || !data.urls.length) return;
+    try {
+      await this.loadPlayCache();
+      this._playCache.set(String(id), {
+        at: Date.now(), urls: data.urls.slice(0, 8), cover: data.cover || "",
+        dur: data.dur || 0, desc: data.desc || "", author: data.author || "",
+      });
+      const obj = {};
+      for (const [k, v] of this._playCache) obj[k] = v;
+      const a = this.app.vault.adapter;
+      if (!(await a.exists(".vns"))) await a.mkdir(".vns");
+      await a.write(this.playCachePath(), JSON.stringify(obj));
+    } catch (e) { console.debug("[vns] 直链缓存写入失败", e && e.message); }
+  }
+
+  /**
+   * 解析抖音直链（带缓存 + 并发去重）。
+   * 命中缓存直接返回：打开笔记时播放器立刻有画面；缓存偏旧时先给旧的，后台悄悄刷新。
+   */
+  async resolveDouyinPlay(id, opts) {
+    opts = opts || {};
+    const key = String(id || "");
+    if (!key) return { err: "no-id" };
+    await this.loadPlayCache();
+    const cached = this.playCached(key, opts.maxAge);
+    if (cached && !opts.force) {
+      if (Date.now() - Number(cached.at || 0) > PLAY_CACHE_SOFT
+        && !(this._playInflight && this._playInflight.has(key))) {
+        this.resolveDouyinPlay(key, { force: true }).catch(() => {});
+      }
+      return cached;
+    }
+    this._playInflight = this._playInflight || new Map();
+    if (this._playInflight.has(key)) return this._playInflight.get(key);
+    const task = this._resolveDouyinPlayRemote(key)
+      .then((r) => { if (r && !r.err) this.putPlayCache(key, r).catch(() => {}); return r; })
+      .finally(() => { try { this._playInflight.delete(key); } catch (e) { /* ignore */ } });
+    this._playInflight.set(key, task);
+    return task;
+  }
+
+  /** 真正去抖音页面里取一次直链（不走缓存） */
+  async _resolveDouyinPlayRemote(id) {
     const wv = await this.ensureHiddenWv();
     if (!this._hwvOk) return { err: "没连上抖音（请先在设置里扫码登录）" };
     const js = `(async () => {
@@ -9714,6 +9813,33 @@ class VideoNoteStudio extends Plugin {
     } catch (e) {
       return { err: String(e.message || e) };
     }
+  }
+
+  /** 自检：量一次「冷解析」和一次「缓存命中」，证明打开笔记不再等网络 */
+  async runPlayPerfProbe(id) {
+    const out = { id: String(id || ""), at: new Date().toISOString(), codeVersion: "perf-r1" };
+    const t0 = Date.now();
+    await this.ensureHiddenWv();
+    out.prewarmMs = Date.now() - t0;
+    out.signer = !!this._hwvOk;
+    if (!out.id) { out.err = "no-id"; nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-perf.json"), JSON.stringify(out, null, 2)); return out; }
+    try {
+      const t1 = Date.now();
+      const a = await this.resolveDouyinPlay(out.id, { force: true });
+      out.coldMs = Date.now() - t1;
+      out.coldUrls = ((a && a.urls) || []).length;
+      const t2 = Date.now();
+      const b = await this.resolveDouyinPlay(out.id);
+      out.warmMs = Date.now() - t2;
+      out.warmUrls = ((b && b.urls) || []).length;
+      out.cached = !!this.playCached(String(out.id));
+      out.cachedCover = !!(this.playCached(String(out.id)) || {}).cover;
+    } catch (e) {
+      out.err = String((e && e.message) || e);
+    }
+    nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-perf.json"), JSON.stringify(out, null, 2));
+    console.debug("[vns] perf", JSON.stringify(out));
+    return out;
   }
 
   /** 收藏夹 tab 的页面地址 */
