@@ -497,8 +497,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /restoreProgress\(/.test(src) && /playRate/.test(src) && /playProgress/.test(src));
   ok("R3 截帧入笔记", /async captureFrame\(/.test(src) && /saveFrameImage\(/.test(src)
     && /createBinary\(path, bytes\)/.test(src) && /toDataURL\("image\/png"\)/.test(src));
-  ok("R4 frontmatter 扩字段", /platform: \$\{platform\}/.test(src) && /duration: \$\{Math\.round\(dur\)\}/.test(src)
-    && /has_transcript:/.test(src) && /note_status:/.test(src) && /function platformOf\(/.test(src));
+  ok("R4 frontmatter 只留 title/source/author/tags", /const fm = \["---", `title: \$\{fmValue\(meta\.title\)\}`, `source: \$\{fmValue\(link\.url\)\}`\]/.test(src)
+    && !/has_transcript:/.test(src) && !/note_status:/.test(src) && !/platform: \$\{platform\}/.test(src));
   ok("R5 视频笔记索引页与 Anki 导出", /buildVideoNoteIndex\(/.test(src) && /exportQuotesToAnki\(/.test(src)
     && /视频笔记索引\.md/.test(src) && /Front,Back/.test(src));
   ok("R6 PDF 全文搜索与目录大纲", /getOutline\(\)/.test(src) && /doSearch\(/.test(src)
@@ -557,9 +557,9 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /view\.load\(url, 0, \{ reader: true \}\)/.test(src)
     && /resolveArticleUrl\(raw\)/.test(src)
     && /\["web", "weixin", "netdisk"\]\.includes\(hit\.kind\)/.test(src));
-  ok("S13 文章笔记只保留 title/source/author/tags", /const isArticleNote = \["web", "weixin", "netdisk"\]\.includes\(link\.kind\)/.test(src)
-    && /if \(!isArticleNote\) \{/.test(src)
-    && /fm\.push\("tags:"\)/.test(src));
+  ok("S13 所有笔记只保留 title/source/author/tags", /视频 \/ 文章笔记统一只保留 title \/ source \/ author \/ tags/.test(src)
+    && /fm\.push\("tags:"\)/.test(src)
+    && !/isArticleNote/.test(src));
   ok("S14 打开文章笔记时右侧自动打开阅读视图", /const article = video \? null : this\.resolveArticleUrl\(String\(raw\)\)/.test(src)
     && /if \(article\) await this\.openArticleReader\(url, \{ silent: true \}\)/.test(src)
     && /const silent = !!\(opts && opts\.silent\)/.test(src)

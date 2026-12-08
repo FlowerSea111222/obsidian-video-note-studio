@@ -203,6 +203,11 @@ MIT
 ## 更新日志
 
 
+### 1.1.24
+
+> 视频笔记也只留四个属性。
+
+- **frontmatter 统一**：视频笔记和文章笔记一样，只写 `title` / `source` / `author` / `tags`；不再写 `video_id` / `platform` / `duration` / `published` / `has_transcript` / `note_status` / `created`。收藏夹的可视化会自己从 `source` 推导平台，不受影响。
 ### 1.1.23
 
 > 文章笔记只留分析。

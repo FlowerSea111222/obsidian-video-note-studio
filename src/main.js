@@ -13972,29 +13972,12 @@ class VideoNoteStudio extends Plugin {
   }
 
   buildNote(link, meta, parts) {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
     const tags = ["videos"];
     if (this.settings.clipperCompat) tags.push(this.settings.clipperTags || "clippings");
 
-    // 字段刻意保持精简，但补上「能被 Dataview / Bases 筛」的几项：
-    // duration / platform / published / has_transcript / note_status
+    // 视频 / 文章笔记统一只保留 title / source / author / tags 四个属性
     const fm = ["---", `title: ${fmValue(meta.title)}`, `source: ${fmValue(link.url)}`];
     if (meta.author) fm.push(`author: [${fmValue(meta.author)}]`);
-    // 文章笔记（网页 / 公众号 / 网盘）只留 title / source / author / tags；
-    // 视频类才需要 video_id、platform、duration、published、has_transcript、note_status、created
-    const isArticleNote = ["web", "weixin", "netdisk"].includes(link.kind);
-    if (!isArticleNote) {
-      if (link.id) fm.push(`video_id: ${link.id}`);
-      const platform = platformOf(link);
-      if (platform) fm.push(`platform: ${platform}`);
-      const dur = Number(meta.duration || (link && link.duration) || 0);
-      if (dur > 0) fm.push(`duration: ${Math.round(dur)}`);
-      if (meta.published) fm.push(`published: ${fmValue(String(meta.published).slice(0, 32))}`);
-      fm.push(`has_transcript: ${(parts.transcript && parts.transcript.length) ? "true" : "false"}`);
-      fm.push(`note_status: ${parts.summary ? "complete" : "stub"}`);
-      fm.push(`created: ${today}`);
-    }
     fm.push("tags:");
     for (const t of tags) fm.push(`  - ${t}`);
     fm.push("---", "");

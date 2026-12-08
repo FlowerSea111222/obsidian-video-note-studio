@@ -3,6 +3,11 @@
 > Video Note Studio 的版本历史（0.9.9 → 1.1.18）。README 只保留最近两版，完整条目在本文件。
 > 条目顺序与文字沿用 README 原稿，未改写。
 
+### 1.1.24
+
+> 视频笔记也只留四个属性。
+
+- **frontmatter 统一成四项**：`buildNote()` 删掉视频专属的 `video_id` / `platform` / `duration` / `published` / `has_transcript` / `note_status` / `created`，只保留 `title` / `source` / `author` / `tags`。收藏夹列表用 `platformOf({url: source})` 现推平台，功能不受影响。
 ### 1.1.23
 
 > 文章笔记只留分析。

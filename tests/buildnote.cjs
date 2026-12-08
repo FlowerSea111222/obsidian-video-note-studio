@@ -97,7 +97,7 @@ try {
     { transcript: [[0, "第一句"]], article: "", summary: "## 概要\n测试" });
   ok("B5 视频 buildNote 不抛错", typeof md === "string" && md.length > 0);
   ok("B6 视频笔记不写「## 正文」", !md.includes("\n## 正文\n"));
-  ok("B7 视频笔记带 duration", /^duration: 120$/m.test(md));
+  ok("B7 视频笔记只有 title/source/author/tags", !/^(duration|platform|video_id|published|has_transcript|note_status|created):/m.test(md) && /^title: /m.test(md));
 } catch (e) {
   ok("B5 视频 buildNote 不抛错", false, `${e.constructor.name}: ${e.message}`);
 }
