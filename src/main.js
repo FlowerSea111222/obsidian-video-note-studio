@@ -4977,15 +4977,30 @@ class VideoPlayerView extends ItemView {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => { if (!overBar && !dragging) hideUi(); }, 1500);
     };
-    wrap.addEventListener("mousemove", wakeUi);
+    const docUi = wrap.ownerDocument || document;
+    const inWrap = (ev) => {
+      const r = wrap.getBoundingClientRect();
+      if (!r.width || !r.height) return true; // 容器还没布局时不要判成「在外面」
+      return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+    };
+    const onDocMoveUi = (ev) => {
+      if (!wrap.isConnected) { docUi.removeEventListener("mousemove", onDocMoveUi, true); return; }
+      if (!inWrap(ev)) {
+        if (!wrap.classList.contains("vns-ui-idle")) hideUi();
+        return;
+      }
+      if (bar.contains(ev.target)) return;
+      wakeUi();
+    };
+    docUi.addEventListener("mousemove", onDocMoveUi, true);
     wrap.addEventListener("mousedown", wakeUi);
-    wrap.addEventListener("mouseleave", hideUi);
     bar.addEventListener("mouseenter", () => { overBar = true; wrap.removeClass("vns-ui-idle"); clearTimeout(idleTimer); });
     bar.addEventListener("mouseleave", () => { overBar = false; wakeUi(); });
     this.videoEl.addEventListener("play", wakeUi);
     this.videoEl.addEventListener("pause", wakeUi);
     this.videoEl.addEventListener("ended", wakeUi);
     this.videoEl.addEventListener("seeking", wakeUi);
+    wakeUi(); // 打开时先显示，静止 1.5s 后自己收
 
     // 键盘快捷键（仅当焦点在播放器内）
     this.videoEl.tabIndex = 0;
@@ -9344,7 +9359,7 @@ class VideoNoteStudio extends Plugin {
     // 诊断/自检类命令会把本机信息写到磁盘，必须先在设置里打开「开发诊断模式」。
     // 否则任意 Markdown 链接或外部页面只要拼一个 vns:// 就能触发抓取与落盘。
     const DEBUG_CMDS = new Set(["upgrade", "playerdom", "playerprobe", "folderpage", "folderapi",
-      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto", "notectl", "ctlwatch"]);
+      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto", "notectl", "ctlwatch", "ctlstat"]);
     const cmd = (params && params.cmd) || "";
     if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
       new Notice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
@@ -9356,7 +9371,8 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "perfprobe") { await this.runPlayPerfProbe(params.id); return; }
     if (params && params.cmd === "ctlauto") { await this.runCtlAutoProbe(params.u || ""); return; }
     if (params && params.cmd === "notectl") { await this.runNoteCtlProbe(); return; }
-    if (params && params.cmd === "ctlwatch") { await this.runCtlWatch(params.op || "dump"); return; }
+    if (params && params.cmd === "ctlstat") { await this.runCtlStat(params.t || "player"); return; }
+    if (params && params.cmd === "ctlwatch") { await this.runCtlWatch(params.op || "dump", params.t || "note"); return; }
     if (params && params.cmd === "folderpage") { await this.runFolderPageProbe(); return; }
     if (params && params.cmd === "folderapi") { await this.runFolderApiProbe(); return; }
     if (params && params.cmd === "favswitch") { await this.runFavSwitchSelftest(Number(params.i)); return; }
@@ -9761,14 +9777,30 @@ class VideoNoteStudio extends Plugin {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => { if (!overCtl && !dragging) hideCtl(); }, 1500);
     };
-    stage.addEventListener("mousemove", wakeCtl);
+    // 用文档级 mousemove + 命中测试唤醒：视频被点后会拿焦点、DOM 里还可能有遮盖层，
+    // 只绑在 stage 上容易收不到事件（1.1.31 就出现过「永远不显示」）。
+    const doc = stage.ownerDocument || document;
+    const inStage = (ev) => {
+      const r = stage.getBoundingClientRect();
+      if (!r.width || !r.height) return true;
+      return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+    };
+    const onDocMove = (ev) => {
+      if (!stage.isConnected) { doc.removeEventListener("mousemove", onDocMove, true); return; }
+      if (!inStage(ev)) {
+        if (!stage.classList.contains("is-ctl-idle")) hideCtl();
+        return;
+      }
+      if (ctl.contains(ev.target)) return; // 在控制条上不动它，交给 overCtl
+      wakeCtl();
+    };
+    doc.addEventListener("mousemove", onDocMove, true);
     stage.addEventListener("mousedown", wakeCtl);
-    stage.addEventListener("mouseleave", hideCtl);
     ctl.addEventListener("mouseenter", () => { overCtl = true; stage.removeClass("is-ctl-idle"); clearTimeout(idleTimer); });
     ctl.addEventListener("mouseleave", () => { overCtl = false; wakeCtl(); });
     video.addEventListener("play", wakeCtl);
     video.addEventListener("pause", wakeCtl);
-    stage.addClass("is-ctl-idle");
+    wakeCtl(); // 打开笔记时先显示，静止 1.5s 后自己收
     paint();
 
     if (hot) {
@@ -10030,14 +10062,42 @@ class VideoNoteStudio extends Plugin {
    * 真光标联调：记录 stage 上的真实事件（含 isTrusted）与 is-ctl-idle 类变化。
    * 用来验证「移入显示 / 静止 1.5s 隐藏 / 移出隐藏」在真实鼠标下是否成立。
    */
-  async runCtlWatch(op) {
+  async runCtlStat(target) {
+    const out = { at: Date.now(), target, codeVersion: "ctlstat-r1" };
+    try {
+      const wins = Array.from(document.querySelectorAll(".vns-player"));
+      const notes = Array.from(document.querySelectorAll(".vns-note-player"));
+      out.playerCount = wins.length;
+      out.noteCount = notes.length;
+      out.ctlCount = document.querySelectorAll(".vns-ctl").length;
+      out.noteCtlCount = document.querySelectorAll(".vns-note-ctl").length;
+      const st = target === "note" ? document.querySelector(".vns-note-ctl") : document.querySelector(".vns-player");
+      const bar = target === "note" ? document.querySelector(".vns-note-ctl") : document.querySelector(".vns-ctl");
+      out.hasStage = !!st;
+      out.hasBar = !!bar;
+      if (bar) {
+        const cs = getComputedStyle(bar);
+        const r = bar.getBoundingClientRect();
+        out.bar = { opacity: cs.opacity, pe: cs.pointerEvents, cls: String(bar.className || "").slice(0, 80), rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }, visible: !!(r.width && r.height) };
+      }
+      if (st) out.stageCls = String(st.className || "").slice(0, 120);
+      const v = document.querySelector(".vns-player video") || document.querySelector(".vns-note-player video");
+      if (v) out.video = { paused: v.paused, t: Math.round(v.currentTime), hasControls: v.hasAttribute("controls") };
+      out.active = String((document.activeElement && document.activeElement.tagName) || "");
+    } catch (e) { out.error = String(e && e.message || e); }
+    writeTmpJson("vns-ctlstat.json", out);
+    return out;
+  }
+
+  async runCtlWatch(op, target) {
     const out = { op, codeVersion: "ctlwatch-r1", at: Date.now() };
     try {
       if (op === "stop") {
         if (this._ctlWatch) { this._ctlWatch.off(); this._ctlWatch = null; }
         out.stopped = true;
       } else if (op === "start") {
-        const st = this.findNoteStage();
+        const usePlayer = target === "player";
+        const st = usePlayer ? document.querySelector(".vns-player") : this.findNoteStage();
         if (!st) {
           out.error = "no-stage";
         } else {
@@ -10047,16 +10107,16 @@ class VideoNoteStudio extends Plugin {
           const rec = (ev) => log.push({
             t: Date.now() - t0, type: ev.type, trust: ev.isTrusted,
             cx: ev.clientX, cy: ev.clientY, sx: ev.screenX, sy: ev.screenY,
-            idle: st.classList.contains("is-ctl-idle"),
+            idle: st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle"),
           });
           const types = ["mousemove", "mouseenter", "mouseleave", "mouseover", "mouseout"];
           for (const t of types) st.addEventListener(t, rec, true);
           const mo = new MutationObserver(() => {
-            const ctlEl = st.querySelector(".vns-note-ctl");
+            const ctlEl = usePlayer ? st.querySelector(".vns-ctl") : st.querySelector(".vns-note-ctl");
             const cst = ctlEl ? getComputedStyle(ctlEl) : null;
             log.push({
               t: Date.now() - t0, type: "class",
-              idle: st.classList.contains("is-ctl-idle"),
+              idle: st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle"),
               opacity: cst ? cst.opacity : null,
               pe: cst ? cst.pointerEvents : null,
               cls: String(st.className || "").replace(/\s+/g, " ").trim().slice(0, 120),
@@ -10066,13 +10126,13 @@ class VideoNoteStudio extends Plugin {
           const rect = st.getBoundingClientRect();
           let lastOp = null;
           const iv = setInterval(() => {
-            const ctlEl = st.querySelector(".vns-note-ctl");
+            const ctlEl = usePlayer ? st.querySelector(".vns-ctl") : st.querySelector(".vns-note-ctl");
             if (!ctlEl) return;
             const cs2 = getComputedStyle(ctlEl);
-            const sig = cs2.opacity + "|" + cs2.pointerEvents + "|" + (st.classList.contains("is-ctl-idle") ? "idle" : "shown");
+            const sig = cs2.opacity + "|" + cs2.pointerEvents + "|" + (st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle") ? "idle" : "shown");
             if (sig === lastOp) return;
             lastOp = sig;
-            log.push({ t: Date.now() - t0, type: "css", opacity: cs2.opacity, pe: cs2.pointerEvents, idle: st.classList.contains("is-ctl-idle") });
+            log.push({ t: Date.now() - t0, type: "css", opacity: cs2.opacity, pe: cs2.pointerEvents, idle: st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle") });
           }, 120);
           this._ctlWatch = {
             stage: st, log, t0, mo,
@@ -10092,7 +10152,7 @@ class VideoNoteStudio extends Plugin {
             screenW: window.screen.width, screenH: window.screen.height,
             dpr: window.devicePixelRatio,
           };
-          out.idle = st.classList.contains("is-ctl-idle");
+          out.idle = st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle");
         }
       } else {
         const w = this._ctlWatch;

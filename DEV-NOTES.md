@@ -591,3 +591,23 @@ wrap.addEventListener("mouseleave", () => { clearTimeout(idleTimer); wrap.remove
 
 复验要用**真实点击**：`_test/click.ps1` 移动光标并发 `mouse_event` 左键，再用 `ctlwatch` 看 opacity 序列。
 实测点完视频开始播放后 opacity 1 → 0.04 → 0（约 1.8s），`videoPaused:false`。
+
+### 13.3 右侧播放器控制条「永远不显示」（1.1.32）
+
+`.vns-ctl` 基础样式原本是 `opacity: 0`，历史上有三条规则把它显出来：
+`.vns-player:hover .vns-ctl`（1.1.29 删除）、`.vns-player:focus-within .vns-ctl`（1.1.31 删除）、
+`.vns-ctl.is-active`（只在短暂切换时用）。删完 → 任何时候都不显示；而在 1.1.30 时是反面
+（`:focus-within` 恒真 → 永不隐藏）。同一个「正向规则」缺失的两面。
+
+现在的模型是**单向**的：默认显示，只有 idle 隐藏。
+`.vns-ctl { opacity: 1 }` + `.vns-player.vns-ui-idle .vns-ctl { opacity: 0; pointer-events: none }`，
+JS 挂载时 `wakeUi()`，1.5s 静止或光标移出加 idle。
+
+**排查期间踩的坑（重要）**：我写的两个探针 `runCtlStat/runCtlWatch` 里用了 `fs.writeFileSync(...)`，
+但本文件根本没有 `fs` 标识符——只有 `nodeFs`/`nodePath`/`nodeOs` 和封装好的
+`writeTmpJson(name, data)`。异常被 `try/catch` 吞掉，于是「探针没输出」被我误判成
+「功能没生效」，白绕了一大圈。**诊断代码一律用 `writeTmpJson()`，且先确认探针本身能写文件。**
+
+真验证（`_test/win.ps1 -Action move` 真光标 + `ctlstat` 读 computed style）：
+`cls=vns-player opacity=1`（移入）→ `cls=vns-player vns-ui-idle opacity=0`（静止 3s）
+→ 移出 1.2s 后 `opacity=0`。

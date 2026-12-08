@@ -278,12 +278,14 @@ body {
   position: absolute; left: 0; right: 0; bottom: 0;
   padding: 24px 12px 8px;
   background: linear-gradient(to top, rgba(0,0,0,0.86), rgba(0,0,0,0.45) 55%, transparent);
-  opacity: 0;
+  opacity: 1;
   transform: translateY(0);
   transition: opacity var(--vns-speed) var(--vns-ease), transform 220ms var(--vns-ease);
   z-index: var(--vns-z-ctl);
   user-select: none;
 }
+/* 平时显示：容器没有 idle 类时控制条就在。默认 .vns-ctl 是 opacity:0（历史遗留），
+   所以「什么时候显示」必须有一条正向规则，否则只剩 idle 时永远不出现（1.1.31 的 bug）。 */
 /* 播放中鼠标静止：控制条下沉淡出、光标隐藏（JS 加 .vns-ui-idle） */
 .vns-player.vns-ui-idle .vns-ctl { opacity: 0; transform: translateY(8px); pointer-events: none; }
 /* 键盘焦点进入播放器时必须让控制条重新显形：

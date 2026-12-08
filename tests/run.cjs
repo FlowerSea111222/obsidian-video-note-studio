@@ -656,9 +656,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   /* ---------------- R17 播放器控制条自动隐藏 ---------------- */
   ok("R17 原生播放器：光标静止 1.5s 收起控制条",
     /idleTimer = setTimeout\(\(\) => \{ if \(!overBar && !dragging\) hideUi\(\); \}, 1500\);/.test(src));
-  ok("R17 原生播放器：光标移出播放区立刻收起",
-    /wrap\.addEventListener\("mouseleave", hideUi\);/.test(src)
-    && /const hideUi = \(\) => \{ clearTimeout\(idleTimer\); wrap\.addClass\("vns-ui-idle"\); \};/.test(src));
+  ok("R17 原生播放器：光标移出播放区立刻收起（文档级命中测试）",
+    /const hideUi = \(\) => \{ clearTimeout\(idleTimer\); wrap\.addClass\("vns-ui-idle"\); \};/.test(src)
+    && /if \(!inWrap\(ev\)\) \{/.test(src)
+    && /if \(!wrap\.classList\.contains\("vns-ui-idle"\)\) hideUi\(\);/.test(src));
+  ok("R17b 右侧播放器控制条默认可见，只有 idle 才隐藏（不再依赖 hover/focus 才显形）",
+    /\.vns-ctl \{[^}]*opacity: 1;/.test(css)
+    && /\.vns-player\.vns-ui-idle \.vns-ctl \{ opacity: 0;/.test(css)
+    && /wakeUi\(\); \/\/ 打开时先显示/.test(src));
   ok("R17 指针停在控制条上时不收起",
     /bar\.addEventListener\("mouseenter", \(\) => \{ overBar = true;/.test(src)
     && /bar\.addEventListener\("mouseleave", \(\) => \{ overBar = false; wakeUi\(\); \}\);/.test(src));
@@ -681,11 +686,20 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /createEl\("button", \{ cls: "vns-note-btn"/.test(src));
   ok("R18 正文控制条同样 1.5s / 移出自隐藏，悬停控制条不收",
     /idleTimer = setTimeout\(\(\) => \{ if \(!overCtl && !dragging\) hideCtl\(\); \}, 1500\);/.test(src)
-    && /stage\.addEventListener\("mouseleave", hideCtl\);/.test(src)
+    && /if \(!stage\.classList\.contains\("is-ctl-idle"\)\) hideCtl\(\);/.test(src)
     && /ctl\.addEventListener\("mouseenter", \(\) => \{ overCtl = true;/.test(src));
   ok("R18 正文控制条隐藏态有 CSS，键盘 focus-within 仍显形",
     /\.vns-note-player \.vns-note-stage\.is-ctl-idle \.vns-note-ctl \{/.test(css)
     && /\.vns-note-player \.vns-note-ctl:focus-within \{ opacity: 1;/.test(css));
+  ok("R20 正文控制条用文档级命中测试唤醒，且打开时先显示",
+    /const doc = stage\.ownerDocument \|\| document;/.test(src)
+    && /doc\.addEventListener\("mousemove", onDocMove, true\);/.test(src)
+    && /if \(!inStage\(ev\)\) \{/.test(src)
+    && !/stage\.addClass\("is-ctl-idle"\);\n\s+paint\(\);/.test(src)
+    && /wakeCtl\(\); \/\/ 打开笔记时先显示/.test(src));
+  ok("R20 右侧播放器同样用文档级命中测试（只绑在容器上会漏事件）",
+    /const docUi = wrap\.ownerDocument \|\| document;/.test(src)
+    && /docUi\.addEventListener\("mousemove", onDocMoveUi, true\);/.test(src));
   ok("R19 视频被点中后拿焦点，不能让控制条常显（焦点只在控制条内部才显形）",
     !/\.vns-note-stage:focus-within \.vns-note-ctl/.test(css)
     && !/\.vns-player:focus-within \.vns-ctl/.test(css)
