@@ -155,10 +155,12 @@ yt-dlp 下音频 → ffmpeg 解成 16 kHz PCM → faster-whisper 逐段识别 �
 
 ## 开发
 
-仓库里是「源码 + 构建产物」两件套：
+仓库里只收**源码与文档**，构建产物不进 Git（与 `.gitignore` 一致，社区安装走 Release 资产）：
 
 - `src/main.js` —— 可读源码，改这里；
-- `main.js` —— esbuild 压缩后的产物（社区分发与 `deploy.mjs` 都用它），**不要手改**。
+- `main.js` / `pdfjs.pack` —— `node build.mjs` 生成的产物（社区分发与 `deploy.mjs` 都用它），**不要手改，也不进仓库**。
+
+新电脑开工、环境重装、或想删掉目录重新拉取，按 **[SETUP.md](SETUP.md)** 一步步来。
 
 ```bash
 npm install          # 只需一次（devDependency: esbuild）

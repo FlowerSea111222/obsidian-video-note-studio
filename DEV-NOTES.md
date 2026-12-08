@@ -66,8 +66,8 @@ node deploy.mjs --check   # 只校验文件齐全，不复制
 
 依赖只需装一次：`npm install`（仅 devDependency esbuild，不进分发包）。
 
-然后回 Obsidian：`Ctrl+R`（或命令面板搜 `Reload app`）重载插件。
-`deploy.mjs` **不再假设任何默认库路径，必须用 `OBSIDIAN_VAULT` 环境变量指定库路径**：
+然后回 Obsidian 重载插件：设置 → 第三方插件 → 关闭再启用 Video Note Studio，或命令面板（`Ctrl+P`）搜 `Reload app without saving`，或直接重启 Obsidian。**不要按 `Ctrl+R`**，本机它没有绑定任何功能。
+`deploy.mjs` 里有一个默认目标 `C:\Users\Administrator\Documents\Obsidian Vault`，**换电脑时不可信，务必用 `OBSIDIAN_VAULT` 覆盖**：
 
 ```bash
 OBSIDIAN_VAULT="D:\其它 Vault" node deploy.mjs
