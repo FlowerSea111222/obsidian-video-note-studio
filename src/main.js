@@ -6878,10 +6878,6 @@ class VnsSettingTab extends PluginSettingTab {
     headRow.createEl("h2", { text: "Video Note Studio" });
     const ver = (this.plugin.manifest && this.plugin.manifest.version) || "";
     if (ver) headRow.createSpan({ cls: "vns-set-version", text: `v${ver}` });
-    head.createEl("p", {
-      cls: "vns-set-head-desc",
-      text: "视频笔记与转录 · B站 / 抖音 / 网页 一站式收录",
-    });
 
     // 单栏：不设侧栏，六个分区纵向排布，顶部直接进入第一分区。
     // 外部跳转（openSettingsTo）不再切分区，改为滚动定位（见 scrollToSection）。
@@ -7502,7 +7498,7 @@ class VnsSettingTab extends PluginSettingTab {
       // 模型选择：下拉列表 + 刷新按钮
       const modelSetting = new Setting(sec("api")).setName("magpie 模型").setDesc("");
       const select = modelSetting.controlEl.createEl("select", { cls: "dropdown vns-model-select" });
-      const currentModel = s.magpieModel || "auto/deepseek-v4.1-flash";
+      let currentModel = s.magpieModel || "auto/deepseek-v4.1-flash";
       const cachedModels = (this.plugin.magpieModels || []);
       const populateOptions = (models) => {
         select.empty();
@@ -7516,6 +7512,15 @@ class VnsSettingTab extends PluginSettingTab {
           opt.selected = true;
         }
       };
+      const fixModelIfUnknown = () => {
+        if (!cachedModels.length || cachedModels.includes(currentModel)) return;
+        const alt = cachedModels.find((m) => /deepseek-v4\.1-flash$/.test(m)) || cachedModels[0];
+        currentModel = alt;
+        s.magpieModel = alt;
+        this.plugin.saveSettings();
+        new Notice(`当前 magpie 模型已不在网关里，已改为 ${alt}`, 6000);
+      };
+      fixModelIfUnknown();
       populateOptions(cachedModels.length ? cachedModels : [currentModel]);
       select.addEventListener("change", async () => {
         s.magpieModel = select.value;
@@ -7528,6 +7533,11 @@ class VnsSettingTab extends PluginSettingTab {
         try {
           const models = await this.plugin.fetchMagpieModels();
           this.plugin.magpieModels = models;
+          if (!models.includes(currentModel)) {
+            currentModel = models.find((m) => /deepseek-v4\.1-flash$/.test(m)) || models[0] || currentModel;
+            s.magpieModel = currentModel;
+            await this.plugin.saveSettings();
+          }
           populateOptions(models);
           new Notice(`拉到 ${models.length} 个模型`);
         } catch (e) { new Notice(`拉取失败：${e.message}`, 8000); }
@@ -7665,6 +7675,20 @@ async function fetchLlmModels(settings) {
   return Array.from(new Set(ids)).sort();
 }
 
+/** magpie 网关当前可用的模型：优先 deepseek-v4.1-flash，其次任意 deepseek，最后第一个 */
+async function pickMagpieModel(base) {
+  try {
+    const res = await requestUrl({ url: `${String(base || "").replace(/\/+$/, "")}/models`, method: "GET", throw: false });
+    if (!res || res.status >= 400) return "";
+    let body = null;
+    try { body = res.json || JSON.parse(res.text || "{}"); } catch (e) { return ""; }
+    const ids = (Array.isArray(body && body.data) ? body.data : [])
+      .map((m) => (typeof m === "string" ? m : (m && m.id)))
+      .filter(Boolean);
+    return ids.find((id) => /deepseek-v4\.1-flash$/i.test(id)) || ids.find((id) => /deepseek/i.test(id)) || ids[0] || "";
+  } catch (e) { return ""; }
+}
+
 async function chat(settings, messages, opts = {}) {
   const useMagpie = !!settings.magpieEnabled;
   if (!useMagpie && !settings.llmApiKey) {
@@ -7681,14 +7705,14 @@ async function chat(settings, messages, opts = {}) {
 
   const url = `${String(base).replace(/\/+$/, "")}/chat/completions`;
 
-  const call = async (modelId) => {
+  const call = async (modelId, maxTokens) => {
     // 模型接口挂起时命令会永久 pending，加一层超时（requestUrl 本身没有 deadline 参数）
     const timeoutMs = opts.timeoutMs || 120000;
     let timer = null;
     const res = await Promise.race([
       requestUrl({
         url, method: "POST", throw: false, headers,
-        body: JSON.stringify({ model: modelId, messages, temperature: opts.temperature ?? 0.3, max_tokens: opts.maxTokens || 2048 }),
+        body: JSON.stringify({ model: modelId, messages, temperature: opts.temperature ?? 0.3, max_tokens: maxTokens || opts.maxTokens || 2048 }),
       }),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error(`模型接口超时（${Math.round(timeoutMs / 1000)}s）`)), timeoutMs);
@@ -7706,10 +7730,26 @@ async function chat(settings, messages, opts = {}) {
   try {
     return await call(model);
   } catch (e) {
-    // 主模型挂了就换备用模型试一次；备用也没配就直接把原始错误抛上去
+    const msg = String((e && e.message) || e);
+    // ① magpie 里没有这个模型（路由组改名 / 默认值过期）→ 现场从 /v1/models 挑一个能用的再试
+    if (useMagpie && /knows no model/i.test(msg)) {
+      const alt = await pickMagpieModel(base);
+      if (alt && alt !== model) {
+        console.debug("[vns] magpie 没有模型", model, "→ 改用", alt);
+        try { return await call(alt); } catch (e2) { /* 继续往下兜底 */ }
+      }
+    }
+    // ② 推理型模型把 max_tokens 全花在思考上（网关报 empty reply + limit）→ 放大额度再来一次
+    const lim = msg.match(/limit was (\d+) tokens/i);
+    if (lim) {
+      const bigger = Math.min(16000, Math.max(4000, Number(lim[1]) * 3));
+      console.debug("[vns] 模型额度被推理吃光，放大到", bigger);
+      try { return await call(model, bigger); } catch (e3) { /* 继续往下兜底 */ }
+    }
+    // ③ 主模型挂了就换备用模型试一次；备用也没配就把原始错误抛上去
     const fb = String(settings.fallbackModel || "").trim();
     if (!fb || fb === model) throw e;
-    console.debug("[vns] 主模型失败，改用备用模型", fb, (e && e.message) || e);
+    console.debug("[vns] 主模型失败，改用备用模型", fb, msg);
     return await call(fb);
   }
 }
@@ -14291,7 +14331,7 @@ class VideoNoteStudio extends Plugin {
           "3. 摩擦点推测：哪些功能我几乎没用（次数为 0 或 1），可能是入口太深、不知道有、或不需要。",
           "4. 改进建议：按「省时间」排序，给出 3 条可执行建议（含应该调整的设置项）。",
         ].join("\n");
-        const reply = await chat(this.settings, [{ role: "user", content: prompt }], { maxTokens: 1600, temperature: 0.4 });
+        const reply = await chat(this.settings, [{ role: "user", content: prompt }], { maxTokens: 6000, temperature: 0.4 });
         if (reply && reply.trim().length > 40) analysis = reply.trim();
       } catch (e) {
         analysis = `> 模型分析失败：${(e && e.message) || e}（下面是统计结果）`;

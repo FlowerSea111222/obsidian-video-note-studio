@@ -606,8 +606,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /settingsHtmlHasSecret/.test(src));
 
   /* ---------------- R14 设置页 UI（按设计规范） ---------------- */
-  ok("R14 设置页头部：版本徽标 + 副标题",
-    /vns-set-head-row/.test(src) && /vns-set-version/.test(src) && /vns-set-head-desc/.test(src));
+  ok("R14 设置页头部：仅标题 + 版本徽标（副标题已按用户要求删除）",
+    /vns-set-head-row/.test(src) && /vns-set-version/.test(src) && !/vns-set-head-desc/.test(src));
   ok("R14 设置页无搜索框（按用户要求移除）",
     !/vns-set-search-icon/.test(src) && !/applyFilter/.test(src));
   ok("R14 分区标题带 lucide 图标与数量徽标",

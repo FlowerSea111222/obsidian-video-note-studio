@@ -3,6 +3,14 @@
 > Video Note Studio 的版本历史（0.9.9 → 1.1.18）。README 只保留最近两版，完整条目在本文件。
 > 条目顺序与文字沿用 README 原稿，未改写。
 
+### 1.1.22
+
+> 修「AI 分析习惯」连不上模型。
+
+- **magpie 模型名过期自愈**：chat() 收到 magpie knows no model 时，调用 pickMagpieModel() 从网关 /v1/models 挑一个可用模型（优先 *-deepseek-v4.1-flash）重试；设置页渲染时若保存的模型不在列表里，自动改成可用模型并落盘。
+- **推理模型额度自愈**：网关报 empty reply … the request's limit was N tokens 时，按 3 倍放大 max_tokens（上限 16000）重试一次，不再直接失败。
+- **习惯分析额度 1600 → 6000**。
+
 ### 1.1.21
 
 > 死代码清理。
