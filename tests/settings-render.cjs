@@ -169,6 +169,23 @@ for (const magpie of [true, false]) {
     }
     const btnTexts = settingsSeen.flatMap((s) => s.buttons.map((b) => b.buttonText)).filter(Boolean);
     console.log("  按钮:", [...new Set(btnTexts)].join(" / "));
+
+    // ── UI 评审回归（2026-12-08） ──
+    // P0-⑤：设置说明不得再被 stripDescs 整块删掉——有 desc 的设置项必须原样留在容器树里
+    const walk = (el, out) => { for (const c of el.children) { out.push(c); walk(c, out); } return out; };
+    const allNodes = walk(tab.containerEl, []);
+    const descsKept = settingsSeen.filter((s) => s.desc).length;
+    const regChecks = [
+      ["P0-⑤ 设置说明保留（没有 stripDescs 函数）", !/const stripDescs|setTimeout\(stripDescs/.test(clsSrc)],
+      ["P0-⑤ 有说明的设置项数量 > 0（本次渲染）", descsKept > 0],
+      ["P0-⑥ 分组卡片带小标题（h4.vns-set-group-title）", allNodes.some((n) => n.children && n.children.some((k) => k.tagName === "h4"))],
+      ["P0-① 收藏墙不再引用已删除的 chipsEl", !/this\.chipsEl\.children/.test(src)],
+      ["P0-② 播放器 setStatus 写可见状态行", /setStatus\(text\) \{\s*console\.debug\("\[vns\]", text\);\s*if \(!this\.statusEl\)/.test(src)],
+    ];
+    for (const [label, cond] of regChecks) {
+      console.log(`  ${cond ? "PASS" : "FAIL"} ${label}`);
+      if (!cond) failed += 1;
+    }
   } catch (e) {
     failed += 1;
     console.log(`\nmagpie=${magpie}: 渲染抛异常 ${e && e.message}`);

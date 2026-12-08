@@ -27,6 +27,14 @@
 上游仓库：https://github.com/FlowerSea111222/obsidian-video-note-studio
 当前基线：`main` 分支 **v1.1.0**（0.9.22 时代记的 `de3cb0a` / v0.6.1 基线已过期，不要再引用）
 
+
+## 1.1.33 —— UI 评审修复 + 死代码清理（2026-12-09）
+
+- **规范**：改 UI 前先读 `DESIGN-SYSTEM.md`；改完跑 `npm run lint:ui`（`scripts/lint-ui.cjs`，已接进 `npm test`）。守卫放行的两类例外：内容画布上的黑底白字（视频 / PDF / 封面角标），以及阅读模式 `.vns-reader .vns-reader-body *` 的 `!important`（用于隔离 Obsidian 主题，待单独重构）。
+- **流程不变**：改 `src/main.js` → `npm run build` → `npm test` → `node deploy.mjs` → 重载插件。
+- **本轮修复**：收藏墙刷新报错（`chipsEl`）、播放器状态行不可见、音量条与提示条的键盘操作、设置说明被 `stripDescs` 删除、设置分组无小标题、键盘可达性（章节行 / 打开笔记 / PDF 目录 / 收藏卡片）、时间戳弹窗校验与取消、批量生成失败清单可重试、主按钮字重分层、PDF 工具条分组、对比度、窄窗口自适应。
+- **删除的废弃文件**：`tools/strip-setting-descs.cjs`（与「说明全部保留」相反）、`tools/strip-overview.mjs`（一次性笔记迁移脚本）、`tools/push-github.mjs`（本机已有 git，不再走 Git Data API）、`.smoke-asr.py`（`asr_bridge.py` 的旧副本）。
+- **未处理**：阅读模式那批 `!important`；设置页改动后整页重绘丢滚动位置（`this.display()` 10 处）。
 ## 1. 目录说明
 
 | 路径 | 作用 |

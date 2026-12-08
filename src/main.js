@@ -3249,7 +3249,10 @@ class VideoPlayerView extends ItemView {
     this.summaryPanel = root.createDiv({ cls: "vns-summary" });
     this.summaryPanel.createDiv({ cls: "vns-summary-empty", text: "概要会显示在这里（生成笔记后自动载入）" });
 
-    // 底部状态栏已移除（用户不需要时间显示）
+    // 状态行：工具类操作（提取、加载、生成）的结果在这里说清楚，
+    // 需要人注意的再另发 Notice。只在有内容时占高度。
+    this.statusEl = root.createDiv({ cls: "vns-player-status is-empty", attr: { role: "status", "aria-busy": "false" } });
+    // 底部时间状态栏已移除（用户不需要时间显示）
   }
 
   /** 舞台空状态（图标由 .vns-empty::before 画，这里只统一入口） */
@@ -3318,7 +3321,9 @@ class VideoPlayerView extends ItemView {
     if (!data || (!data.overview && !(data.outline || []).length && !(data.transcript || []).length)) {
       this.summaryPanel.createDiv({
         cls: "vns-summary-empty",
-        text: noteFile ? "这篇还没有概要和时间戳（可能需要配模型或先做转录）" : "还没有这篇视频的笔记，点「生成笔记」后这里会出现概要和时间戳",
+        text: noteFile
+          ? "这篇笔记还没有概要和时间戳。要补上：重新点「生成笔记」（配好模型 API 才有概要，视频需要字幕或本地转录）"
+          : "还没有这篇视频的笔记。点上方「生成笔记」，完成后这里会出现概要和时间戳",
       });
       return;
     }
@@ -3327,7 +3332,7 @@ class VideoPlayerView extends ItemView {
       const head = this.summaryPanel.createDiv({ cls: "vns-summary-head" });
       head.createSpan({ cls: "vns-summary-title", text: "概要" });
       if (noteFile) {
-        const linkEl = head.createEl("a", { cls: "vns-summary-open", text: "打开笔记" });
+        const linkEl = head.createEl("button", { cls: "vns-summary-open", text: "打开笔记", attr: { type: "button" } });
         linkEl.addEventListener("click", () => this.app.workspace.getLeaf("tab").openFile(noteFile));
       }
       this.summaryPanel.createDiv({ cls: "vns-summary-body" }).createEl("p", { text: data.overview });
@@ -3342,7 +3347,13 @@ class VideoPlayerView extends ItemView {
       for (const [t, text2] of rows2) {
         const row = list.createDiv({ cls: "vns-ts-row" });
         row.dataset.vnsStart = String(t);   // 供播放时跟随高亮
-        const stamp = row.createEl("a", { cls: "vns-ts-time", text: fmtTime(t) });
+        const stamp = row.createEl("button", { cls: "vns-ts-time", text: fmtTime(t), attr: { type: "button" } });
+        stamp.setAttribute("aria-label", `跳到 ${fmtTime(t)} ${String(text2).slice(0, 40)}`);
+        row.setAttribute("role", "button");
+        row.tabIndex = 0;
+        row.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); stamp.click(); }
+        });
         stamp.addEventListener("click", (ev) => {
           ev.preventDefault();
           this.seek(t);
@@ -3409,9 +3420,21 @@ class VideoPlayerView extends ItemView {
     }).open();
   }
 
+  /** 播放器内的状态行：只在有话要说时占一行高度，有内容时对读屏播报。
+   *  媒体类状态（缓冲、加载中）走 aria-live=off，避免读屏反复打断。 */
   setStatus(text) {
-    // 状态栏已移除，仅写日志便于排查
     console.debug("[vns]", text);
+    if (!this.statusEl) {
+      if (!this.contentEl) return;
+      this.statusEl = this.contentEl.createDiv({
+        cls: "vns-player-status",
+        attr: { role: "status" },
+      });
+    }
+    const msg = String(text || "").trim();
+    this.statusEl.setText(msg);
+    this.statusEl.toggleClass("is-empty", !msg);
+    this.statusEl.setAttribute("aria-busy", msg ? "true" : "false");
   }
 
   clearAll() {
@@ -3611,16 +3634,18 @@ class VideoPlayerView extends ItemView {
       }
       const render = (items, depth) => {
         for (const it of items) {
-          const row = panel.createDiv({ cls: "vns-pdf-side-row" });
+          const row = panel.createEl("button", { cls: "vns-pdf-side-row", text: it.title || "(未命名)", attr: { type: "button" } });
           row.style.paddingLeft = `${8 + depth * 12}px`;
-          row.setText(it.title || "(未命名)");
           row.onclick = async () => {
             try {
               const dest = typeof it.dest === "string" ? await state.doc.getDestination(it.dest) : it.dest;
               if (!dest || !dest[0]) return;
               const idx = await state.doc.getPageIndex(dest[0]);
               jumpToPage(idx + 1);
-            } catch (e) { /* 有些 PDF 的 dest 不可解析，点了没反应也不报错 */ }
+            } catch (e) {
+              new Notice("这个目录项指向的位置无法解析（PDF 内部链接损坏），请直接翻到对应页", 5000);
+              console.debug("[vns] outline dest", e && e.message);
+            }
           };
           if (it.items && it.items.length) render(it.items, depth + 1);
         }
@@ -3670,7 +3695,7 @@ class VideoPlayerView extends ItemView {
         return;
       }
       for (const h of hits) {
-        const row = head.createDiv({ cls: "vns-pdf-side-row" });
+        const row = head.createEl("button", { cls: "vns-pdf-side-row", attr: { type: "button" } });
         row.createSpan({ cls: "vns-pdf-side-page", text: `P${h.p}` });
         row.createSpan({ text: h.preview || "" });
         row.onclick = () => jumpToPage(h.p);
@@ -4248,25 +4273,49 @@ class VideoPlayerView extends ItemView {
     const knob = root.createDiv({ cls: "vns-vtrack-knob" });
     let pct = 100;
     const H = 56;
+    // 自绘滑块按 slider 角色补齐键盘 / 读屏语义；指针事件同时覆盖鼠标、触屏和触控笔
+    root.setAttribute("role", "slider");
+    root.setAttribute("tabindex", "0");
+    root.setAttribute("aria-label", "音量");
+    root.setAttribute("aria-valuemin", "0");
+    root.setAttribute("aria-valuemax", "100");
+    root.setAttribute("aria-valuenow", "100");
+    root.setAttribute("aria-valuetext", "100%");
     const setValue = (v) => {
       pct = Math.min(100, Math.max(0, Number(v) || 0));
       fill.style.height = `${pct}%`;
       knob.style.bottom = `${pct}%`;
+      root.setAttribute("aria-valuenow", String(Math.round(pct)));
+      root.setAttribute("aria-valuetext", `${Math.round(pct)}%`);
       if (container && container.dataset) container.dataset.volNum = String(Math.round(pct));
     };
     let dragging = false;
-    const fromY = (clientY) => {
-      const rect = root.getBoundingClientRect();
-      const ratio = Math.min(1, Math.max(0, (rect.bottom - clientY) / H));
-      setValue(ratio * 100);
+    const fromRatio = (ratio) => {
+      setValue(Math.min(1, Math.max(0, Number(ratio) || 0)) * 100);
       if (onInput) onInput(Math.round(pct));
     };
-    root.addEventListener("mousedown", (ev) => {
-      ev.preventDefault(); ev.stopPropagation();
-      dragging = true; fromY(ev.clientY);
+    const fromY = (clientY) => {
+      const rect = root.getBoundingClientRect();
+      fromRatio((rect.bottom - clientY) / H);
+    };
+    root.addEventListener("keydown", (ev) => {
+      const dir = ev.key === "ArrowUp" || ev.key === "ArrowRight" ? 1 : ev.key === "ArrowDown" || ev.key === "ArrowLeft" ? -1 : 0;
+      if (dir) { ev.preventDefault(); fromRatio((pct + dir * 5) / 100); return; }
+      if (ev.key === "Home") { ev.preventDefault(); fromRatio(1); }
+      else if (ev.key === "End") { ev.preventDefault(); fromRatio(0); }
     });
-    window.addEventListener("mousemove", (ev) => { if (dragging) fromY(ev.clientY); });
-    window.addEventListener("mouseup", () => { dragging = false; });
+    root.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      ev.preventDefault(); ev.stopPropagation();
+      try { root.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      dragging = true;
+      fromY(ev.clientY);
+    });
+    root.addEventListener("pointermove", (ev) => { if (dragging) fromY(ev.clientY); });
+    const endDrag = () => { dragging = false; };
+    root.addEventListener("pointerup", endDrag);
+    root.addEventListener("pointercancel", endDrag);
+    root.addEventListener("lostpointercapture", endDrag);
     root.addEventListener("click", (ev) => ev.stopPropagation());
     setValue(100);
     return { root, setValue, getValue: () => pct };
@@ -5045,7 +5094,14 @@ class VideoPlayerView extends ItemView {
     if (!this.playerMsg) return;
     this.playerMsg.setText(text);
     this.playerMsg.removeClass("is-hidden");
+    // 提示条本身是按钮：Enter / 空格触发同一个动作，鼠标点哪里都算
+    this.playerMsg.setAttribute("role", "button");
+    this.playerMsg.tabIndex = 0;
+    this.playerMsg.setAttribute("aria-label", text);
     this.playerMsg.onclick = () => { this.playerMsg.addClass("is-hidden"); if (onClick) onClick(); };
+    this.playerMsg.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); this.playerMsg.click(); }
+    };
   }
 
   togglePlay() {
@@ -5161,7 +5217,10 @@ class VideoPlayerView extends ItemView {
     this.qualityMenu = menu;
     document.body.appendChild(menu);
     const rect = this.qualityBtn.getBoundingClientRect();
-    menu.style.left = `${rect.left}px`;
+    const mw = menu.offsetWidth;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const left = Math.max(8, Math.min(rect.left, vw - mw - 8));
+    menu.style.left = `${left}px`;
     menu.style.top = `${Math.max(8, rect.top - menu.offsetHeight - 8)}px`;
   }
 
@@ -5720,13 +5779,9 @@ class DouyinFavGalleryModal extends Modal {
       if (v.startsWith("sort:")) { this.sort = v.slice(5); this.renderGrid(); }
       else if (v.startsWith("mode:")) {
         this.mode = v.slice(5);
-        if (this.hintEl) this.hintEl.setText(this.mode === "heavy" ? "重量：下载视频 + 转录，约 1-3 分钟/条" : "轻量：文案 + 封面，几秒一条");
         this.renderGrid();
       } else { this.filter = v; this.renderGrid(); }
     };
-    this.chipsEl = null;
-    this.sortSel = null;
-    this.modeSel = null;
 
     const refreshBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新列表" } });
     setIcon(refreshBtn, "refresh-cw");
@@ -5759,12 +5814,12 @@ class DouyinFavGalleryModal extends Modal {
     this.moreBtn = foot.createEl("button", { text: "加载更多" });
     this.moreBtn.onclick = () => this.loadPage();
     this.selInfoEl = foot.createSpan({ cls: "vns-fav-selinfo", text: "" });
+    this.failEl = c.createDiv({ cls: "vns-fav-fail is-empty", attr: { role: "status", "aria-live": "polite" } });
     const selAll = foot.createEl("button", { text: "全选" });
     selAll.onclick = () => this.toggleSelectVisible(true);
     const selNone = foot.createEl("button", { text: "清空" });
     selNone.onclick = () => { this.selected.clear(); this.renderGrid(); };
     // 提示文字已并入状态行，不再单独显示
-    this.hintEl = null;
 
     /* 隐藏的抖音页（仅用于出签取数，不可见） */
     this.wvBox = c.createDiv({ cls: "vns-fav-wvbox" });
@@ -6209,7 +6264,7 @@ class DouyinFavGalleryModal extends Modal {
     this.gridEl.empty();
     this.plugin._coverImgs = new Map();   // 本次渲染的封面 img，下载完成后原地换热图（不重排）
     if (!list.length) {
-      this.gridEl.createDiv({ cls: "vns-fav-empty", text: this.items.length ? "没有符合筛选条件的收藏" : (this.picked ? "这个收藏夹还没载入内容，稍等或点「刷新列表」" : "先在上方选择一个收藏夹（或选「全部收藏」）") });
+      this.gridEl.createDiv({ cls: "vns-fav-empty", text: this.items.length ? "没有符合筛选条件的收藏——清空搜索词，或把筛选切回「全部」" : (this.picked ? "这个收藏夹还没载入内容，稍等或点「刷新列表」" : "先在上方选择一个收藏夹（或选「全部收藏」）") });
     }
     for (const item of list) {
       const done = this.index[item.id];
@@ -6227,7 +6282,12 @@ class DouyinFavGalleryModal extends Modal {
         this.updateSelInfo();
       };
       check.onclick = (ev) => ev.stopPropagation();
-      thumb.onclick = () => { this.openItem(item); };
+      const play = () => this.plugin.playVideoUrl(`https://www.douyin.com/video/${item.id}`);
+      thumb.tabIndex = 0;
+      thumb.setAttribute("role", "button");
+      thumb.setAttribute("aria-label", `播放：${this.plugin.favTitle(item) || item.id}`);
+      thumb.onclick = play;
+      thumb.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); play(); } };
       const localCover = this.plugin.coverLocalPath(item.id);
       const src = localCover ? this.app.vault.adapter.getResourcePath(localCover) : this.coverFor(item);
       if (src) {
@@ -6254,32 +6314,35 @@ class DouyinFavGalleryModal extends Modal {
       const titleText = this.plugin.favTitle(item) || item.id;
       const titleEl = body.createDiv({ cls: "vns-fav-title", text: titleText });
       titleEl.setAttribute("title", titleText);
-      titleEl.onclick = () => { this.openItem(item); };
+      titleEl.tabIndex = 0;
+      titleEl.setAttribute("role", "button");
+      titleEl.setAttribute("aria-label", `播放：${titleText}`);
+      const playByTitle = () => this.plugin.playVideoUrl(`https://www.douyin.com/video/${item.id}`);
+      titleEl.onclick = playByTitle;
+      titleEl.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); playByTitle(); } };
       const meta = body.createDiv({ cls: "vns-fav-meta-line" });
       meta.createSpan({ cls: "vns-fav-author", text: `@${item.author || "抖音"}` });
       if (item.digg) {
         const st = meta.createSpan({ cls: "vns-fav-stat" });
-        setIcon(st, "thumbs-up");
+        setIcon(st, "thumbs-up"); st.setAttribute("aria-hidden", "true");
         st.createSpan({ text: this.plugin.favNum(item.digg) });
       }
       if (item.comment) {
         const st = meta.createSpan({ cls: "vns-fav-stat" });
-        setIcon(st, "message-circle");
+        setIcon(st, "message-circle"); st.setAttribute("aria-hidden", "true");
         st.createSpan({ text: this.plugin.favNum(item.comment) });
       }
 
       const acts = body.createDiv({ cls: "vns-fav-card-actions" });
-      const one = acts.createEl("button", { cls: "is-accent", text: done ? "重新生成" : "生成" });
-      one.onclick = () => this.generateOne(item, one);
+      const one = acts.createEl("button", { cls: "is-accent", text: done ? "打开笔记" : "生成" });
+      if (done) one.onclick = () => this.app.workspace.openLinkText(done, "", false);
+      else one.onclick = () => this.generateOne(item, one);
       const openLink = acts.createEl("button", { cls: "is-ghost", text: "打开" });
       openLink.onclick = () => this.plugin.playVideoUrl(`https://www.douyin.com/video/${item.id}`);
     }
     if (list.length && this.plugin.settings.favCoverCache !== false) this.plugin.prefetchCovers(this.items).catch(() => {});
     const doneCount = this.items.filter((it) => !!this.index[it.id]).length;
     this.countEl.setText(`${this.items.length}${this.total ? "/" + this.total : ""} 条`);
-    for (const chip of Array.from(this.chipsEl.children)) {
-      chip.toggleClass("is-active", chip.dataset.filter === this.filter);
-    }
     this.updateSelInfo();
   }
 
@@ -6362,7 +6425,7 @@ class DouyinFavGalleryModal extends Modal {
           ok += 1;
         } catch (e) {
           fail += 1;
-          failed.push({ title: this.plugin.favTitle(item), msg: (e && e.message) || String(e) });
+          failed.push({ id: item.id, title: this.plugin.favTitle(item), msg: (e && e.message) || String(e) });
           console.debug("[vns] 批量生成失败", item.id, e.message);
         }
         // 并发时不要每条都整墙重建，收尾统一刷一次
@@ -6373,17 +6436,42 @@ class DouyinFavGalleryModal extends Modal {
       this.busy = false;
     }
     const tail = this.cancelled ? "（已手动停止）" : "";
-    this.setStatus(`批量完成${tail}：成功 ${ok} 篇${fail ? `，失败 ${fail} 篇` : ""}`);
-    if (fail) {
-      new Notice(`成功 ${ok} / ${ids.length}，失败 ${fail}：\n`
-        + failed.slice(0, 6).map((f) => `${String(f.title || "").slice(0, 18)} — ${f.msg.slice(0, 80)}`).join("\n")
-        + (failed.length > 6 ? `\n…另有 ${failed.length - 6} 条` : ""), 12000);
-      this.failed = failed;
-    } else {
-      this.failed = null;
-      if (ok) new Notice(`抖音收藏：生成 ${ok} 篇笔记`, 6000);
-    }
+    this.setStatus(`批量完成${tail}：成功 ${ok} 篇${fail ? `，失败 ${fail} 篇（见下方清单）` : ""}`);
+    this.failed = fail ? failed : null;
+    if (!fail && ok) new Notice(`抖音收藏：生成 ${ok} 篇笔记`, 6000);
+    this.renderFailed();
     this.renderGrid();
+  }
+
+  /** 批量失败明细：留在窗口里（不再只是一条 12 秒就消失的提示），可整体重试 */
+  renderFailed() {
+    if (!this.failEl) return;
+    const list = this.failed || [];
+    this.failEl.empty();
+    this.failEl.toggleClass("is-empty", !list.length);
+    if (!list.length) return;
+    const head = this.failEl.createDiv({ cls: "vns-fav-fail-head" });
+    head.createEl("span", { cls: "vns-fav-fail-title", text: `${list.length} 条没生成成功` });
+    const retryAll = head.createEl("button", { text: "重试失败项", cls: "mod-cta" });
+    retryAll.onclick = () => this.retryFailed();
+    const dismiss = head.createEl("button", { text: "知道了" });
+    dismiss.onclick = () => { this.failed = null; this.renderFailed(); };
+    for (const f of list) {
+      const row = this.failEl.createDiv({ cls: "vns-fav-fail-row" });
+      row.createSpan({ cls: "vns-fav-fail-name", text: f.title || f.id || "" });
+      row.createSpan({ cls: "vns-fav-fail-msg", text: f.msg || "" });
+    }
+  }
+
+  /** 重试失败项：把失败 id 放回选中集，再跑一遍批量 */
+  async retryFailed() {
+    if (this.busy || !this.failed || !this.failed.length) return;
+    const ids = new Set(this.failed.map((f) => f.id).filter(Boolean));
+    this.failed = null;
+    if (!ids.size) { this.renderFailed(); return; }
+    this.selected = new Set([...this.selected, ...ids]);
+    this.renderFailed();
+    await this.generateSelected();
   }
 }
 
@@ -6401,7 +6489,7 @@ class FavHubModal extends Modal {
     const c = this.contentEl;
     c.empty();
     c.addClass("vns-fav-hub");
-    c.createEl("p", { cls: "vns-fav-hub-desc", text: "挑一个平台，选片播放 / 生成笔记。切换平台不会丢进度。" });
+    c.createEl("p", { cls: "vns-fav-hub-desc", text: "挑一个平台，选片播放 / 生成笔记。" });
     const tabs = c.createDiv({ cls: "vns-fav-hub-tabs" });
     const mkTab = (id, label, desc) => {
       const btn = tabs.createEl("button", { cls: "vns-fav-hub-tab" });
@@ -6412,9 +6500,7 @@ class FavHubModal extends Modal {
     };
     mkTab("douyin", "抖音收藏", "抖音收藏夹：选片播放 / 生成笔记");
     mkTab("bili", "B站收藏", "B站收藏夹：选片播放 / 生成笔记");
-    c.createDiv({ cls: "vns-fav-hub-tip", text: "选择平台后将自动进入对应收藏夹" });
-    const target = this.platform === "bili" ? "bili" : "douyin";
-    setTimeout(() => this.switchTo(target), 60);
+    c.createDiv({ cls: "vns-fav-hub-tip", text: "选一个平台进入对应收藏夹；两个平台的选片互不影响" });
   }
 
   switchTo(platform) {
@@ -6501,7 +6587,7 @@ class BiliFavModal extends Modal {
     this.reloadBtn.onclick = () => { this.loadFolders(true); };
     this.loginBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "B站登录" } });
     setIcon(this.loginBtn, "log-in");
-    this.loginBtn.title = "B站登录（设置 → 视频源与播放）";
+    this.loginBtn.title = "B站登录（设置 → 播放与阅读）";
     this.loginBtn.onclick = () => {
       try { this.close(); } catch (e) { /* ignore */ }
       this.plugin.openSettingsTo("play");
@@ -6519,6 +6605,7 @@ class BiliFavModal extends Modal {
       this.renderGrid();
     };
     this.clearSelBtn = foot.createEl("button", { text: "清空" });
+    this.failEl = foot.createDiv({ cls: "vns-fav-fail is-empty", attr: { role: "status", "aria-live": "polite" } });
     this.clearSelBtn.onclick = () => { this.selected.clear(); this.renderGrid(); };
 
     try { this.done = await this.plugin.biliFavIndex(); } catch (e) { this.done = {}; }
@@ -6627,7 +6714,7 @@ class BiliFavModal extends Modal {
     const list = this.visibleItems();
     this.gridEl.empty();
     if (!list.length) {
-      this.gridEl.createDiv({ cls: "vns-fav-empty", text: this.items.length ? "没有符合筛选条件的收藏" : "这个收藏夹是空的" });
+      this.gridEl.createDiv({ cls: "vns-fav-empty", text: this.items.length ? "没有符合筛选条件的收藏——清空搜索词，或把排序切回「按收藏时间」" : "这个收藏夹是空的" });
     }
     for (const item of list) {
       const key = item.bvid || item.aid;
@@ -6670,10 +6757,15 @@ class BiliFavModal extends Modal {
       const body = card.createDiv({ cls: "vns-fav-body" });
       const titleEl = body.createDiv({ cls: "vns-fav-title", text: item.title });
       titleEl.title = item.title;
-      titleEl.onclick = () => {
+      titleEl.tabIndex = 0;
+      titleEl.setAttribute("role", "button");
+      titleEl.setAttribute("aria-label", `播放：${item.title}`);
+      const playByTitle = () => {
         if (item.invalid) { new Notice("这条收藏在 B站 已经失效了", 4000); return; }
         this.playItem(item);
       };
+      titleEl.onclick = playByTitle;
+      titleEl.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); playByTitle(); } };
       const meta = body.createDiv({ cls: "vns-fav-meta-line" });
       meta.createSpan({ cls: "vns-fav-author", text: item.up || "未知 UP 主" });
       if (item.playText || item.play) {
@@ -6794,24 +6886,55 @@ class BiliFavModal extends Modal {
         }
       });
       if (this.cancelled) this.setStatus(`已停止：已完成 ${ok} / ${list.length}`);
+      this.failed = failed.length ? failed : null;
+      this.renderFailed();
       this.renderGrid();
       const tail = this.cancelled ? "（已手动停止）" : "";
       this.setStatus(`批量完成${tail}：成功 ${ok} / ${list.length}${failed.length ? `，失败 ${failed.length}` : ""}`);
-      if (failed.length) {
-        new Notice(`成功 ${ok} / ${list.length}，失败 ${failed.length}：\n`
-          + failed.slice(0, 6).map((f) => `${String(f.item.title || "").slice(0, 18)} — ${f.msg.slice(0, 80)}`).join("\n")
-          + (failed.length > 6 ? `\n…另有 ${failed.length - 6} 条` : ""), 12000);
-        this.failed = failed;
-      } else {
-        this.failed = null;
-        new Notice(`B站收藏：成功生成 ${ok} / ${list.length} 条笔记`, 6000);
-      }
+      if (!failed.length && ok) new Notice(`B站收藏：成功生成 ${ok} / ${list.length} 条笔记`, 6000);
     } finally {
       this.busyGen = false;
       this.cancelled = false;
       unlock();
       this.updateSelInfo();   // 内部会按 selected.size 决定 disabled，不再重复写
     }
+  }
+
+  /** 批量生成的失败清单：每条列出标题与原因，可一键重试（失败项并回选中集再跑一遍） */
+  renderFailed() {
+    if (!this.failEl) return;
+    const list = Array.isArray(this.failed) ? this.failed : [];
+    this.failEl.empty();
+    this.failEl.toggleClass("is-empty", !list.length);
+    if (!list.length) return;
+    const head = this.failEl.createDiv({ cls: "vns-fav-fail-head" });
+    head.createEl("span", { cls: "vns-fav-fail-title", text: `${list.length} 条没生成成功` });
+    const retryAll = head.createEl("button", { cls: "mod-cta", text: "重试失败项" });
+    retryAll.onclick = () => this.retryFailed();
+    const dismiss = head.createEl("button", { text: "知道了" });
+    dismiss.onclick = () => { this.failed = null; this.renderFailed(); };
+    for (const f of list) {
+      const row = this.failEl.createDiv({ cls: "vns-fav-fail-row" });
+      row.createSpan({ cls: "vns-fav-fail-name", text: (f.item && (f.item.title || f.item.bvid)) || "" });
+      row.createSpan({ cls: "vns-fav-fail-msg", text: f.msg || "" });
+    }
+  }
+
+  async retryFailed() {
+    if (this.busyGen) return;
+    const list = Array.isArray(this.failed) ? this.failed : [];
+    const keys = new Set();
+    for (const f of list) {
+      const it = f.item || null;
+      const k = it && (it.bvid || it.aid);
+      if (k && this.byId.has(k)) keys.add(k);
+    }
+    this.failed = null;
+    this.selected = new Set(keys);
+    this.renderFailed();
+    if (!keys.size) { this.renderGrid(); return; }
+    this.renderGrid();
+    await this.generateSelected();
   }
 
   /**
@@ -6949,22 +7072,8 @@ class VnsSettingTab extends PluginSettingTab {
 
     const body = containerEl.createDiv({ cls: "vns-set-body" });
 
-    // 说明只保留「需要额外下载 / 安装资源」的那几条，其余收起（设置页更清爽）。
-    // 用延时是因为设置项在 display() 后半段才逐个创建。
-    const KEEP_DESC = /下载|安装|依赖|模型文件|引擎|镜像|Python|GPU|CUDA|faster-whisper|pdfjs|分析模型/i;
-    const stripDescs = () => {
-      try {
-        if (!body || typeof body.querySelectorAll !== "function") return;
-        for (const el of body.querySelectorAll(".setting-item-description, .vns-set-sub-desc")) {
-          // API Key 这类把状态标记塞在说明里的，整块保留
-          if (el.querySelector && el.querySelector(".vns-secret-state")) continue;
-          if (KEEP_DESC.test(el.textContent || "")) continue;
-          if (typeof el.remove === "function") el.remove();
-          else el.style.display = "none";
-        }
-      } catch (e) { /* 过滤失败不影响设置页 */ }
-    };
-    setTimeout(stripDescs, 0);
+    // 说明文案全部保留（含路径、登录态这类「哪里找、什么状态」的信息）。
+    // 旧的 KEEP_DESC + stripDescs() 曾把不含特定关键词的说明整块删掉，设置项因此失去解释。
 
     const sections = {};
     for (const [id, title, icon] of SECTIONS) {
@@ -7011,9 +7120,12 @@ class VnsSettingTab extends PluginSettingTab {
     /** 当前挂载点：sub() 之后为该组的卡片容器（选项进同一块背景框） */
     let mount = null;
     const sec = (id) => (mount && mount.dataset && mount.dataset.sec === id) ? mount : sections[id];
-    /** 分区内的分组：只作为卡片容器（中标题已按用户要求去掉），之后的设置项全部挂进这块卡 */
+    /** 分区内的分组：卡片容器 + 一行小标题（desc 有内容时再补一行说明）。之后的设置项全部挂进这块卡。 */
     const sub = (id, title, desc) => {
-      const el = sections[id].createDiv({ cls: "vns-set-group" });
+      const wrap = sections[id].createDiv({ cls: "vns-set-group-wrap" });
+      if (title) wrap.createEl("h4", { cls: "vns-set-group-title", text: title });
+      if (desc) wrap.createEl("p", { cls: "vns-set-group-desc", text: desc });
+      const el = wrap.createDiv({ cls: "vns-set-group" });
       el.dataset.sec = id;
       mount = el;
       return el;
@@ -8179,18 +8291,36 @@ class TimeModal extends Modal {
     input.focus();
     input.select();
     contentEl.createDiv({ cls: "vns-setting-note", text: "支持 90 / 1:30 / 1:02:03 三种写法" }).style.marginTop = "8px";
-    const row = contentEl.createDiv();
-    row.style.marginTop = "12px";
+    const err = contentEl.createDiv({ cls: "vns-setting-note is-error", attr: { role: "alert" } });
+    err.style.marginTop = "8px";
+    err.style.display = "none";
+    const row = contentEl.createDiv({ cls: "vns-dialog-actions" });
     row.createEl("button", { cls: "mod-cta", text: "插入" }).addEventListener("click", () => this.finish(input.value));
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") this.finish(input.value); });
+    row.createEl("button", { text: "取消" }).addEventListener("click", () => this.close());
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); this.finish(input.value); }
+    });
+  }
+  /** 解析 90 / 1:30 / 1:02:03；非法返回 NaN（不再把 "abc" 悄悄变成 0:00） */
+  static parse(value) {
+    const s = String(value == null ? "" : value).trim();
+    if (!/^\d{1,4}(?::\d{1,2}){0,2}$/.test(s)) return NaN;
+    const parts = s.split(":").map((x) => parseInt(x, 10));
+    if (parts.length > 1 && parts.slice(1).some((x) => x > 59)) return NaN;
+    return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2]
+      : parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0];
   }
   finish(value) {
+    const sec = TimeModal.parse(value);
+    const err = this.contentEl.querySelector(".vns-setting-note.is-error");
+    if (Number.isNaN(sec)) {
+      if (err) {
+        err.setText(`看不懂「${String(value).trim()}」：请输入秒数（90）、分:秒（1:30）或时:分:秒（1:02:03）`);
+        err.style.display = "";
+      }
+      return;
+    }
     this.done = true;
-    const parts = String(value).trim().split(":").map((x) => parseInt(x, 10) || 0);
-    let sec = 0;
-    if (parts.length === 3) sec = parts[0] * 3600 + parts[1] * 60 + parts[2];
-    else if (parts.length === 2) sec = parts[0] * 60 + parts[1];
-    else sec = parts[0];
     this.close();
     this.resolve(sec);
   }
@@ -11851,7 +11981,7 @@ class VideoNoteStudio extends Plugin {
   biliFavErr(j) {
     const code = Number((j && j.code) || 0);
     const msg = String((j && (j.message || j.msg)) || "");
-    if (code === -101) return new Error("B站没登录（或 Cookie 过期）：设置 → 视频源与播放 → B站 登录一下");
+    if (code === -101) return new Error("B站没登录（或 Cookie 过期）：设置 → 播放与阅读 → B站 登录一下");
     if (code === -403) return new Error(`B站拒绝了这次请求（${code} ${msg}）：可能是「隐私设置」不让别人看，或登录已过期`);
     if (code === -352 || code === -412) return new Error(`B站风控拦了一下（${code}）：等半分钟再试，或先在浏览器里打开一次 B站`);
     if (code === -404) return new Error(`打不开这个收藏夹（${code} ${msg}）`);
@@ -11866,7 +11996,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 收藏夹列表（5 分钟内复用，避免每次开窗都打接口） */
   async biliFavFolders(force) {
-    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 视频源与播放 → B站 登录一下");
+    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 播放与阅读 → B站 登录一下");
     const now = Date.now();
     if (!force && this._biliFolders && now - Number(this._biliFoldersAt || 0) < 5 * 60 * 1000) return this._biliFolders;
     const mid = encodeURIComponent(this.biliFavMid());
@@ -11892,7 +12022,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 单个收藏夹的一页（最多 20 条） */
   async biliFavPage(mediaId, pn, ps) {
-    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 视频源与播放 → B站 登录一下");
+    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 播放与阅读 → B站 登录一下");
     const id = encodeURIComponent(String(mediaId || ""));
     if (!id) throw new Error("没有收藏夹 id");
     const page = Math.max(1, parseInt(pn, 10) || 1);

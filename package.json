@@ -1,13 +1,14 @@
 {
   "name": "video-note-studio",
-  "version": "1.1.32",
+  "version": "1.1.33",
   "private": true,
   "description": "Obsidian 插件 Video Note Studio 的构建脚本（源码 src/main.js → 产物 main.js）",
   "type": "commonjs",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node tests/run.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/buildnote.cjs",
-    "check": "node --check main.js"
+    "test": "node tests/run.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/buildnote.cjs && node scripts/lint-ui.cjs",
+    "check": "node --check main.js",
+    "lint:ui": "node scripts/lint-ui.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
