@@ -422,3 +422,28 @@ Obsidian 的 Ctrl+R（Reload app without saving）只重载界面，插件 JS �
 - token 在 ~/.dsh/.dsh-github-connect/auth.json（ghp_ 40 位），只在 PowerShell 进程内使用，不要打印/落盘。
 - 流程：GET git/ref/heads/main → POST git/blobs（每个文件 base64）→ POST git/trees（ase_tree + 新 entries）→ POST git/commits → PATCH git/refs/heads/main → POST /releases → POST uploads.github.com/.../assets。
 - PowerShell 5.1 的坑：**无 BOM 的 UTF-8 .ps1 里的中文会被当 ANSI 解析**，导致「Unexpected token」把脚本拆坏 → 发布脚本一律纯英文；Invoke-WebRequest ... -InFile 必须加 -UseBasicParsing，否则抛 NullReferenceException（老 IE 引擎）。
+
+## 10. 抖音直链「占位片」与 cublas 缺失（2026-12-08）
+
+**现象**：点「生成笔记」后本地转录失败，`lastAsrError` 里是
+`ffmpeg 转码失败: [out#0/s16le @ …] Output file does not contain any stream / Invalid argument`。
+
+**两个根因**：
+
+1. **拿到的直链是占位片**。抖音某些视频（尤其图文转视频、刚发布、部分版权内容）会下发
+   `https://lf-douyin-pc-web.douyinstatic.com/obj/douyin-pc-web/uuu_265.mp4` 这类**只有画面轨、没有音轨**的占位文件（约 190 KB、`hevc`、2.6 秒）。
+   列表页/详情接口里 `play_addr` 不一定排第一，旧代码直接 `play_addr.url_list[0]` 就会拿到它。
+   现在统一走 `PICK_PLAY_SRC`（注入页面执行）与 `isRealPlayUrl()`：按 `play_addr_h264 → play_addr → download_addr → 高码率` 收集，过滤含 `douyin-pc-web/` 或 `/uuu_` 的地址。
+   `importFavItem()` 里转录失败且命中 `/does not contain any stream|403|404|Forbidden|下载的文件太小|timed out/` 时会**重新解析一次直链**，换最多 3 条候选重试。
+2. **GPU 缺 cuBLAS**。本机有 RTX 4070 Ti，`ctranslate2.get_cuda_device_count()` 返回 1，模型能以 `device="cuda"` 加载，但 `model.transcribe()` 立刻崩：
+   `{"error": "Library cublas64_12.dll is not found or cannot be loaded"}`。
+   `asr_bridge.py` 现在：`cuda_libs_ready()` 先用 `ctypes.WinDLL("cublas64_12.dll")` 探测（并把 `site-packages/nvidia/{cublas,cudnn}/bin` 加进 DLL 搜索路径），探不到就直接走 CPU；运行中仍崩则重载 CPU（int8）模型再试一次，并在输出里写 `device: "cpu"`。
+
+**自检命令**（改完 asr_bridge.py 必跑，否则内嵌副本是旧的）：
+
+```bash
+python asr_bridge.py --url <视频页> --media-url <直链> --referer https://www.douyin.com/ --model small --language zh
+```
+
+占位片会得到可读错误「下载回来的文件只有画面没有音轨…」；真直链会正常输出 segments（实测 48 秒视频 6 段）。
+注意：改了 `asr_bridge.py` 后要同步更新 `src/main.js` 里的 `ASR_BRIDGE_B64`（base64 全文），再 `node build.mjs`。

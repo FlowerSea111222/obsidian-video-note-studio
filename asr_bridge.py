@@ -163,6 +163,52 @@ def setup_cuda_dlls():
     return added
 
 
+def has_audio_stream(path):
+    """直链下回来的可能是抖音的占位视频（只有画面、没有音轨），先探一下再解码。"""
+    try:
+        p = run_bytes(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)], timeout=120)
+    except Exception:
+        return True  # 探测失败就别拦，交给后面解码报真实错误
+    err = (p.stderr or b"").decode("utf-8", "replace")
+    if "Stream #" not in err:
+        return True
+    return "Audio:" in err
+
+
+def cuda_libs_ready():
+    """Windows 上 cublas/cudnn 的 DLL 缺失时，模型能加载但 transcribe 会崩，提前判掉。"""
+    if not sys.platform.startswith("win"):
+        return True
+    try:
+        import ctypes
+        ctypes.WinDLL("cublas64_12.dll")
+        return True
+    except Exception:
+        pass
+    try:
+        import site
+        bases = list(site.getsitepackages()) + [site.getusersitepackages()]
+    except Exception:
+        bases = []
+    for base in bases:
+        for sub in ("cublas", "cudnn"):
+            d = os.path.join(base, "nvidia", sub, "bin")
+            if not os.path.isdir(d):
+                continue
+            try:
+                os.add_dll_directory(d)
+            except Exception:
+                pass
+            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+            try:
+                import ctypes
+                ctypes.WinDLL("cublas64_12.dll")
+                return True
+            except Exception:
+                continue
+    return False
+
+
 def load_model(name, want):
     """want: auto / cuda / cpu。cuda 失败时（auto）自动退回 CPU。"""
     from faster_whisper import WhisperModel
@@ -177,6 +223,8 @@ def load_model(name, want):
                 n = 0
             if n <= 0 and want == "cuda":
                 log("[asr] 没检测到 CUDA 设备，改走 CPU")
+            elif n > 0 and not cuda_libs_ready():
+                log("[asr] 检测到 GPU，但缺少 cublas64_12.dll（需 pip install nvidia-cublas-cu12 nvidia-cudnn-cu12），改走 CPU")
             elif n > 0:
                 setup_cuda_dlls()
                 for compute in ("int8_float16", "float16", "int8"):
@@ -224,6 +272,10 @@ def main():
         else:
             audio = download_audio(args.url, args.ytdlp, tmp_path, args.cookie)
         log(f"[asr] 音频就绪 {audio.stat().st_size // 1024} KB")
+        if not has_audio_stream(audio):
+            raise RuntimeError(
+                "下载回来的文件只有画面没有音轨：这条抖音直链是站点的占位视频（如 uuu_265.mp4），"
+                "或者直链已过期。请重试（插件会重新解析直链），或先在抖音里播一下这条视频。")
         samples = load_audio(audio)
         log(f"[asr] 采样点 {len(samples)}")
 
@@ -233,8 +285,8 @@ def main():
         if prompt:
             log(f"[asr] 使用热词 initial_prompt（{len(prompt)} 字）")
 
-        def collect(use_vad):
-            segs, info = model.transcribe(
+        def collect(use_vad, use_model=None):
+            segs, info = (use_model or model).transcribe(
                 samples, language=lang, vad_filter=use_vad, beam_size=args.beam,
                 condition_on_previous_text=False,
                 initial_prompt=prompt,
@@ -259,7 +311,18 @@ def main():
                     pass
             return got, info, low
 
-        items, info, low = collect(True)
+        try:
+            items, info, low = collect(True)
+        except Exception as exc:
+            msg = str(exc)
+            if device == "cuda" and re.search(r"cublas|cudnn|cannot be loaded|CUDA", msg, re.I):
+                from faster_whisper import WhisperModel
+                log("[asr] GPU 转录失败，改 CPU 重试：" + msg[:200])
+                model = WhisperModel(args.model, device="cpu", compute_type="int8")
+                device, compute = "cpu", "int8"
+                items, info, low = collect(True)
+            else:
+                raise
         used_vad = True
         if not items:
             log("[asr] VAD 过滤后没有语音，关掉 VAD 再试一次")

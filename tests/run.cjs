@@ -615,6 +615,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R14 徽标轮询到数量稳定，不做一次性假设",
     /_badgeTries < 15/.test(src) && /sig !== _badgePrev/.test(src));
 
+  /* ---------------- R15 抖音直链：过滤占位片 + 转录失败重解析重试 ---------------- */
+  ok("R15 有统一的直链挑选器，过滤 CDN 占位片",
+    /const PICK_PLAY_SRC = /.test(src) && /isRealPlayUrl/.test(src) &&
+    /douyin-pc-web\//.test(src) && /\/uuu_/.test(src));
+  ok("R15 四处 aweme 解析都走挑选器，不再直取 play_addr[0]",
+    !/const play = \(\(\(v\.play_addr/.test(src) &&
+    (src.match(/const playHi = \(\$\{PICK_PLAY_SRC\}\)\(v\);/g) || []).length >= 4);
+  ok("R15 转录失败会重新解析直链并换候选重试",
+    /resolveDouyinPlay\(item\.id\)/.test(src) && /retryable/.test(src) && /\.slice\(0, 3\)/.test(src));
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
