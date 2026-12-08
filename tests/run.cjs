@@ -537,9 +537,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /const main = extractMainText\(meta\.html\);/.test(src));
   // 回归：buildNote 里曾经直接引用裸 article（那是 importLink 的局部变量），
   // 运行时抛 ReferenceError: article is not defined，导致所有链接生成笔记都失败。
-  ok("S8 有正文时不再重复写「简介」", /const articleBody = String\(\(parts && parts\.article\) \|\| ""\);/.test(src)
-    && /const hasArticleBody = articleBody\.length > 200;/.test(src)
-    && /if \(!hasArticleBody && meta\.description/.test(src)
+  ok("S8 笔记不再写「简介」小节", /const articleBody = String\(\(parts && parts\.article\) \|\| ""\);/.test(src)
+    && !/"## 简介"/.test(src)
     && !/const hasArticleBody = !!article/.test(src));
   ok("S9 阅读视图默认只显示正文", /readerMode: "body"/.test(src)
     && /async mountReaderBody\(link\)/.test(src)

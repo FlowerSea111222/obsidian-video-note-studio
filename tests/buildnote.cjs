@@ -132,5 +132,18 @@ try {
   ok("B15 收藏笔记不写「## 概要」", false, `${e.constructor.name}: ${e.message}`);
 }
 
+// 6) 视频笔记不再带简介 / 播放数据 / 标签 / 分P
+try {
+  const md = inst.buildNote(
+    { kind: "bilibili", url: "https://www.bilibili.com/video/BV1xx411c7mD", id: "BV1xx411c7mD", page: 1 },
+    { title: "视频标题", author: "UP", duration: 120, description: "这是简介",
+      stats: "播放 1 ｜ 点赞 2", tagList: ["A", "B"], pages: ["1. P1", "2. P2"], html: "" },
+    { transcript: [[0, "第一句"]], article: "", summary: "## 要点\n- 一条" });
+  ok("B17 视频笔记不带简介/数据/标签/分P",
+    !md.includes("## 简介") && !md.includes("播放 1") && !md.includes("## 标签") && !md.includes("## 分P"));
+} catch (e) {
+  ok("B17 视频笔记不带简介/数据/标签/分P", false, `${e.constructor.name}: ${e.message}`);
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failed) process.exitCode = 1;

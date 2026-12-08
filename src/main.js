@@ -13989,19 +13989,7 @@ class VideoNoteStudio extends Plugin {
     // 注意：正文在 parts.article 里，不能直接写 article（那是 importLink 的局部变量，
     // 这里引用会抛 ReferenceError: article is not defined，导致所有链接生成笔记都失败）
     const articleBody = String((parts && parts.article) || "");
-    const hasArticleBody = articleBody.length > 200;
-    if (!hasArticleBody && meta.description && String(meta.description).trim()) {
-      body.push("## 简介", "", String(meta.description).trim().slice(0, 2000), "");
-    }
-    if (meta.stats) {
-      body.push(`> ${meta.stats}`, "");
-    }
-    if (meta.tagList && meta.tagList.length) {
-      body.push("## 标签", "", meta.tagList.map((t) => `\`${t}\``).join(" "), "");
-    }
-    if (meta.pages && meta.pages.length) {
-      body.push("## 分P", "", ...meta.pages.map((p) => `- ${p}`), "");
-    }
+    // 简介 / 播放数据 / 标签 / 分P 都不再写进笔记：正文只放模型按模板输出的小节
     if (parts.summary) {
       // 模板里写几节，笔记里就出现几节：按模型输出的 ## 小节原样落盘，顺序不变
       const sec = splitSections(parts.summary);
