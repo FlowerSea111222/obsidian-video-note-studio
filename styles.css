@@ -288,7 +288,6 @@ body {
 .vns-player.vns-ui-idle .vns-ctl { opacity: 0; transform: translateY(8px); pointer-events: none; }
 /* 键盘焦点进入播放器时必须让控制条重新显形：
    否则 Tab 到的按钮 opacity:0 + pointer-events:none，键盘用户完全无法操作（WCAG 2.4.7） */
-.vns-player:hover .vns-ctl,
 .vns-ctl.is-active,
 .vns-player:focus-within .vns-ctl,
 .vns-player.vns-ui-idle:focus-within .vns-ctl {
@@ -1292,10 +1291,16 @@ select.vns-fav-filter {
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
   z-index: var(--vns-z-pop);
   opacity: 0.82;
-  transition: opacity var(--vns-speed) var(--vns-ease);
+  transition: opacity var(--vns-speed) var(--vns-ease), transform 200ms var(--vns-ease);
   user-select: none;
 }
 .vns-wv-ctl:hover { opacity: 1; }
+/* 光标移出播放区或静止 1.5s：webview 控制条淡出（JS 给 stage 加 .vns-wv-idle） */
+.vns-stage.vns-wv-idle .vns-wv-ctl {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(6px);
+}
 .vns-wv-ctl .vns-ctl-btn {
   background: transparent; border: none; box-shadow: none; color: #fff; cursor: pointer;
   font-size: 13px; line-height: 1; padding: 6px 8px;

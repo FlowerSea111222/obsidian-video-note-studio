@@ -4643,6 +4643,7 @@ class VideoPlayerView extends ItemView {
     if (!this.stage) return;
     const bar = this.stage.createDiv({ cls: "vns-wv-ctl" });
     this.wvCtl = bar;
+    this.wireWebviewCtlAutoHide(bar);
     const mk = (label, title, fn) => {
       const b = bar.createEl("button", { cls: "vns-ctl-btn", text: label });
       if (title) b.title = title;
@@ -4700,8 +4701,40 @@ class VideoPlayerView extends ItemView {
     }
   }
 
+  /** webview 控制条自动隐藏：光标移出播放区、或静止 1.5s 就淡出（CSS: .vns-wv-idle） */
+  wireWebviewCtlAutoHide(bar) {
+    const stage = this.stage;
+    if (!stage || !bar) return;
+    const hide = () => {
+      clearTimeout(this._wvIdleTimer);
+      this._wvIdleTimer = null;
+      if (!this._wvBarHover) stage.addClass("vns-wv-idle");
+    };
+    const wake = () => {
+      stage.removeClass("vns-wv-idle");
+      clearTimeout(this._wvIdleTimer);
+      this._wvIdleTimer = setTimeout(hide, 1500);
+    };
+    this._wvWake = wake;
+    this._wvHide = hide;
+    bar.addEventListener("mouseenter", () => { this._wvBarHover = true; stage.removeClass("vns-wv-idle"); clearTimeout(this._wvIdleTimer); });
+    bar.addEventListener("mouseleave", () => { this._wvBarHover = false; wake(); });
+    // stage 是常驻的，只绑一次监听，靠 _wvWake/_wvHide 指向当前这条控制条
+    if (!this._wvCtlWired) {
+      this._wvCtlWired = true;
+      stage.addEventListener("mousemove", () => { if (this._wvWake) this._wvWake(); });
+      stage.addEventListener("mouseleave", () => { if (this._wvHide) this._wvHide(); });
+    }
+    wake();
+  }
+
   destroyWebviewControls() {
     if (this.wvStateTimer) { clearInterval(this.wvStateTimer); this.wvStateTimer = null; }
+    if (this._wvIdleTimer) { clearTimeout(this._wvIdleTimer); this._wvIdleTimer = null; }
+    this._wvWake = null;
+    this._wvHide = null;
+    this._wvBarHover = false;
+    if (this.stage) this.stage.removeClass("vns-wv-idle");
     if (this.wvCtl) { try { this.wvCtl.remove(); } catch (e) { /* ignore */ } this.wvCtl = null; }
     this.wvPlayBtn = null;
     this.wvMuteBtn = null;
@@ -4934,20 +4967,25 @@ class VideoPlayerView extends ItemView {
       if (ev.key === "End" && isFinite(this.videoEl.duration)) { ev.preventDefault(); this.seek(this.videoEl.duration - 0.5); }
     });
 
-    // 控制条自动隐藏：播放中鼠标在播放区静止 2.6s → 隐藏 UI（CSS: .vns-ui-idle）
+    // 控制条自动隐藏：光标静止 1.5s 或移出播放区就收起（CSS: .vns-ui-idle）
+    // 指针停在控制条上时不收——否则想点按钮得先晃一下鼠标。
     let idleTimer = null;
+    let overBar = false;
+    const hideUi = () => { clearTimeout(idleTimer); wrap.addClass("vns-ui-idle"); };
     const wakeUi = () => {
       wrap.removeClass("vns-ui-idle");
       clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        if (this.videoEl && !this.videoEl.paused && !dragging) wrap.addClass("vns-ui-idle");
-      }, 2600);
+      idleTimer = setTimeout(() => { if (!overBar && !dragging) hideUi(); }, 1500);
     };
     wrap.addEventListener("mousemove", wakeUi);
     wrap.addEventListener("mousedown", wakeUi);
-    wrap.addEventListener("mouseleave", () => { clearTimeout(idleTimer); wrap.removeClass("vns-ui-idle"); });
+    wrap.addEventListener("mouseleave", hideUi);
+    bar.addEventListener("mouseenter", () => { overBar = true; wrap.removeClass("vns-ui-idle"); clearTimeout(idleTimer); });
+    bar.addEventListener("mouseleave", () => { overBar = false; wakeUi(); });
     this.videoEl.addEventListener("play", wakeUi);
-    this.videoEl.addEventListener("pause", () => { clearTimeout(idleTimer); wrap.removeClass("vns-ui-idle"); });
+    this.videoEl.addEventListener("pause", wakeUi);
+    this.videoEl.addEventListener("ended", wakeUi);
+    this.videoEl.addEventListener("seeking", wakeUi);
 
     // 键盘快捷键（仅当焦点在播放器内）
     this.videoEl.tabIndex = 0;
@@ -9306,7 +9344,7 @@ class VideoNoteStudio extends Plugin {
     // 诊断/自检类命令会把本机信息写到磁盘，必须先在设置里打开「开发诊断模式」。
     // 否则任意 Markdown 链接或外部页面只要拼一个 vns:// 就能触发抓取与落盘。
     const DEBUG_CMDS = new Set(["upgrade", "playerdom", "playerprobe", "folderpage", "folderapi",
-      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe"]);
+      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto"]);
     const cmd = (params && params.cmd) || "";
     if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
       new Notice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
@@ -9316,6 +9354,7 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "playerdom") { await this.runPlayerDomProbe(); return; }
     if (params && params.cmd === "playerprobe") { await this.runPlayerProbe(params.id); return; }
     if (params && params.cmd === "perfprobe") { await this.runPlayPerfProbe(params.id); return; }
+    if (params && params.cmd === "ctlauto") { await this.runCtlAutoProbe(params.u || ""); return; }
     if (params && params.cmd === "folderpage") { await this.runFolderPageProbe(); return; }
     if (params && params.cmd === "folderapi") { await this.runFolderApiProbe(); return; }
     if (params && params.cmd === "favswitch") { await this.runFavSwitchSelftest(Number(params.i)); return; }
@@ -9816,6 +9855,79 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 自检：量一次「冷解析」和一次「缓存命中」，证明打开笔记不再等网络 */
+  /** 控制条自动隐藏自检：mousemove 后 ~1.5s 收起、mouseleave 立刻收起、悬停控制条保持展开 */
+  async runCtlAutoProbe(url) {
+    const out = { codeVersion: "ctlauto-r2", at: new Date().toISOString(), url: url || "" };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const seen = [];
+    try {
+      let view = null;
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)) {
+        if (leaf.view && leaf.view.videoEl) { view = leaf.view; break; }
+      }
+      if (!view && url) {
+        await this.playVideoUrl(url);
+        await sleep(2500);
+        for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)) {
+          if (leaf.view && leaf.view.videoEl) { view = leaf.view; break; }
+        }
+      }
+      out.playerFound = !!view;
+      if (!view) { out.error = "没有打开的原生播放器（可用 obsidian://vns?cmd=ctlauto&u=<url> 指定视频）"; }
+      else {
+        const wraps = Array.from(view.containerEl.querySelectorAll(".vns-player"));
+        const bars = Array.from(view.containerEl.querySelectorAll(".vns-ctl"));
+        out.wrapCount = wraps.length;
+        out.barCount = bars.length;
+        const wrap = wraps[wraps.length - 1];
+        const bar = bars[bars.length - 1];
+        out.liveWrap = !!(wrap && wrap.isConnected);
+        out.liveBar = !!(bar && bar.isConnected);
+        const idle = () => !!(wrap && wrap.classList.contains("vns-ui-idle"));
+        out.idleAtStart = idle();
+        try { view.videoEl.pause(); } catch (e) { /* ignore */ }
+
+        // 自己挂一组探针监听，确认合成事件真的到达元素（排除「监听没挂在这份 DOM 上」）
+        wrap.addEventListener("mousemove", () => seen.push("move:" + Date.now() % 100000));
+        wrap.addEventListener("mouseleave", () => seen.push("leave:" + Date.now() % 100000));
+        bar.addEventListener("mouseenter", () => seen.push("enter:" + Date.now() % 100000));
+
+        // ① 移动鼠标 → 展开，并在 2.6s 内每 250ms 采一次状态（看 1.5s 计时器有没有触发）
+        wrap.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+        const samples = [];
+        for (let i = 0; i < 11; i++) { await sleep(250); samples.push(idle() ? 1 : 0); }
+        out.idleTimeline = samples.join("");          // 期望前面若干 0，1.5s 后变 1
+        out.afterMove = samples[0] === 1;             // 期望 false
+
+        // ② 鼠标移出 → 立刻收起
+        wrap.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+        await sleep(60);
+        const beforeLeave = idle();
+        wrap.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+        await sleep(120);
+        out.beforeLeave = beforeLeave;                // 期望 false
+        out.afterLeave = idle();                      // 期望 true
+
+        // ③ 指针停在控制条上 → 保持展开
+        bar.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+        await sleep(1700);
+        out.barHoverIdle = idle();                    // 期望 false
+        bar.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+        await sleep(1700);
+        out.afterBarLeaveIdle = idle();               // 期望 true
+
+        out.cssOpacity = (() => { try { return getComputedStyle(bar).opacity; } catch (e) { return ""; } })();
+        out.seen = seen;
+        out.pass = out.afterMove === false && /^0+1+$/.test(out.idleTimeline || "")
+          && out.afterLeave === true && out.barHoverIdle === false && out.afterBarLeaveIdle === true;
+      }
+    } catch (e) {
+      out.error = String((e && e.message) || e);
+    }
+    try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-ctlauto.json"), JSON.stringify(out, null, 2)); } catch (e) { /* ignore */ }
+    return out;
+  }
+
   async runPlayPerfProbe(id) {
     const out = { id: String(id || ""), at: new Date().toISOString(), codeVersion: "perf-r1" };
     const t0 = Date.now();

@@ -534,3 +534,33 @@ python -m pip install -i https://mirrors.aliyun.com/pypi/simple/ "nvidia-cublas-
    16 kHz 单声道 PCM，再以 `numpy` 数组喂给 `transcribe()`，完全绕过 PyAV，所以插件里不受影响；只有手写测试脚本时才会踩到。
 2. **`asr_bridge.py` 的 `--media-url` 只认 `mp4/m4a/mp3/webm/aac/m4s`**（`DIRECT_MEDIA_RE`），传本地 `.wav` 测试地址会被当成
    「不是直链」而回退 yt-dlp（抖音链接就会报 `Fresh cookies ... are needed`）。手工验证直链链路时把测试音频转成 `.m4a`。
+
+## 13. 播放器控制条自动隐藏（2026-12-08）
+
+需求：光标移出播放器或静止 1.5 秒，进度条自动收起。
+
+原实现的问题（`mountNativePlayer` 里）：
+
+```js
+wrap.addEventListener("mouseleave", () => { clearTimeout(idleTimer); wrap.removeClass("vns-ui-idle"); });
+```
+
+**鼠标一移出播放区反而把控制条强制展开了**，而且只有 `!paused` 时才计时收起、阈值 2.6 秒。CSS 里还有
+`.vns-player:hover .vns-ctl { opacity: 1 }`，指针只要留在播放器上，`.vns-ui-idle` 就被这条规则压住，永远收不起来。
+
+现在的做法：
+
+| 触发 | 行为 |
+| --- | --- |
+| 播放区 `mousemove` / `mousedown` | 展开，并重置 1.5 秒计时器 |
+| 静止 1.5 秒（且指针不在控制条上、没在拖进度） | 收起（加 `.vns-ui-idle`） |
+| 光标移出播放区（`mouseleave`） | **立刻**收起 |
+| 指针停在控制条上 | 不收起；离开后再重新计时 |
+| 焦点进入播放器（`focus-within`） | 强制展开，保证键盘可用 |
+
+内嵌网页播放器的悬浮条（`.vns-wv-ctl`）走同一套逻辑：`wireWebviewCtlAutoHide()` 给 `stage` 绑 `mousemove` /
+`mouseleave`，用 `.vns-wv-idle` 类控制淡出，`destroyWebviewControls()` 里清计时器。`stage` 是常驻节点，监听只绑一次，
+靠 `_wvWake/_wvHide` 指向当前那条控制条。
+
+自检：`obsidian://vns?cmd=ctlauto&u=<视频链接>`（需开发诊断模式）→ `%TEMP%\vns-ctlauto.json`，
+输出 `idleTimeline`（每 250ms 采一次，期望 `00000111111`）、`afterLeave`、`barHoverIdle` 等，实测 `pass: true`。

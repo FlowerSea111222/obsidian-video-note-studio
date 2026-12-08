@@ -653,6 +653,24 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R16 file-open 防抖 400ms，先渲染笔记再开播放器",
     /_autoOpenTimer = setTimeout\(\(\) => \{\n\s+if \(this\.app\.workspace\.getActiveFile\(\) !== file\) return;/.test(src));
 
+  /* ---------------- R17 播放器控制条自动隐藏 ---------------- */
+  ok("R17 原生播放器：光标静止 1.5s 收起控制条",
+    /idleTimer = setTimeout\(\(\) => \{ if \(!overBar && !dragging\) hideUi\(\); \}, 1500\);/.test(src));
+  ok("R17 原生播放器：光标移出播放区立刻收起",
+    /wrap\.addEventListener\("mouseleave", hideUi\);/.test(src)
+    && /const hideUi = \(\) => \{ clearTimeout\(idleTimer\); wrap\.addClass\("vns-ui-idle"\); \};/.test(src));
+  ok("R17 指针停在控制条上时不收起",
+    /bar\.addEventListener\("mouseenter", \(\) => \{ overBar = true;/.test(src)
+    && /bar\.addEventListener\("mouseleave", \(\) => \{ overBar = false; wakeUi\(\); \}\);/.test(src));
+  ok("R17 webview 播放器控制条同样支持移出/静止收起",
+    /wireWebviewCtlAutoHide\(bar\);/.test(src)
+    && /this\._wvIdleTimer = setTimeout\(hide, 1500\);/.test(src)
+    && /stage\.addEventListener\("mouseleave", \(\) => \{ if \(this\._wvHide\) this\._wvHide\(\); \}\);/.test(src));
+  ok("R17 隐藏是靠 CSS 类切换，不再用 :hover 强行常显",
+    /\.vns-stage\.vns-wv-idle \.vns-wv-ctl \{/.test(css)
+    && !/\.vns-player:hover \.vns-ctl/.test(css)
+    && /\.vns-player\.vns-ui-idle \.vns-ctl \{ opacity: 0;/.test(css));
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
