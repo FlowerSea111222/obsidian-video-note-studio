@@ -289,8 +289,8 @@ body {
 /* 键盘焦点进入播放器时必须让控制条重新显形：
    否则 Tab 到的按钮 opacity:0 + pointer-events:none，键盘用户完全无法操作（WCAG 2.4.7） */
 .vns-ctl.is-active,
-.vns-player:focus-within .vns-ctl,
-.vns-player.vns-ui-idle:focus-within .vns-ctl {
+.vns-ctl:focus-within,
+.vns-player.vns-ui-idle .vns-ctl:focus-within {
   opacity: 1;
   transform: none;
   pointer-events: auto;
@@ -1345,7 +1345,7 @@ select.vns-fav-filter {
 }
 .vns-note-player .vns-note-stage.is-ctl-idle video { cursor: none; }
 /* 键盘/触摸聚焦到控制条时仍要显形，否则键盘用户摸不到按钮 */
-.vns-note-player .vns-note-stage:focus-within .vns-note-ctl { opacity: 1; transform: none; pointer-events: auto; }
+.vns-note-player .vns-note-ctl:focus-within { opacity: 1; transform: none; pointer-events: auto; }
 .vns-note-player .vns-note-prog {
   position: relative; height: 4px; margin: 0 2px 8px;
   border-radius: 2px; background: rgba(255,255,255,0.22); cursor: pointer;

@@ -578,3 +578,16 @@ wrap.addEventListener("mouseleave", () => { clearTimeout(idleTimer); wrap.remove
 自检：`obsidian://vns?cmd=notectl`（需开发诊断模式）→ `%TEMP%\vns-notectl.json`。它会临时建一篇
 `_meta/vns-notectl-test.md`（带 ```vns-player 围栏）打开来测，测完删除。实测
 `nativeControls:false, progBar:true, buttons:3, idleTimeline:"00000111111", afterLeave:true, pass:true`。
+
+### 13.2 控制条永不隐藏：`:focus-within` 挂在容器上（1.1.31）
+
+1.1.30 的隐藏规则本身是对的，但为了键盘可达性加了一条
+`.vns-note-stage:focus-within .vns-note-ctl { opacity: 1 }`。问题在于**点一下画面播放时，`<video>` 会拿到焦点**，
+`:focus-within` 就恒为真 —— 控制条永远显示，鼠标怎么动都一样。合成事件探针不点画面，所以测出来是「正常隐藏」，
+这就是它没被发现的原因。
+
+改法：`focus-within` 只挂在控制条自己身上（`.vns-note-ctl:focus-within` / `.vns-ctl:focus-within`），
+键盘 Tab 进按钮仍然会显形，但视频持有焦点不再影响隐藏。R19 测试把「容器 focus-within」写成禁止项。
+
+复验要用**真实点击**：`_test/click.ps1` 移动光标并发 `mouse_event` 左键，再用 `ctlwatch` 看 opacity 序列。
+实测点完视频开始播放后 opacity 1 → 0.04 → 0（约 1.8s），`videoPaused:false`。

@@ -685,7 +685,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /ctl\.addEventListener\("mouseenter", \(\) => \{ overCtl = true;/.test(src));
   ok("R18 正文控制条隐藏态有 CSS，键盘 focus-within 仍显形",
     /\.vns-note-player \.vns-note-stage\.is-ctl-idle \.vns-note-ctl \{/.test(css)
-    && /\.vns-note-player \.vns-note-stage:focus-within \.vns-note-ctl \{ opacity: 1;/.test(css));
+    && /\.vns-note-player \.vns-note-ctl:focus-within \{ opacity: 1;/.test(css));
+  ok("R19 视频被点中后拿焦点，不能让控制条常显（焦点只在控制条内部才显形）",
+    !/\.vns-note-stage:focus-within \.vns-note-ctl/.test(css)
+    && !/\.vns-player:focus-within \.vns-ctl/.test(css)
+    && /\.vns-ctl:focus-within/.test(css));
 
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
