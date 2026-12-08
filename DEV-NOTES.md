@@ -447,3 +447,32 @@ python asr_bridge.py --url <视频页> --media-url <直链> --referer https://ww
 
 占位片会得到可读错误「下载回来的文件只有画面没有音轨…」；真直链会正常输出 segments（实测 48 秒视频 6 段）。
 注意：改了 `asr_bridge.py` 后要同步更新 `src/main.js` 里的 `ASR_BRIDGE_B64`（base64 全文），再 `node build.mjs`。
+
+### 10.1 补漏：播放器抓取路线也会拿到占位片（2026-12-08）
+
+修完收藏路线的占位直链后，用户在**播放器里点「生成笔记」**仍然失败，报的正是同一句可读错误。
+调试文件 `%TEMP%\vns-douyin-capture.json` 暴露了原因：
+
+```json
+{ "url": "https://www.douyin.com/video/7714723097256971563",
+  "mediaUrl": "https://lf-douyin-pc-web.douyinstatic.com/obj/douyin-pc-web/uuu_265.mp4",
+  "dbg": { "elapsedMs": 751, "hasVideo": true, "paused": false },
+  "res": ["https://lf-douyin-pc-web.douyinstatic.com/obj/douyin-pc-web/uuu_265.mp4"] }
+```
+
+即：**抖音页面自己会请求这个占位片**（做封面/预加载），`performance.getEntriesByType('resource')` 里只有它，
+`pickDouyinMedia()` 原样返回 → 直接喂给转录。
+
+修法：
+
+1. `pickDouyinMedia()` 对所有候选（`mediaUrls`、`routerPlay`、`video.src`）统一用 `isRealPlayUrl()` 过滤，只抓到占位片就返回 `""`（等同没抓到，继续等真正的播放地址）；
+2. 播放器路线抓完仍无真直链时，自动 `resolveDouyinPlay(id)` 用详情接口兜底；
+3. 重试逻辑上移到 `localTranscript()`（`link._vnsRetried` 只重试一次），收藏路线与播放器路线共用。
+
+验证（`obsidian://vns?cmd=playerprobe&id=<id>`，需 debugMode）：
+
+```json
+{ "urlCount": 8, "pickFromPlaceholderOnly": "", "isRealPlaceholder": false, "isRealFirst": true }
+```
+
+拿 `urlsFull[0]`（548 字符）直接跑桥 → 6 段中文逐字稿，`device: "cpu"`。

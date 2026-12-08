@@ -622,8 +622,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R15 四处 aweme 解析都走挑选器，不再直取 play_addr[0]",
     !/const play = \(\(\(v\.play_addr/.test(src) &&
     (src.match(/const playHi = \(\$\{PICK_PLAY_SRC\}\)\(v\);/g) || []).length >= 4);
-  ok("R15 转录失败会重新解析直链并换候选重试",
-    /resolveDouyinPlay\(item\.id\)/.test(src) && /retryable/.test(src) && /\.slice\(0, 3\)/.test(src));
+  ok("R15 转录失败会重新解析直链并换候选重试（统一在 localTranscript 里）",
+    /link\._vnsRetried/.test(src) && /resolveDouyinPlay\(link\.id\)/.test(src) && /\.slice\(0, 3\)/.test(src));
+  ok("R15 播放器抓到的占位片不算播放地址",
+    /const urls = \(\(st && st\.mediaUrls\) \|\| \[\]\)\.filter\(ok\)/.test(src) &&
+    /const router = \(\(st && st\.routerPlay\) \|\| \[\]\)\.filter\(ok\)/.test(src) &&
+    /return ok\(src\) \? src : ""/.test(src));
+  ok("R15 播放器路线没拿到真直链时用详情接口兜底",
+    /isRealPlayUrl\(cap\.mediaUrl\) \? cap\.mediaUrl : ""/.test(src) && /播放器只抓到占位片/.test(src));
 
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);

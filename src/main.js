@@ -10712,6 +10712,15 @@ class VideoNoteStudio extends Plugin {
       out.hasCover = !!(r && r.cover);
       out.urlCount = (r && r.urls || []).length;
       out.firstUrl = String(((r && r.urls) || [])[0] || "").slice(0, 160);
+      out.urlsHead = ((r && r.urls) || []).slice(0, 4).map((u) => String(u).slice(0, 90));
+      out.urlsFull = ((r && r.urls) || []).slice(0, 3);
+      // 占位片过滤自检：给一组「占位 + 真链」，看 pick 是否只落回真链
+      const PH = "https://lf-douyin-pc-web.douyinstatic.com/obj/douyin-pc-web/uuu_265.mp4";
+      const realOne = ((r && r.urls) || [])[0] || "";
+      out.pickFromPlaceholderOnly = this.pickDouyinMedia({ mediaUrls: [PH], src: PH });
+      out.pickWithReal = this.pickDouyinMedia({ mediaUrls: [PH, realOne] }).slice(0, 80);
+      out.isRealPlaceholder = isRealPlayUrl(PH);
+      out.isRealFirst = isRealPlayUrl(realOne);
     } catch (e) { out.err = String(e.message || e); }
     try {
       writeTmpJson("vns-player-probe.json", out);
@@ -12224,7 +12233,6 @@ class VideoNoteStudio extends Plugin {
       // 不落盘：把直链交给 asr_bridge，由它自己下载到临时目录再转录
       const tryAsr = (mediaUrl) => this.localTranscript({ kind: "douyin", id: item.id, url, mediaUrl: mediaUrl || "", duration: item.dur });
       transcript = await tryAsr(item.play);
-      // 抖音直链有两类翻车：拿到 CDN 占位片（有画面没音轨）、直链过期。都重新解析一次再换候选重试
       if (!transcript.length) {
         const why = String(this.settings.lastAsrError || "");
         const retryable = /does not contain any stream|没有音轨|Invalid argument|占位|下载的文件太小|403|404|Forbidden|timed out/i.test(why);
@@ -13185,7 +13193,9 @@ class VideoNoteStudio extends Plugin {
    * 抖音网页播放器走 MSE，<video>.currentSrc 是 blob:，只能从资源时序里找真地址。
    */
   pickDouyinMedia(st) {
-    const urls = (st && st.mediaUrls) || [];
+    // 页面自身会请求 CDN 占位片（uuu_265.mp4 之类，只有画面没音轨），一律不算播放地址
+    const ok = (u) => !!u && isRealPlayUrl(u);
+    const urls = ((st && st.mediaUrls) || []).filter(ok);
     const byExt = (re) => urls.filter((u) => re.test(u)).pop() || "";
     const m3u8 = byExt(/\.m3u8(\?|$)/i);
     if (m3u8) return m3u8;
@@ -13194,7 +13204,7 @@ class VideoNoteStudio extends Plugin {
     const cdn = byExt(/douyinvod|bytecdn|byteoversea/i);
     if (cdn) return cdn;
     // 兜底：页面自带的 _ROUTER_DATA（play_addr.url_list）里就是直链，视频没自动播放也能拿到
-    const router = (st && st.routerPlay) || [];
+    const router = ((st && st.routerPlay) || []).filter(ok);
     const pick = (re) => router.filter((u) => re.test(u)).pop() || "";
     const rAudio = pick(/media-audio/i);
     if (rAudio) return rAudio;
@@ -13203,7 +13213,7 @@ class VideoNoteStudio extends Plugin {
     const rAny = router.length ? router[router.length - 1] : "";
     if (rAny) return rAny;
     const src = (st && st.src) || "";
-    return /^https?:/i.test(src) ? src : "";
+    return ok(src) ? src : "";
   }
 
   /** 从 webview 会话里抓抖音 Cookie（yt-dlp / 直链下载用） */
@@ -13682,6 +13692,26 @@ class VideoNoteStudio extends Plugin {
         if (!/ENOENT|not found|不是内部或外部命令/i.test(e.message)) break;
       }
     }
+    // 抖音直链要么是 CDN 占位片（有画面没音轨），要么已经过期：重新解析一次，换候选再试
+    if (link && link.kind === "douyin" && link.id && !link._vnsRetried
+      && /does not contain any stream|没有音轨|占位|403|404|Forbidden|timed out|下载的文件太小/i.test(lastErr)) {
+      link._vnsRetried = true;
+      try {
+        const fresh = await this.resolveDouyinPlay(link.id);
+        const cands = ((fresh && fresh.urls) || [])
+          .filter((u) => isRealPlayUrl(u) && u !== link.mediaUrl).slice(0, 3);
+        if (cands.length) {
+          new Notice(`这条视频的直链像占位片或已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
+          for (const u of cands) {
+            link.mediaUrl = u;
+            const got = await this.localTranscript(link);
+            if (got && got.length) return got;
+          }
+        }
+      } catch (e) {
+        console.debug("[vns] 直链重解析失败", e && e.message);
+      }
+    }
     this.settings.lastAsrError = lastErr;
     await this.saveSettings();
     new Notice(`本地转录失败：${lastErr}`, 10000);
@@ -13883,12 +13913,23 @@ class VideoNoteStudio extends Plugin {
       if (!link.mediaUrl) {
         const cap = await this.captureDouyinMedia(link);
         if (cap) {
-          link.mediaUrl = cap.mediaUrl || "";
+          link.mediaUrl = isRealPlayUrl(cap.mediaUrl) ? cap.mediaUrl : "";
           if (cap.duration) link.duration = cap.duration;
           if (cap.title) link.videoTitle = cap.title;
           if (cap.desc) link.videoDesc = cap.desc;
           if (cap.author) link.videoAuthor = cap.author;
           if (cap.stats) link.videoStats = cap.stats;
+        }
+      }
+      // 播放器只抓到占位片/没抓到：用详情接口（aweme/detail）重新解析一次真直链
+      if (!isRealPlayUrl(link.mediaUrl) && link.id) {
+        try {
+          const fresh = await this.resolveDouyinPlay(link.id);
+          const real = ((fresh && fresh.urls) || []).filter(isRealPlayUrl);
+          if (real.length) link.mediaUrl = real[0];
+          else link.mediaUrl = "";
+        } catch (e) {
+          console.debug("[vns] 抖音直链兜底解析失败", e && e.message);
         }
       }
     }
