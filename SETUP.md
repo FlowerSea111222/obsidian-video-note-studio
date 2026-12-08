@@ -61,9 +61,9 @@ npm test          # 必须在 build 之后跑
 构建完成：src/main.js 631.1 KB → main.js 409.3 KB（206 个 PDF 文件清单，引擎外置为 pdfjs.pack 3343.4 KB）
 ```
 
-`main.js` 的实际字节数应为 **419159**，与 1.1.26 的 Release 资产一致；对不上说明 Node 版本或依赖不对。
+`main.js` 的大小由源码决定（build 是确定性的，同一份 `src/main.js` 在任何机器上产出字节相同），但会随源码改动而变——2026-12-08 时是 424154 字节。判断环境对不对不用死记这个数：连跑两遍 `node build.mjs`，两次产出的字节数一致、且 `git status` 依然干净（产物已被忽略，不会产生 diff），就说明环境没问题。
 
-`npm test` 在新克隆上的基线（2026-12-08 实测，全部 exit 0）：`run` 161 项、`proxy` 15 项、`settings-render` 20 项、`buildnote` 17 项 PASS，`dist-load` 无 PASS 行（它只验证三个文件能否独立加载，输出 `分发目录内容: …` 即正常）。
+`npm test` 在新克隆上的基线（2026-12-08 实测，全部 exit 0）：`run` 164 项、`proxy` 15 项、`settings-render` 20 项、`buildnote` 17 项 PASS，`dist-load` 无 PASS 行（它只验证三个文件能否独立加载，输出 `分发目录内容: …` 即正常）。源码改动会带来项数变化，这里只作量级参照。
 
 **构建是确定性的**：同一份 `src/main.js` 在任意机器、任意次构建，产出的 `main.js` 字节完全相同。所以 `git diff` 能可靠地告诉你「源码改了没」，也可以用它核对另一台机器的环境是否正确。
 
