@@ -1442,11 +1442,6 @@ select.vns-fav-filter {
   padding-bottom: var(--vns-space-2);
   border-bottom: 1px solid var(--background-modifier-border);
 }
-.vns-set-section-icon {
-  display: flex;
-  color: var(--text-faint);
-}
-.vns-set-section-icon svg { width: 16px; height: 16px; }
 .vns-set-section-head h3 {
   margin: 0;
   font-size: var(--vns-fs-medium, var(--font-ui-medium));

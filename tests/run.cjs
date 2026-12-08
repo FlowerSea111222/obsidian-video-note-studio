@@ -610,8 +610,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /vns-set-head-row/.test(src) && /vns-set-version/.test(src) && !/vns-set-head-desc/.test(src));
   ok("R14 设置页无搜索框（按用户要求移除）",
     !/vns-set-search-icon/.test(src) && !/applyFilter/.test(src));
-  ok("R14 分区标题带 lucide 图标与数量徽标",
-    /vns-set-section-icon/.test(src) && /vns-set-section-count/.test(src) &&
+  ok("R14 分区标题无图标（按用户要求删除），带数量徽标",
+    !/vns-set-section-icon/.test(src) && /vns-set-section-count/.test(src) &&
     /paintBadges/.test(src) && /for \(const \[id, title, icon\] of SECTIONS\)/.test(src));
   ok("R14 徽标轮询到数量稳定，不做一次性假设",
     /_badgeTries < 15/.test(src) && /sig !== _badgePrev/.test(src));

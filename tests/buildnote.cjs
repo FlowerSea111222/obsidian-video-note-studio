@@ -78,7 +78,7 @@ const ok = (name, cond, extra) => {
 try {
   const md = inst.buildNote(link, meta, { transcript: [], article, summary: "" });
   ok("B1 网页文章 buildNote 不抛错", typeof md === "string" && md.length > 0);
-  ok("B2 有正文时写入「## 正文」", md.includes("\n## 正文\n"));
+  ok("B2 文章笔记不写「## 正文」", !md.includes("\n## 正文\n"));
   ok("B3 有正文时不再写「## 简介」", !md.includes("\n## 简介\n"));
   ok("B4 frontmatter 带 source", /^source: "?https:\/\/example\.com\/post"?$/m.test(md), md.split("\n").find((l) => l.startsWith("source:")));
   // 文章笔记只保留 title / source / author / tags 四个属性

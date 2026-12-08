@@ -6886,7 +6886,7 @@ class VnsSettingTab extends PluginSettingTab {
 
     // 说明只保留「需要额外下载 / 安装资源」的那几条，其余收起（设置页更清爽）。
     // 用延时是因为设置项在 display() 后半段才逐个创建。
-    const KEEP_DESC = /下载|安装|依赖|模型文件|引擎|镜像|Python|GPU|CUDA|faster-whisper|pdfjs/i;
+    const KEEP_DESC = /下载|安装|依赖|模型文件|引擎|镜像|Python|GPU|CUDA|faster-whisper|pdfjs|分析模型/i;
     const stripDescs = () => {
       try {
         if (!body || typeof body.querySelectorAll !== "function") return;
@@ -6906,8 +6906,6 @@ class VnsSettingTab extends PluginSettingTab {
       const el = body.createDiv({ cls: "vns-set-section" });
       el.dataset.sec = id;
       const h3 = el.createDiv({ cls: "vns-set-section-head" });
-      const h3icon = h3.createSpan({ cls: "vns-set-section-icon" });
-      setIcon(h3icon, icon || "settings");
       h3.createEl("h3", { text: title });
       sections[id] = el;
     }
@@ -7489,6 +7487,7 @@ class VnsSettingTab extends PluginSettingTab {
         .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
 
     // ---------- ⑤ 模型 API ----------
+    sub("api", "", "");   // 模型 API 的所有项共用一块卡片背景框
     new Setting(sec("api")).setName("使用 magpie 路由")
       .setDesc("")
       .addToggle((t) => t.setValue(!!s.magpieEnabled).onChange(async (v) => { s.magpieEnabled = v; await this.plugin.saveSettings(); this.display(); }));
@@ -7633,8 +7632,11 @@ class VnsSettingTab extends PluginSettingTab {
     sub("help", "使用习惯统计", "");
     toggle("help", "记录使用习惯", "habitEnabled", "");
     text("help", "习惯笔记路径", "habitNote", "", "_meta/使用习惯.md");
+    const habitModel = s.magpieEnabled
+      ? `${s.magpieModel || "auto/deepseek-v4.1-flash"}（magpie 路由）`
+      : (s.llmModel || "deepseek-chat");
     new Setting(helpSec).setName("AI 分析使用习惯")
-      .setDesc("")
+      .setDesc(`分析模型：${habitModel}`)
       .addButton((b) => b.setButtonText("生成分析").setCta().onClick(async () => {
         b.setDisabled(true);
         try { await this.plugin.writeHabitNote(); } catch (e) { new Notice(`生成失败：${(e && e.message) || e}`, 9000); }
@@ -14033,8 +14035,9 @@ class VideoNoteStudio extends Plugin {
         body.push(String(parts.summary).trim(), "");
       }
     }
-    if (parts.article) {
-      body.push("## 正文", "", parts.article.trim().slice(0, 12000), "");
+    // 文章原文不再写进笔记（右侧阅读视图里能看全文）；只有分析没生成时给一句指路
+    if (parts.article && !parts.summary) {
+      body.push("> 原文见右侧阅读视图（点笔记里的 source 打开）。这篇没有生成分析，检查「模型 API」后重新生成。", "");
     }
     // 「概要」与「时间戳」不再写进笔记：它们在播放器下方面板显示
     if (!parts.summary && !(parts.transcript || []).length && !articleBody) {
