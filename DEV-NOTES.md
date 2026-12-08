@@ -501,3 +501,36 @@ python asr_bridge.py --url <视频页> --media-url <直链> --referer https://ww
 ```
 
 `coldMs` 是**已经预热好**之后强刷一次的真实网络耗时（393ms）；`warmMs: 0` 是缓存命中——打开同一篇笔记第二次起是 0 延迟，连封面都不用等。测试加 R16 六项（缓存/软过期/inflight/预热/秒开/防抖），共 172 项全绿。
+
+## 12. GPU 加速生效记录（2026-12-08）
+
+本机显卡 RTX 4070 Ti。`ctranslate2.get_cuda_device_count()` 一直是 1，但之前每次转录都走 CPU，原因是 pip 装的
+`nvidia-*-cu12` 自带 DLL 不在 PATH 上，`ctranslate2` 找不到 `cublas64_12.dll`（日志里报
+`Library cublas64_12.dll is not found or cannot be loaded`，桥接层随即降级 CPU int8）。
+
+补齐依赖（用阿里云镜像，pypi 直连也能通）：
+
+```bat
+python -m pip install -i https://mirrors.aliyun.com/pypi/simple/ "nvidia-cublas-cu12==12.*" "nvidia-cudnn-cu12==9.*"
+```
+
+装完 **不需要改代码**：`asr_bridge.py` 里的 `setup_cuda_dlls()` 已经把
+`site-packages/nvidia/{cublas,cudnn,cuda_nvrtc,cuda_runtime}/bin` 加进 DLL 搜索路径，
+`cuda_libs_ready()` 也会先试 `cuda_*` 目录再判断，所以模型会自动加载到 GPU。
+
+实测（同一段 30 秒中文音频，模型 small）：
+
+| 设备 | 加载 | 转录 | 备注 |
+| --- | --- | --- | --- |
+| GPU `int8_float16` | 1.5 s | 2.8 s | 输出 `"device": "cuda"` |
+| CPU `int8` | 1.1 s | 6.9 s | 之前一直走这条 |
+
+整条链路（下载 + ffmpeg 转 wav + 加载 + 转录）30 秒音频 6.4 秒。视频越长差距越大，2 小时的长视频大约是 2.5 倍左右的差距。
+
+### 两个坑
+
+1. **直接给 `faster-whisper` 传文件路径会报 `TypeError: open() got an unexpected keyword argument 'metadata_errors'`**
+   ——本机 `av 19.0.2` 与 `faster-whisper 1.2.1` 的 PyAV 解码接口对不上。桥接层的做法是先用 `ffmpeg` 把音频转成
+   16 kHz 单声道 PCM，再以 `numpy` 数组喂给 `transcribe()`，完全绕过 PyAV，所以插件里不受影响；只有手写测试脚本时才会踩到。
+2. **`asr_bridge.py` 的 `--media-url` 只认 `mp4/m4a/mp3/webm/aac/m4s`**（`DIRECT_MEDIA_RE`），传本地 `.wav` 测试地址会被当成
+   「不是直链」而回退 yt-dlp（抖音链接就会报 `Fresh cookies ... are needed`）。手工验证直链链路时把测试音频转成 `.m4a`。
