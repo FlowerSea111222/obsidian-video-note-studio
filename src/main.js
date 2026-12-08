@@ -9344,7 +9344,7 @@ class VideoNoteStudio extends Plugin {
     // 诊断/自检类命令会把本机信息写到磁盘，必须先在设置里打开「开发诊断模式」。
     // 否则任意 Markdown 链接或外部页面只要拼一个 vns:// 就能触发抓取与落盘。
     const DEBUG_CMDS = new Set(["upgrade", "playerdom", "playerprobe", "folderpage", "folderapi",
-      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto", "notectl"]);
+      "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto", "notectl", "ctlwatch"]);
     const cmd = (params && params.cmd) || "";
     if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
       new Notice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
@@ -9356,6 +9356,7 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "perfprobe") { await this.runPlayPerfProbe(params.id); return; }
     if (params && params.cmd === "ctlauto") { await this.runCtlAutoProbe(params.u || ""); return; }
     if (params && params.cmd === "notectl") { await this.runNoteCtlProbe(); return; }
+    if (params && params.cmd === "ctlwatch") { await this.runCtlWatch(params.op || "dump"); return; }
     if (params && params.cmd === "folderpage") { await this.runFolderPageProbe(); return; }
     if (params && params.cmd === "folderapi") { await this.runFolderApiProbe(); return; }
     if (params && params.cmd === "favswitch") { await this.runFavSwitchSelftest(Number(params.i)); return; }
@@ -10013,6 +10014,122 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 正文播放器自检：确认原生控件已去掉、自绘控制条能自动隐藏 */
+  /** 找到当前活动笔记里已渲染的正文播放器 stage */
+  findNoteStage() {
+    const leaves = this.app.workspace.getLeavesOfType("markdown");
+    for (const lf of leaves) {
+      const el = lf.view && lf.view.containerEl;
+      if (!el || !el.querySelector) continue;
+      const st = el.querySelector(".vns-note-player .vns-note-stage");
+      if (st) return st;
+    }
+    return document.querySelector(".vns-note-player .vns-note-stage");
+  }
+
+  /**
+   * 真光标联调：记录 stage 上的真实事件（含 isTrusted）与 is-ctl-idle 类变化。
+   * 用来验证「移入显示 / 静止 1.5s 隐藏 / 移出隐藏」在真实鼠标下是否成立。
+   */
+  async runCtlWatch(op) {
+    const out = { op, codeVersion: "ctlwatch-r1", at: Date.now() };
+    try {
+      if (op === "stop") {
+        if (this._ctlWatch) { this._ctlWatch.off(); this._ctlWatch = null; }
+        out.stopped = true;
+      } else if (op === "start") {
+        const st = this.findNoteStage();
+        if (!st) {
+          out.error = "no-stage";
+        } else {
+          if (this._ctlWatch) this._ctlWatch.off();
+          const t0 = Date.now();
+          const log = [];
+          const rec = (ev) => log.push({
+            t: Date.now() - t0, type: ev.type, trust: ev.isTrusted,
+            cx: ev.clientX, cy: ev.clientY, sx: ev.screenX, sy: ev.screenY,
+            idle: st.classList.contains("is-ctl-idle"),
+          });
+          const types = ["mousemove", "mouseenter", "mouseleave", "mouseover", "mouseout"];
+          for (const t of types) st.addEventListener(t, rec, true);
+          const mo = new MutationObserver(() => {
+            const ctlEl = st.querySelector(".vns-note-ctl");
+            const cst = ctlEl ? getComputedStyle(ctlEl) : null;
+            log.push({
+              t: Date.now() - t0, type: "class",
+              idle: st.classList.contains("is-ctl-idle"),
+              opacity: cst ? cst.opacity : null,
+              pe: cst ? cst.pointerEvents : null,
+              cls: String(st.className || "").replace(/\s+/g, " ").trim().slice(0, 120),
+            });
+          });
+          mo.observe(st, { attributes: true, attributeFilter: ["class"] });
+          const rect = st.getBoundingClientRect();
+          let lastOp = null;
+          const iv = setInterval(() => {
+            const ctlEl = st.querySelector(".vns-note-ctl");
+            if (!ctlEl) return;
+            const cs2 = getComputedStyle(ctlEl);
+            const sig = cs2.opacity + "|" + cs2.pointerEvents + "|" + (st.classList.contains("is-ctl-idle") ? "idle" : "shown");
+            if (sig === lastOp) return;
+            lastOp = sig;
+            log.push({ t: Date.now() - t0, type: "css", opacity: cs2.opacity, pe: cs2.pointerEvents, idle: st.classList.contains("is-ctl-idle") });
+          }, 120);
+          this._ctlWatch = {
+            stage: st, log, t0, mo,
+            rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
+            off: () => {
+              for (const t of types) st.removeEventListener(t, rec, true);
+              try { clearInterval(iv); } catch (e) {}
+              try { mo.disconnect(); } catch (e) {}
+            },
+          };
+          out.started = true;
+          out.rect = this._ctlWatch.rect;
+          out.metrics = {
+            screenX: window.screenX, screenY: window.screenY,
+            innerW: window.innerWidth, innerH: window.innerHeight,
+            outerW: window.outerWidth, outerH: window.outerHeight,
+            screenW: window.screen.width, screenH: window.screen.height,
+            dpr: window.devicePixelRatio,
+          };
+          out.idle = st.classList.contains("is-ctl-idle");
+        }
+      } else {
+        const w = this._ctlWatch;
+        if (!w) out.error = "not-started";
+        else {
+          out.rect = w.rect;
+          out.log = w.log.slice(-260);
+          out.count = w.log.length;
+          out.idleNow = w.stage.classList.contains("is-ctl-idle");
+          const ctl = w.stage.querySelector(".vns-note-ctl");
+          const cs = ctl ? getComputedStyle(ctl) : null;
+          const vid = w.stage.querySelector("video");
+          out.render = {
+            ctlOpacity: cs ? cs.opacity : null,
+            ctlTransform: cs ? cs.transform : null,
+            ctlPointerEvents: cs ? cs.pointerEvents : null,
+            ctlRect: ctl ? (() => { const r = ctl.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })() : null,
+            videoPaused: vid ? vid.paused : null,
+            videoTime: vid ? Math.round(vid.currentTime * 10) / 10 : null,
+          };
+          out.trustedEvents = w.log.filter((e) => e.type !== "class" && e.trust === true).length;
+          out.syntheticEvents = w.log.filter((e) => e.type !== "class" && e.trust === false).length;
+          out.idleTimeline = w.log.map((e) => (e.type === "class" ? (e.idle ? "1" : "0") : ".")).join("").slice(-140);
+        }
+      }
+    } catch (e) {
+      out.error = String((e && e.message) || e);
+    }
+    try {
+      const fs = require("fs");
+      const os = require("os");
+      const path = require("path");
+      fs.writeFileSync(path.join(os.tmpdir(), "vns-ctlwatch.json"), JSON.stringify(out, null, 2));
+    } catch (e) {}
+    return out;
+  }
+
   async runNoteCtlProbe() {
     const out = { codeVersion: "notectl-r1", at: new Date().toISOString() };
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
