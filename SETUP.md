@@ -21,11 +21,15 @@
 ## 1. 克隆仓库
 
 ```bash
-git clone https://github.com/FlowerSea111222/obsidian-video-note-studio.git "D:/video note studio"
+git clone --filter=blob:none https://github.com/FlowerSea111222/obsidian-video-note-studio.git "D:/video note studio"
 cd "D:/video note studio"
 ```
 
 仓库是 **public**，clone / pull 不需要任何凭证；只有 `push` 需要 token（见 §7）。
+
+> **为什么带 `--filter=blob:none`**：这是 partial clone，历史完整、`.git` 只有 636 KB、15 秒完成，而且能正常 commit / push。本机 2026-12-08 实测**不带这个参数会卡住，最后报 `fatal: early EOF`**（历史里有多版 3.3 MB 的 `pdfjs.pack`，整包传输在这条网络下会被掐断），`git fetch --unshallow` 同样失败。
+>
+> `--depth 1` 也能秒下，但那是浅克隆：`git log` 只能看到一条、push 受限，只适合临时看代码，不要用来长期开发。
 
 目录名带空格没问题，但**所有命令都要给路径加引号**。
 
@@ -34,10 +38,18 @@ cd "D:/video note studio"
 ## 2. 装依赖 + 构建 + 自测
 
 ```bash
-npm ci            # 只装 esbuild 与 pdfjs-dist 两个 devDependency，约 8 秒
+npm ci            # 只装 esbuild 与 pdfjs-dist 两个 devDependency，1~10 秒
 node build.mjs    # src/main.js → main.js；首次会顺带生成 pdfjs-bundle.b64（3.3 MB）
 npm test          # 必须在 build 之后跑
 ```
+
+> 如果 `npm ci` 在 Git Bash 里一闪而过、什么也不打印（`exit 126`），是 `npm.cmd` 在 MSYS 下的毛病，绕开它：
+>
+> ```bash
+> node "$(dirname "$(command -v node)")/node_modules/npm/bin/npm-cli.js" ci
+> ```
+>
+> 或者直接在 PowerShell / cmd 里跑 `npm ci`。
 
 **`npm test` 一定要在 build 之后**：`tests/` 下 5 个用例文件都会读取产物 `main.js`，没有产物会直接报找不到文件。
 
@@ -48,6 +60,10 @@ npm test          # 必须在 build 之后跑
 文件 209 个
 构建完成：src/main.js 631.1 KB → main.js 409.3 KB（206 个 PDF 文件清单，引擎外置为 pdfjs.pack 3343.4 KB）
 ```
+
+`main.js` 的实际字节数应为 **419159**，与 1.1.26 的 Release 资产一致；对不上说明 Node 版本或依赖不对。
+
+`npm test` 在新克隆上的基线（2026-12-08 实测，全部 exit 0）：`run` 161 项、`proxy` 15 项、`settings-render` 20 项、`buildnote` 17 项 PASS，`dist-load` 无 PASS 行（它只验证三个文件能否独立加载，输出 `分发目录内容: …` 即正常）。
 
 **构建是确定性的**：同一份 `src/main.js` 在任意机器、任意次构建，产出的 `main.js` 字节完全相同。所以 `git diff` 能可靠地告诉你「源码改了没」，也可以用它核对另一台机器的环境是否正确。
 
@@ -142,6 +158,9 @@ git stash pop
 **`deploy.mjs` 报「缺少文件：main.js」**
 → 同上。构建后再执行；`pdfjs.pack` 缺失不致命（`.gitignore` 里它是可选资产），只是首次打开 PDF 时需要联网下载引擎。
 
+**`git clone` 卡住，或报 `fatal: early EOF`**
+→ 加上 `--filter=blob:none`（见 §1）；本机不走 partial clone 会失败。
+
 **`git push` 卡着要密码 / 认证失败**
 → 本机 `~/.gitconfig` 是空的、`credential.helper` 没真正生效，必须显式指定：
 
@@ -183,12 +202,16 @@ cp -r _refs _test ../vns-keep/
 ```bash
 cd ..
 rm -rf "video note studio"
-git clone https://github.com/FlowerSea111222/obsidian-video-note-studio.git "video note studio"
+git clone --filter=blob:none https://github.com/FlowerSea111222/obsidian-video-note-studio.git "video note studio"
 cd "video note studio"
 npm ci && node build.mjs && npm test
 cp -r ../vns-keep/_refs ../vns-keep/_test .
 git fetch ../vns-wip.bundle 'refs/heads/*:refs/heads/*'   # 恢复 wip 分支
 ```
+
+这条路径**已经实测验证过**（2026-12-08）：用 `--filter=blob:none` 克隆后 `npm ci` + `node build.mjs` + 4 个测试文件全绿、`node deploy.mjs --check` 五个文件齐全，产出的 `main.js` 与 Release 资产字节一致。所以删掉本地目录不会丢任何源码。
+
+**唯一的前提是别在克隆失败的状态下就删**：先按 §1 把新目录克隆下来、跑通 build + test，再回来删旧的。本机不走 `--filter=blob:none` 的完整克隆会失败（见 §1），这条要注意。
 
 vault 里的插件目录**不要删**——里面有你填的设置和已解出的 PDF 引擎；重装插件用 `node deploy.mjs` 覆盖三个文件即可。
 
