@@ -10,7 +10,8 @@
  *   node deploy.mjs --check    # 只做语法检查 + 校验文件齐全
  *
  * 说明：本插件没有构建步骤，main.js 就是产物；改完 main.js 后运行本脚本，
- * 再在 Obsidian 里按 Ctrl+R（或命令面板 Reload app）重载即可。
+ * 再在 Obsidian 命令面板（Ctrl+P）搜「Reload app without saving」重载，
+ * 或到 设置 → 第三方插件 里关闭再启用本插件。
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -48,4 +49,4 @@ for (const f of FILES) {
   console.log(`→ ${join(TARGET, f)}`);
 }
 console.log(`\n已同步 ${FILES.length} 个文件到 ${TARGET}`);
-console.log('下一步：Obsidian 里 Ctrl+R 重载，或 设置 → 第三方插件 → 启用 Video Note Studio');
+console.log('下一步：命令面板（Ctrl+P）搜「Reload app without saving」重载，或到 设置 → 第三方插件里关闭再启用 Video Note Studio');
