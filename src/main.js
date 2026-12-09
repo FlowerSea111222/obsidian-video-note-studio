@@ -2642,7 +2642,31 @@ const DEFAULT_PROMPT_DEEP_ARTICLE =
   "## 概要\n2-4 句：这段内容到底在讲什么。\n" +
   "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n" +
   "## 概念\n2-6 行，每行 `- **术语**：一句话解释`。\n" +
-  "## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";const READER_SHADOW_CSS = [
+  "## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";
+const WHISPER_MODELS = [
+  ["tiny", "tiny（最快，约 75 MB，准确率低）"],
+  ["base", "base（约 145 MB）"],
+  ["small", "small（默认，约 480 MB，速度与准确率平衡）"],
+  ["medium", "medium（约 1.5 GB）"],
+  ["large-v3", "large-v3（约 3 GB，最准，建议 GPU）"],
+];
+const WHISPER_DEVICES = [
+  ["auto", "自动（有 NVIDIA 就用 GPU）"],
+  ["cuda", "GPU（CUDA）"],
+  ["cpu", "CPU（兼容性最好）"],
+];
+const WHISPER_LANGS = [
+["", "自动检测"],
+["zh", "中文"],
+["en", "英文"],
+["ja", "日文"],
+["ko", "韩文"],
+["es", "西班牙语"],
+["fr", "法语"],
+["de", "德语"],
+["ru", "俄语"],
+    ];
+const READER_SHADOW_CSS = [
   ":host { display: block; }",
   ".vns-doc-host { color: var(--text-normal); font-size: var(--vns-reader-font, 15px); line-height: 1.85; font-family: var(--font-text); word-break: break-word; }",
   ".vns-doc-host * { color: inherit; -webkit-text-fill-color: currentColor; background-color: transparent; background-image: none; opacity: 1; text-shadow: none; filter: none; }",
@@ -7072,6 +7096,159 @@ class BiliFavModal extends Modal {
 /* ------------------------------------------------------------------ */
 /* 首次使用引导：新电脑从插件市场装好后，第一眼知道能直接干什么、缺什么怎么补 */
 /* ------------------------------------------------------------------ */
+/* 环境体检 / 下载状态的共用渲染：设置页和「额外文件下载」窗口共用一份，
+   host 是承载卡片的容器。原来这段逻辑内联在设置页里，两个窗口都要用就提出来了。 */
+function renderEnvPanel(plugin, host, foldContent) {
+  const card = host.createDiv({ cls: "vns-env" });
+  card.createDiv({
+    cls: "vns-env-intro",
+    text: "这些是「可选增强」：播放、贴链接生成笔记、PDF 阅读、收藏夹（登录后）都不需要额外安装任何东西。缺哪个点后面的按钮补哪个。",
+  });
+  const listEl = card.createDiv({ cls: "vns-env-list" });
+  const statusEl = card.createDiv({ cls: "vns-env-status", text: "检测中…" });
+  // 本次窗口会话内的失败记录：装坏了的行显示「下载失败」，重新检测成功后自然消失
+  const failState = {};
+  // 折叠区构建器：row.id → 在折叠容器里 new Setting 的函数（由调用方传入）
+
+  const rerender = async () => {
+    statusEl.setText("检测中…（会短暂起子进程）");
+    let rows = [];
+    try { rows = await plugin.collectEnvStatus(); } catch (e) { rows = []; }
+    listEl.empty();
+    if (!rows.length) {
+      listEl.createDiv({ cls: "vns-env-row", text: "检测失败，点下面「重新检测」再试一次" });
+      statusEl.setText("");
+      return;
+    }
+    for (const row of rows) {
+      const failed = !!failState[row.id];
+      const cls = failed ? "is-bad" : (row.ok ? "is-ok" : (row.optional ? "is-warn" : "is-bad"));
+      const el = listEl.createDiv({ cls: `vns-env-row ${cls}` });
+      el.createSpan({ cls: "vns-env-dot" });
+      const main = el.createDiv({ cls: "vns-env-main" });
+      const nameEl = main.createDiv({ cls: "vns-env-name" });
+      nameEl.createSpan({ text: row.name });
+      // 名称后的折叠箭头（与名称同行）：展开 = 把相关设置项移进来；再点收起
+      const buildFold = foldContent && foldContent[row.id];
+      let foldEl = null, foldBuilt = false;
+      if (buildFold) {
+        const chev = nameEl.createSpan({ cls: "vns-env-fold-btn" });
+        chev.setAttribute("aria-label", "展开相关设置");
+        try { obsidian.setIcon(chev, "chevron-down"); } catch (e) { chev.setText("▾"); }
+        foldEl = document.createElement("div");
+        foldEl.className = "vns-env-fold";
+        foldEl.style.display = "none";
+        el.insertAdjacentElement("afterend", foldEl);
+        chev.onclick = () => {
+          if (!foldBuilt) { buildFold(foldEl); foldBuilt = true; }   // 首次展开就地构建相关设置项
+          const open = foldEl.classList.toggle("is-open");
+          foldEl.style.display = open ? "" : "none";
+          el.toggleClass("is-open", open);
+        };
+      }
+      // 红框位：解释这行是干嘛的小字；没装好时下面再补一行具体的指引/原因
+      main.createDiv({ cls: "vns-env-detail", text: row.desc || "" });
+      if (!row.ok && row.detail) main.createDiv({ cls: "vns-env-guide", text: row.detail });
+      const acts = el.createDiv({ cls: "vns-env-actions" });
+      // 蓝框位：安装状态徽标（已安装 / 未安装 / 下载失败）；版本号等细节收进悬停提示。
+      // 语义不同的行用配套说法：模型=已下载、账号=已登录、模型路由=已配置
+      const okText = { model: "已下载", accounts: "已登录", llm: "已配置" }[row.id] || "已安装";
+      const noText = { model: "未下载", accounts: "未登录", llm: "未配置" }[row.id] || "未安装";
+      const chip = acts.createSpan({
+        cls: failed ? "vns-env-chip is-bad" : (row.ok ? "vns-env-chip is-ok" : "vns-env-chip"),
+        text: failed ? "下载失败" : (row.ok ? okText : noText),
+      });
+      if (row.detail) chip.setAttribute("title", row.detail);
+      const mkAct = (label, cta, fn) => {
+        const b = acts.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
+        b.onclick = async () => {
+          b.disabled = true;
+          try { await fn(); }
+          catch (e) { failState[row.id] = true; await rerender(); new Notice(`操作失败：${(e && e.message) || e}`, 12000); }
+          finally { b.disabled = false; }
+        };
+      };
+      if (row.id === "model" && !row.ok) {
+        mkAct("下载模型", true, async () => {
+          new VoiceModelSetupModal(plugin.app, plugin, { onDone: () => rerender() }).open();
+        });
+      }
+      if (row.id === "faster-whisper" || (row.id === "opencc" && !row.ok)) {
+        mkAct(row.ok ? "更新依赖" : "安装依赖", !row.ok, async () => {
+          const n = new Notice("正在安装 faster-whisper、opencc 和 yt-dlp…", 0);
+          try {
+            await plugin.installAsrDeps(false);
+            plugin._asrDepsCheck = null;
+          } finally { try { n.hide(); } catch (e) { /* ignore */ } }
+          await rerender();
+        });
+      }
+      if (row.id === "ytdlp") {
+        mkAct(row.ok ? "更新" : "安装", !row.ok, async () => {
+          const n = new Notice("正在用 pip 安装/更新 yt-dlp…（约 1 分钟）", 0);
+          try {
+            const out = await plugin.installAsrDeps(false, { ytDlpOnly: true });
+            if (out) new Notice(String(out).slice(-300), 9000);
+          } finally { try { n.hide(); } catch (e) { /* ignore */ } }
+          await rerender();
+        });
+      }
+      if (row.id === "llm" && !row.ok) mkAct("去配置", true, () => plugin.openSettingsTo("api"));
+      if (row.id === "python" && !row.ok) mkAct("填 Python 路径", false, () => plugin.openSettingsTo("asr"));
+      if (row.id === "accounts" && !row.ok) {
+        mkAct("B站登录", true, () => { try { plugin.openSettingsTo("play"); } catch (e) { /* ignore */ } });
+        mkAct("抖音登录", true, () => plugin.openFavSync());
+      }
+    }
+    const missing = rows.filter((r) => !r.ok && !r.optional).length;
+    statusEl.setText(missing
+      ? `检测完成：${missing} 项必需组件缺失（其余缺的只是可选增强）`
+      : "检测完成：必需组件都就位");
+  };
+
+  const btn = card.createEl("button", { text: "重新检测" });
+  btn.onclick = async () => {
+    btn.disabled = true;
+    btn.textContent = "检测中…";
+    plugin._asrDepsCheck = null;
+    plugin._ytDlpCheck = null;
+    try { await rerender(); } finally { btn.disabled = false; btn.textContent = "重新检测"; }
+  };
+  // 这个面板只在小窗口里用（用户是主动点开的），直接开探；设置页不再内联它
+  Promise.resolve().then(() => rerender()).catch(() => {});
+  return { rerender, statusEl };
+}
+
+/* 设置页里的两个「小窗口」：平台登录 / 额外文件下载。
+   窗口只管开合与刷新，内容由调用方传 build，免得为两个窗口各写一个 Modal 子类。 */
+class VnsHubModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.opts = opts || {};
+  }
+
+  onOpen() {
+    this.modalEl.addClass("vns-hub-modal");
+    this.contentEl.addClass("vns-settings", "vns-hub");
+    this.contentEl.createEl("h2", { cls: "vns-hub-title", text: this.opts.title || "" });
+    if (this.opts.lead) this.contentEl.createEl("p", { cls: "vns-hub-lead", text: this.opts.lead });
+    this.bodyEl = this.contentEl.createDiv({ cls: "vns-hub-body" });
+    this.render();
+  }
+
+  render() {
+    if (!this.bodyEl) return;
+    this.bodyEl.empty();
+    try { this.opts.build(this.bodyEl, this); }
+    catch (e) { new Notice(`窗口内容加载失败：${(e && e.message) || e}`, 10000); }
+  }
+
+  refresh() { this.render(); }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 class VnsWelcomeModal extends Modal {
   constructor(app, plugin) {
     super(app);
@@ -7103,7 +7280,7 @@ class VnsWelcomeModal extends Modal {
     item("file-text", "本地视频 / PDF / 文档", "播放器顶栏直接填磁盘路径（如 C:\\docs\\a.pdf）。PDF 支持拖选复制、复制本页/全文，扫描件可 OCR。");
 
     const envBox = c.createDiv({ cls: "vns-welcome-env" });
-    envBox.createDiv({ cls: "vns-welcome-env-title", text: "环境体检" });
+    envBox.createDiv({ cls: "vns-welcome-env-title", text: "额外文件" });
     const envLine = envBox.createDiv({ cls: "vns-welcome-env-line", text: "正在检查…" });
     this.plugin.collectEnvStatus().then((rows) => {
       const need = rows.filter((r) => !r.ok && !r.optional);
@@ -7111,13 +7288,13 @@ class VnsWelcomeModal extends Modal {
       if (!rows.length) { envLine.setText("暂时没检测到结果，可以到设置里点「重新检测」"); return; }
       envLine.setText(
         need.length
-          ? `必需组件 ${need.length} 项缺失：${need.map((r) => r.name).join("、")}（可到「环境体检」一键补）`
+          ? `必需组件 ${need.length} 项缺失：${need.map((r) => r.name).join("、")}（设置 → 转录与环境 → 下载中心 里一键补）`
           : `必需组件都就位${opt.length ? `；可选增强还差 ${opt.map((r) => r.name).join("、")}` : ""}`
       );
-    }).catch(() => { envLine.setText("检查失败，可到设置 → 环境体检 里重试"); });
+    }).catch(() => { envLine.setText("检查失败，可到设置 → 转录与环境 → 下载中心 里重试"); });
 
     const actions = c.createDiv({ cls: "vns-welcome-actions" });
-    const env = actions.createEl("button", { cls: "mod-cta", text: "打开环境体检" });
+    const env = actions.createEl("button", { cls: "mod-cta", text: "打开下载中心" });
     env.onclick = () => { this.close(); this.plugin.openSettingsTo("asr"); };
     const settingsBtn = actions.createEl("button", { text: "打开插件设置" });
     settingsBtn.onclick = () => { this.close(); this.plugin.openSettingsTo("note"); };
@@ -7143,7 +7320,157 @@ class VnsSettingTab extends PluginSettingTab {
     this.display();
   }
 
-  display() {
+  /** 「平台登录」窗口：B站/抖音登录态 + 平台相关开关都收进去，设置页只留一行 */
+  loginSummary() {
+    const s = this.plugin.settings;
+    const bili = this.plugin.hasBiliLogin()
+      ? `B站：已登录${s.biliUser && s.biliUser.uname ? `（${s.biliUser.uname}）` : ""}`
+      : "B站：未登录";
+    let douyin = "抖音：未抓取 Cookie";
+    try { const info = this.plugin.douyinCookieInfo(); if (info) douyin = `抖音：${info}`; } catch (e) { /* ignore */ }
+    return `${bili}｜${douyin}`;
+  }
+
+  openLoginHub() {
+    new VnsHubModal(this.app, this.plugin, {
+      title: "B站与抖音",
+      lead: "按平台分开排：登录态、播放开关、收藏夹同步都在这里。登录一次全库通用；B站是扫码登录，抖音是在窗口里登录一次自动收 Cookie。",
+      build: (body, modal) => this.buildLoginHub(body, modal),
+    }).open();
+  }
+
+  buildLoginHub(body, modal) {
+    const s = this.plugin.settings;
+    const repaint = (st, cond) => {
+      const el = st.settingEl || st.controlEl;
+      const paint = () => { try { el.toggleClass("is-off", !cond()); } catch (e) { /* ignore */ } };
+      paint();
+      return paint;
+    };
+    const changed = () => { try { this.display(); } catch (e) { /* ignore */ } };
+
+    // ────────────────── B站 ──────────────────
+    body.createDiv({ cls: "vns-set-group-title", text: "B站" });
+    const bili = body.createDiv({ cls: "vns-set-group" });
+    new Setting(bili).setName("B站账号")
+      .setDesc(this.plugin.hasBiliLogin()
+        ? `已登录${s.biliUser && s.biliUser.uname ? `：${s.biliUser.uname}` : ""}；视频使用账号可用清晰度`
+        : "扫码登录后，B站播放器使用你的账号可用清晰度")
+      .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "重新登录" : "扫码登录").setCta().onClick(() => {
+        new BiliLoginModal(this.app, this.plugin, async () => { modal.refresh(); changed(); }).open();
+      }));
+    new Setting(bili).setName("B站播放")
+      .setDesc("用登录的账号试取一次播放直链；失败会说原因")
+      .addButton((b) => b.setButtonText("测试直链").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          new Notice(await this.plugin.diagnoseBiliStream(), 15000);
+        } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
+        finally { b.setDisabled(false); }
+      }));
+    new Setting(bili).setName("B站使用原生播放器")
+      .setDesc("关掉则用插件自己的播放器接管画面")
+      .addToggle((t) => t.setValue(!!s.biliNative).onChange(async (v) => {
+        s.biliNative = v;
+        await this.plugin.saveSettings();
+      }));
+    new Setting(bili).setName("B站收藏夹")
+      .setDesc("把收藏的视频批量生成笔记；读不到内容就刷新登录态")
+      .addButton((b) => b.setButtonText("打开").setCta().onClick(() => this.plugin.openBiliFav()))
+      .addButton((b) => b.setButtonText("刷新登录态").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const u = await this.plugin.refreshBiliUser();
+          this.plugin._biliFolders = null;
+          this.plugin._biliFoldersAt = 0;
+          new Notice(u ? `B站 登录态正常${u.uname ? "：" + u.uname : ""}` : "没读到 B站 登录态，请重新扫码登录", 8000);
+          modal.refresh();
+          changed();
+        } catch (e) {
+          new Notice(`读取失败：${(e && e.message) || e}`, 8000);
+        } finally { b.setDisabled(false); }
+      }));
+    new Setting(bili).setName("B站收藏笔记目录")
+      .setDesc("留空 = 跟随上面的收藏笔记目录")
+      .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
+        .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
+
+    // ────────────────── 抖音 ──────────────────
+    body.createDiv({ cls: "vns-set-group-title", text: "抖音" });
+    const dy = body.createDiv({ cls: "vns-set-group" });
+    new Setting(dy).setName("抖音 Cookie")
+      .setDesc(s.douyinCookieHeader ? `已有 Cookie（${this.plugin.douyinCookieInfo()}）；过期或换号后重新抓取` : "还没抓过；点「重新抓取」会开一个窗口，登录后自动收 Cookie")
+      .addButton((b) => b.setButtonText("重新抓取").setCta().onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const r = await this.plugin.probeDouyinCookies();
+          new Notice(r && r.cookie ? `已抓取抖音 Cookie：${this.plugin.douyinCookieInfo()}` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
+          modal.refresh();
+          changed();
+        } catch (e) {
+          new Notice(`抓取失败：${e.message}`, 8000);
+        } finally { b.setDisabled(false); }
+      }))
+      .addButton((b) => b.setButtonText("清空").onClick(async () => {
+        s.douyinCookieHeader = "";
+        s.douyinCookieAt = 0;
+        await this.plugin.saveSettings();
+        modal.refresh();
+        changed();
+      }));
+    let lightRow = null;
+    const syncLight = () => { if (lightRow) repaint(lightRow, () => (s.favMode || "light") === "light"); };
+    new Setting(dy).setName("同步模式")
+      .setDesc("轻量 = 文案 + 封面 + 链接；重量 = 再下载视频并本地转录（更慢、占空间）")
+      .addDropdown((d) => d
+        .addOption("light", "轻量：文案 + 封面")
+        .addOption("heavy", "重量：下载视频 + 转录")
+        .setValue(s.favMode || "light")
+        .onChange(async (v) => { s.favMode = v; await this.plugin.saveSettings(); syncLight(); }));
+    lightRow = new Setting(dy).setName("轻量模式也转录（生成时间戳）")
+      .setDesc("抖音没有字幕轨，时间戳只能靠本地转录：开启后轻量同步也会跑一次 Whisper（只下音频不下载视频）")
+      .addToggle((t) => t.setValue(!!s.favLightTranscribe).onChange(async (v) => {
+        s.favLightTranscribe = v;
+        await this.plugin.saveSettings();
+      }));
+    syncLight();
+    new Setting(dy).setName("每次同步条数")
+      .setDesc("一次拉多少条；太多容易触发限流")
+      .addText((t) => t.setValue(String(s.favLimit || 20))
+        .onChange(async (v) => {
+          s.favLimit = Math.max(1, Math.min(200, parseInt(v, 10) || 20));
+          await this.plugin.saveSettings();
+        }));
+    new Setting(dy).setName("翻页间隔（秒）")
+      .setDesc("太快容易被限流，太慢同步一页要等半天")
+      .addText((t) => t.setValue(String(s.favPageDelayMin || 6))
+        .onChange(async (v) => { s.favPageDelayMin = Math.max(1, parseInt(v, 10) || 6); await this.plugin.saveSettings(); }))
+      .addText((t) => t.setValue(String(s.favPageDelayMax || 12))
+        .onChange(async (v) => { s.favPageDelayMax = Math.max(1, parseInt(v, 10) || 12); await this.plugin.saveSettings(); }));
+    let everyRow = null;
+    const syncEvery = () => { if (everyRow) repaint(everyRow, () => !!s.favAutoSync); };
+    new Setting(dy).setName("启动时自动同步")
+      .setDesc("打开 Obsidian 后自动跑一次最近收藏同步")
+      .addToggle((t) => t.setValue(!!s.favAutoSync).onChange(async (v) => {
+        s.favAutoSync = v;
+        await this.plugin.saveSettings();
+        syncEvery();
+      }));
+    everyRow = new Setting(dy).setName("定时同步间隔（分钟）")
+      .setDesc("0 = 只在启动时同步一次")
+      .addText((t) => t.setValue(String(s.favEveryMin || 0))
+        .onChange(async (v) => {
+          s.favEveryMin = Math.max(0, Math.min(1440, parseInt(v, 10) || 0));
+          await this.plugin.saveSettings();
+        }));
+    syncEvery();
+    new Setting(dy).setName("立即同步")
+      .setDesc("打开收藏同步窗口，按当前设置拉一次收藏")
+      .addButton((b) => b.setButtonText("同步收藏").setCta().onClick(() => this.plugin.openFavSync()));
+  }
+
+  /** 「额外文件下载」窗口：模型 / 依赖 / yt-dlp / PDF 引擎 + 状态清单 */
+display() {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.addClass("vns-settings");
@@ -7153,7 +7480,7 @@ class VnsSettingTab extends PluginSettingTab {
     // 分区图标用 lucide（与 Obsidian 设置页左侧栏一致），避免一排同权重药丸按钮挤成两行
     // 分区按「用户想做什么」分，不按代码模块分：
     //   笔记 = 存哪 + 怎么生成；播放 = 播放器行为 + 视频源 + PDF/阅读器；
-    //   转录 = 环境体检 + 字幕/Whisper（体检探测的全是转录依赖，本来就该在一起）；
+    //   转录 = 字幕/Whisper + 额外文件下载（体检探测的全是转录依赖，本来就该在一起）；
     //   支持 = 反馈 + 使用统计。
     // 分区内再用 h4 子标题分组，避免一个分区里十几项平铺。
     const SECTIONS = [
@@ -7233,29 +7560,43 @@ class VnsSettingTab extends PluginSettingTab {
     /** 当前挂载点：sub() 之后为该组的卡片容器（选项进同一块背景框） */
     let mount = null;
     const sec = (id) => (mount && mount.dataset && mount.dataset.sec === id) ? mount : sections[id];
-    /** 分区内的分组：卡片容器 + 一行小标题（desc 有内容时再补一行说明）。之后的设置项全部挂进这块卡。 */
-    const sub = (id, title, desc) => {
-      const wrap = sections[id].createDiv({ cls: "vns-set-group-wrap" });
-      if (title) wrap.createEl("h4", { cls: "vns-set-group-title", text: title });
-      if (desc) wrap.createEl("p", { cls: "vns-set-group-desc", text: desc });
-      const el = wrap.createDiv({ cls: "vns-set-group" });
-      el.dataset.sec = id;
-      mount = el;
-      return el;
-    };
-    /** 在当前分区里按名称定位某条设置（体检面板的「填 Python 路径」这类同分区跳转用） */
-    const revealSetting = (name) => {
-      for (const item of body.querySelectorAll(".setting-item")) {
-        const label = item.querySelector(".setting-item-name");
-        if (!label || label.textContent.trim() !== name) continue;
-        item.scrollIntoView({ block: "center", behavior: "smooth" });
-        item.addClass("is-revealed");
-        setTimeout(() => item.removeClass("is-revealed"), 1600);
-        const input = item.querySelector("input, select, textarea");
-        if (input) { try { input.focus(); } catch (e) { /* ignore */ } }
-        return true;
+    /**
+     * 分区内的分组：一块卡片容器。不再画小标题（用户要求去掉这一层，靠分区标题 + 行名认路），
+     * desc 仍保留，作为卡片上方的一句说明。
+     * opts.fold = 低频项收进 <details>，默认收起；此时 summary 是开关本身，不是标题。
+     * 返回的 el 上挂了 foldEl（details 元素），给「展开后才干活」的组用。
+     */
+    const subGroups = {};
+    const sub = (id, title, desc, opts) => {
+      // 一个分区共用一块大卡：sub 只往里追加内容，不再各自开卡
+      let host = subGroups[id];
+      if (!host) {
+        host = sections[id].createDiv({ cls: "vns-set-group" });
+        host.dataset.sec = id;
+        subGroups[id] = host;
       }
-      return false;
+      if (opts && opts.fold) {
+        // 低频项收进卡内折叠区块：summary 行 = 向下箭头 + 标题，展开时箭头旋转
+        const foldEl = host.createEl("details", { cls: "vns-set-fold" });
+        const sum = foldEl.createEl("summary", { cls: "vns-set-fold-toggle" });
+        const chev = sum.createSpan({ cls: "vns-set-fold-chev" });
+        try { obsidian.setIcon(chev, "chevron-down"); } catch (e) { chev.setText("▾"); }
+        sum.createSpan({ text: title || "更多" });
+        host = foldEl.createDiv({ cls: "vns-set-fold-body" });
+        if (desc) host.createDiv({ cls: "vns-set-group-desc", text: desc });
+      } else if (desc) {
+        host.createDiv({ cls: "vns-set-group-desc", text: desc });
+      }
+      mount = host;
+      return host;
+    };
+    /** 一条设置对应的 DOM 行（Obsidian 是 settingEl；测试桩只有 controlEl） */
+    const rowEl = (st) => st.settingEl || st.controlEl;
+    /** 条件显示：cond() 为假时整行隐藏（只切 class，不重渲染、不丢滚动位置） */
+    const hideWhen = (st, cond) => {
+      const paint = () => { try { rowEl(st).toggleClass("is-off", !cond()); } catch (e) { /* ignore */ } };
+      paint();
+      return paint;
     };
     const text = (id, name, key, desc, ph) => new Setting(sec(id)).setName(name).setDesc(desc || "")
       .addText((t) => t.setPlaceholder(ph || "").setValue(s[key] ?? "")
@@ -7301,9 +7642,9 @@ class VnsSettingTab extends PluginSettingTab {
         new Notice("已清除本机保存的 API Key", 6000);
       });
     };
-    const toggle = (id, name, key, desc) => new Setting(sec(id)).setName(name).setDesc(desc || "")
+    const toggle = (id, name, key, desc, after) => new Setting(sec(id)).setName(name).setDesc(desc || "")
       .addToggle((t) => t.setValue(!!s[key])
-        .onChange(async (v) => { s[key] = v; await this.plugin.saveSettings(); }));
+        .onChange(async (v) => { s[key] = v; await this.plugin.saveSettings(); if (after) after(v); }));
     /** 固定选项下拉（Whisper 模型 / 设备 / 语言这类「不让用户手打」的字段） */
     const selectSetting = (id, name, key, desc, options, allowEmptyLabel) => new Setting(sec(id))
       .setName(name).setDesc(desc || "")
@@ -7312,29 +7653,6 @@ class VnsSettingTab extends PluginSettingTab {
         if (allowEmptyLabel) d.addOption("", allowEmptyLabel);
         d.setValue(String(s[key] ?? "")).onChange(async (v) => { s[key] = v; await this.plugin.saveSettings(); });
       });
-    const WHISPER_MODELS = [
-      ["tiny", "tiny（最快，约 75 MB，准确率低）"],
-      ["base", "base（约 145 MB）"],
-      ["small", "small（默认，约 480 MB，速度与准确率平衡）"],
-      ["medium", "medium（约 1.5 GB）"],
-      ["large-v3", "large-v3（约 3 GB，最准，建议 GPU）"],
-    ];
-    const WHISPER_DEVICES = [
-      ["auto", "自动（有 NVIDIA 就用 GPU）"],
-      ["cuda", "GPU（CUDA）"],
-      ["cpu", "CPU（兼容性最好）"],
-    ];
-    const WHISPER_LANGS = [
-      ["", "自动检测"],
-      ["zh", "中文"],
-      ["en", "英文"],
-      ["ja", "日文"],
-      ["ko", "韩文"],
-      ["es", "西班牙语"],
-      ["fr", "法语"],
-      ["de", "德语"],
-      ["ru", "俄语"],
-    ];
     // 模型下拉选择器：列表来自 magpie 网关或直连服务商的 /models，可刷新；不提供手动输入
     const modelSetting = (id, name, key, desc) => {
       const on = !!s.magpieEnabled;
@@ -7380,17 +7698,59 @@ class VnsSettingTab extends PluginSettingTab {
 
     // ---------- ① 笔记：存放位置 + 生成方式 ----------
     sub("note", "存放位置", "");
-    text("note", "收件箱目录", "inboxFolder", "", "Clippings");
+    const noteGroup = mount;
+    // 收件箱目录行加折叠箭头：低频目录（Canvas / OCR / 拆书 / 剪藏标签）收进展开区
+    const inboxSetting = text("note", "收件箱目录", "inboxFolder", "", "Clippings");
+    const inboxRow = rowEl(inboxSetting);
+    const inboxFold = inboxRow.createEl("div", { cls: "vns-env-fold" });
+    inboxFold.dataset.sec = "note";   // 让 sec(id) 把后续目录项挂进这个折叠区
+    try { inboxRow.insertAfter(inboxFold, inboxRow); } catch (e) { /* 离线桩：留在行内即可 */ }
+    inboxFold.style.display = "none";
+    const inboxName = inboxRow.querySelector(".setting-item-name");
+    if (inboxName) {
+      const inboxChev = inboxName.createSpan ? inboxName.createSpan({ cls: "vns-env-fold-btn" }) : inboxName.appendChild(document.createElement("span"));
+      inboxChev.className = "vns-env-fold-btn";
+      inboxChev.setAttribute("aria-label", "展开更多目录");
+      try { obsidian.setIcon(inboxChev, "chevron-down"); } catch (e) { inboxChev.setText("▾"); }
+      inboxChev.onclick = () => {
+        const open = inboxFold.classList.toggle("is-open");
+        inboxFold.style.display = open ? "" : "none";
+        inboxRow.toggleClass("is-open", open);
+      };
+    }
+    mount = inboxFold;   // 后续低频目录挂进折叠区
     text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
     text("note", "OCR 目录", "ocrFolder", "", "Clippings/OCR");
     text("note", "拆书目录", "bookFolder", "", "Books");
     text("note", "剪藏标签", "clipperTags", "", "clippings");
+    mount = noteGroup;   // 低频目录挂完，回到大卡继续后面的组
 
     sub("note", "生成方式", "");
     toggle("note", "生成笔记时自动摘要", "autoSummarize", "");
-    toggle("note", "深度笔记", "deepNotes", "");
-    modelSetting("note", "深度笔记模型", "noteModel", "");
-    modelSetting("note", "备用模型", "fallbackModel", "");
+    // 模型只在「深度笔记」开启时才有意义，关掉就收起这两行
+    let noteModelRow = null, fallbackRow = null;
+    const syncNoteModels = () => {
+      if (noteModelRow) hideWhen(noteModelRow, () => !!s.deepNotes);
+      if (fallbackRow) hideWhen(fallbackRow, () => !!s.deepNotes);
+    };
+    toggle("note", "深度笔记", "deepNotes", "", syncNoteModels);
+    noteModelRow = modelSetting("note", "深度笔记模型", "noteModel", "");
+    fallbackRow = modelSetting("note", "备用模型", "fallbackModel", "");
+    syncNoteModels();
+    toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
+    toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat", "");
+
+    sub("note", "笔记内容", "");
+    toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript", "");
+    let translateRow = null;
+    const syncTranslate = () => { if (translateRow) hideWhen(translateRow, () => !!s.autoTranslate); };
+    toggle("note", "自动翻译为中文", "autoTranslate", "", syncTranslate);
+    translateRow = selectSetting("note", "翻译目标语言", "translateTo", "",
+      WHISPER_LANGS.filter(([v]) => v));
+    syncTranslate();
+
+    // 两个 10 行提示词模板：低频，收进折叠区，别挡在常用项前面
+    sub("note", "自定义提示词模板", "留空或改坏都回落到内置模板", { fold: true });
     new Setting(sec("note")).setName("视频笔记提示词模板")
       .setDesc("")
       .addTextArea((t) => {
@@ -7405,63 +7765,20 @@ class VnsSettingTab extends PluginSettingTab {
         t.setValue(s.promptDeepArticle || DEFAULT_PROMPT_DEEP_ARTICLE)
           .onChange(async (v) => { s.promptDeepArticle = v; await this.plugin.saveSettings(); });
       });
-    toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
-    toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat", "");
 
-    sub("note", "笔记内容", "");
-    toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript", "");
-    toggle("note", "自动翻译为中文", "autoTranslate", "");
-    selectSetting("note", "翻译目标语言", "translateTo", "",
-      WHISPER_LANGS.filter(([v]) => v));
-
-    // ---------- ② 播放与阅读：播放器行为 + 视频源 + PDF/阅读器 ----------
+    // ---------- ② 播放与阅读：播放器行为 + 视频源与登录 + PDF/阅读器 ----------
     sub("play", "播放器行为", "");
     toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote", "");
 
-    sub("play", "B站", "");
-    new Setting(sec("play")).setName("B站账号")
-      .setDesc(this.plugin.hasBiliLogin()
-        ? `已登录${this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname ? `：${this.plugin.settings.biliUser.uname}` : ""}；视频使用账号可用清晰度`
-        : "扫码登录后，B站播放器使用你的账号可用清晰度")
-      .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "管理登录" : "扫码登录").onClick(() => {
-        new BiliLoginModal(this.app, this.plugin, async () => this.display()).open();
-      }));
-    new Setting(sec("play")).setName("B站播放")
-      .setDesc("")
-      .addButton((b) => b.setButtonText("测试直链").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const r = await this.plugin.diagnoseBiliStream();
-          new Notice(r, 15000);
-        } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
-        finally { b.setDisabled(false); }
-      }));
-    toggle("play", "B站使用原生播放器", "biliNative", "");
+    sub("play", "平台（B站 / 抖音）", "");
+    new Setting(sec("play")).setName("平台（B站 / 抖音）")
+      .setDesc(this.loginSummary())
+      .addButton((b) => b.setButtonText("管理").setCta().onClick(() => this.openLoginHub()));
 
-    sub("play", "抖音与网页", "");
     toggle("play", "普通网页用内嵌浏览器打开", "webviewPages", "");
-    new Setting(sec("play")).setName("抖音 Cookie")
-      .setDesc("")
-      .addButton((b) => b.setButtonText("重新抓取").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const r = await this.plugin.probeDouyinCookies();
-          new Notice(r && r.cookie ? `已抓取抖音 Cookie：${this.plugin.douyinCookieInfo()}` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
-          this.display();
-        } catch (e) {
-          new Notice(`抓取失败：${e.message}`, 8000);
-        } finally { b.setDisabled(false); }
-      }))
-      .addButton((b) => b.setButtonText("清空").onClick(async () => {
-        this.plugin.settings.douyinCookieHeader = "";
-        this.plugin.settings.douyinCookieAt = 0;
-        await this.plugin.saveSettings();
-        this.display();
-      }));
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放） ----------
-    sub("play", "PDF 与阅读器", "");
-    new Setting(sec("play")).setName("PDF 打开方式")
+    sub("play", "PDF 与阅读器", "");    new Setting(sec("play")).setName("PDF 打开方式")
       .setDesc("")
       .addDropdown((d) => d
         .addOption("embedded", "内置阅读器（推荐）")
@@ -7482,6 +7799,7 @@ class VnsSettingTab extends PluginSettingTab {
           s.pdfColor = v === "noicc" ? "noicc" : "auto";
           await this.plugin.saveSettings();
         }));
+    sub("play", "阅读器", "");
     text("play", "阅读器正文字号", "readerFontSize", "", "15");
     text("play", "阅读器正文宽度", "readerWidth", "", "760");
     new Setting(sec("play")).setName("网页阅读视图")
@@ -7491,49 +7809,98 @@ class VnsSettingTab extends PluginSettingTab {
         .addOption("page", "原网页")
         .setValue(s.readerMode === "page" ? "page" : "body")
         .onChange(async (v) => { s.readerMode = v === "page" ? "page" : "body"; await this.plugin.saveSettings(); }));
-    new Setting(sec("play")).setName("PDF 引擎包地址")
-      .setDesc("引擎不再随插件主文件分发。留空时依次找：插件目录里的 pdfjs.pack → 这里填的地址 → npm 镜像。首次使用时下载一次并缓存到插件目录，之后离线可用。")
-      .addText((t) => t
-        .setPlaceholder("https://…/pdfjs.pack（可留空）")
-        .setValue(s.pdfPackUrl || "")
-        .onChange(async (v) => { s.pdfPackUrl = v.trim(); await this.plugin.saveSettings(); }))
-      .addButton((b) => b.setButtonText("现在下载").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          await this.plugin.ensurePdfjsFiles();
-          new Notice("PDF 引擎已就绪", 4000);
-        } catch (e) {
-          new Notice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
-        } finally { b.setDisabled(false); }
-      }));
-    new Setting(sec("play")).setName("沉浸阅读")
-      .setDesc("");
 
     // ---------- ③ 转录与环境 ----------
-    sub("asr", "字幕与转录", "");
-    text("asr", "yt-dlp 路径", "ytDlpPath", "", "yt-dlp");
-    text("asr", "优先字幕语言", "subsLangs", "", "zh-Hans,zh-CN,zh,en");
-    sub("asr", "本地 Whisper", "没有平台字幕时用本机 Python + faster-whisper 转录；装好依赖后下面有体检面板");
-    toggle("asr", "没有字幕时用本地 Whisper 转录", "asrEnabled",
-      "调用插件内置的 asr_bridge.py，需要本机已装 Python + faster-whisper（下方可一键安装）");
-    text("asr", "Python 路径", "pythonPath", "留空时优先检测 python3，再尝试 python。也可指定已安装的解释器路径", "自动检测");
-    selectSetting("asr", "Whisper 模型", "asrModel",
-      "越大越准也越慢；中文长视频推荐 small / medium，有 GPU 再上 large-v3", WHISPER_MODELS);
-    selectSetting("asr", "转录语言", "asrLanguage", "", WHISPER_LANGS);
-    selectSetting("asr", "Whisper 设备", "asrDevice",
-      "有 NVIDIA 显卡选 GPU（需装 CUDA 运行库）；出问题就切回 CPU", WHISPER_DEVICES);
-    new Setting(sec("asr")).setName("语音识别热词／术语表")
-      .setDesc("")
-      .addTextArea((t) => {
-        t.setPlaceholder("Figma\nObsidian\nAgent")
-          .setValue(this.plugin.settings.asrGlossary || "")
-          .onChange(async (v) => { this.plugin.settings.asrGlossary = v; await this.plugin.saveSettings(); });
-        t.inputEl.rows = 4;
-        t.inputEl.style.width = "100%";
-      });
+    const asrGroup = sub("asr", "环境体检", "");
+    // 体检面板内联回设置页：每行体检项可折叠展开，展开就地构建相关设置项
+    const foldContent = {
+      // yt-dlp 行：路径 + 优先字幕语言
+      ytdlp: (fold) => {
+        new Setting(fold).setName("yt-dlp 路径")
+          .setDesc("留空时自动检测插件环境和系统中的 yt-dlp")
+          .addText((t) => t.setPlaceholder("yt-dlp").setValue(s.ytDlpPath || "")
+            .onChange(async (v) => { s.ytDlpPath = v.trim(); await this.plugin.saveSettings(); }));
+        new Setting(fold).setName("优先字幕语言")
+          .setDesc("逗号分隔，按顺序尝试")
+          .addText((t) => t.setPlaceholder("zh-Hans,zh-CN,zh,en").setValue(s.subsLangs || "")
+            .onChange(async (v) => { s.subsLangs = v.trim(); await this.plugin.saveSettings(); }));
+      },
+      // faster-whisper 行：转录开关 + 转录语言 + 设备 + 热词
+      "faster-whisper": (fold) => {
+        new Setting(fold).setName("没有字幕时用本地 Whisper 转录")
+          .setDesc("调用插件内置的 asr_bridge.py，需要本机已装 Python + faster-whisper")
+          .addToggle((t) => t.setValue(s.asrEnabled !== false)
+            .onChange(async (v) => { s.asrEnabled = v; await this.plugin.saveSettings(); }));
+        new Setting(fold).setName("转录语言")
+          .setDesc("留空自动检测；指定 zh / en 更快更稳")
+          .addDropdown((d) => { for (const [v, l] of WHISPER_LANGS) d.addOption(v, l); d.setValue(String(s.asrLanguage || "")); d.onChange(async (v) => { s.asrLanguage = v; await this.plugin.saveSettings(); }); });
+        new Setting(fold).setName("Whisper 设备")
+          .setDesc("有 NVIDIA 显卡选 GPU（需装 CUDA 运行库）；出问题就切回 CPU")
+          .addDropdown((d) => { for (const [v, l] of WHISPER_DEVICES) d.addOption(v, l); d.setValue(String(s.asrDevice || "auto")); d.onChange(async (v) => { s.asrDevice = v; await this.plugin.saveSettings(); }); });
+        new Setting(fold).setName("安装 GPU 加速")
+          .setDesc("为 NVIDIA GPU 安装 CUDA 运行库")
+          .addButton((b) => b.setButtonText("安装").onClick(async () => {
+            b.setDisabled(true);
+            const notice = new Notice("正在安装 CUDA 运行库…", 0);
+            try {
+              await this.plugin.installAsrDeps(true);
+              new Notice("GPU 加速组件安装完成");
+            } catch (e) { this.plugin.fail(e); }
+            finally { notice.hide(); b.setDisabled(false); }
+          }));
+        new Setting(fold).setName("语音识别热词／术语表")
+          .setDesc("用顿号隔开，作为 initial_prompt 提高专有名词准确率")
+          .addTextArea((t) => { t.inputEl.rows = 2; t.inputEl.addClass("vns-prompt-area"); t.setValue(String(s.asrGlossary || "").replace(/\s*\n+\s*/g, "、")); t.onChange(async (v) => { s.asrGlossary = v; await this.plugin.saveSettings(); }); });
+      },
+      // Python 行：解释器路径
+      python: (fold) => {
+        new Setting(fold).setName("Python 路径")
+          .setDesc("留空时优先检测 python3，再尝试 python。也可指定已安装的解释器路径")
+          .addText((t) => t.setPlaceholder("自动检测").setValue(s.pythonPath || "")
+            .onChange(async (v) => { s.pythonPath = v.trim(); await this.plugin.saveSettings(); }));
+      },
+      // Whisper 模型行：模型选择 + 存放目录
+      model: (fold) => {
+        new Setting(fold).setName("Whisper 模型")
+          .setDesc("越大越准也越慢；中文长视频推荐 small / medium，有 GPU 再上 large-v3")
+          .addDropdown((d) => { for (const [v, l] of WHISPER_MODELS) d.addOption(v, l); d.setValue(String(s.asrModel || "small")); d.onChange(async (v) => { s.asrModel = v; await this.plugin.saveSettings(); }); });
+        new Setting(fold).setName("模型存放目录")
+          .setDesc("留空 = 用户目录下 .vns/models；手动放好权重后转录直接用")
+          .addText((t) => t.setPlaceholder("").setValue(s.modelDir || "")
+            .onChange(async (v) => { s.modelDir = v.trim(); await this.plugin.saveSettings(); }));
+      },
+      // PDF 行：引擎包地址
+      pdfjs: (fold) => {
+        new Setting(fold).setName("PDF 引擎包地址")
+          .setDesc("留空时依次找：插件目录里的 pdfjs.pack → 这个地址 → npm 镜像")
+          .addText((t) => t
+            .setValue(s.pdfPackUrl || ("https://registry.npmmirror.com/" + PDFJS_NPM_TARBALL))
+            .onChange(async (v) => { s.pdfPackUrl = v.trim(); await this.plugin.saveSettings(); }))
+          .addButton((b) => b.setButtonText("现在下载").onClick(async () => {
+            b.setDisabled(true);
+            try {
+              await this.plugin.ensurePdfjsFiles();
+              new Notice("PDF 引擎已就绪", 4000);
+            } catch (e) {
+              new Notice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
+            } finally { b.setDisabled(false); }
+          }));
+      },
+      // 模型路由行：magpie 地址
+      llm: (fold) => {
+        new Setting(fold).setName("magpie 地址")
+          .setDesc("本机 magpie 网关的 OpenAI 兼容入口")
+          .addText((t) => t.setValue(s.magpieBaseUrl || "http://127.0.0.1:3425/v1")
+            .onChange(async (v) => { s.magpieBaseUrl = v.trim(); await this.plugin.saveSettings(); }));
+      },
+    };
+    renderEnvPanel(this.plugin, asrGroup, foldContent);
     sub("asr", "转录后校对", "");
-    toggle("asr", "转录后用模型校对错别字", "asrProofread", "");
-    modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
+    let proofModelRow = null;
+    const syncProof = () => { if (proofModelRow) hideWhen(proofModelRow, () => !!s.asrProofread); };
+    toggle("asr", "转录后用模型校对错别字", "asrProofread", "", syncProof);
+    proofModelRow = modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
+    syncProof();
     text("asr", "自动转录时长上限（分钟）", "favAsrMaxMin",
       "超过时长的视频不做自动转录（本地转录较慢）；GPU + large-v3 可放宽到 120", "30");
     new Setting(sec("asr")).setName("测试本地转录").setDesc("检查 Python、faster-whisper 与 asr_bridge.py 是否就位")
@@ -7541,171 +7908,24 @@ class VnsSettingTab extends PluginSettingTab {
         b.setDisabled(true);
         try { new Notice(await this.plugin.testBridge(), 12000); } finally { b.setDisabled(false); }
       }));
-    const voiceModelSetting = new Setting(sec("asr")).setName("语音模型文件")
-      .setDesc("下载 faster-whisper 权重到本地（不下载也能用，首次转录会自动联网拉取）")
-      .addButton((b) => b.setButtonText("下载模型").setCta().onClick(() => {
-        new VoiceModelSetupModal(this.app, this.plugin, { onDone: () => this.display() }).open();
-      }));
-    try {
-      const voiceText = this.plugin.modelStatusText(s.asrModel);
-      if (voiceText) voiceModelSetting.setDesc(voiceText);
-    } catch (e) { /* ignore */ }
-    sub("asr", "依赖与模型文件", "一键安装 Python 依赖、下载语音模型权重");
-    const depsSetting = new Setting(sec("asr")).setName("Python 依赖")
-      .setDesc("在插件专用环境中安装 faster-whisper、opencc 和 yt-dlp")
-      .addButton((b) => b.setButtonText("安装/更新").onClick(async () => {
-        b.setDisabled(true);
-        const n = new Notice("正在安装 faster-whisper、opencc 和 yt-dlp…", 0);
-        try {
-          await this.plugin.installAsrDeps(false);
-          this.plugin._asrDepsCheck = null;   // 安装后清缓存，重渲时重新探测
-          this.display();
-          new Notice("依赖安装完成，可点「运行测试」确认", 8000);
-        }
-        catch (e) { new Notice(`安装失败：${(e && e.message) || e}`, 15000); }
-        finally { try { n.hide(); } catch (e) { /* ignore */ } b.setDisabled(false); }
-      }))
-      .addButton((b) => b.setButtonText("安装 GPU 加速").onClick(async () => {
-        b.setDisabled(true);
-        const n = new Notice("正在安装 CUDA 运行库…（约 1 GB，视网速 2–10 分钟）", 0);
-        try {
-          await this.plugin.installAsrDeps(true);
-          this.plugin._asrDepsCheck = null;
-          this.display();
-          new Notice("GPU 加速组件安装完成，可点「运行测试」确认设备", 9000);
-        }
-        catch (e) { new Notice(`安装失败：${(e && e.message) || e}`, 15000); }
-        finally { try { n.hide(); } catch (e) { /* ignore */ } b.setDisabled(false); }
-      }));
-    // 异步探测依赖安装状态并回填描述（探测结果缓存 60s，见 checkAsrDeps）
-    Promise.resolve(this.plugin.checkAsrDeps()).then((st) => {
-      if (!st) return;
-      if (!st.python) {
-        depsSetting.setDesc("faster-whisper + opencc（转录必需）｜⚠ 未检测到可用的 Python，请先填好「Python 路径」");
-        return;
-      }
-      const part = (name, ver) => (ver ? `✓ ${name}${ver !== "ok" ? ` ${ver}` : ""}` : `✗ ${name} 未安装`);
-      depsSetting.setDesc(`当前解释器 ${st.python} ｜ ${part("faster-whisper", st.fasterWhisper)} ｜ ${part("opencc", st.opencc)}`);
-    }).catch(() => {});
-    text("asr", "模型存放目录", "modelDir", "留空 = 用户目录下 .vns/models；下载或手动放好权重后，转录直接使用", "");
-
-    // ---------- ③-b 环境体检：可选的「额外下载」逐项给状态框 ----------
-    // 体检探测的 python / faster-whisper / opencc / 语音模型 / yt-dlp 全是转录依赖，
-    // 所以并进「转录与环境」分区，不再单独占一栏。
-    sub("asr", "环境体检", "");
-    {
-      const envSec = sec("asr");
-      const card = envSec.createDiv({ cls: "vns-env" });
-      card.createDiv({
-        cls: "vns-env-intro",
-        text: "下面这些是「可选增强」：播放、贴链接生成笔记、PDF 阅读、收藏夹（登录后）都不需要额外安装任何东西。缺哪个就点后面的按钮补哪个。",
-      });
-      const listEl = card.createDiv({ cls: "vns-env-list" });
-      const statusEl = card.createDiv({ cls: "vns-env-status", text: "检测中…" });
-
-      const rerender = async () => {
-        statusEl.setText("检测中…（会短暂起子进程）");
-        let rows = [];
-        try { rows = await this.plugin.collectEnvStatus(); } catch (e) { rows = []; }
-        listEl.empty();
-        if (!rows.length) { listEl.createDiv({ cls: "vns-env-row", text: "检测失败，点下面「重新检测」再试一次" }); statusEl.setText(""); return; }
-        for (const row of rows) {
-          const cls = row.ok ? "is-ok" : (row.optional ? "is-warn" : "is-bad");
-          const el = listEl.createDiv({ cls: `vns-env-row ${cls}` });
-          el.createSpan({ cls: "vns-env-dot" });
-          const main = el.createDiv({ cls: "vns-env-main" });
-          main.createDiv({ cls: "vns-env-name", text: row.name });
-          main.createDiv({ cls: "vns-env-detail", text: row.detail });
-          const acts = el.createDiv({ cls: "vns-env-actions" });
-          const mkAct = (label, cta, fn) => {
-            const b = acts.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
-            b.onclick = async () => {
-              b.disabled = true;
-              try { await fn(); } catch (e) { new Notice(`操作失败：${(e && e.message) || e}`, 12000); }
-              finally { b.disabled = false; }
-            };
-          };
-          if (row.id === "model" && !row.ok) {
-            mkAct("下载模型", true, async () => {
-              new VoiceModelSetupModal(this.app, this.plugin, { onDone: () => this.display() }).open();
-            });
-          }
-          if (row.id === "faster-whisper" || row.id === "opencc") {
-            if (!row.ok) {
-              mkAct("安装依赖", true, async () => {
-                const n = new Notice("正在安装 faster-whisper、opencc 和 yt-dlp…", 0);
-                try {
-                  await this.plugin.installAsrDeps(false);
-                  this.plugin._asrDepsCheck = null;
-                } finally { try { n.hide(); } catch (e) { /* ignore */ } }
-                await rerender();
-              });
-            }
-          }
-          if (row.id === "ytdlp") {
-            mkAct(row.ok ? "更新" : "安装", !row.ok, async () => {
-              const n = new Notice("正在用 pip 安装/更新 yt-dlp…（约 1 分钟）", 0);
-              try {
-                const out = await this.plugin.installAsrDeps(false, { ytDlpOnly: true });
-                if (out) new Notice(String(out).slice(-300), 9000);
-              } finally { try { n.hide(); } catch (e) { /* ignore */ } }
-              await rerender();
-            });
-          }
-          if (row.id === "llm" && !row.ok) {
-            mkAct("去配置", true, () => this.plugin.openSettingsTo("api"));
-          }
-          if (row.id === "python" && !row.ok) {
-            // 体检面板现在就在「转录与环境」分区里，跳分区没意义，直接滚到那一项
-            mkAct("填 Python 路径", false, () => {
-              if (!revealSetting("Python 路径")) this.plugin.openSettingsTo("asr");
-            });
-          }
-          if (row.id === "accounts") {
-            mkAct("B站登录", false, () => { try { this.plugin.openSettingsTo("play"); } catch (e) { /* ignore */ } });
-            mkAct("抖音登录", false, () => this.plugin.openFavSync());
-          }
-        }
-        const missing = rows.filter((r) => !r.ok && !r.optional).length;
-        statusEl.setText(missing
-          ? `检测完成：${missing} 项必需组件缺失（其余缺的只是可选增强）`
-          : "检测完成：必需组件都就位");
-      };
-
-      new Setting(envSec).setName("重新检测")
-        .setDesc("重新跑一遍探测（Python / faster-whisper / opencc / 语音模型 / yt-dlp / 模型路由）")
-        .addButton((b) => b.setButtonText("重新检测").onClick(async () => {
-          b.setDisabled(true);
-          b.setButtonText("检测中…");
-          this.plugin._asrDepsCheck = null;
-          this.plugin._ytDlpCheck = null;
-          try { await rerender(); } finally { b.setDisabled(false); b.setButtonText("重新检测"); }
-        }));
-      new Setting(envSec).setName("首次使用引导")
-        .setDesc("")
-        .addButton((b) => b.setButtonText("打开引导").onClick(() => new VnsWelcomeModal(this.app, this.plugin).open()));
-      // 异步填充（探测要起子进程，不阻塞设置页渲染）
-      Promise.resolve().then(() => rerender()).catch(() => {});
-    }
+    new Setting(sec("asr")).setName("首次使用引导")
+      .setDesc("重新看一遍「装好了」引导和必装项清单")
+      .addButton((b) => b.setButtonText("打开引导").onClick(() => new VnsWelcomeModal(this.app, this.plugin).open()));
 
     // ---------- ⑤ 抖音收藏 ----------
     // ---------- ④ 收藏夹 ----------
-    sub("fav", "抖音收藏", "");
+    // ---------- ④ 收藏夹：只剩存储与缓存 ----------
+    // 平台相关（登录、同步模式、同步节奏、自动同步、立即同步、B站收藏夹）都在
+    // 「播放与阅读 → 平台（B站 / 抖音）」窗口里，按平台分开排。
+    sub("fav", "存储与缓存", "放哪里、缓存多大；同步相关都在「播放与阅读 → 平台（B站 / 抖音）」窗口里");
     new Setting(sec("fav")).setName("收藏笔记目录")
       .setDesc("")
       .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(this.plugin.settings.favFolder || "")
         .onChange(async (v) => { this.plugin.settings.favFolder = v.trim(); await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("附件目录").setDesc("封面、配图、视频存放在这里（重量模式会下载视频文件）")
+    new Setting(sec("fav")).setName("附件目录")
+      .setDesc("封面、配图、视频存放在这里（重量模式会下载视频文件）")
       .addText((t) => t.setPlaceholder("抖音收藏/附件").setValue(this.plugin.settings.favAttachFolder || "抖音收藏/附件")
         .onChange(async (v) => { this.plugin.settings.favAttachFolder = v.trim() || "抖音收藏/附件"; await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("同步模式").setDesc("轻量 = 文案 + 封面 + 链接；重量 = 再下载视频并本地转录（更慢、占空间）")
-      .addDropdown((d) => d
-        .addOption("light", "轻量：文案 + 封面")
-        .addOption("heavy", "重量：下载视频 + 转录")
-        .setValue(this.plugin.settings.favMode || "light")
-        .onChange(async (v) => { this.plugin.settings.favMode = v; await this.plugin.saveSettings(); }));
-    toggle("fav", "轻量模式也转录（生成时间戳）", "favLightTranscribe",
-      "抖音没有字幕轨，时间戳只能靠本地转录：开启后轻量同步也会跑一次 Whisper（只下音频不下载视频）；关闭则轻量笔记只有概要、没有时间戳");
     new Setting(sec("fav")).setName("缓存目录")
       .setDesc("")
       .addText((t) => t.setPlaceholder(".vns").setValue(this.plugin.settings.favCacheDir || ".vns")
@@ -7724,58 +7944,6 @@ class VnsSettingTab extends PluginSettingTab {
           this.plugin.settings.favPrefetch = v;
           await this.plugin.saveSettings();
         }));
-    new Setting(sec("fav")).setName("每次同步条数").setDesc("")
-      .addText((t) => t.setValue(String(this.plugin.settings.favLimit || 20))
-        .onChange(async (v) => {
-          const n = Math.max(1, Math.min(200, parseInt(v, 10) || 20));
-          this.plugin.settings.favLimit = n;
-          await this.plugin.saveSettings();
-        }));
-    new Setting(sec("fav")).setName("翻页间隔（秒）").setDesc("")
-      .addText((t) => t.setValue(String(this.plugin.settings.favPageDelayMin || 6))
-        .onChange(async (v) => { this.plugin.settings.favPageDelayMin = Math.max(1, parseInt(v, 10) || 6); await this.plugin.saveSettings(); }))
-      .addText((t) => t.setValue(String(this.plugin.settings.favPageDelayMax || 12))
-        .onChange(async (v) => { this.plugin.settings.favPageDelayMax = Math.max(1, parseInt(v, 10) || 12); await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("启动时自动同步").setDesc("")
-      .addToggle((t) => t.setValue(!!this.plugin.settings.favAutoSync)
-        .onChange(async (v) => { this.plugin.settings.favAutoSync = v; await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("定时同步间隔（分钟）")
-      .setDesc("")
-      .addText((t) => t.setValue(String(this.plugin.settings.favEveryMin || 0))
-        .onChange(async (v) => {
-          this.plugin.settings.favEveryMin = Math.max(0, Math.min(1440, parseInt(v, 10) || 0));
-          await this.plugin.saveSettings();
-        }));
-    const favNow = new Setting(sec("fav")).setName("立即同步").setDesc("")
-      .addButton((b) => b.setButtonText("同步收藏").setCta().onClick(() => this.plugin.openFavSync()));
-    this.plugin.loadFavIndex().then((idx) => {
-      const n = Object.keys(idx || {}).length;
-      const at = this.plugin.settings.favLastSync ? new Date(this.plugin.settings.favLastSync).toLocaleString() : "从未";
-      favNow.setDesc("");
-    }).catch(() => {});
-
-    // ---- ⑤-b B站收藏夹（和抖音并列的第二个来源） ----
-    const biliWho = (this.plugin.settings.biliCookies || {}).SESSDATA
-      ? `已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? "：" + this.plugin.settings.biliUser.uname : ""}`
-      : "未登录（先用下面「B站登录」扫码，登录后才能读收藏夹）";
-    sub("fav", "B站收藏", "");
-    new Setting(sec("fav")).setName("B站收藏夹").setDesc("")
-      .addButton((b) => b.setButtonText("打开 B站收藏夹").setCta().onClick(() => this.plugin.openBiliFav()))
-      .addButton((b) => b.setButtonText("刷新登录态").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const u = await this.plugin.refreshBiliUser();
-          this.plugin._biliFolders = null;
-          this.plugin._biliFoldersAt = 0;
-          new Notice(u ? `B站 登录态正常${u.uname ? "：" + u.uname : ""}` : "没读到 B站 登录态，请重新扫码登录", 8000);
-          this.display();
-        } catch (e) {
-          new Notice(`读取失败：${(e && e.message) || e}`, 8000);
-        } finally { b.setDisabled(false); }
-      }));
-    new Setting(sec("fav")).setName("B站收藏笔记目录").setDesc("")
-      .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
-        .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
 
     // ---------- ⑤ 模型 API ----------
     sub("api", "", "");   // 模型 API 的所有项共用一块卡片背景框
@@ -7833,33 +8001,24 @@ class VnsSettingTab extends PluginSettingTab {
         } catch (e) { new Notice(`拉取失败：${e.message}`, 8000); }
         finally { b.setDisabled(false); b.setButtonText("刷新"); }
       }));
-
-      new Setting(sec("api")).setName("测试 magpie 连接").setDesc("")
-        .addButton((b) => b.setButtonText("测试").onClick(async () => {
-          b.setDisabled(true);
-          try {
-            const reply = await chat(this.plugin.settings, [{ role: "user", content: "只回复两个字：通了" }], { maxTokens: 16 });
-            new Notice(`magpie 可用 → ${reply}`, 8000);
-          } catch (e) { new Notice(`magpie 不可用：${e.message}`, 12000); }
-          finally { b.setDisabled(false); }
-        }));
-    }
-    {
+    } else {
       sub("api", "直连模型服务（OpenAI 兼容）", "");
       text("api", "Base URL", "llmBaseUrl", "", "https://api.deepseek.com/v1");
       secretSetting("api", "API Key", "llmApiKey", "");
       modelSetting("api", "对话模型", "llmModel", "");
       modelSetting("api", "视觉模型", "visionModel", "");
-      new Setting(sec("api")).setName("测试模型连接").setDesc("")
-        .addButton((b) => b.setButtonText("测试").onClick(async () => {
-          b.setDisabled(true);
-          try {
-            const reply = await chat(this.plugin.settings, [{ role: "user", content: "只回复两个字：通了" }], { maxTokens: 16 });
-            new Notice(`模型可用 → ${reply}`, 8000);
-          } catch (e) { new Notice(`模型不可用：${(e && e.message) || e}`, 12000); }
-          finally { b.setDisabled(false); }
-        }));
     }
+    // 一个「测试连接」：按当前路由（magpie / 直连）发一条最短消息，不再分两条各测一遍
+    new Setting(sec("api")).setName("测试连接").setDesc("按当前选择的路由发一条最短消息，确认能用")
+      .addButton((b) => b.setButtonText("测试").setCta().onClick(async () => {
+        b.setDisabled(true);
+        const which = s.magpieEnabled ? "magpie" : "模型";
+        try {
+          const reply = await chat(this.plugin.settings, [{ role: "user", content: "只回复两个字：通了" }], { maxTokens: 16 });
+          new Notice(`${which} 可用 → ${reply}`, 8000);
+        } catch (e) { new Notice(`${which} 不可用：${(e && e.message) || e}`, 12000); }
+        finally { b.setDisabled(false); }
+      }));
 
     // ---------- ⑥ 支持与反馈 ----------
     const FEEDBACK_MAIL = "1379350278@qq.com";
@@ -9502,7 +9661,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   /**
-   * 环境体检：把「需要额外下载/安装的东西」逐项探一遍，给设置页画状态框。
+   * 环境体检：把「需要额外下载/安装的东西」逐项探一遍，给「下载中心」窗口画状态框。
    * 每一项都是 { id, name, ok, detail, hint, action }，action 用来渲染对应按钮。
    */
   async collectEnvStatus() {
@@ -9513,13 +9672,14 @@ class VideoNoteStudio extends Plugin {
       this.checkAsrDeps(), this.resolveYtDlp(), this.checkFfmpeg(),
     ]);
     push("python", "Python 解释器（转录需要）", st.python,
-      st.python ? `${st.python} · ${st.version}` : "未找到 Python，安装依赖需 Python 3.11 或更新版本");
+      st.python ? `${st.python} · ${st.version}` : "未找到 Python，安装依赖需 Python 3.11 或更新版本",
+      { desc: "本地转录所用解释器" });
 
     const depText = (v) => (v ? `已安装${v && v !== "ok" ? " " + v : ""}` : "未安装");
     push("faster-whisper", "faster-whisper", !!(st && st.fasterWhisper),
-      st ? depText(st.fasterWhisper) : "未检测（点「重新检测」）", { action: "installDeps" });
+      st ? depText(st.fasterWhisper) : "未检测（点「重新检测」）", { desc: "本地转录引擎（Python 包）", action: "installDeps" });
     push("opencc", "opencc（简繁统一）", !!(st && st.opencc),
-      st ? depText(st.opencc) : "未检测", { action: "installDeps" });
+      st ? depText(st.opencc) : "未检测", { desc: "简繁统一（Python 包）", action: "installDeps" });
 
     // 3) Whisper 语音模型
     const model = String(this.settings.asrModel || "small").trim() || "small";
@@ -9527,10 +9687,11 @@ class VideoNoteStudio extends Plugin {
     let modelDetail = `未下载（约 ${VOICE_MODEL_HINT[model] || "?"} MB，点右边可提前下）`;
     if (this.localModelDirReady(model)) modelDetail = `已下载到本地模型目录（${Math.round(this.modelDirBytes(model) / 1048576)} MB）`;
     else if (this.hfCachedModel(model)) modelDetail = "已在 faster-whisper 缓存里，可直接转录";
-    push("model", `Whisper 模型 ${model}`, hasModel, modelDetail, { action: "downloadModel" });
+    push("model", `Whisper 模型 ${model}`, hasModel, modelDetail, { desc: "语音模型权重，越大越准也越慢", action: "downloadModel" });
 
     push("ytdlp", "yt-dlp（抓字幕 / 音频）", yt,
-      yt ? `${yt.version}（${[yt.bin, ...yt.args].join(" ")}）` : "未找到 yt-dlp，可在这里安装或更新");
+      yt ? `${yt.version}（${[yt.bin, ...yt.args].join(" ")}）` : "未找到 yt-dlp，可在这里安装或更新",
+      { desc: "抓取平台字幕和音频", action: "installYtDlp" });
     push("ffmpeg", "FFmpeg（音频解码）", ffmpeg,
       ffmpeg ? "已安装" : "未找到 FFmpeg，请安装 FFmpeg 并加入 PATH");
 
@@ -9538,10 +9699,10 @@ class VideoNoteStudio extends Plugin {
     let bridgeOk = false;
     try { bridgeOk = !!this.bridgePath && nodeFs.existsSync(this.bridgePath); } catch (e) { bridgeOk = false; }
     push("bridge", "asr_bridge.py（内置脚本）", bridgeOk,
-      bridgeOk ? this.bridgePath : "缺失：重启插件会自动重新释放", { optional: true });
+      bridgeOk ? this.bridgePath : "缺失：重启插件会自动重新释放", { desc: "内置转录脚本，重启自动释放", optional: true });
 
     // 6) PDF 阅读器资源（内嵌，不用下载）
-    push("pdfjs", "PDF 阅读器资源（pdf.js）", true, "已内嵌进 main.js，解包到临时目录即可，无需联网", { optional: true });
+    push("pdfjs", "PDF 阅读器资源（pdf.js）", true, "已内嵌进 main.js，解包到临时目录即可，无需联网", { desc: "内嵌阅读器资源，无需下载", optional: true });
 
     // 7) 模型 API / magpie
     const llmOk = this.hasLlm();
@@ -9549,14 +9710,14 @@ class VideoNoteStudio extends Plugin {
       this.settings.magpieEnabled
         ? (this.settings.magpieBaseUrl || "http://127.0.0.1:3425/v1")
         : (this.settings.llmApiKey ? `已配置 ${this.settings.llmModel || ""}` : "未配置：摘要/翻译/深度笔记/AI 习惯分析不可用"),
-      { action: "llm" });
+      { desc: "摘要 / 翻译 / 深度笔记 / AI 分析用", action: "llm" });
 
     // 8) 登录态（抖音/B站 只影响收藏夹）
     const biliOk = !!(this.settings.biliCookies && this.settings.biliCookies.SESSDATA);
     const douyinOk = !!String(this.settings.douyinCookieHeader || "").trim();
     push("accounts", "账号登录（B站 / 抖音）", biliOk || douyinOk,
       `B站：${biliOk ? ((this.settings.biliUser && this.settings.biliUser.uname) || "已登录") : "未登录"} ｜ 抖音：${douyinOk ? "已抓 Cookie" : "未登录"}（只影响「我的收藏」）`,
-      { optional: true, action: "accounts" });
+      { desc: "登录后才能同步收藏夹", optional: true, action: "accounts" });
 
     return rows;
   }

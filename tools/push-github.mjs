@@ -1,0 +1,100 @@
+// 把本地插件工程推回 GitHub（本机没有 git，走 Git Data API）。
+// 用法：
+//   node tools/push-github.mjs            # 只打印计划，不写远端
+//   node tools/push-github.mjs --apply    # 真正提交
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(fileURLToPath(import.meta.url), "..", "..");
+const OWNER = "FlowerSea111222";
+const REPO = "obsidian-video-note-studio";
+const BRANCH = "main";
+const APPLY = process.argv.includes("--apply");
+
+const auth = JSON.parse(readFileSync(join(process.env.USERPROFILE || process.env.HOME, ".dsh", ".dsh-github-connect", "auth.json"), "utf8"));
+const TOKEN = auth.token;
+if (!TOKEN) throw new Error("没有 GitHub token");
+
+const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
+async function api(path, init = {}) {
+  const res = await fetch(path.startsWith("http") ? path : `${API}${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${TOKEN}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(init.headers || {}) },
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { /* binary or empty */ }
+  if (!res.ok) throw new Error(`${init.method || "GET"} ${path} -> ${res.status}: ${String(text).slice(0, 300)}`);
+  return json;
+}
+
+// .gitignore 里声明的构建产物 / 运行时产物，不进仓库（main.js、pdfjs.pack 走 Release 资产）
+const SKIP_DIRS = new Set(["node_modules", ".git", "_refs", "_test", "pdfjs", ".vns", ".dsh-pilot"]);
+// 只跳过仓库根目录的三个构建产物；src/main.js 是源码，必须推
+const SKIP_ROOT = new Set(["main.js", "pdfjs.pack", "pdfjs-bundle.b64"]);
+const SKIP_RE = /(\.bak(-|$)|\.log$|\.DS_Store$|^\.smoke|\.p-pdf|^tools\/(verify-|diag-))/;
+
+function walk(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    const rel = relative(ROOT, full).split(sep).join("/");
+    if (statSync(full).isDirectory()) {
+      if (SKIP_DIRS.has(name)) continue;
+      walk(full, out);
+    } else {
+      if (SKIP_ROOT.has(rel) || SKIP_RE.test(rel)) continue;
+      out.push({ rel, full });
+    }
+  }
+  return out;
+}
+
+const blobSha = (buf) => createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
+
+const head = await api(`/git/ref/heads/${BRANCH}`);
+const headSha = head.object.sha;
+const baseTree = await api(`/git/trees/${headSha}?recursive=1`);
+const remote = new Map((baseTree.tree || []).filter((e) => e.type === "blob").map((e) => [e.path, e.sha]));
+
+const local = walk(ROOT);
+const changed = [];
+const added = [];
+for (const f of local) {
+  const buf = readFileSync(f.full);
+  const sha = blobSha(buf);
+  const rsha = remote.get(f.rel);
+  if (!rsha) added.push({ ...f, buf, sha });
+  else if (rsha !== sha) changed.push({ ...f, buf, sha });
+}
+
+console.log(`分支 ${BRANCH} 当前提交 ${headSha.slice(0, 8)}`);
+console.log(`本地文件 ${local.length} 个，远端 blob ${remote.size} 个`);
+console.log(`改动 ${changed.length} 个：`);
+for (const f of changed) console.log(`  M ${f.rel} (${f.buf.length} bytes)`);
+console.log(`新增 ${added.length} 个：`);
+for (const f of added) console.log(`  A ${f.rel} (${f.buf.length} bytes)`);
+
+if (!APPLY) {
+  console.log("\n（dry run，未写远端；加 --apply 真正提交）");
+  process.exit(0);
+}
+if (!changed.length && !added.length) {
+  console.log("没有改动，跳过提交");
+  process.exit(0);
+}
+
+const entries = [];
+for (const f of [...changed, ...added]) {
+  const blob = await api("/git/blobs", { method: "POST", body: JSON.stringify({ content: f.buf.toString("base64"), encoding: "base64" }) });
+  entries.push({ path: f.rel, mode: "100644", type: "blob", sha: blob.sha });
+}
+const tree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: headSha, tree: entries }) });
+const version = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8")).version;
+const commit = await api("/git/commits", {
+  method: "POST",
+  body: JSON.stringify({ message: `release: ${version}\n\n- 文章笔记只保留 title / source / author / tags\n- 点 source 在右侧打开文章阅读视图\n- 打开文章笔记自动在右侧加载正文\n- 视频 / 文章笔记模板拆成两套，按小节原样落盘，概要不进正文`, tree: tree.sha, parents: [headSha] }),
+});
+await api(`/git/refs/heads/${BRANCH}`, { method: "PATCH", body: JSON.stringify({ sha: commit.sha, force: false }) });
+console.log(`已提交 ${commit.sha.slice(0, 8)} → ${BRANCH}`);

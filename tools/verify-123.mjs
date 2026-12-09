@@ -1,0 +1,24 @@
+﻿const CDP = "http://127.0.0.1:9222";
+const targets = await (await fetch(`${CDP}/json`)).json();
+const page = targets.find((t) => t.type === "page" && /app:\/\/obsidian/.test(t.url || ""));
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+let id = 0; const pending = new Map();
+ws.addEventListener("message", (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } });
+await new Promise((r) => ws.addEventListener("open", r));
+const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+await send("Runtime.enable");
+const expr = `(async () => {
+  const plugin = app.plugins.plugins["video-note-studio"];
+  const out = { version: plugin.manifest.version };
+  const file = await plugin.importLink("https://www.ruanyifeng.com/blog/2019/09/curl-reference.html");
+  const text = await app.vault.read(file);
+  out.path = file.path;
+  out.headings = text.split("\\n").filter((l) => /^## /.test(l)).map((l) => l.trim());
+  out.hasBody = /\\n## 正文\\n/.test(text);
+  out.chars = text.length;
+  return out;
+})()`;
+const res = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true });
+const r = res.result;
+console.log(JSON.stringify(r.exceptionDetails ? { err: r.exceptionDetails } : r.result.value, null, 2));
+ws.close();
