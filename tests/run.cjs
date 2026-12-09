@@ -148,14 +148,14 @@ const parserClass = new Function(`class Q {\n${["plainPoints", "tagFavPoints", "
 /* ---------------- D. 语音模型下载 / 依赖安装 ---------------- */
 const voiceBlock = (() => {
   const i = src.indexOf("  /* ---------- 语音模型下载 / 环境准备 ---------- */");
-  const j = src.indexOf("  pythonCandidates() {");
+  const j = src.indexOf("  async loadSettings()");
   return src.slice(i, j);
 })();
 const VOICE_MODEL_HINT = { tiny: 76, base: 145, small: 484, medium: 1530, "large-v3": 3090 };
 let requestUrlImpl = async () => { throw new Error("offline"); };
 let runProcessImpl = async () => "ok";
 const runProcessLog = [];
-const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require", "nodeFs", "nodePath", "nodeOs", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
+const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require", "nodeFs", "nodePath", "nodeOs", "cp", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
   VOICE_MODEL_HINT,
   (o) => requestUrlImpl(o),
   (...a) => { runProcessLog.push(a); return runProcessImpl(...a); },
@@ -163,7 +163,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   // 源码已把 fs/path/os 提升为顶层常量，这里同步注入（原来注入的是 require）
   require("fs"),
   require("path"),
-  require("os")
+  require("os"),
+  require("child_process")
 );
 
 (async () => {
@@ -241,25 +242,37 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("D14 prepareVoiceModel 落地并返回目录", prep.dir === t.localModelDir("medium") && t.localModelDirReady("medium"));
 
   runProcessLog.length = 0;
-  t.pythonCandidates = () => ["python"];
-  runProcessImpl = async () => { throw new Error("network down"); };
-  let mirrorOk = false;
-  try { await t.installAsrDeps(false); } catch (e) { mirrorOk = true; }
-  const depArgs = runProcessLog.length >= 2 ? runProcessLog[1][1].join(" ") : "";
+  t.settings.pythonPath = "python"; // 老版本默认值
+  ok("D14b 自动检测优先 python3", t.pythonCandidates()[0] === "python3");
+  const venvDir = path.join(tmpRoot, "asr");
+  const bin = path.join(venvDir, "python");
+  t.asrVenv = () => ({ dir: venvDir, bin });
+  t.pythonCandidates = () => ["python3", "python"];
+  runProcessImpl = async (command, args) => {
+    if (command === bin && args[0] === "-c" && args[1].includes("sys.executable")) throw new Error("ENOENT");
+    if (command === "python3") return "/system/python3";
+    if (args.includes("https://pypi.org/simple")) throw new Error("network down");
+    if (args.includes("yt_dlp")) return "2026.12.6";
+    return "ok";
+  };
+  await t.installAsrDeps(false);
+  const installs = runProcessLog.filter(([, args]) => args.includes("install"));
+  const depArgs = installs[1]?.[1].join(" ") || "";
   ok("D15 依赖安装官方源失败后走镜像", depArgs.indexOf("tuna.tsinghua") >= 0, depArgs);
   ok("D16 依赖包含 faster-whisper / opencc / yt-dlp", /faster-whisper/.test(depArgs) && /opencc/.test(depArgs) && /yt-dlp/.test(depArgs), depArgs);
-
-  const pyDir = path.join(tmpRoot, "pyhome");
-  fs.mkdirSync(path.join(pyDir, "Scripts"), { recursive: true });
-  fs.writeFileSync(path.join(pyDir, "python.exe"), "x");
-  fs.writeFileSync(path.join(pyDir, "Scripts", "yt-dlp.exe"), "x");
-  t.pythonCandidates = () => [path.join(pyDir, "python.exe")];
+  ok("D16b 用 python3 创建虚拟环境，pip 只运行在该环境",
+    runProcessLog.some(([command, args]) => command === "/system/python3" && args.join(" ") === `-m venv ${venvDir}`)
+    && installs.length === 2 && installs.every(([command]) => command === bin));
   t.settings.ytDlpPath = "yt-dlp";
-  ok("D17 yt-dlp 能从 Python Scripts 找到", t.ytDlpCmd() === path.normalize(path.join(pyDir, "Scripts", "yt-dlp.exe")), t.ytDlpCmd());
+  const moduleCmd = await t.resolveYtDlp();
+  ok("D17 yt-dlp 优先使用虚拟环境的 Python 模块",
+    moduleCmd?.bin === bin && moduleCmd.args.join(" ") === "-m yt_dlp");
   const custom = path.join(tmpRoot, "my-ytdlp.exe");
-  fs.writeFileSync(custom, "x");
   t.settings.ytDlpPath = custom;
-  ok("D18 自定义 yt-dlp 路径优先", t.ytDlpCmd() === custom);
+  ok("D18 自定义 yt-dlp 路径优先", (await t.resolveYtDlp())?.bin === custom);
+  const redact = new Function(`${sliceFn("redactProcessError")}\nreturn redactProcessError;`)();
+  const safe = redact("Cookie: SESSION=fake-secret\nerror returned fake-secret", ["--cookie", "SESSION=fake-secret"]);
+  ok("D19 转录错误隐藏 Cookie 及散落的字段值", !safe.includes("fake-secret") && safe.includes("error returned"));
 
   if (savedHf === undefined) delete process.env.HF_HOME; else process.env.HF_HOME = savedHf;
 

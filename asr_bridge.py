@@ -3,7 +3,7 @@
 """asr_bridge.py — 给 Obsidian 插件用的本地转录桥。
 
 用法：
-  python asr_bridge.py --url <视频链接> [--media-url <直链>] [--model large-v3]
+  python3 asr_bridge.py --url <视频链接> [--media-url <直链>] [--model large-v3]
                        [--language zh] [--device auto|cuda|cpu] [--prompt "热词,术语"]
                        [--ytdlp yt-dlp]
 
@@ -35,22 +35,36 @@ def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
+def redact_cookie(message, cookie):
+    if cookie:
+        message = message.replace(cookie, "[已隐藏]")
+        for pair in cookie.split(";"):
+            value = pair.partition("=")[2].strip()
+            if len(value) >= 6:
+                message = message.replace(value, "[已隐藏]")
+    return re.sub(r"\bCookie\s*:[^\r\n]*", "Cookie: [已隐藏]", message, flags=re.I)
+
+
 def run_bytes(cmd, timeout=1800):
-    log("$ " + " ".join(cmd))
     return subprocess.run(cmd, capture_output=True, timeout=timeout)
 
 
 def download_audio(url, ytdlp, tmp, cookie=""):
     out = str(tmp / "audio.%(ext)s")
-    cmd = [ytdlp, "-f", "bestaudio[ext=m4a]/bestaudio/best",
+    cmd = [*ytdlp, "-f", "bestaudio[ext=m4a]/bestaudio/best",
            "--no-warnings", "--no-playlist"]
     if cookie:
         cmd += ["--add-header", f"Cookie: {cookie}"]
     cmd += ["-o", out, url]
-    p = run_bytes(cmd)
+    log("[asr] 正在下载音频")
+    try:
+        p = run_bytes(cmd)
+    except FileNotFoundError:
+        raise RuntimeError("找不到 yt-dlp，请在插件的「转录与环境」中安装") from None
     files = [f for f in tmp.glob("audio.*") if f.is_file()]
     if not files:
-        raise RuntimeError("音频下载失败: " + (p.stderr or b"").decode("utf-8", "replace")[-500:])
+        error = redact_cookie((p.stderr or b"").decode("utf-8", "replace"), cookie)
+        raise RuntimeError("音频下载失败: " + error[-500:])
     return files[0]
 
 
@@ -69,7 +83,7 @@ def download_direct(url, tmp, referer="https://www.douyin.com/"):
         "Referer": referer or "https://www.douyin.com/",
         "Accept": "*/*",
     })
-    log(f"$ GET {url[:120]}…")
+    log("[asr] 正在下载直链音频")
     with urllib.request.urlopen(req, timeout=180) as resp, open(out, "wb") as f:
         shutil.copyfileobj(resp, f)
     if out.stat().st_size < 10 * 1024:
@@ -248,7 +262,8 @@ def main():
     ap.add_argument("--url", required=True)
     ap.add_argument("--model", default="small")
     ap.add_argument("--language", default="")
-    ap.add_argument("--ytdlp", default="yt-dlp")
+    ap.add_argument("--ytdlp", default="")
+    ap.add_argument("--ytdlp-module", action="store_true", help="用 --ytdlp 指定的 Python 执行 -m yt_dlp")
     ap.add_argument("--cookie", default="")
     ap.add_argument("--media-url", default="", help="播放器抓到的 CDN 直链（优先于 yt-dlp）")
     ap.add_argument("--referer", default="")
@@ -257,6 +272,12 @@ def main():
     ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
     ap.add_argument("--beam", type=int, default=5)
     args = ap.parse_args()
+
+    if args.ytdlp:
+        ytdlp = [args.ytdlp, "-m", "yt_dlp"] if args.ytdlp_module else [args.ytdlp]
+    else:
+        from importlib.util import find_spec
+        ytdlp = [sys.executable, "-m", "yt_dlp"] if find_spec("yt_dlp") else ["yt-dlp"]
 
     setup_cuda_dlls()
     tmp = tempfile.mkdtemp(prefix="vns-asr-")
@@ -268,9 +289,9 @@ def main():
                 audio = download_direct(args.media_url, tmp_path, args.referer)
             except Exception as exc:
                 log(f"[asr] 直链下载失败，回退 yt-dlp：{exc}")
-                audio = download_audio(args.url, args.ytdlp, tmp_path, args.cookie)
+                audio = download_audio(args.url, ytdlp, tmp_path, args.cookie)
         else:
-            audio = download_audio(args.url, args.ytdlp, tmp_path, args.cookie)
+            audio = download_audio(args.url, ytdlp, tmp_path, args.cookie)
         log(f"[asr] 音频就绪 {audio.stat().st_size // 1024} KB")
         if not has_audio_stream(audio):
             raise RuntimeError(
@@ -344,8 +365,9 @@ def main():
         print(json.dumps(payload, ensure_ascii=False))
         return 0
     except Exception as exc:
-        print(json.dumps({"error": str(exc)}, ensure_ascii=False))
-        log(f"[error] {exc}")
+        error = redact_cookie(str(exc), args.cookie)
+        print(json.dumps({"error": error}, ensure_ascii=False))
+        log(f"[error] {error}")
         return 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -315,14 +315,14 @@ menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高�
 .vns-root                flex 列，height:100%，背景 --background-primary
 ├─ .vns-toolbar          输入行：URL 输入框(flex:1) + [播放][本地][×(clickable-icon)]
 ├─ .vns-stage-wrap       视频舞台（16:9；webview 模式 72vh）
-├─ .vns-actionbar        [打时间戳][生成笔记][生成 Canvas] ← spacer → [B站登录]
+├─ .vns-actionbar        [打时间戳][生成笔记][生成 Canvas] ← spacer → [B站登录][选集]
 └─ .vns-summary          flex:1 + 自身滚动；概要 / 时间戳
 ```
 
 - 工具栏 / 操作条 / 概要面板**统一用 `--background-primary`**，靠 1px `--vns-border` 分隔
   （与 Obsidian 的 `view-header` 一致，不要用侧栏色 `--background-secondary`）。
 - 只有 `.vns-summary` 滚动，其余 `flex-shrink: 0`。
-- 操作条三个主按钮靠左，右侧留给状态；**B站登录按钮放最右，只在未登录时出现**。
+- 操作条三个主按钮靠左。B 站多集视频的「选集」在最右，未登录时在其左侧显示 B 站登录按钮。
 
 ### 4.2 阅读器模式（`.vns-root.vns-reader`）
 

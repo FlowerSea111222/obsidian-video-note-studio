@@ -145,5 +145,115 @@ try {
   ok("B17 视频笔记不带简介/数据/标签/分P", false, `${e.constructor.name}: ${e.message}`);
 }
 
-fs.rmSync(tmp, { recursive: true, force: true });
-if (failed) process.exitCode = 1;
+async function testBiliEpisodes() {
+  const id = "BV1xx411c7mD";
+  const url = `https://www.bilibili.com/video/${id}`;
+  const p1 = { kind: "bilibili", id, page: 1, url };
+  const p2 = { ...p1, page: 2, url: url + "?p=2" };
+  const secondId = "BV1Tb421b7mi";
+  const data = {
+    title: "课程", cid: 101, duration: 80,
+    pages: [{ page: 1, cid: 101, part: "导入", duration: 30 }, { page: 2, cid: 202, part: "练习", duration: 50 }],
+    ugc_season: { sections: [{ episodes: [{ bvid: id }, { bvid: secondId, title: "下篇" }] }] },
+  };
+  let played;
+  inst.requestJson = async (address) => {
+    if (address.includes("/view?")) return { code: 0, data };
+    played = new URL(address).searchParams.get("cid");
+    return { code: 0, data: { dash: { video: [{}] } } };
+  };
+  const meta = await inst.fetchMeta(p2);
+  ok("B18 分 P 与合集均可选，元数据使用当前分 P",
+    meta.biliEpisodes.map((x) => x.url).join("|") === [url, p2.url, `https://www.bilibili.com/video/${secondId}`].join("|")
+    && meta.cid === 202 && meta.duration === 50 && meta.title.includes("P2 练习"));
+  await inst.resolveBiliStream(p2);
+  ok("B19 直接打开带 p=2 的地址时播放第二集", played === "202");
+
+  const stored = new Map();
+  inst.app.vault.adapter = {
+    exists: async (name) => stored.has(name),
+    mkdir: async (name) => stored.set(name, ""),
+    read: async (name) => stored.get(name),
+    write: async (name, value) => stored.set(name, value),
+  };
+  stored.set(`.vns/panels/${id}.json`, JSON.stringify({ url: p2.url, transcript: [[0, "旧版第二集"]] }));
+  ok("B20 旧缓存只回填匹配的分集",
+    await inst.loadPanelData(p1) === null && (await inst.loadPanelData(p2))?.transcript[0][1] === "旧版第二集");
+  await inst.savePanelData(p1, { overview: "第一集" });
+  await inst.savePanelData(p2, { overview: "第二集" });
+  ok("B21 各分集独立缓存", (await inst.loadPanelData(p1))?.overview === "第一集"
+    && (await inst.loadPanelData(p2))?.overview === "第二集");
+}
+
+async function testVideoNoteReuse() {
+  const p = Object.create(Exported.prototype);
+  const files = new Map();
+  const contents = new Map();
+  const savedPanels = new Map();
+  const title = "视频测试";
+  const url = "https://www.bilibili.com/video/BV1xx411c7mD";
+  const p8 = url + "?p=8";
+  p.noteIndex = new Map();
+  p.videoNoteTasks = new Map();
+  p.noteCanvasTasks = new Map();
+  p.settings = { inboxFolder: "Clippings", canvasFolder: "Canvas", autoCanvas: true, autoSummarize: true };
+  p.app = {
+    vault: {
+      createFolder: async () => {},
+      getAbstractFileByPath: (name) => files.get(name),
+      getMarkdownFiles: () => [...files.values()].filter((file) => file.extension === "md"),
+      read: async (file) => contents.get(file.path),
+      create: async (name, body) => {
+        if (files.has(name)) throw new Error("重复创建 " + name);
+        const file = Object.assign(new obsidianStub.TFile(), {
+          path: name, basename: path.basename(name, path.extname(name)), extension: path.extname(name).slice(1),
+          stat: { ctime: Date.now() },
+        });
+        files.set(name, file);
+        contents.set(name, body);
+        return file;
+      },
+      process: async (file, edit) => contents.set(file.path, edit(contents.get(file.path))),
+    },
+    metadataCache: {
+      getFileCache: (file) => ({ frontmatter: { source: contents.get(file.path)?.match(/^source: "?([^"\n]+)/m)?.[1] } }),
+      getFirstLinkpathDest: () => null,
+    },
+  };
+  p.fetchMeta = async () => ({ title });
+  p.resolveShortLink = async () => ({ kind: "bilibili", id: "BV1xx411c7mD", page: 8, url: p8 });
+  let analyses = 0;
+  p.fetchTranscript = async () => [[0, "测试字幕"]];
+  p.loadPanelData = async (link) => savedPanels.get(link.page);
+  p.savePanelData = async (link, data) => savedPanels.set(link.page, data);
+  p.hasLlm = () => true;
+  p.summarize = async () => `## 要点\n- 自动分析第 ${++analyses} 版`;
+  const [first, second, short] = await Promise.all([
+    p.importLink(p8), p.importLink(url + "/?spm_id_from=test&p=8&t=30"),
+    p.importLink("https://b23.tv/example"),
+  ]);
+  ok("B22 同分集的原链接、分享参数和短链复用同一套笔记", first === second && second === short
+    && analyses === 1 && files.size === 2);
+  const [canvas, duplicate] = await Promise.all([p.ensureNoteCanvas(first), p.ensureNoteCanvas(first)]);
+  ok("B23 手动生成复用自动生成的 Canvas", canvas === duplicate && files.size === 2);
+  contents.set(first.path, contents.get(first.path) + "\n## 手写内容\n我的备注\n");
+  await p.importLink(p8, { refresh: true });
+  let body = contents.get(first.path);
+  ok("B24 原文件更新分析并保留手写内容与 Canvas 链接", files.size === 2
+    && !body.includes("自动分析第 1 版") && body.includes("自动分析第 2 版")
+    && body.includes("我的备注") && body.includes(canvas));
+  contents.set(first.path, body.replace("自动分析第 2 版", "手改过的分析"));
+  await p.importLink(p8, { refresh: true });
+  body = contents.get(first.path);
+  ok("B25 更新保留用户编辑过的分析", body.includes("手改过的分析") && body.includes("自动分析第 3 版"));
+  const p9 = await p.importLink(url + "?p=9");
+  ok("B26 不同分集各有一套笔记，Canvas 文件名可以消歧", p9 !== first && files.size === 4);
+  ok("B27 默认分集和 p=1 使用同一笔记", await p.importLink(url) === await p.importLink(url + "/?p=1"));
+}
+
+testBiliEpisodes().then(testVideoNoteReuse).catch((e) => {
+  ok("B站分集运行回归", false, e.stack);
+}).finally(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+  if (failed) process.exitCode = 1;
+});
