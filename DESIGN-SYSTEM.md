@@ -429,14 +429,14 @@ menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高�
 | 16 | 隐藏 webview | `.vns-hidden-wv` `.vns-fav-wv-host`（后者用内联样式） |
 | 17 | 减少动效 | `prefers-reduced-motion`（唯一允许 `!important`，**容器白名单**） |
 | 18 | 密钥输入行 | `.vns-secret-row` `.vns-secret-input` `.vns-secret-btn` `.vns-secret-state`（落盘为密文） |
-| 17–18 | 设置页单栏布局 / 模型下拉 | `.vns-set-search` `.vns-set-section` `.vns-set-sub` `select.vns-model-select` |
+| 17–18 | 设置页单栏布局 / 模型下拉 | `.vns-set-section` `.vns-set-section-icon` `.vns-set-section-count` `.vns-set-group` `.vns-set-group-desc` `select.vns-model-select` |
 | 19 | 播放器动效 | `@keyframes vns-*` |
 | — | B站收藏夹窗口 | `.vns-bili-modal` `.vns-bili-grid`（复用 `.vns-fav-*`） |
 | — | 按钮统一（**容器白名单**） | 见 §3.1 |
-| — | 环境体检 / 首次引导 | `.vns-env` `.vns-env-row` `.vns-welcome-modal` |
+| — | 环境体检 / 首次引导 | `.vns-env` `.vns-env-row` `.vns-env-fold-btn` `.vns-inbox-fold` `.vns-welcome-modal` |
 | — | 公众号阅读模式 | `.vns-root.vns-reader` |
 | — | 文档 / PDF 阅读视图 | `.vns-doc` `.vns-doc-body` `.vns-doc-row` `.vns-pdf-doc` `.vns-pdf-bar` |
-| 20–21 | 我的收藏 / 收藏界面头部 | `.vns-hub-*` `.vns-fav-head` `.vns-fav-tools` |
+| 20–21 | 我的收藏 / 收藏界面头部 | `.vns-fav-head` `.vns-fav-tools`（原 `.vns-hub-*` 小窗口样式已在第九轮删除） |
 | 22 | 图标文字对齐 + 键盘焦点环 | `.vns-fav-hub-tab` `.vns-fav-stat` + 统一 `:focus-visible` |
 
 `src/main.js` 里对应的构造点：`setCtlIcon()` / `vnsButton()`（工具函数）、
@@ -473,16 +473,16 @@ menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高�
 
 ### 9.1 新增一个设置项
 
-**第一步：选分区。** 现有 6 个分区，按"用户想做什么"选，不要按代码模块选：
+**第一步：选分区。** 现有 5 个分区，按"用户想做什么"选，不要按代码模块选：
 
 | 分区 | id | 放什么 |
 | --- | --- | --- |
 | 笔记 | `note` | 笔记存哪、怎么生成、正文放什么 |
-| 播放与阅读 | `play` | 播放器行为、视频源（抖音 / B站 / 网页）、PDF 与阅读器 |
+| 播放与阅读 | `play` | 播放器行为、平台登录（B站 / 抖音各一个顶层条目，其余选项在条目的展开区里）、PDF 与阅读器 |
 | 转录与环境 | `asr` | 字幕、本地 Whisper、转录依赖与环境体检 |
-| 收藏夹 | `fav` | 抖音 / B站 收藏同步 |
+| （已并入「播放与阅读 → 抖音登录情况」展开区） | `fav`→`play` | 登录 / 同步 / 收藏夹加速都在「B站登录情况 / 抖音登录情况」条目的展开区里 |
 | 模型 API | `api` | 模型路由、Base URL / Key、模型选择 |
-| 支持与反馈 | `help` | 反馈、自查、使用习惯统计 |
+| 支持与反馈 | `help` | 使用习惯统计（反馈入口已移到「转录与环境 → 环境体检」） |
 
 **放不进任何一个？** 先考虑它是不是某个现有分区的子项（用 `sub()` 分组即可）。
 **确实独立才新增分区**，且必须同步 `SECTION_ALIAS`（见 §9.8）。
@@ -731,7 +731,11 @@ class MyModal extends Modal {
 | 空状态图标用 CSS `::before` 画 | `.vns-empty::before` | 不要改成 JS 塞 svg |
 | 选片卡片勾选框自绘 | §13 | 需要压过核心 `input[type=checkbox]` |
 | 收藏界面下拉自绘箭头 | §13 | 主题箭头背景图会平铺成一排 |
+| 设置页分区标题带图标 | 第八轮评审 | `.vns-set-section-icon`，`aria-hidden`，只做辅助 |
 | 设置页单栏（无侧栏导航） | §17 | 用户明确要求去掉左侧导航栏；分区纵向排布，`openSettingsTo()` 改为滚动定位 |
+| 平台内容住在设置页，不另开小窗口 | 第九轮 | `VnsHubModal` / `openLoginHub()` / `.vns-hub-*` 已删；顶层只留「B站登录情况」「抖音登录情况」两条概要，其余在 `mountPlatformFold()` 建的展开区里，默认收起 |
+| 收藏夹分区并入平台展开区 | 第八轮评审 | 分区只剩一项就并入；`SECTION_ALIAS.fav = "play"` 负责旧跳转 |
+| 展开开关键盘可达 | 第八轮评审 | `span[role=button]` + `tabIndex=0` + Enter/空格 + `aria-expanded`，不恢复成不可聚焦的 span |
 | 反馈邮件附使用习惯分析 | §17 | mailto 协议带不了附件：正文带模型提炼的建议段，md 文件落盘后在资源管理器定位拖入，全文复制进剪贴板兜底 |
 | 减少动效块里的 `!important` | §17 | 无障碍需要，别删 |
 | 设置页分区按「用户想做什么」分 | §9.1 | 不按代码模块分；超过 6 项用 `sub()` 分组而不是拆新分区 |
@@ -882,4 +886,40 @@ class MyModal extends Modal {
 
 **守卫**：新增 `scripts/lint-ui.cjs` 与 `npm run lint:ui`（已接进 `npm test`），规则见 §0。
 
-**未处理（记录在案）**：阅读模式 `.vns-reader .vns-reader-body *` 的 `!important`（用于隔离 Obsidian 主题，改动风险高，lint 以选择器白名单放行，待单独重构）；`this.display()` 整页重画丢滚动位置（10 处，范围大）；欢迎弹窗只弹一次与阅读模式隐藏 webview 提示条属有意设计。
+**未处理（记录在案）**：阅读模式 `.vns-reader .vns-reader-body *` 的 `!important`（用于隔离 Obsidian 主题，改动风险高，lint 以选择器白名单放行，待单独重构）；`this.display()` 整页重画丢滚动位置（已在第八轮用 `captureScroll()/restoreScroll()` 处理）；欢迎弹窗只弹一次与阅读模式隐藏 webview 提示条属有意设计。
+
+### 第七轮（笔记存放位置统一收到「收件箱目录」展开区）
+
+用户要求：展开区改成上下结构（收件箱行在左上角、其余目录贴在其下），并把其它选项里涉及「笔记存哪儿」的设置也移过来。改动：
+
+- **展开区脱离行内**：原 `inboxRow.createEl("div", { cls: "vns-env-fold" })` 把展开区建在 `.setting-item` 内部，被 Obsidian 的 `.setting-item{display:flex}` 拉到行的右侧（左右并排）；`insertAfter(inboxFold, inboxRow)` 拿行自身当参照节点，在真实 DOM 里抛错被 `try/catch` 吞掉。现改为 `noteGroup.createEl("div", { cls: "vns-env-fold vns-inbox-fold" })`，再用 `inboxRow.insertAdjacentElement("afterend", inboxFold)`（带 `insertAfter` / `insertBefore` 兜底）放到收件箱行**之后**、与它同级。环境体检里同名 `.vns-env-fold`（`insertAdjacentElement("afterend", foldEl)`）不受影响。
+- **样式**：新增 `.vns-settings .vns-inbox-fold{padding:0;border-top:…}`、`.vns-settings .vns-inbox-fold .setting-item{padding:7px 14px}`、`.vns-settings .vns-inbox-fold + .setting-item{border-top:…}`；补 `.vns-settings .setting-item.is-open .vns-env-fold-btn{transform:rotate(180deg)}`（原先只对 `.vns-env-row.is-open` 生效，设置页箭头不转）。
+- **目录统一**：全插件 9 个「笔记存哪儿」的设置现在都在这个展开区里——`inboxFolder`（行本身）、`canvasFolder` / `ocrFolder` / `bookFolder` / `clipperTags`（原有）、`favFolder` / `biliFavFolder` / `favAttachFolder` / `favCacheDir`（从收藏夹分区与「B站与抖音」窗口搬来，各自带清空兜底与缓存索引重读，用原生 `Setting` 保留逻辑）、`habitNote`（从「支持与反馈」搬来）。
+- **搬家后的空位**：收藏夹分区只剩「收藏夹加速（缓存 + 预取）」一个开关，「B站与抖音」窗口不再有目录项，两处 `sub()` 描述都写明目录在哪。
+- **自检加一条**：新增设置项时搜字段名，确认没有第二个控件写同一个 setting（本轮就是靠这条发现 `biliFavFolder` 在窗口里还有一份）。
+
+### 第八轮（设置页十项打磨：可达性、分区合并、分隔线、滚动位置）
+
+用户先看了一版 13 条优化建议，选定按 1 → 3 → 2 → 7 8 9 10 11 12 13 的顺序做（4 已修改徽标、5 恢复默认、6 展开区分组线索不做）。
+
+- **展开开关键盘可达（1/7）**：「收件箱目录」行的折叠箭头从不可聚焦的 `span` 改成 `role=button` + `tabIndex=0` + Enter/空格触发 + `aria-expanded` / `aria-label` 随状态切换，并加文字「更多目录」与行数徽标；放在输入框左侧，输入框仍贴右，与展开区各行对齐。环境体检的折叠箭头同样处理。
+- **分区标题带图标（3）**：`SECTIONS` 里一直声明了 lucide 图标名但渲染时没用；现标题 = 图标（`aria-hidden`）+ h3 + 数量徽标。
+- **收藏夹分区并入平台窗口（2）**：`SECTIONS` 删掉 `fav`，加速开关迁入 `buildLoginHub()` 末尾第三组；`SECTION_ALIAS.fav = "play"` 让旧的 `openSettingsTo("fav")` 仍然可用。设置页分区从 6 个变成 5 个。
+- **组说明与行说明区分（8）**：`.vns-set-group-desc` 提到正文字重与正文色，并与下方第一行留出一档间距，不再和 `.setting-item-description` 撞脸。
+- **目录输入框最小宽度（9）**：目录行 `input[type="text"]` 给 `min-width: 220px`，窄窗（≤720px）归零。
+- **清空使用习惯两步确认（10）**：第一次点击变「再点一次确认」，3 秒内再点才清空，超时自动恢复。
+- **分隔线改画在下边（11）**：`.setting-item` 由 `+ .setting-item{border-top}` 改为 `border-bottom`，组内最后一条可见行（`:not(:has(~ .setting-item:not(.is-off)))`）不画；展开区同样处理，收起/展开不漏线、不双线。
+- **重画保留滚动位置（12）**：`VnsSettingTab` 新增 `captureScroll()` / `restoreScroll()` 类方法与 `_rendered` / `_jump` 标记，`display()` 重画后把滚动位置写回（外部跳转 `openSettingsTo` 走 `_jump`，仍然定位到目标分区）。`hide()` 重置 `_rendered`。
+- **胶囊样式统一（13）**：`.vns-set-version` 与 `.vns-set-section-count` 合用一条描边胶囊规则。
+- **守卫与测试**：`scripts/lint-ui.cjs` R8 的匹配范围从 `createDiv` 扩到 `createDiv|createSpan`；`tests/run.cjs` 的「分区标题无图标」断言按新决策改成「带 lucide 图标 + 数量徽标」。
+
+### 第九轮（平台小窗口整体迁入设置页）
+
+用户要求把「平台（B站 / 抖音）→ 管理」小窗口的内容全部迁入设置页：顶层只显示「B站登录情况」「抖音登录情况」两个条目（只展示登录状态概要），其余选项放进各自条目的展开区（默认收起），并删除小窗口入口与死代码。
+
+- **删除**：`class VnsHubModal`、`openLoginHub()`、`buildLoginHub()`、`loginSummary()`，以及 styles.css 里整组 `.vns-hub-modal / .vns-hub-title / .vns-hub-lead / .vns-hub-body / .vns-hub …` 规则。全仓已无 `vns-hub` 引用。
+- **新增**：`biliLoginSummary()` / `douyinLoginSummary()` 两个概要；`mountPlatformFold(rowEl, groupEl, secId, btnCtl, label, onToggle)` 统一造展开区（`div.vns-env-fold.vns-platform-fold`、`dataset.sec`、放在条目行正后方、默认 `display:none`），开关沿用收件箱展开区那套可聚焦写法（`role=button` + `tabIndex=0` + Enter/空格 + `aria-expanded`）。
+- **归属**：B站展开区 4 行（账号 / 播放 / 原生播放器 / 收藏夹）；抖音展开区 9 行（Cookie / 同步模式 / 轻量转录 / 每次条数 / 翻页间隔 / 自动同步 / 定时间隔 / 立即同步 / 收藏夹加速）。同步类参数在代码里都是抖音收藏同步用的，收藏夹加速是收藏墙通用加速，所以都归抖音展开区；没有归属不明的项。
+- **跳转**：体检面板「B站登录」、B站收藏夹窗口的登录按钮仍调 `openSettingsTo("play")`，现在会滚到该分区并自动展开 B站条目（`_jumpOpenBili`）；离开设置页后展开区回到默认收起。
+- **样式**：小窗口时代的按钮字体统一（`--font-interface` + `--font-medium`）、说明 `text-wrap: pretty`、数字输入框 `width: 120px` 三条规范改挂到 `.vns-platform-fold` 上，放在 styles.css 末尾。
+- **测试**：`tests/settings-render.cjs` 的桩元素补了 `cls` / `parentElement` / `attrs`，断言改为「两条顶层条目无按钮、两个展开区与条目同卡、13 行落在各自展开区、默认收起、开关可聚焦、`VnsHubModal` / `openLoginHub` 已删」。

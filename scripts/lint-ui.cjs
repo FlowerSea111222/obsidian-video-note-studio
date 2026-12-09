@@ -115,7 +115,7 @@ const EMOJI_RE = /[\u{1F300}-\u{1FAFF}]/u;   // 不含 ✓ ✕ 等符号：环�
 
 /* ---------- R8 自绘可点 div 必须可聚焦 ---------- */
 {
-  const re = /const (\w+) = ([^\n;]*createDiv\([^\n]*)\n((?:[^\n]*\n){0,6}?)[ \t]*(?:this\.)?\1\.onclick = /g;
+  const re = /const (\w+) = ([^\n;]*create(?:Div|Span)\([^\n]*)\n((?:[^\n]*\n){0,6}?)[ \t]*(?:this\.)?\1\.onclick = /g;
   let m;
   while ((m = re.exec(jsRaw))) {
     const block = m[0];

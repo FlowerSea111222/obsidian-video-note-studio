@@ -33,13 +33,14 @@ function makeEl(tag) {
     addClass() { return this; },
     removeClass() { return this; },
     toggleClass() { return this; },
-    createEl(t, o) { const c = makeEl(t); if (o && o.text) c.text = o.text; this.children.push(c); return c; },
+    // 记下 cls / parentElement / attrs：断言「哪一行落在哪个展开区」要靠它们
+    createEl(t, o) { const c = makeEl(t); if (o) { if (o.text) c.text = o.text; if (o.cls) c.cls = String(o.cls); } c.parentElement = this; this.children.push(c); return c; },
     createDiv(o) { return this.createEl("div", o); },
     createSpan(o) { return this.createEl("span", o); },
     appendChild(c) { this.children.push(c); return c; },
     addEventListener() {},
     removeEventListener() {},
-    setAttribute() {},
+    setAttribute(k, v) { this.attrs = this.attrs || {}; this.attrs[k] = v; },
     getAttribute: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -160,20 +161,20 @@ for (const magpie of [true, false]) {
     const names = settingsSeen.map((s) => s.name);
     const has = (n) => names.indexOf(n) >= 0;
     const byName = (n) => settingsSeen.filter((s) => s.name === n)[0];
-    const loginRow = byName("平台（B站 / 抖音）");
+    const biliEntry = byName("B站登录情况");
+    const dyEntry = byName("抖音登录情况");
+    const btnTexts = settingsSeen.flatMap((s) => s.buttons.map((b) => b.buttonText)).filter(Boolean);
     const dlRow = byName("下载中心");
     const checks = [
-      ["平台（B站 / 抖音）入口", !!loginRow],
-      ["平台入口有按钮", !!(loginRow && loginRow.buttons.length >= 1)],
+      ["顶层条目「B站登录情况」", !!biliEntry],
+      ["顶层条目「抖音登录情况」", !!dyEntry],
+      ["顶层条目只显示登录概要（没有按钮）", !!biliEntry && !biliEntry.buttons.length && !!dyEntry && !dyEntry.buttons.length],
+      ["顶层不残留「管理」入口（小窗口已删）", !btnTexts.some((t) => t === "管理")],
       ["下载中心入口已删除（体检面板已内联设置页）", !dlRow],
-      // 下载/登录类行已经收进小窗口：设置页不该再平铺这些独立行
+      // 下载类行收在体检行的折叠区：设置页不该再平铺这些独立行
       ["设置页不再平铺「语音模型文件」", !has("语音模型文件")],
       ["设置页不再平铺「Python 依赖」", !has("Python 依赖")],
       ["「模型存放目录」收进体检行折叠区", has("模型存放目录")],
-      ["设置页不再平铺「B站账号」", !has("B站账号")],
-      ["设置页不再平铺「同步模式」（搬进平台窗口）", !has("同步模式")],
-      ["设置页不再平铺「立即同步」", !has("立即同步")],
-      ["设置页不再平铺「抖音 Cookie」", !has("抖音 Cookie")],
       ["测试本地转录", has("测试本地转录")],
       ["PDF 打开方式", has("PDF 打开方式")],
       ["阅读器正文字号", has("阅读器正文字号")],
@@ -185,8 +186,41 @@ for (const magpie of [true, false]) {
       console.log(`  ${cond ? "PASS" : "FAIL"} ${label}`);
       if (!cond) failed += 1;
     }
-    const btnTexts = settingsSeen.flatMap((s) => s.buttons.map((b) => b.buttonText)).filter(Boolean);
+    // 2026-12-09：两个提示词模板要收进「自定义提示词模板」的折叠体（details > fold-body）
+    const walkAll = (el, out) => { for (const c of el.children) { out.push(c); walkAll(c, out); } return out; };
+    const detailsNodes = walkAll(tab.containerEl, []).filter((n) => n.tagName === "details");
+    const foldBody = detailsNodes.length === 1 ? detailsNodes[0].children.find((c) => c.tagName === "div") : null;
+    const tmplOk = foldBody && ["视频笔记提示词模板", "文章笔记提示词模板"].every((n) => {
+      const r = byName(n); return r && r.container === foldBody;
+    });
+    console.log(`  ${tmplOk ? "PASS" : "FAIL"} 两个提示词模板收进「自定义提示词模板」折叠体`);
+    if (!tmplOk) failed += 1;
     console.log("  按钮:", [...new Set(btnTexts)].join(" / "));
+
+    // 2026-12-10：平台小窗口整体迁入设置页——顶层只留两条登录情况，平台选项收进各自展开区（div.vns-env-fold.vns-platform-fold）
+    const all = walkAll(tab.containerEl, []);
+    const isFold = (n) => String(n.cls || "").split(/\s+/).includes("vns-platform-fold");
+    const folds = all.filter(isFold);
+    const inFold = (fold, name) => { const r = byName(name); return !!r && !!fold && r.container === fold; };
+    // 测试桩的 Setting 不把自己 append 进容器，所以只断言「展开区与条目行属于同一张大卡」
+    const sameGroup = (fold, entry) => !!fold && !!entry && !!fold.parentElement && fold.parentElement === entry.container;
+    const foldBtn = (entry) => entry && entry.controlEl.children.find((n) => String(n.cls || "").split(/\s+/).includes("vns-platform-fold-btn"));
+    const biliFold = folds[0] || null, dyFold = folds[1] || null;
+    const biliRows = ["B站账号", "B站播放", "B站使用原生播放器", "B站收藏夹"];
+    const dyRows = ["抖音 Cookie", "同步模式", "轻量模式也转录（生成时间戳）", "每次同步条数", "翻页间隔（秒）", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "收藏夹加速（缓存 + 预取）"];
+    const foldChecks = [
+      ["平台展开区恰好两个", folds.length === 2],
+      ["B站展开区与「B站登录情况」条目同属一张大卡", sameGroup(biliFold, biliEntry)],
+      ["抖音展开区与「抖音登录情况」条目同属一张大卡", sameGroup(dyFold, dyEntry)],
+      ["B站相关设置全部落在 B站展开区里", biliRows.every((n) => inFold(biliFold, n))],
+      ["抖音相关设置全部落在抖音展开区里", dyRows.every((n) => inFold(dyFold, n))],
+      ["展开区默认收起（display:none）", folds.length === 2 && folds.every((n) => n.style.display === "none")],
+      ["两个展开开关都键盘可达（role=button + tabIndex=0）", [biliEntry, dyEntry].every((en) => { const bt = foldBtn(en); return !!bt && bt.attrs && bt.attrs.role === "button" && bt.tabIndex === 0; })],
+    ];
+    for (const [label, cond] of foldChecks) {
+      console.log(`  ${cond ? "PASS" : "FAIL"} ${label}`);
+      if (!cond) failed += 1;
+    }
 
     // ── UI 评审回归（2026-12-08） ──
     // P0-⑤：设置说明不得再被 stripDescs 整块删掉——有 desc 的设置项必须原样留在容器树里
@@ -200,10 +234,12 @@ for (const magpie of [true, false]) {
       ["P0-⑥ 设置页不再画分组小标题", !/createEl\("h4", \{ cls: "vns-set-group-title"/.test(clsSrc) && !/createEl\("summary", \{ cls: "vns-set-group-title"/.test(clsSrc)],
       // 「更多目录」独立折叠行已按用户要求删除——低频目录收进「收件箱目录」行的展开区（div.vns-env-fold）
       ["低频目录折叠区存在（vns-env-fold）", /vns-env-fold/.test(clsSrc) && /收件箱目录.*vns-env-fold/s.test(clsSrc.replace(/\r?\n/g, "\n"))],
-      // 两个「中心」窗口：共用 VnsHubModal，下载窗口复用环境体检渲染
-      ["VnsHubModal 存在", /class VnsHubModal extends Modal/.test(src)],
+      // 平台小窗口已整体迁入设置页：VnsHubModal / openLoginHub 不应残留
+      ["平台小窗口已删除（VnsHubModal）", !/class VnsHubModal extends Modal/.test(src)],
+      ["平台小窗口入口 openLoginHub 已删除", !/openLoginHub/.test(src)],
+      ["旧平台入口行「平台（B站 / 抖音）」已删除", !/setName\("平台（B站 \/ 抖音）"\)/.test(clsSrc)],
       ["环境体检渲染可复用（renderEnvPanel）", /function renderEnvPanel\(/.test(src)],
-      ["登录入口打开小窗口（下载中心已并入设置页）", /openLoginHub\(\) \{[\s\S]*?VnsHubModal/.test(clsSrc) && !/openDownloadHub/.test(clsSrc)],
+      ["平台条目展开区由 mountPlatformFold 创建", /mountPlatformFold\(rowEl, groupEl, secId, btnCtl, label, onToggle\)/.test(clsSrc)],
       ["P0-① 收藏墙不再引用已删除的 chipsEl", !/this\.chipsEl\.children/.test(src)],
       ["P0-② 播放器 setStatus 写可见状态行", /setStatus\(text\) \{\s*console\.debug\("\[vns\]", text\);\s*if \(!this\.statusEl\)/.test(src)],
     ];

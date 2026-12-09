@@ -7019,19 +7019,27 @@ function renderEnvPanel(plugin, host, foldContent) {
       const buildFold = foldContent && foldContent[row.id];
       let foldEl = null, foldBuilt = false;
       if (buildFold) {
+        // 折叠开关：span + role=button + tabIndex（键盘可达），展开状态同步给读屏
         const chev = nameEl.createSpan({ cls: "vns-env-fold-btn" });
+        chev.setAttribute("role", "button");
+        chev.tabIndex = 0;
+        chev.setAttribute("aria-expanded", "false");
         chev.setAttribute("aria-label", "展开相关设置");
-        try { obsidian.setIcon(chev, "chevron-down"); } catch (e) { chev.setText("▾"); }
+        try { setIcon(chev, "chevron-down"); } catch (e) { chev.setText("▾"); }
         foldEl = document.createElement("div");
         foldEl.className = "vns-env-fold";
         foldEl.style.display = "none";
         el.insertAdjacentElement("afterend", foldEl);
-        chev.onclick = () => {
+        const toggleFold = () => {
           if (!foldBuilt) { buildFold(foldEl); foldBuilt = true; }   // 首次展开就地构建相关设置项
           const open = foldEl.classList.toggle("is-open");
           foldEl.style.display = open ? "" : "none";
           el.toggleClass("is-open", open);
+          chev.setAttribute("aria-expanded", open ? "true" : "false");
+          chev.setAttribute("aria-label", open ? "收起相关设置" : "展开相关设置");
         };
+        chev.onclick = toggleFold;
+        chev.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleFold(); } };
       }
       // 红框位：解释这行是干嘛的小字；没装好时下面再补一行具体的指引/原因
       main.createDiv({ cls: "vns-env-detail", text: row.desc || "" });
@@ -7105,36 +7113,6 @@ function renderEnvPanel(plugin, host, foldContent) {
   return { rerender, statusEl };
 }
 
-/* 设置页里的两个「小窗口」：平台登录 / 额外文件下载。
-   窗口只管开合与刷新，内容由调用方传 build，免得为两个窗口各写一个 Modal 子类。 */
-class VnsHubModal extends Modal {
-  constructor(app, plugin, opts) {
-    super(app);
-    this.plugin = plugin;
-    this.opts = opts || {};
-  }
-
-  onOpen() {
-    this.modalEl.addClass("vns-hub-modal");
-    this.contentEl.addClass("vns-settings", "vns-hub");
-    this.contentEl.createEl("h2", { cls: "vns-hub-title", text: this.opts.title || "" });
-    if (this.opts.lead) this.contentEl.createEl("p", { cls: "vns-hub-lead", text: this.opts.lead });
-    this.bodyEl = this.contentEl.createDiv({ cls: "vns-hub-body" });
-    this.render();
-  }
-
-  render() {
-    if (!this.bodyEl) return;
-    this.bodyEl.empty();
-    try { this.opts.build(this.bodyEl, this); }
-    catch (e) { new Notice(`窗口内容加载失败：${(e && e.message) || e}`, 10000); }
-  }
-
-  refresh() { this.render(); }
-
-  onClose() { this.contentEl.empty(); }
-}
-
 class VnsWelcomeModal extends Modal {
   constructor(app, plugin) {
     super(app);
@@ -7198,166 +7176,99 @@ class VnsWelcomeModal extends Modal {
 }
 
 class VnsSettingTab extends PluginSettingTab {
-  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+    this._rendered = false;   // 本次打开设置页期间已经画过一次
+    this._jump = false;       // 下一次 display() 来自外部跳转：要滚到目标分区，不沿用旧位置
+  }
 
   /** 外部跳转（「去登录 B站」/「反馈邮箱」）用：切到某个分区并重画 */
   setSection(sec) {
     this._setSec = String(sec || "basic");
+    this._jump = true;
+    this._jumpOpenBili = this._setSec === "play";   // 「去登录 B站」跳过来：把 B站条目展开
     this.display();
   }
 
-  /** 「平台登录」窗口：B站/抖音登录态 + 平台相关开关都收进去，设置页只留一行 */
-  loginSummary() {
-    const s = this.plugin.settings;
-    const bili = this.plugin.hasBiliLogin()
-      ? `B站：已登录${s.biliUser && s.biliUser.uname ? `（${s.biliUser.uname}）` : ""}`
-      : "B站：未登录";
-    let douyin = "抖音：未抓取 Cookie";
-    try { const info = this.plugin.douyinCookieInfo(); if (info) douyin = `抖音：${info}`; } catch (e) { /* ignore */ }
-    return `${bili}｜${douyin}`;
+  /** 离开设置页：下次打开从头开始（或滚到 _setSec），不沿用上次的滚动位置，平台展开区回到默认收起 */
+  hide() { this._rendered = false; this._platformOpen = null; }
+
+  /**
+   * display() 整页重画会丢掉滚动位置：先记下滚动容器与 scrollTop，画完再写回。
+   * 设置页的滚动发生在 containerEl 的祖先上（.vertical-tab-content），所以往上找。
+   */
+  captureScroll() {
+    const saved = [];
+    let el = this.containerEl;
+    while (el && el.parentElement) {
+      if (el.scrollHeight > el.clientHeight + 1) saved.push([el, el.scrollTop]);
+      el = el.parentElement;
+    }
+    return saved;
   }
 
-  openLoginHub() {
-    new VnsHubModal(this.app, this.plugin, {
-      title: "B站与抖音",
-      lead: "按平台分开排：登录态、播放开关、收藏夹同步都在这里。登录一次全库通用；B站是扫码登录，抖音是在窗口里登录一次自动收 Cookie。",
-      build: (body, modal) => this.buildLoginHub(body, modal),
-    }).open();
+  restoreScroll(saved) {
+    const apply = () => { for (const [el, top] of saved) { try { el.scrollTop = top; } catch (e) { /* ignore */ } } };
+    apply();
+    setTimeout(apply, 0);   // 布局稳定后再补一次，避免内容高度变化把位置冲掉
   }
 
-  buildLoginHub(body, modal) {
-    const s = this.plugin.settings;
-    const repaint = (st, cond) => {
-      const el = st.settingEl || st.controlEl;
-      const paint = () => { try { el.toggleClass("is-off", !cond()); } catch (e) { /* ignore */ } };
-      paint();
-      return paint;
+  /** 登录态一行概要（设置页顶层条目的说明文字） */
+  biliLoginSummary() {
+    const u = this.plugin.settings.biliUser;
+    return this.plugin.hasBiliLogin()
+      ? `已登录${u && u.uname ? `：${u.uname}` : ""}；视频使用账号可用清晰度`
+      : "未登录；扫码后 B站播放器使用你的账号可用清晰度";
+  }
+  douyinLoginSummary() {
+    let info = "";
+    try { info = this.plugin.douyinCookieHeader() ? this.plugin.douyinCookieInfo() : ""; } catch (e) { /* ignore */ }
+    return info ? `已有 Cookie（${info}）；过期或换号后重新抓取` : "还没有 Cookie；点「重新抓取」在窗口里登录后自动收";
+  }
+
+  /**
+   * 平台条目的展开区：顶层一行只显示登录状态概要，其余平台选项都收在这一行正下方的展开区里（默认收起）。
+   * 与「收件箱目录」展开区同一套结构（与该行同级、紧跟其后），行内的 flex 不会把展开区拉到右边。
+   * 返回 { fold, mount, setOpen, count }：mount 是展开区容器（dataset.sec 已设），后续 new Setting(mount) 的行都落在展开区里。
+   */
+  mountPlatformFold(rowEl, groupEl, secId, btnCtl, label, onToggle) {
+    const fold = groupEl.createEl("div", { cls: "vns-env-fold vns-platform-fold" });
+    fold.dataset.sec = secId;
+    if (rowEl.parentElement === groupEl) {
+      if (typeof rowEl.insertAdjacentElement === "function") rowEl.insertAdjacentElement("afterend", fold);
+      else if (typeof groupEl.insertAfter === "function") groupEl.insertAfter(fold, rowEl);
+      else if (rowEl.nextSibling) groupEl.insertBefore(fold, rowEl.nextSibling);
+    }
+    fold.style.display = "none";
+    const setOpen = (open) => {
+      fold.classList.toggle("is-open", open);
+      fold.style.display = open ? "" : "none";
+      rowEl.toggleClass("is-open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.setAttribute("aria-label", open ? `收起${label}` : `展开${label}`);
+      try { if (onToggle) onToggle(open); } catch (e) { /* ignore */ }
     };
-    const changed = () => { try { this.display(); } catch (e) { /* ignore */ } };
-
-    // ────────────────── B站 ──────────────────
-    body.createDiv({ cls: "vns-set-group-title", text: "B站" });
-    const bili = body.createDiv({ cls: "vns-set-group" });
-    new Setting(bili).setName("B站账号")
-      .setDesc(this.plugin.hasBiliLogin()
-        ? `已登录${s.biliUser && s.biliUser.uname ? `：${s.biliUser.uname}` : ""}；视频使用账号可用清晰度`
-        : "扫码登录后，B站播放器使用你的账号可用清晰度")
-      .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "重新登录" : "扫码登录").setCta().onClick(() => {
-        new BiliLoginModal(this.app, this.plugin, async () => { modal.refresh(); changed(); }).open();
-      }));
-    new Setting(bili).setName("B站播放")
-      .setDesc("用登录的账号试取一次播放直链；失败会说原因")
-      .addButton((b) => b.setButtonText("测试直链").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          new Notice(await this.plugin.diagnoseBiliStream(), 15000);
-        } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
-        finally { b.setDisabled(false); }
-      }));
-    new Setting(bili).setName("B站使用原生播放器")
-      .setDesc("关掉则用插件自己的播放器接管画面")
-      .addToggle((t) => t.setValue(!!s.biliNative).onChange(async (v) => {
-        s.biliNative = v;
-        await this.plugin.saveSettings();
-      }));
-    new Setting(bili).setName("B站收藏夹")
-      .setDesc("把收藏的视频批量生成笔记；读不到内容就刷新登录态")
-      .addButton((b) => b.setButtonText("打开").setCta().onClick(() => this.plugin.openBiliFav()))
-      .addButton((b) => b.setButtonText("刷新登录态").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const u = await this.plugin.refreshBiliUser();
-          this.plugin._biliFolders = null;
-          this.plugin._biliFoldersAt = 0;
-          new Notice(u ? `B站 登录态正常${u.uname ? "：" + u.uname : ""}` : "没读到 B站 登录态，请重新扫码登录", 8000);
-          modal.refresh();
-          changed();
-        } catch (e) {
-          new Notice(`读取失败：${(e && e.message) || e}`, 8000);
-        } finally { b.setDisabled(false); }
-      }));
-    new Setting(bili).setName("B站收藏笔记目录")
-      .setDesc("留空 = 跟随上面的收藏笔记目录")
-      .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
-        .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
-
-    // ────────────────── 抖音 ──────────────────
-    body.createDiv({ cls: "vns-set-group-title", text: "抖音" });
-    const dy = body.createDiv({ cls: "vns-set-group" });
-    new Setting(dy).setName("抖音 Cookie")
-      .setDesc(s.douyinCookieHeader ? `已有 Cookie（${this.plugin.douyinCookieInfo()}）；过期或换号后重新抓取` : "还没抓过；点「重新抓取」会开一个窗口，登录后自动收 Cookie")
-      .addButton((b) => b.setButtonText("重新抓取").setCta().onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const r = await this.plugin.probeDouyinCookies();
-          new Notice(r && r.cookie ? `已抓取抖音 Cookie：${this.plugin.douyinCookieInfo()}` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
-          modal.refresh();
-          changed();
-        } catch (e) {
-          new Notice(`抓取失败：${e.message}`, 8000);
-        } finally { b.setDisabled(false); }
-      }))
-      .addButton((b) => b.setButtonText("清空").onClick(async () => {
-        s.douyinCookieHeader = "";
-        s.douyinCookieAt = 0;
-        await this.plugin.saveSettings();
-        modal.refresh();
-        changed();
-      }));
-    let lightRow = null;
-    const syncLight = () => { if (lightRow) repaint(lightRow, () => (s.favMode || "light") === "light"); };
-    new Setting(dy).setName("同步模式")
-      .setDesc("轻量 = 文案 + 封面 + 链接；重量 = 再下载视频并本地转录（更慢、占空间）")
-      .addDropdown((d) => d
-        .addOption("light", "轻量：文案 + 封面")
-        .addOption("heavy", "重量：下载视频 + 转录")
-        .setValue(s.favMode || "light")
-        .onChange(async (v) => { s.favMode = v; await this.plugin.saveSettings(); syncLight(); }));
-    lightRow = new Setting(dy).setName("轻量模式也转录（生成时间戳）")
-      .setDesc("抖音没有字幕轨，时间戳只能靠本地转录：开启后轻量同步也会跑一次 Whisper（只下音频不下载视频）")
-      .addToggle((t) => t.setValue(!!s.favLightTranscribe).onChange(async (v) => {
-        s.favLightTranscribe = v;
-        await this.plugin.saveSettings();
-      }));
-    syncLight();
-    new Setting(dy).setName("每次同步条数")
-      .setDesc("一次拉多少条；太多容易触发限流")
-      .addText((t) => t.setValue(String(s.favLimit || 20))
-        .onChange(async (v) => {
-          s.favLimit = Math.max(1, Math.min(200, parseInt(v, 10) || 20));
-          await this.plugin.saveSettings();
-        }));
-    new Setting(dy).setName("翻页间隔（秒）")
-      .setDesc("太快容易被限流，太慢同步一页要等半天")
-      .addText((t) => t.setValue(String(s.favPageDelayMin || 6))
-        .onChange(async (v) => { s.favPageDelayMin = Math.max(1, parseInt(v, 10) || 6); await this.plugin.saveSettings(); }))
-      .addText((t) => t.setValue(String(s.favPageDelayMax || 12))
-        .onChange(async (v) => { s.favPageDelayMax = Math.max(1, parseInt(v, 10) || 12); await this.plugin.saveSettings(); }));
-    let everyRow = null;
-    const syncEvery = () => { if (everyRow) repaint(everyRow, () => !!s.favAutoSync); };
-    new Setting(dy).setName("启动时自动同步")
-      .setDesc("打开 Obsidian 后自动跑一次最近收藏同步")
-      .addToggle((t) => t.setValue(!!s.favAutoSync).onChange(async (v) => {
-        s.favAutoSync = v;
-        await this.plugin.saveSettings();
-        syncEvery();
-      }));
-    everyRow = new Setting(dy).setName("定时同步间隔（分钟）")
-      .setDesc("0 = 只在启动时同步一次")
-      .addText((t) => t.setValue(String(s.favEveryMin || 0))
-        .onChange(async (v) => {
-          s.favEveryMin = Math.max(0, Math.min(1440, parseInt(v, 10) || 0));
-          await this.plugin.saveSettings();
-        }));
-    syncEvery();
-    new Setting(dy).setName("立即同步")
-      .setDesc("打开收藏同步窗口，按当前设置拉一次收藏")
-      .addButton((b) => b.setButtonText("同步收藏").setCta().onClick(() => this.plugin.openFavSync()));
+    const btn = btnCtl.createSpan({ cls: "vns-env-fold-btn vns-platform-fold-btn" });
+    btn.setAttribute("role", "button");
+    btn.tabIndex = 0;
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-label", `展开${label}`);
+    try { setIcon(btn, "chevron-down"); } catch (e) { btn.setText("▾"); }
+    btn.onclick = () => setOpen(!fold.classList.contains("is-open"));
+    btn.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setOpen(!fold.classList.contains("is-open")); }
+    };
+    btn.createSpan({ cls: "vns-inbox-fold-label", text: label });
+    const count = btn.createSpan({ cls: "vns-inbox-fold-count" });
+    if (typeof btnCtl.insertBefore === "function" && btnCtl.firstChild) btnCtl.insertBefore(btn, btnCtl.firstChild);
+    return { fold, mount: fold, setOpen, count };
   }
 
-  /** 「额外文件下载」窗口：模型 / 依赖 / yt-dlp / PDF 引擎 + 状态清单 */
 display() {
     const { containerEl } = this;
+    // 页面内的重画（改了开关、切了路由）要原地不动；外部跳转 / 首次打开才滚到目标分区
+    const keepScroll = (this._rendered && !this._jump) ? this.captureScroll() : null;
     containerEl.empty();
     containerEl.addClass("vns-settings");
     const s = this.plugin.settings;
@@ -7373,7 +7284,6 @@ display() {
       ["note", "笔记", "notebook-pen"],
       ["play", "播放与阅读", "play-circle"],
       ["asr", "转录与环境", "mic"],
-      ["fav", "收藏夹", "bookmark"],
       ["api", "模型 API", "cpu"],
       ["help", "支持与反馈", "life-buoy"],
     ];
@@ -7382,6 +7292,7 @@ display() {
       basic: "note", gen: "note",
       video: "play", reader: "play",
       env: "asr", whisper: "asr",
+      fav: "play",   // 收藏夹分区已并进「播放与阅读 → 平台」窗口
       support: "help",
     };
     if (SECTION_ALIAS[this._setSec]) this._setSec = SECTION_ALIAS[this._setSec];
@@ -7406,6 +7317,10 @@ display() {
       const el = body.createDiv({ cls: "vns-set-section" });
       el.dataset.sec = id;
       const h3 = el.createDiv({ cls: "vns-set-section-head" });
+      // 分区标题 = lucide 图标 + 文字：图标只是辅助，标题文字已经说明了分区
+      const ic = h3.createSpan({ cls: "vns-set-section-icon" });
+      try { setIcon(ic, icon); } catch (e) { /* 图标缺失不影响标题 */ }
+      ic.setAttribute("aria-hidden", "true");
       h3.createEl("h3", { text: title });
       sections[id] = el;
     }
@@ -7419,7 +7334,7 @@ display() {
 
 
     // 分区标题右侧的小徽标：该分区设置项数量。
-    // display() 里有 await，渲染分多拍完成，所以轮询到数量稳定为止（最多 3s）。
+    // 数量要等整页画完才准，所以轮询到稳定为止（最多 3s）。
     let _badgeTimer = 0, _badgeTries = 0, _badgePrev = "";
     const paintBadges = () => {
       const sig = SECTIONS.map(([sid]) => sections[sid].querySelectorAll(".setting-item").length).join(",");
@@ -7436,9 +7351,9 @@ display() {
     };
     paintBadges();
 
-    // 从 openSettingsTo() 进来（或一次重渲染后回位）时滚到当前分区；
-    // 普通打开时默认 note 在最顶上，不必滚。
-    if (this._setSec && this._setSec !== "note") {
+    // 从 openSettingsTo() 进来（或首次打开）时滚到当前分区；
+    // 页面内重画沿用原来的滚动位置（见 display() 末尾），普通打开时 note 在最顶上，不必滚。
+    if (!keepScroll && this._setSec && this._setSec !== "note") {
       setTimeout(() => scrollToSection(this._setSec), 0);
     }
 
@@ -7465,10 +7380,10 @@ display() {
         // 低频项收进卡内折叠区块：summary 行 = 向下箭头 + 标题，展开时箭头旋转
         const foldEl = host.createEl("details", { cls: "vns-set-fold" });
         const sum = foldEl.createEl("summary", { cls: "vns-set-fold-toggle" });
-        const chev = sum.createSpan({ cls: "vns-set-fold-chev" });
-        try { obsidian.setIcon(chev, "chevron-down"); } catch (e) { chev.setText("▾"); }
+        // 箭头只留右侧一枚（CSS ::after），不在标题前再画一个
         sum.createSpan({ text: title || "更多" });
         host = foldEl.createDiv({ cls: "vns-set-fold-body" });
+        host.dataset.sec = id;   // sec(id) 按 mount.dataset.sec 认容器，折叠体里的行要挂进折叠体
         if (desc) host.createDiv({ cls: "vns-set-group-desc", text: desc });
       } else if (desc) {
         host.createDiv({ cls: "vns-set-group-desc", text: desc });
@@ -7585,31 +7500,79 @@ display() {
     // ---------- ① 笔记：存放位置 + 生成方式 ----------
     sub("note", "存放位置", "");
     const noteGroup = mount;
-    // 收件箱目录行加折叠箭头：低频目录（Canvas / OCR / 拆书 / 剪藏标签）收进展开区
+    // 收件箱目录行加折叠箭头：所有「笔记存哪儿」的目录都收进展开区。
+    // 展开区必须与该行同级、紧跟其后：放进行内会被 .setting-item 的 flex 拉到行的右侧。
     const inboxSetting = text("note", "收件箱目录", "inboxFolder", "", "Clippings");
     const inboxRow = rowEl(inboxSetting);
-    const inboxFold = inboxRow.createEl("div", { cls: "vns-env-fold" });
+    inboxRow.addClass("vns-dir-row");
+    const inboxFold = noteGroup.createEl("div", { cls: "vns-env-fold vns-inbox-fold" });
     inboxFold.dataset.sec = "note";   // 让 sec(id) 把后续目录项挂进这个折叠区
-    try { inboxRow.insertAfter(inboxFold, inboxRow); } catch (e) { /* 离线桩：留在行内即可 */ }
-    inboxFold.style.display = "none";
-    const inboxName = inboxRow.querySelector(".setting-item-name");
-    if (inboxName) {
-      const inboxChev = inboxName.createSpan ? inboxName.createSpan({ cls: "vns-env-fold-btn" }) : inboxName.appendChild(document.createElement("span"));
-      inboxChev.className = "vns-env-fold-btn";
-      inboxChev.setAttribute("aria-label", "展开更多目录");
-      try { obsidian.setIcon(inboxChev, "chevron-down"); } catch (e) { inboxChev.setText("▾"); }
-      inboxChev.onclick = () => {
-        const open = inboxFold.classList.toggle("is-open");
-        inboxFold.style.display = open ? "" : "none";
-        inboxRow.toggleClass("is-open", open);
-      };
+    // 行是组的直接子元素时才挪位（真实 Obsidian）；离线测试桩没有这些方法，留在组末尾即可
+    if (inboxRow.parentElement === noteGroup) {
+      if (typeof inboxRow.insertAdjacentElement === "function") inboxRow.insertAdjacentElement("afterend", inboxFold);
+      else if (typeof noteGroup.insertAfter === "function") noteGroup.insertAfter(inboxFold, inboxRow);
+      else if (inboxRow.nextSibling) noteGroup.insertBefore(inboxFold, inboxRow.nextSibling);
     }
-    mount = inboxFold;   // 后续低频目录挂进折叠区
+    inboxFold.style.display = "none";
+    // 展开开关：span + role=button + tabIndex（与收藏墙标题同一套写法），Tab 能到、Enter/空格能触发、
+    // 展开状态同步给读屏；放在控件区输入框左侧——输入框仍在最右，展开区各行输入框右缘与它对齐
+    const setInboxOpen = (open) => {
+      inboxFold.classList.toggle("is-open", open);
+      inboxFold.style.display = open ? "" : "none";
+      inboxRow.toggleClass("is-open", open);
+      inboxBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      inboxBtn.setAttribute("aria-label", open ? "收起更多目录" : "展开更多目录");
+    };
+    const inboxCtl = inboxSetting.controlEl;
+    const inboxBtn = inboxCtl.createSpan({ cls: "vns-env-fold-btn vns-inbox-fold-btn" });
+    inboxBtn.setAttribute("role", "button");
+    inboxBtn.tabIndex = 0;
+    inboxBtn.setAttribute("aria-expanded", "false");
+    inboxBtn.setAttribute("aria-label", "展开更多目录");
+    try { setIcon(inboxBtn, "chevron-down"); } catch (e) { inboxBtn.setText("▾"); }
+    inboxBtn.onclick = () => setInboxOpen(!inboxFold.classList.contains("is-open"));
+    inboxBtn.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setInboxOpen(!inboxFold.classList.contains("is-open")); }
+    };
+    inboxBtn.createSpan({ cls: "vns-inbox-fold-label", text: "更多目录" });
+    const inboxCount = inboxBtn.createSpan({ cls: "vns-inbox-fold-count" });
+    if (typeof inboxCtl.insertBefore === "function" && inboxCtl.firstChild) inboxCtl.insertBefore(inboxBtn, inboxCtl.firstChild);
+    mount = inboxFold;   // 后续目录项挂进折叠区
     text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
     text("note", "OCR 目录", "ocrFolder", "", "Clippings/OCR");
     text("note", "拆书目录", "bookFolder", "", "Books");
     text("note", "剪藏标签", "clipperTags", "", "clippings");
-    mount = noteGroup;   // 低频目录挂完，回到大卡继续后面的组
+    // 收藏夹笔记的去向（原来散在「收藏夹」分区与「B站与抖音」窗口里）：也是笔记存哪儿，统一收到这里。
+    // 这几条不用 text()：各自的清空兜底与缓存索引重读要原样保留
+    new Setting(sec("note")).setName("收藏笔记目录")
+      .setDesc("留空 = 库根目录，收藏夹分类名直接作为一级目录")
+      .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(s.favFolder || "")
+        .onChange(async (v) => { s.favFolder = v.trim(); await this.plugin.saveSettings(); }));
+    new Setting(sec("note")).setName("B站收藏笔记目录")
+      .setDesc("留空 = 跟随上面的收藏笔记目录")
+      .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
+        .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
+    new Setting(sec("note")).setName("附件目录")
+      .setDesc("封面、配图、视频存放在这里（重量模式会下载视频文件）")
+      .addText((t) => t.setPlaceholder("抖音收藏/附件").setValue(s.favAttachFolder || "抖音收藏/附件")
+        .onChange(async (v) => { s.favAttachFolder = v.trim() || "抖音收藏/附件"; await this.plugin.saveSettings(); }));
+    new Setting(sec("note")).setName("缓存目录")
+      .setDesc("收藏夹封面缓存放在这里；改了目录会重读索引")
+      .addText((t) => t.setPlaceholder(".vns").setValue(s.favCacheDir || ".vns")
+        .onChange(async (v) => {
+          s.favCacheDir = (v || "").trim() || ".vns";
+          this.plugin._coverIndex = null;   // 目录变了，索引要重读
+          await this.plugin.saveSettings();
+          this.plugin.loadCoverIndex().catch(() => {});
+        }));
+    // 习惯分析笔记也是一条笔记：路径一并收到这里（原来在「支持与反馈 → 使用习惯统计」）
+    text("note", "习惯笔记路径", "habitNote", "「AI 分析使用习惯」生成的笔记写到哪里", "_meta/使用习惯.md");
+    // 开关上的计数：展开区里实际有几行
+    try {
+      const n = inboxFold.querySelectorAll(".setting-item").length;
+      if (n) inboxCount.setText(String(n));
+    } catch (e) { /* ignore */ }
+    mount = noteGroup;   // 目录项挂完，回到大卡继续后面的组
 
     sub("note", "生成方式", "");
     toggle("note", "生成笔记时自动摘要", "autoSummarize", "");
@@ -7656,10 +7619,160 @@ display() {
     sub("play", "播放器行为", "");
     toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote", "");
 
-    sub("play", "平台（B站 / 抖音）", "");
-    new Setting(sec("play")).setName("平台（B站 / 抖音）")
-      .setDesc(this.loginSummary())
-      .addButton((b) => b.setButtonText("管理").setCta().onClick(() => this.openLoginHub()));
+    // ---------- 平台：顶层只留两条登录情况，其余平台选项收进各自条目正下方的展开区（默认收起） ----------
+    // 原独立小窗口（VnsHubModal）里的内容整体迁到这里；改了登录态后整页重画，顶层概要才会跟着更新
+    sub("play", "平台登录", "");
+    const playGroup = mount;
+    const repaintRow = (st, cond) => {
+      const el = st.settingEl || st.controlEl;
+      const paint = () => { try { el.toggleClass("is-off", !cond()); } catch (e) { /* ignore */ } };
+      paint();
+      return paint;
+    };
+    // 展开状态要跨重画保留：改一个开关会 this.display()，不能让用户刚展开的区又收回去
+    const platformOpen = this._platformOpen || (this._platformOpen = { bili: false, douyin: false });
+    const rememberOpen = (key) => (open) => { platformOpen[key] = open; };
+    const openIfRemembered = (h, key) => { if (platformOpen[key]) h.setOpen(true); };
+    const afterLogin = () => { try { this.display(); } catch (e) { /* ignore */ } };
+
+    /** 条目行：只显示登录状态概要，右侧是「更多设置 ⌄ N」展开开关 */
+    const platformEntry = (name, descText, foldLabel, openKey) => {
+      const st = new Setting(sec("play")).setName(name).setDesc(descText);
+      const row = rowEl(st);
+      const h = this.mountPlatformFold(row, playGroup, "play", st.controlEl, foldLabel, rememberOpen(openKey));
+      return { st, row, fold: h.fold, setOpen: h.setOpen, count: h.count };
+    };
+    const countFold = (h) => {
+      try { const n = h.fold.querySelectorAll(".setting-item").length; if (n) h.count.setText(String(n)); } catch (e) { /* ignore */ }
+    };
+
+    // ────────────────── B站登录情况 ──────────────────
+    const biliH = platformEntry("B站登录情况", this.biliLoginSummary(), "更多设置", "bili");
+    const bili = biliH.fold;
+    new Setting(bili).setName("B站账号")
+      .setDesc("")
+      .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "重新登录" : "扫码登录").setCta().onClick(() => {
+        new BiliLoginModal(this.app, this.plugin, async () => afterLogin()).open();
+      }));
+    new Setting(bili).setName("B站播放")
+      .setDesc("用登录的账号试取一次播放直链；失败会说原因")
+      .addButton((b) => b.setButtonText("测试直链").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          new Notice(await this.plugin.diagnoseBiliStream(), 15000);
+        } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
+        finally { b.setDisabled(false); }
+      }));
+    new Setting(bili).setName("B站使用原生播放器")
+      .setDesc("关掉则用插件自己的播放器接管画面")
+      .addToggle((t) => t.setValue(!!s.biliNative).onChange(async (v) => {
+        s.biliNative = v;
+        await this.plugin.saveSettings();
+      }));
+    new Setting(bili).setName("B站收藏夹")
+      .setDesc("把收藏的视频批量生成笔记；读不到内容就刷新登录态")
+      .addButton((b) => b.setButtonText("打开").setCta().onClick(() => this.plugin.openBiliFav()))
+      .addButton((b) => b.setButtonText("刷新登录态").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const u = await this.plugin.refreshBiliUser();
+          this.plugin._biliFolders = null;
+          this.plugin._biliFoldersAt = 0;
+          new Notice(u ? `B站 登录态正常${u.uname ? "：" + u.uname : ""}` : "没读到 B站 登录态，请重新扫码登录", 8000);
+          afterLogin();
+        } catch (e) {
+          new Notice(`读取失败：${(e && e.message) || e}`, 8000);
+        } finally { b.setDisabled(false); }
+      }));
+    // 「B站收藏笔记目录」在「笔记 → 收件箱目录」展开区（与其它笔记目录放一起），这里不重复
+    countFold(biliH);
+
+    // ────────────────── 抖音登录情况 ──────────────────
+    const dyH = platformEntry("抖音登录情况", this.douyinLoginSummary(), "更多设置", "douyin");
+    const dy = dyH.fold;
+    new Setting(dy).setName("抖音 Cookie")
+      .setDesc("重新抓取会开一个窗口，登录后自动收 Cookie；过期或换号后重新抓取")
+      .addButton((b) => b.setButtonText("重新抓取").setCta().onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const r = await this.plugin.probeDouyinCookies();
+          new Notice(r && r.cookie ? `已抓取抖音 Cookie：${this.plugin.douyinCookieInfo()}` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
+          afterLogin();
+        } catch (e) {
+          new Notice(`抓取失败：${e.message}`, 8000);
+        } finally { b.setDisabled(false); }
+      }))
+      .addButton((b) => b.setButtonText("清空").onClick(async () => {
+        s.douyinCookieHeader = "";
+        s.douyinCookieAt = 0;
+        await this.plugin.saveSettings();
+        afterLogin();
+      }));
+    let lightRow = null;
+    const syncLight = () => { if (lightRow) repaintRow(lightRow, () => (s.favMode || "light") === "light"); };
+    new Setting(dy).setName("同步模式")
+      .setDesc("轻量 = 文案 + 封面 + 链接；重量 = 再下载视频并本地转录（更慢、占空间）")
+      .addDropdown((d) => d
+        .addOption("light", "轻量：文案 + 封面")
+        .addOption("heavy", "重量：下载视频 + 转录")
+        .setValue(s.favMode || "light")
+        .onChange(async (v) => { s.favMode = v; await this.plugin.saveSettings(); syncLight(); }));
+    lightRow = new Setting(dy).setName("轻量模式也转录（生成时间戳）")
+      .setDesc("抖音没有字幕轨，时间戳只能靠本地转录：开启后轻量同步也会跑一次 Whisper（只下音频不下载视频）")
+      .addToggle((t) => t.setValue(!!s.favLightTranscribe).onChange(async (v) => {
+        s.favLightTranscribe = v;
+        await this.plugin.saveSettings();
+      }));
+    syncLight();
+    new Setting(dy).setName("每次同步条数")
+      .setDesc("一次拉多少条；太多容易触发限流")
+      .addText((t) => t.setValue(String(s.favLimit || 20))
+        .onChange(async (v) => {
+          s.favLimit = Math.max(1, Math.min(200, parseInt(v, 10) || 20));
+          await this.plugin.saveSettings();
+        }));
+    new Setting(dy).setName("翻页间隔（秒）")
+      .setDesc("太快容易被限流，太慢同步一页要等半天")
+      .addText((t) => t.setValue(String(s.favPageDelayMin || 6))
+        .onChange(async (v) => { s.favPageDelayMin = Math.max(1, parseInt(v, 10) || 6); await this.plugin.saveSettings(); }))
+      .addText((t) => t.setValue(String(s.favPageDelayMax || 12))
+        .onChange(async (v) => { s.favPageDelayMax = Math.max(1, parseInt(v, 10) || 12); await this.plugin.saveSettings(); }));
+    let everyRow = null;
+    const syncEvery = () => { if (everyRow) repaintRow(everyRow, () => !!s.favAutoSync); };
+    new Setting(dy).setName("启动时自动同步")
+      .setDesc("打开 Obsidian 后自动跑一次最近收藏同步")
+      .addToggle((t) => t.setValue(!!s.favAutoSync).onChange(async (v) => {
+        s.favAutoSync = v;
+        await this.plugin.saveSettings();
+        syncEvery();
+      }));
+    everyRow = new Setting(dy).setName("定时同步间隔（分钟）")
+      .setDesc("0 = 只在启动时同步一次")
+      .addText((t) => t.setValue(String(s.favEveryMin || 0))
+        .onChange(async (v) => {
+          s.favEveryMin = Math.max(0, Math.min(1440, parseInt(v, 10) || 0));
+          await this.plugin.saveSettings();
+        }));
+    syncEvery();
+    new Setting(dy).setName("立即同步")
+      .setDesc("打开收藏同步窗口，按当前设置拉一次收藏")
+      .addButton((b) => b.setButtonText("同步收藏").setCta().onClick(() => this.plugin.openFavSync()));
+    // 收藏夹加速是收藏墙/收藏夹（抖音）的加速项，随收藏同步设置放在一起
+    // 合并开关：一个开关同时控制「封面缓存」与「后台预取」
+    new Setting(dy).setName("收藏夹加速（缓存 + 预取）")
+      .setDesc("封面缓存到本地：卡片封面下载一份到缓存目录，下次打开图片秒出、不占抖音 CDN 带宽（每张约 30–150KB，最多留 600 张）；后台预取：打开收藏窗口后把最近用过的几个收藏夹第 1 页先拉进缓存，点开分类卡片秒出。关闭则两者都停，完全现读")
+      .addToggle((t) => t.setValue(s.favCoverCache !== false && s.favPrefetch !== false)
+        .onChange(async (v) => {
+          s.favCoverCache = v;
+          s.favPrefetch = v;
+          await this.plugin.saveSettings();
+        }));
+    countFold(dyH);
+    openIfRemembered(biliH, "bili");
+    openIfRemembered(dyH, "douyin");
+    // 外部跳转（体检「B站登录」、B站收藏夹窗口的登录按钮）进来时把 B站条目展开
+    if (this._jumpOpenBili) { platformOpen.bili = true; biliH.setOpen(true); }
+
 
     toggle("play", "普通网页用内嵌浏览器打开", "webviewPages", "");
 
@@ -7789,38 +7902,10 @@ display() {
       .setDesc("重新看一遍「装好了」引导和必装项清单")
       .addButton((b) => b.setButtonText("打开引导").onClick(() => new VnsWelcomeModal(this.app, this.plugin).open()));
 
-    // ---------- ⑤ 抖音收藏 ----------
-    // ---------- ④ 收藏夹 ----------
-    // ---------- ④ 收藏夹：只剩存储与缓存 ----------
-    // 平台相关（登录、同步模式、同步节奏、自动同步、立即同步、B站收藏夹）都在
-    // 「播放与阅读 → 平台（B站 / 抖音）」窗口里，按平台分开排。
-    sub("fav", "存储与缓存", "放哪里、缓存多大；同步相关都在「播放与阅读 → 平台（B站 / 抖音）」窗口里");
-    new Setting(sec("fav")).setName("收藏笔记目录")
-      .setDesc("")
-      .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(this.plugin.settings.favFolder || "")
-        .onChange(async (v) => { this.plugin.settings.favFolder = v.trim(); await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("附件目录")
-      .setDesc("封面、配图、视频存放在这里（重量模式会下载视频文件）")
-      .addText((t) => t.setPlaceholder("抖音收藏/附件").setValue(this.plugin.settings.favAttachFolder || "抖音收藏/附件")
-        .onChange(async (v) => { this.plugin.settings.favAttachFolder = v.trim() || "抖音收藏/附件"; await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("缓存目录")
-      .setDesc("")
-      .addText((t) => t.setPlaceholder(".vns").setValue(this.plugin.settings.favCacheDir || ".vns")
-        .onChange(async (v) => {
-          this.plugin.settings.favCacheDir = (v || "").trim() || ".vns";
-          this.plugin._coverIndex = null;   // 目录变了，索引要重读
-          await this.plugin.saveSettings();
-          this.plugin.loadCoverIndex().catch(() => {});
-        }));
-    // 合并开关：一个开关同时控制「封面缓存」与「后台预取」（都是打开收藏夹时的加速项）
-    new Setting(sec("fav")).setName("收藏夹加速（缓存 + 预取）")
-      .setDesc("封面缓存到本地：卡片封面下载一份到缓存目录，下次打开图片秒出、不占抖音 CDN 带宽（每张约 30–150KB，最多留 600 张）；后台预取：打开收藏窗口后把最近用过的几个收藏夹第 1 页先拉进缓存，点开分类卡片秒出。关闭则两者都停，完全现读")
-      .addToggle((t) => t.setValue(this.plugin.settings.favCoverCache !== false && this.plugin.settings.favPrefetch !== false)
-        .onChange(async (v) => {
-          this.plugin.settings.favCoverCache = v;
-          this.plugin.settings.favPrefetch = v;
-          await this.plugin.saveSettings();
-        }));
+    // ---------- ④ 收藏夹：已并入「播放与阅读 → 平台（B站 / 抖音）」窗口 ----------
+    // 收藏笔记 / B站收藏笔记 / 附件 / 缓存四个目录在「笔记 → 收件箱目录」展开区（都是笔记存哪儿）；
+    // 登录、同步模式、同步节奏、自动同步、立即同步、B站收藏夹、收藏夹加速都在
+    // 「播放与阅读 → 平台（B站 / 抖音）」窗口里，按平台分开排。设置页不再留一个只有一项的分区。
 
     // ---------- ⑤ 模型 API ----------
     sub("api", "", "");   // 模型 API 的所有项共用一块卡片背景框
@@ -7956,9 +8041,8 @@ display() {
       new Notice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
     };
     // 使用习惯统计：原来塞在「笔记与目录」分区，和目录/播放器混在一起，挪到这里
-    sub("help", "使用习惯统计", "");
+    sub("help", "使用习惯统计", "习惯笔记存到哪里在「笔记 → 收件箱目录」的展开区里设置");
     toggle("help", "记录使用习惯", "habitEnabled", "");
-    text("help", "习惯笔记路径", "habitNote", "", "_meta/使用习惯.md");
     const habitModel = s.magpieEnabled
       ? `${s.magpieModel || "auto/deepseek-v4.1-flash"}（magpie 路由）`
       : (s.llmModel || "deepseek-chat");
@@ -7969,12 +8053,31 @@ display() {
         try { await this.plugin.writeHabitNote(); } catch (e) { new Notice(`生成失败：${(e && e.message) || e}`, 9000); }
         finally { b.setDisabled(false); }
       }));
-    new Setting(helpSec).setName("清空使用习惯").setDesc("")
+    // 清空使用习惯：一步误点数据就没了，改成两步——点一下先进确认状态，3 秒不点自动恢复原样
+    let habitArmedAt = 0;
+    new Setting(helpSec).setName("清空使用习惯").setDesc("清空后「AI 分析使用习惯」要重新积累数据")
       .addButton((b) => b.setButtonText("清空").setWarning().onClick(async () => {
+        const now = Date.now();
+        if (now - habitArmedAt > 3000) {
+          habitArmedAt = now;
+          b.setButtonText("再点一次确认");
+          setTimeout(() => {
+            if (Date.now() - habitArmedAt >= 3000) { habitArmedAt = 0; b.setButtonText("清空"); }
+          }, 3000);
+          return;
+        }
+        habitArmedAt = 0;
+        b.setButtonText("清空");
         s.habits = { counters: {}, events: [] };
         await this.plugin.saveSettings();
         new Notice("使用习惯已清空");
       }));
+
+    // 页面内重画：把滚动位置写回去（外部跳转 / 首次打开走上面的 scrollToSection）
+    this._rendered = true;
+    this._jump = false;
+    this._jumpOpenBili = false;
+    if (keepScroll) this.restoreScroll(keepScroll);
   }
 
 }

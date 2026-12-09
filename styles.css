@@ -1488,11 +1488,13 @@ select.vns-fav-filter {
   gap: var(--vns-space-3);
 }
 .vns-set-head-row h2 { margin: 0; }
-.vns-set-version {
+/* 版本号与分区数量徽标是同一种胶囊：描边 + 透明底，页面上不再出现两套 pill */
+.vns-set-version,
+.vns-set-section-count {
   padding: 1px 8px;
   border: 1px solid var(--background-modifier-border);
-  border-radius: var(--vns-radius-s);
-  background: var(--background-secondary);
+  border-radius: 999px;
+  background: transparent;
   color: var(--text-muted);
   font-size: var(--vns-fs-smaller);
   font-variant-numeric: tabular-nums;
@@ -1520,16 +1522,16 @@ select.vns-fav-filter {
   font-weight: var(--font-semibold);
   color: var(--text-normal);
 }
+.vns-set-section-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  --icon-size: var(--icon-l, 18px);
+}
 .vns-set-section-count {
   margin-left: auto;
-  padding: 1px 7px;
-  border-radius: var(--vns-radius-s);
-  background: var(--background-secondary);
-  color: var(--text-muted);
-  font-size: var(--vns-fs-smaller);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.6;
 }
+.vns-set-section-count:empty { display: none; }
 /* 分区内的子标题：9→6 分区后每个分区内容变多，用它按语义分组。
    复用 Obsidian 设置页的分组标题观感（h4 + 一条极淡的分隔线），不用自造视觉。 */
 /* 分组卡片外的小标题与说明（sub() 渲染）。
@@ -1539,7 +1541,7 @@ select.vns-fav-filter {
 /* 分组只剩一块卡片（小标题已按用户要求去掉），卡片之间留白要够，
    否则两组的行会连成一片；说明句靠近它解释的那张卡，别贴在上面一张上 */
 /* 分区共享大卡：分组间距靠 details 折叠块自身的外边距 */
-.vns-set-group details.vns-set-fold { margin: 0 0 2px; }
+.vns-set-group details.vns-set-fold { margin: 0; border-top: 1px solid var(--background-modifier-border); }
 .vns-settings .vns-set-group-title {
   display: flex;
   align-items: center;
@@ -1553,15 +1555,18 @@ select.vns-fav-filter {
   font-weight: var(--font-semibold);
   color: var(--text-normal);
 }
+/* 组说明（sub() 的 desc）说明的是下面整组，行说明（.setting-item-description）说明的是单行：
+   字重、颜色、上下留白都拉开一档，否则两句灰字夹在卡片中间分不清谁解释谁 */
 .vns-set-group-desc {
-  margin: 4px 0 6px;
+  margin: var(--vns-space-3) 0 var(--vns-space-2);
   padding: 0 14px;
   font-size: var(--vns-fs-small);
-  color: var(--text-muted);
+  font-weight: var(--font-medium);
+  color: var(--text-normal);
   line-height: 1.5;
 }
 /* 折叠组（低频项收进 <details>）：这一行是开关，不是小标题——字号压到说明级别，
-   右侧「更多／收起」也是文字，不是字形图标 */
+   整行只有右侧一枚箭头（::after），随文字变色，展开时旋转 */
 .vns-settings .vns-set-fold-toggle {
   list-style: none;
   cursor: pointer;
@@ -1585,7 +1590,7 @@ select.vns-fav-filter {
   width: 14px;
   height: 14px;
   flex: 0 0 auto;
-  background-color: var(--text-muted);
+  background-color: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 5l3.5 3.5L10.5 5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
   transition: transform var(--vns-speed) var(--vns-ease);
 }
@@ -1597,7 +1602,6 @@ select.vns-fav-filter {
 }
 /* 条件显示：当前没意义的行整行隐藏（JS 只切 class，不重渲染） */
 .vns-settings .vns-set-group .setting-item.is-off { display: none; }
-.vns-settings .vns-set-group .setting-item.is-off + .setting-item { border-top: 0; }
 /* revealSetting() 定位到某条设置时的短暂高亮 */
 .vns-set-section .setting-item.is-revealed {
   background-color: var(--background-modifier-hover);
@@ -1605,20 +1609,6 @@ select.vns-fav-filter {
   transition: background-color 400ms var(--vns-ease);
 }
 /* ==================== 18. 设置页：模型下拉选择器 ==================== */
-/* 设置页里的两个小窗口（平台登录 / 额外文件下载）：卡片、行、说明都复用设置页那套类，
-   这里只管窗口宽度和标题层级 */
-.vns-hub-modal { width: min(720px, 92vw); }
-.vns-hub-title { margin: 0 0 var(--vns-space-1); font-size: 18px; line-height: 1.4; letter-spacing: normal; }
-.vns-hub-lead {
-  margin: 0 0 var(--vns-space-4);
-  font-size: var(--vns-fs-small);
-  line-height: 1.6;
-  color: var(--text-muted);
-}
-.vns-hub-body .vns-set-group { margin-bottom: var(--vns-space-4); }
-.vns-hub-body > .vns-set-group-title { margin-top: var(--vns-space-3); }
-.vns-hub-body > .vns-set-group-title:first-child { margin-top: 0; }
-.vns-hub-body .vns-env { margin: 0; }
 
 /* 注意：必须用 select.vns-model-select（0-1-1）压过核心/主题的 select.dropdown，
    并显式接管 appearance 与 background-*，否则主题的箭头背景图会被平铺成一排箭头 */
@@ -2099,7 +2089,6 @@ select.vns-model-select option { text-align: center; }
 }
 .vns-feedback-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 
-
 /* ==================== 20. 我的收藏：统一入口平台切换 ==================== */
 .vns-fav-hub { padding: 4px 8px 16px; }
 .vns-fav-hub-desc { color: var(--text-muted); font-size: var(--vns-fs-smaller); margin-bottom: 14px; }
@@ -2354,7 +2343,6 @@ select.vns-model-select option { text-align: center; }
 }
 /* .vns-pdf-selbar button 被 all:unset 清过 outline，这里显式回填（贴近气泡，少扣 1px） */
 .vns-pdf-selbar button:focus-visible { outline-offset: 1px; }
-
 
 /* ---------- PDF：搜索 / 目录侧栏 ---------- */
 .vns-pdf-doc { position: relative; }
@@ -2652,14 +2640,15 @@ select.vns-model-select option { text-align: center; }
 .vns-settings .vns-set-group .setting-item {
   background: transparent;
   border: 0;
+  border-bottom: 1px solid var(--background-modifier-border);
   border-radius: 0;
   padding: 7px 14px;
   margin-bottom: 0;
   align-items: center;
 }
-.vns-settings .vns-set-group .setting-item + .setting-item {
-  border-top: 1px solid var(--background-modifier-border);
-}
+/* 分隔线画在下边（不是上边）：行被条件隐藏时相邻关系不会断，border-top 方案会漏线或双线。
+   组内最后一条可见行不留悬空的线——被隐藏的行、说明块、折叠组都不算「后面还有行」。 */
+.vns-settings .vns-set-group .setting-item:not(:has(~ .setting-item:not(.is-off))) { border-bottom: 0; }
 /* 带多行文本框的行顶对齐：居中会把标签挤到文本框中间，跟别的行对不上 */
 .vns-settings .vns-set-group .setting-item:has(textarea) { align-items: flex-start; }
 .vns-settings .vns-set-group .setting-item:has(textarea) .setting-item-info { padding-top: 2px; }
@@ -2728,16 +2717,78 @@ select.vns-model-select option { text-align: center; }
 .vns-env-fold-btn {
   display: inline-flex; align-items: center;
   cursor: pointer; color: var(--text-muted); margin-left: 6px;
+  border-radius: var(--vns-radius-s);
+}
+.vns-env-fold-btn svg {
+  width: 14px; height: 14px;
   transition: transform var(--vns-speed) var(--vns-ease);
 }
-.vns-env-fold-btn svg { width: 14px; height: 14px; }
 .vns-env-fold-btn:hover { color: var(--text-normal); }
-.vns-env-row.is-open .vns-env-fold-btn { transform: rotate(180deg); }
+.vns-env-fold-btn:focus-visible {
+  outline: 2px solid var(--text-accent);
+  outline-offset: 2px;
+}
+/* 展开时只转箭头：整块旋转会把「更多目录」几个字倒过来 */
+.vns-env-row.is-open .vns-env-fold-btn svg,
+.vns-settings .setting-item.is-open .vns-env-fold-btn svg { transform: rotate(180deg); }
+/* 设置页「收件箱目录」行：开关 = 箭头 + 「更多目录」+ 行数，键盘可达 */
+.vns-settings .vns-inbox-fold-btn {
+  margin-left: 0;
+  gap: 4px;
+  font-size: var(--vns-fs-small);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.vns-inbox-fold-count {
+  padding: 0 5px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  font-size: var(--vns-fs-smaller);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.vns-inbox-fold-count:empty { display: none; }
 .vns-env-fold { width: 100%; padding: 4px 0 0 calc(18px + var(--vns-space-2)); }
 .vns-env-fold .setting-item {
   background: transparent; border: 0; border-radius: 0;
   padding: 7px 10px; margin-bottom: 0; align-items: center;
 }
-.vns-env-fold .setting-item + .setting-item {
+/* 展开区里的行同样把分隔线画在下边，最后一行不留悬空线 */
+.vns-env-fold > .setting-item { border-bottom: 1px solid var(--background-modifier-border); }
+.vns-env-fold > .setting-item:last-child { border-bottom: 0; }
+/* 设置页「收件箱目录」展开区：与该行同级、紧贴其下（放进行内会被行的 flex 拉到右侧）。
+   行内边距与同卡其它行一致，各目录的输入框才和收件箱那一行对齐 */
+.vns-settings .vns-inbox-fold {
+  padding: 0;
   border-top: 1px solid var(--background-modifier-border);
 }
+.vns-settings .vns-inbox-fold .setting-item { padding: 7px 14px; }
+/* 展开时这条上边线就是「收件箱目录」行的分隔线，行本身不再画（否则是双线） */
+.vns-settings .vns-set-group .setting-item:has(+ .vns-inbox-fold.is-open) { border-bottom: 0; }
+/* 展开区最后一行：后面还有可见行时补一条下边线 */
+.vns-settings .vns-set-group .vns-inbox-fold.is-open:has(~ .setting-item:not(.is-off)) > .setting-item:last-child {
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+/* 目录输入框：给一个最小宽度，路径长一点不会挤成一小条 */
+.vns-settings .vns-set-group .setting-item.vns-dir-row .setting-item-control input[type="text"],
+.vns-settings .vns-inbox-fold .setting-item-control input[type="text"] {
+  min-width: 220px;
+}
+@media (max-width: 720px) {
+  .vns-settings .vns-set-group .setting-item.vns-dir-row .setting-item-control input[type="text"],
+  .vns-settings .vns-inbox-fold .setting-item-control input[type="text"] { min-width: 0; }
+}
+
+/* ---- 平台展开区（B站 / 抖音登录条目点开后的那块）---- */
+/* 字体统一：核心 button 用 font: menu（系统菜单字体 + 590 字重），其余文字都跟
+   --font-interface（400）走，按钮看起来明显更粗更"另类"。归一到界面字体 + medium 字重 */
+.vns-settings .vns-platform-fold .setting-item button {
+  font-family: var(--font-interface);
+  font-weight: var(--font-medium);
+  font-size: var(--font-ui-small);
+}
+/* 说明文字避免孤字折行：窄列里「…重新抓/取」「…等半/天」这种单字尾行很难看，
+   text-wrap: pretty 让浏览器回排避免短尾行 */
+.vns-settings .vns-platform-fold .setting-item-description { text-wrap: pretty; }
+/* 数字输入框统一宽度：否则「每次同步条数」的单框和「翻页间隔」的两个并排框宽窄不一 */
+.vns-settings .vns-platform-fold .setting-item-control input[type="text"] { width: 120px; }
