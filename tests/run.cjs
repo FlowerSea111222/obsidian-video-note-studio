@@ -308,7 +308,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("G B站链接识别不受影响", biliLink.kind === "bilibili" && biliLink.page === 2, biliLink.kind + "/" + biliLink.page);
 
   /* ---------------- H. 三类入口统一播放器 + 标题兜底 ---------------- */
-  ok("H1 B站 原生播放器默认开启", /biliNative: true,/.test(src) && /toggle\("play", "B站使用原生播放器"/.test(src));
+  ok("H1 B站 原生播放器默认开启", /biliNative: true,/.test(src) && /setName\("B站使用原生播放器"\)/.test(src));
   ok("H2 老配置迁移到原生播放器", /biliNativeMigrated/.test(src) && /this\.settings\.biliNative = true;/.test(src));
   const biliBody = sliceMethod("loadBilibili");
   ok("H3 B站 原生播放器带「B站原页」按钮", biliBody.indexOf("B站原页") >= 0 && biliBody.indexOf("switchToBiliEmbed") >= 0);

@@ -1509,9 +1509,14 @@ select.vns-fav-filter {
   padding-bottom: var(--vns-space-2);
   border-bottom: 1px solid var(--background-modifier-border);
 }
+/* 曾经试过 position:sticky 吸顶，但设置页容器自带 48px 上内边距，
+   标题会钉在 48px 处、上方露出一条滚过去的旧内容，看着像错位，所以不做吸顶。 */
 .vns-set-section-head h3 {
   margin: 0;
-  font-size: var(--vns-fs-medium, var(--font-ui-medium));
+  /* 分区标题要比分组标题（15px）大一档，否则「笔记」和「存放位置」看起来同级 */
+  font-size: 17px;
+  line-height: 1.4;
+  letter-spacing: normal;
   font-weight: var(--font-semibold);
   color: var(--text-normal);
 }
@@ -1527,22 +1532,72 @@ select.vns-fav-filter {
 }
 /* 分区内的子标题：9→6 分区后每个分区内容变多，用它按语义分组。
    复用 Obsidian 设置页的分组标题观感（h4 + 一条极淡的分隔线），不用自造视觉。 */
-/* 分组卡片外的小标题与说明（sub() 渲染） */
-.vns-set-group-wrap { margin-bottom: 14px; }
-.vns-set-group-wrap .vns-set-group { margin-bottom: 0; }
-.vns-set-group-title {
+/* 分组卡片外的小标题与说明（sub() 渲染）。
+   注意：标题有两种 DOM（未折叠是 h4，折叠是 details>summary），必须用同一条规则把字号/字距/
+   行高/内边距钉死，否则 h4 会被主题的 h4 排版改小（15px + 负字距）、summary 走正文（16px），
+   两行标题看起来就歪了；左内边距与 .vns-set-group 里 .setting-item 的 14px 对齐。 */
+/* 分组只剩一块卡片（小标题已按用户要求去掉），卡片之间留白要够，
+   否则两组的行会连成一片；说明句靠近它解释的那张卡，别贴在上面一张上 */
+/* 分区共享大卡：分组间距靠 details 折叠块自身的外边距 */
+.vns-set-group details.vns-set-fold { margin: 0 0 2px; }
+.vns-settings .vns-set-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--vns-space-2);
   margin: 0 0 var(--vns-space-2);
+  padding: 0 14px;
   font-family: var(--font-interface);
-  font-size: var(--vns-fs-body);
+  font-size: 15px;
+  line-height: 1.5;
+  letter-spacing: normal;
   font-weight: var(--font-semibold);
   color: var(--text-normal);
 }
 .vns-set-group-desc {
-  margin: calc(-1 * var(--vns-space-1)) 0 var(--vns-space-2);
+  margin: 4px 0 6px;
+  padding: 0 14px;
   font-size: var(--vns-fs-small);
   color: var(--text-muted);
   line-height: 1.5;
 }
+/* 折叠组（低频项收进 <details>）：这一行是开关，不是小标题——字号压到说明级别，
+   右侧「更多／收起」也是文字，不是字形图标 */
+.vns-settings .vns-set-fold-toggle {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: var(--vns-space-2);
+  margin: 0 0 var(--vns-space-2);
+  padding: 0 14px;
+  font-family: var(--font-interface);
+  font-size: var(--vns-fs-small);
+  line-height: 1.6;
+  letter-spacing: normal;
+  font-weight: var(--font-normal);
+  color: var(--text-muted);
+}
+.vns-settings .vns-set-fold-toggle::-webkit-details-marker { display: none; }
+.vns-settings .vns-set-fold-toggle:hover { color: var(--text-accent); }
+.vns-settings .vns-set-fold-toggle::after {
+  content: "";
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  background-color: var(--text-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 5l3.5 3.5L10.5 5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+  transition: transform var(--vns-speed) var(--vns-ease);
+}
+.vns-settings .vns-set-fold[open] > .vns-set-fold-toggle::after { transform: rotate(180deg); }
+.vns-settings .vns-set-fold-toggle:focus-visible {
+  outline: 2px solid var(--text-accent);
+  outline-offset: 2px;
+  border-radius: var(--vns-radius-s);
+}
+/* 条件显示：当前没意义的行整行隐藏（JS 只切 class，不重渲染） */
+.vns-settings .vns-set-group .setting-item.is-off { display: none; }
+.vns-settings .vns-set-group .setting-item.is-off + .setting-item { border-top: 0; }
 /* revealSetting() 定位到某条设置时的短暂高亮 */
 .vns-set-section .setting-item.is-revealed {
   background-color: var(--background-modifier-hover);
@@ -1550,6 +1605,21 @@ select.vns-fav-filter {
   transition: background-color 400ms var(--vns-ease);
 }
 /* ==================== 18. 设置页：模型下拉选择器 ==================== */
+/* 设置页里的两个小窗口（平台登录 / 额外文件下载）：卡片、行、说明都复用设置页那套类，
+   这里只管窗口宽度和标题层级 */
+.vns-hub-modal { width: min(720px, 92vw); }
+.vns-hub-title { margin: 0 0 var(--vns-space-1); font-size: 18px; line-height: 1.4; letter-spacing: normal; }
+.vns-hub-lead {
+  margin: 0 0 var(--vns-space-4);
+  font-size: var(--vns-fs-small);
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+.vns-hub-body .vns-set-group { margin-bottom: var(--vns-space-4); }
+.vns-hub-body > .vns-set-group-title { margin-top: var(--vns-space-3); }
+.vns-hub-body > .vns-set-group-title:first-child { margin-top: 0; }
+.vns-hub-body .vns-env { margin: 0; }
+
 /* 注意：必须用 select.vns-model-select（0-1-1）压过核心/主题的 select.dropdown，
    并显式接管 appearance 与 background-*，否则主题的箭头背景图会被平铺成一排箭头 */
 select.vns-model-select {
@@ -2188,8 +2258,41 @@ select.vns-model-select option { text-align: center; }
 .vns-env-name { font-size: var(--vns-fs-small); font-weight: 600; color: var(--text-normal); }
 .vns-env-detail { font-size: var(--vns-fs-smaller); line-height: 1.6; color: var(--text-muted); word-break: break-all; }
 .vns-env-actions { display: flex; gap: 6px; flex: 0 0 auto; }
-.vns-env-actions button { height: var(--vns-control-h); padding: 0 10px; font-size: var(--vns-fs-smaller); }
+.vns-env-actions button { height: var(--vns-control-h); padding: 0 10px; font-size: var(--vns-fs-smaller); display: inline-flex; align-items: center; justify-content: center; text-align: center; }
 .vns-env-status { font-size: var(--vns-fs-smaller); color: var(--text-muted); }
+/* 每行右侧的安装状态徽标（已安装 / 未安装 / 下载失败） */
+.vns-env-chip {
+  flex: 0 0 auto;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  font-size: var(--vns-fs-smaller);
+  line-height: 1.7;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.vns-env-chip.is-ok {
+  color: var(--vns-ok);
+  border-color: color-mix(in srgb, var(--vns-ok) 35%, var(--background-modifier-border));
+}
+.vns-env-chip.is-bad {
+  color: var(--vns-bad);
+  border-color: color-mix(in srgb, var(--vns-bad) 35%, var(--background-modifier-border));
+}
+/* 没装好时说明小字下面那行：具体原因 / 指引 */
+.vns-env-guide {
+  font-size: var(--vns-fs-smaller);
+  line-height: 1.5;
+  color: var(--text-faint);
+  word-break: break-all;
+}
+/* 体检面板底部的「重新检测」：别被 flex 列拉满整行 */
+.vns-env > button {
+  align-self: flex-start;
+  height: var(--vns-control-h);
+  padding: 0 12px;
+  font-size: var(--vns-fs-smaller);
+}
 
 /* ============================================================================
    0.9.42 · 首次使用引导
@@ -2557,12 +2660,25 @@ select.vns-model-select option { text-align: center; }
 .vns-settings .vns-set-group .setting-item + .setting-item {
   border-top: 1px solid var(--background-modifier-border);
 }
+/* 带多行文本框的行顶对齐：居中会把标签挤到文本框中间，跟别的行对不上 */
+.vns-settings .vns-set-group .setting-item:has(textarea) { align-items: flex-start; }
+.vns-settings .vns-set-group .setting-item:has(textarea) .setting-item-info { padding-top: 2px; }
 
-/* ==================== 29. 提示词模板 textarea 加宽 ==================== */
+/* ==================== 29. 提示词模板：名称在上，textarea 全宽在下方（基准图布局） ==================== */
+.vns-settings .setting-item:has(.vns-prompt-area) {
+  flex-direction: column;
+  align-items: stretch;
+}
+.vns-settings .setting-item:has(.vns-prompt-area) .setting-item-info {
+  flex: 0 0 auto;
+}
+.vns-settings .setting-item:has(.vns-prompt-area) .setting-item-control {
+  width: 100%;
+}
 .vns-settings .setting-item .vns-prompt-area {
-  width: 460px;
-  min-width: 460px;
-  max-width: 460px;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
 }
 /* ==================== 30. 弹窗按钮行 / 行内错误提示 ==================== */
 /* TimeModal 等小对话框的底部按钮行：主操作在右，与 Obsidian 原生对话框一致 */
@@ -2605,4 +2721,23 @@ select.vns-model-select option { text-align: center; }
   min-width: 0;
   color: var(--text-error);
   overflow-wrap: anywhere;
+}
+
+/* ==================== 30. 环境体检行折叠展开 ==================== */
+.vns-env-row { flex-wrap: wrap; }
+.vns-env-fold-btn {
+  display: inline-flex; align-items: center;
+  cursor: pointer; color: var(--text-muted); margin-left: 6px;
+  transition: transform var(--vns-speed) var(--vns-ease);
+}
+.vns-env-fold-btn svg { width: 14px; height: 14px; }
+.vns-env-fold-btn:hover { color: var(--text-normal); }
+.vns-env-row.is-open .vns-env-fold-btn { transform: rotate(180deg); }
+.vns-env-fold { width: 100%; padding: 4px 0 0 calc(18px + var(--vns-space-2)); }
+.vns-env-fold .setting-item {
+  background: transparent; border: 0; border-radius: 0;
+  padding: 7px 10px; margin-bottom: 0; align-items: center;
+}
+.vns-env-fold .setting-item + .setting-item {
+  border-top: 1px solid var(--background-modifier-border);
 }

@@ -125,9 +125,17 @@ const plugin = new Proxy(pluginBase, {
   },
 });
 
+// 从 src/main.js 提取 WHISPER 三个字面量常量（工厂注入用）
+const WHISPER_CONSTS_SRC = fs.readFileSync("src/main.js", "utf8");
+const WHISPER_MODELS = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_MODELS = (\[[\s\S]*?\]);/)[1]);
+const WHISPER_DEVICES = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_DEVICES = (\[[\s\S]*?\]);/)[1]);
+const WHISPER_LANGS = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_LANGS = (\[[\s\S]*?\]);/)[1]);
 const factory = new Function(
-  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage",
+  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel",
   `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = " + JSON.stringify(DEFAULT_PROMPT_DEEP_TS) + ";var DEFAULT_PROMPT_DEEP_ARTICLE = " + JSON.stringify(DEFAULT_PROMPT_DEEP_ARTICLE) + ";
+;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
+var renderEnvPanel = renderEnvPanel;
+var PDFJS_NPM_TARBALL = "pdfjs-dist/-/pdfjs-dist-6.5.438.tgz";
 return VnsSettingTab;`
 );
 const VoiceModelSetupModal = class { constructor() {} open() {} };
@@ -135,7 +143,11 @@ const VoiceModelSetupModal = class { constructor() {} open() {} };
 const setIcon = (el, name) => { try { el.setText(""); } catch (e) { /* ignore */ } };
 // 离线环境没有系统钥匙串：返回 null 与真实行为一致（设置页据此提示「无法加密落盘」）
 const getSafeStorage = () => null;
-const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl, undefined, setIcon, getSafeStorage);
+const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl, undefined, setIcon, getSafeStorage, WHISPER_MODELS, WHISPER_DEVICES, WHISPER_LANGS, ((plugin, host, foldContent) => {
+    const card = host.createDiv({ cls: "vns-env" });
+    host.createDiv({ cls: "vns-env-status", text: "stub 检测中…" });
+    if (foldContent) for (const build of Object.values(foldContent)) build(card);
+  }));
 
 let failed = 0;
 for (const magpie of [true, false]) {
@@ -148,19 +160,25 @@ for (const magpie of [true, false]) {
     const names = settingsSeen.map((s) => s.name);
     const has = (n) => names.indexOf(n) >= 0;
     const byName = (n) => settingsSeen.filter((s) => s.name === n)[0];
-    const modelRow = byName("语音模型文件");
-    const depRow = byName("Python 依赖");
+    const loginRow = byName("平台（B站 / 抖音）");
+    const dlRow = byName("下载中心");
     const checks = [
-      ["语音模型文件", !!modelRow],
-      ["语音模型文件有下载按钮", !!(modelRow && modelRow.buttons.length >= 1)],
-      ["Python 依赖", !!depRow],
-      ["Python 依赖有 2 个按钮（安装 / GPU）", !!(depRow && depRow.buttons.length >= 2)],
-      ["模型存放目录", has("模型存放目录")],
+      ["平台（B站 / 抖音）入口", !!loginRow],
+      ["平台入口有按钮", !!(loginRow && loginRow.buttons.length >= 1)],
+      ["下载中心入口已删除（体检面板已内联设置页）", !dlRow],
+      // 下载/登录类行已经收进小窗口：设置页不该再平铺这些独立行
+      ["设置页不再平铺「语音模型文件」", !has("语音模型文件")],
+      ["设置页不再平铺「Python 依赖」", !has("Python 依赖")],
+      ["「模型存放目录」收进体检行折叠区", has("模型存放目录")],
+      ["设置页不再平铺「B站账号」", !has("B站账号")],
+      ["设置页不再平铺「同步模式」（搬进平台窗口）", !has("同步模式")],
+      ["设置页不再平铺「立即同步」", !has("立即同步")],
+      ["设置页不再平铺「抖音 Cookie」", !has("抖音 Cookie")],
       ["测试本地转录", has("测试本地转录")],
       ["PDF 打开方式", has("PDF 打开方式")],
       ["阅读器正文字号", has("阅读器正文字号")],
       ["阅读器正文宽度", has("阅读器正文宽度")],
-      [magpie ? "测试 magpie 连接" : "测试模型连接", has(magpie ? "测试 magpie 连接" : "测试模型连接")],
+      ["测试连接（按路由只留一条）", has("测试连接")],
     ];
     console.log(`\nmagpie=${magpie}: 渲染 ${settingsSeen.length} 个设置项`);
     for (const [label, cond] of checks) {
@@ -178,7 +196,14 @@ for (const magpie of [true, false]) {
     const regChecks = [
       ["P0-⑤ 设置说明保留（没有 stripDescs 函数）", !/const stripDescs|setTimeout\(stripDescs/.test(clsSrc)],
       ["P0-⑤ 有说明的设置项数量 > 0（本次渲染）", descsKept > 0],
-      ["P0-⑥ 分组卡片带小标题（h4.vns-set-group-title）", allNodes.some((n) => n.children && n.children.some((k) => k.tagName === "h4"))],
+      // 用户要求去掉「中标题」这一层：分组不再画 h4/summary 标题，只剩分区标题 + 卡片
+      ["P0-⑥ 设置页不再画分组小标题", !/createEl\("h4", \{ cls: "vns-set-group-title"/.test(clsSrc) && !/createEl\("summary", \{ cls: "vns-set-group-title"/.test(clsSrc)],
+      // 「更多目录」独立折叠行已按用户要求删除——低频目录收进「收件箱目录」行的展开区（div.vns-env-fold）
+      ["低频目录折叠区存在（vns-env-fold）", /vns-env-fold/.test(clsSrc) && /收件箱目录.*vns-env-fold/s.test(clsSrc.replace(/\r?\n/g, "\n"))],
+      // 两个「中心」窗口：共用 VnsHubModal，下载窗口复用环境体检渲染
+      ["VnsHubModal 存在", /class VnsHubModal extends Modal/.test(src)],
+      ["环境体检渲染可复用（renderEnvPanel）", /function renderEnvPanel\(/.test(src)],
+      ["登录入口打开小窗口（下载中心已并入设置页）", /openLoginHub\(\) \{[\s\S]*?VnsHubModal/.test(clsSrc) && !/openDownloadHub/.test(clsSrc)],
       ["P0-① 收藏墙不再引用已删除的 chipsEl", !/this\.chipsEl\.children/.test(src)],
       ["P0-② 播放器 setStatus 写可见状态行", /setStatus\(text\) \{\s*console\.debug\("\[vns\]", text\);\s*if \(!this\.statusEl\)/.test(src)],
     ];
