@@ -570,8 +570,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /view\.load\(url, 0, \{ reader: true \}\)/.test(src)
     && /resolveArticleUrl\(raw\)/.test(src)
     && /\["web", "weixin", "netdisk"\]\.includes\(hit\.kind\)/.test(src));
-  ok("S13 所有笔记只保留 title/source/author/tags", /视频 \/ 文章笔记统一只保留 title \/ source \/ author \/ tags/.test(src)
-    && /fm\.push\("tags:"\)/.test(src)
+  ok("S13 课程和字幕属性仅在对应数据存在时写入", /if \(meta\.course\)/.test(src)
+    && /if \(parts\.subtitle\)/.test(src)
     && !/isArticleNote/.test(src));
   ok("S14 打开文章笔记时右侧自动打开阅读视图", /const article = video \? null : this\.resolveArticleUrl\(String\(raw\)\)/.test(src)
     && /if \(article\) await this\.openArticleReader\(url, \{ silent: true \}\)/.test(src)

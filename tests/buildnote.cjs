@@ -189,6 +189,7 @@ async function testVideoNoteReuse() {
   const p = Object.create(Exported.prototype);
   const files = new Map();
   const contents = new Map();
+  const attachments = new Map();
   const savedPanels = new Map();
   const title = "视频测试";
   const url = "https://www.bilibili.com/video/BV1xx411c7mD";
@@ -199,6 +200,12 @@ async function testVideoNoteReuse() {
   p.settings = { inboxFolder: "Clippings", canvasFolder: "Canvas", autoCanvas: true, autoSummarize: true };
   p.app = {
     vault: {
+      adapter: {
+        exists: async (name) => attachments.has(name),
+        read: async (name) => attachments.get(name),
+        write: async (name, data) => attachments.set(name, data),
+        remove: async (name) => attachments.delete(name),
+      },
       createFolder: async () => {},
       getAbstractFileByPath: (name) => files.get(name),
       getMarkdownFiles: () => [...files.values()].filter((file) => file.extension === "md"),
@@ -219,11 +226,17 @@ async function testVideoNoteReuse() {
       getFileCache: (file) => ({ frontmatter: { source: contents.get(file.path)?.match(/^source: "?([^"\n]+)/m)?.[1] } }),
       getFirstLinkpathDest: () => null,
     },
+    fileManager: { processFrontMatter: async () => {} },
   };
-  p.fetchMeta = async () => ({ title });
+  p.fetchMeta = async (link) => ({
+    title,
+    course: { name: "课程测试", teacher: "老师甲", page: link.page, number: String(link.page).padStart(2, "0"),
+      label: `P${link.page} 分集标题`, basename: `P${String(link.page).padStart(2, "0")} 分集标题` },
+  });
   p.resolveShortLink = async () => ({ kind: "bilibili", id: "BV1xx411c7mD", page: 8, url: p8 });
   let analyses = 0;
-  p.fetchTranscript = async () => [[0, "测试字幕"]];
+  let fetched = 0;
+  p.fetchTranscript = async () => (++fetched, [[0, "测试字幕"], [2.5, "测试字幕"]]);
   p.loadPanelData = async (link) => savedPanels.get(link.page);
   p.savePanelData = async (link, data) => savedPanels.set(link.page, data);
   p.hasLlm = () => true;
@@ -234,14 +247,23 @@ async function testVideoNoteReuse() {
   ]);
   ok("B22 同分集的原链接、分享参数和短链复用同一套笔记", first === second && second === short
     && analyses === 1 && files.size === 2);
+  const savedPath = "Clippings/课程测试/_字幕/P08.vtt";
+  ok("B28 B站课程归档并将可复看的字幕作为附件", first.path === "Clippings/课程测试/P08 分集标题.md"
+    && contents.get(first.path).includes('老师: "老师甲"') && contents.get(first.path).includes('分集号: 8')
+    && contents.get(first.path).includes(savedPath) && attachments.get(savedPath)?.startsWith("WEBVTT"));
+  const savedRows = await p.readVideoSubtitle({ kind: "bilibili", id: "BV1xx411c7mD", page: 8, url: p8 }, null,
+    { name: "课程测试", number: "08" });
+  ok("B29 VTT 保留重复句、时间与分集隔离", savedRows.length === 2 && savedRows[1][0] === 2.5
+    && !attachments.has("Clippings/课程测试/_字幕/P09.vtt"));
   const [canvas, duplicate] = await Promise.all([p.ensureNoteCanvas(first), p.ensureNoteCanvas(first)]);
-  ok("B23 手动生成复用自动生成的 Canvas", canvas === duplicate && files.size === 2);
+  ok("B23 Canvas 与课程笔记同组，手动生成复用自动生成的白板",
+    canvas === duplicate && canvas.startsWith("Clippings/课程测试/_Canvas/") && files.size === 2);
   contents.set(first.path, contents.get(first.path) + "\n## 手写内容\n我的备注\n");
   await p.importLink(p8, { refresh: true });
   let body = contents.get(first.path);
   ok("B24 原文件更新分析并保留手写内容与 Canvas 链接", files.size === 2
     && !body.includes("自动分析第 1 版") && body.includes("自动分析第 2 版")
-    && body.includes("我的备注") && body.includes(canvas));
+    && body.includes("我的备注") && body.includes(canvas) && fetched === 1);
   contents.set(first.path, body.replace("自动分析第 2 版", "手改过的分析"));
   await p.importLink(p8, { refresh: true });
   body = contents.get(first.path);

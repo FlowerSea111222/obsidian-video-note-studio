@@ -31,16 +31,9 @@
 
 | 名称 | 类型 | 设置键 | 默认值 | 代码 |
 |---|---|---|---|---|
-| 收件箱目录 | 单行文本 | `inboxFolder` | "Clippings" | src/main.js:7601 |
-
-### 更多目录
-
-| 名称 | 类型 | 设置键 | 默认值 | 代码 |
-|---|---|---|---|---|
-| Canvas 目录 | 单行文本 | `canvasFolder` | "Canvas" | src/main.js:7604 |
-| OCR 目录 | 单行文本 | `ocrFolder` | "Clippings/OCR" | src/main.js:7605 |
-| 拆书目录 | 单行文本 | `bookFolder` | "Books" | src/main.js:7606 |
-| 剪藏标签 | 单行文本 | `clipperTags` | "clippings" | src/main.js:7607 |
+| 内容主目录 | 单行文本 | `contentRoot` | `VideoNote`，升级时沿用原收件箱路径 | src/main.js:7771 |
+| 预览迁移 | 按钮 | — | 预览笔记及关联附件的目标路径 | src/main.js:7773 |
+| 剪藏标签 | 单行文本 | `clipperTags` | "clippings" | src/main.js:7776 |
 
 ### 生成方式
 
@@ -137,17 +130,17 @@
 | 下载中心 | 按钮 | — |  | src/main.js:7732 |
 | 首次使用引导 | 按钮 | — |  | src/main.js:7735 |
 
-## 收藏夹（`fav`）
-
-
-### 存储与缓存
+### 高级存储
 
 | 名称 | 类型 | 设置键 | 默认值 | 代码 |
 |---|---|---|---|---|
-| 收藏笔记目录 | 单行文本 | — |  | src/main.js:7745 |
-| 附件目录 | 单行文本 | — |  | src/main.js:7749 |
-| 缓存目录 | 单行文本 | — |  | src/main.js:7753 |
-| 收藏夹加速（缓存 + 预取） | 开关 | — |  | src/main.js:7763 |
+| 收藏缓存目录 | 单行文本 | `favCacheDir` | `.vns` | src/main.js:7966 |
+
+## 收藏夹（`fav`）
+
+| 名称 | 类型 | 设置键 | 默认值 | 代码 |
+|---|---|---|---|---|
+| 收藏夹加速（缓存 + 预取） | 开关 | — | 开启 | src/main.js:7983 |
 
 ## 模型 API（`api`）
 

@@ -95,7 +95,7 @@ const settings = {
   llmBaseUrl: "https://api.deepseek.com/v1", llmApiKey: "", llmModel: "deepseek-chat", visionModel: "",
   asrEnabled: true, asrModel: "large-v3", asrDevice: "auto", asrProofread: true, asrGlossary: "", asrProofreadModel: "",
   pythonPath: "python", ytDlpPath: "yt-dlp", modelDir: "", deepNotes: true, noteModel: "", favMode: "light",
-  playerSplit: "split", inboxFolder: "Clippings", canvasFolder: "Canvas", ocrFolder: "Clippings/OCR", bookFolder: "Books",
+  playerSplit: "split", contentRoot: "VideoNote",
   habits: { counters: {}, events: [] }, favFolder: "", timestampMode: "link", autoSummarize: true,
 };
 
@@ -198,8 +198,8 @@ for (const magpie of [true, false]) {
       ["P0-⑤ 有说明的设置项数量 > 0（本次渲染）", descsKept > 0],
       // 用户要求去掉「中标题」这一层：分组不再画 h4/summary 标题，只剩分区标题 + 卡片
       ["P0-⑥ 设置页不再画分组小标题", !/createEl\("h4", \{ cls: "vns-set-group-title"/.test(clsSrc) && !/createEl\("summary", \{ cls: "vns-set-group-title"/.test(clsSrc)],
-      // 「更多目录」独立折叠行已按用户要求删除——低频目录收进「收件箱目录」行的展开区（div.vns-env-fold）
-      ["低频目录折叠区存在（vns-env-fold）", /vns-env-fold/.test(clsSrc) && /收件箱目录.*vns-env-fold/s.test(clsSrc.replace(/\r?\n/g, "\n"))],
+      ["只用内容主目录配置生成文件位置", settingsSeen.some((row) => row.name === "内容主目录")
+        && !settingsSeen.some((row) => /^(收件箱|Canvas|OCR|拆书|收藏笔记|附件)目录$/.test(row.name))],
       // 两个「中心」窗口：共用 VnsHubModal，下载窗口复用环境体检渲染
       ["VnsHubModal 存在", /class VnsHubModal extends Modal/.test(src)],
       ["环境体检渲染可复用（renderEnvPanel）", /function renderEnvPanel\(/.test(src)],

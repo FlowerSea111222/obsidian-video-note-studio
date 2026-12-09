@@ -3015,6 +3015,51 @@ function biliPage(data, page) {
   return data.pages?.find((part) => Number(part.page) === (page || 1));
 }
 
+function biliCourse(data, part) {
+  if (!part || data.pages.length < 2 || !data.title) return null;
+  const title = String(data.title).trim();
+  const teacher = /^(.*?)\s*[｜|]\s*([^｜|]+?老师)\s*$/.exec(title);
+  const page = Number(part.page);
+  const name = String(part.part || "").trim();
+  const number = String(page).padStart(Math.max(2, String(data.pages.length).length), "0");
+  return {
+    name: teacher?.[1].trim() || title,
+    teacher: teacher?.[2].trim() || "",
+    page,
+    number,
+    label: [`P${page}`, name].filter(Boolean).join(" "),
+    basename: [`P${number}`, name].filter(Boolean).join(" "),
+  };
+}
+
+function transcriptVtt(rows) {
+  const stamp = (seconds) => {
+    const ms = Math.round(seconds * 1000);
+    return [Math.floor(ms / 3600000), Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60]
+      .map((n) => String(n).padStart(2, "0")).join(":") + "." + String(ms % 1000).padStart(3, "0");
+  };
+  const cues = rows.filter(([t, text]) => Number.isFinite(t) && t >= 0 && String(text).trim());
+  return "WEBVTT\n\n" + cues.map(([start, text, end], i) => {
+    const next = cues[i + 1]?.[0];
+    const finish = end > start ? end : next > start ? next : start + 3;
+    const safeText = String(text).trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/\r?\n\s*\r?\n/g, "\n");
+    return `${stamp(start)} --> ${stamp(finish)}\n${safeText}\n`;
+  }).join("\n");
+}
+
+function readTranscriptVtt(text) {
+  const seconds = (parts) => parts.slice(1).reduce((sum, value, i) => sum + Number(value) * [3600, 60, 1, 0.001][i], 0);
+  return String(text || "").trim().split(/\r?\n(?:[ \t]*\r?\n)+/).flatMap((block) => {
+    const lines = block.split(/\r?\n/);
+    const timing = lines.findIndex((line) => /^\d+:\d+:\d+\.\d+\s+-->\s+/.test(line));
+    if (timing < 0) return [];
+    const [start, end] = lines[timing].split("-->").map((s) => VTT_TS.exec(s));
+    const body = lines.slice(timing + 1).join(" ").trim();
+    return start && end && body ? [[seconds(start), decodeEnt(body), seconds(end)]] : [];
+  });
+}
+
 function biliEpisodes(data, id) {
   const parts = (data.pages || []).map((part) => ({
     url: biliVideoUrl(id, part.page),
@@ -3156,7 +3201,7 @@ function decryptSecret(enc) {
 }
 
 const DEFAULT_SETTINGS = {
-  inboxFolder: "Clippings",
+  contentRoot: "VideoNote",
   ytDlpPath: "yt-dlp",
   asrEnabled: true,
   biliNative: true,   // 0.9.25 起默认用原生播放器（与抖音同一个组件），失败自动回退内嵌
@@ -3201,9 +3246,6 @@ const DEFAULT_SETTINGS = {
   autoTranslate: false,
   translateTo: "zh",
   autoCanvas: false,
-  canvasFolder: "Canvas",
-  ocrFolder: "Clippings/OCR",
-  bookFolder: "Books",
   clipperCompat: true,
   clipperTags: "clippings",
   habitNote: "_meta/使用习惯.md",
@@ -3217,10 +3259,7 @@ const DEFAULT_SETTINGS = {
   wvVolume: 1,
   douyinCookieHeader: "",
   douyinCookieAt: 0,
-  favFolder: "",   // 抖音收藏笔记的父目录；空 = 库根目录，收藏夹分类名直接作为一级目录
-  biliFavFolder: "",   // B站收藏笔记目录；空 = <favFolder>/B站收藏/<夹名>/
   favGuessFolder: true,   // 「全部收藏」里选中的视频，尽量反查它属于哪个收藏夹
-  favAttachFolder: "抖音收藏/附件",
   favMode: "light",
   favLightTranscribe: true, // 轻模式也给抖音视频做本地转录（字幕轨没有，时间戳只能转录出来）
   favPrefetch: true,   // 打开收藏窗口后在后台预取最近用过的收藏夹第 1 页，下次点开秒出卡片
@@ -3372,6 +3411,8 @@ class VideoPlayerView extends ItemView {
   /** 读取笔记并解析出「概要 / 要点」两段 */
   async loadSummaryPanel() {
     if (!this.summaryPanel) return;
+    const request = {};
+    this.summaryRequest = request;
     this.summaryPanel.empty();
     if (!this.link) {
       this.summaryPanel.createDiv({ cls: "vns-summary-empty", text: "播放视频后，这里显示概要和时间戳" });
@@ -3379,13 +3420,16 @@ class VideoPlayerView extends ItemView {
     }
     const link = this.link;
     let data = await this.plugin.loadPanelData(link);
-    if (this.link !== link) return;
+    if (this.link !== link || this.summaryRequest !== request) return;
     let noteFile = null;
     const path = this.notePath || this.plugin.lookupNote(link.url);
     if (path) {
       const f = this.app.vault.getAbstractFileByPath(normalizePath(path));
       if (f instanceof TFile) noteFile = f;
     }
+    const savedTranscript = await this.plugin.readVideoSubtitle(link, noteFile);
+    if (savedTranscript.length) data = { ...data, transcript: savedTranscript };
+    if (this.link !== link) return;
     // 兼容旧笔记：面板数据不存在时，从笔记里解析
     if (!data && noteFile) {
       const md = await this.app.vault.read(noteFile);
@@ -3427,14 +3471,15 @@ class VideoPlayerView extends ItemView {
         console.debug("[vns] 章节回填失败", e && e.message);
       }
     }
-    if (this.link !== link) return;
+    if (this.link !== link || this.summaryRequest !== request) return;
     if (!data || (!data.overview && !(data.outline || []).length && !(data.transcript || []).length)) {
       this.summaryPanel.createDiv({
         cls: "vns-summary-empty",
         text: noteFile
-          ? "这篇笔记还没有概要和时间戳。要补上：重新点「生成笔记」（配好模型 API 才有概要，视频需要字幕或本地转录）"
+          ? "这篇笔记还没有概要和时间戳"
           : "还没有这篇视频的笔记。点上方「生成笔记」，完成后这里会出现概要和时间戳",
       });
+      this.renderSubtitleAction(link, noteFile ? "重试字幕" : "获取字幕");
       return;
     }
 
@@ -3478,6 +3523,28 @@ class VideoPlayerView extends ItemView {
     this._tsHighlighted = null;   // 旧行已被移除，别持有游离节点
     drawRows("章节", data.outline, "outline");
     drawRows("时间戳", data.transcript, "transcript");
+    if (!data.transcript?.length) this.renderSubtitleAction(link, noteFile ? "重试字幕" : "获取字幕");
+  }
+
+  renderSubtitleAction(link, label) {
+    if (!videoNoteKey(link)) return;
+    const row = this.summaryPanel.createDiv({ cls: "vns-summary-head vns-summary-title-gap" });
+    const button = vnsButton(row, label, "", "captions");
+    const status = row.createSpan({ attr: { role: "status" } });
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      status.setText("正在获取字幕…");
+      try {
+        await this.plugin.regenerateVideoSubtitle(this);
+      } catch (e) {
+        if (this.link !== link || !row.isConnected) return;
+        status.setText("未取得字幕，可再次重试");
+        button.querySelector(".vns-btn-label")?.setText("重试字幕");
+        this.plugin.fail(e);
+      } finally {
+        button.disabled = false;
+      }
+    });
   }
 
   /** 播放到哪一句就把那一行点亮（逐字稿跟随），只在换行时动 DOM */
@@ -4315,6 +4382,7 @@ class VideoPlayerView extends ItemView {
     if (link.kind === "bilibili" && this.plugin.settings.biliNative) {
       this.urlInput.value = link.url;
       this.loadBilibili(link, startAt, autoplay);
+      this.loadSummaryPanel().catch(() => {});
       return;
     }
 
@@ -5565,9 +5633,7 @@ class DouyinFavSyncModal extends Modal {
     this.stopBtn.onclick = () => { this.stopped = true; this.setStatus("已停止"); };
     this.openBtn = actions.createEl("button", { text: "打开收藏文件夹" });
     this.openBtn.onclick = () => {
-      const dir = this.plugin.settings.favFolder || "";
-      if (dir) this.plugin.app.workspace.openLinkText(dir, "", false);
-      else new Notice("收藏笔记按分类放在库根目录（设置里可指定统一父目录）", 6000);
+      this.plugin.app.workspace.openLinkText(this.plugin.videoNoteFolder(), "", false);
     };
     this.logEl = wrap.createDiv({ cls: "vns-fav-log" });
 
@@ -7399,11 +7465,6 @@ class VnsSettingTab extends PluginSettingTab {
           new Notice(`读取失败：${(e && e.message) || e}`, 8000);
         } finally { b.setDisabled(false); }
       }));
-    new Setting(bili).setName("B站收藏笔记目录")
-      .setDesc("留空 = 跟随上面的收藏笔记目录")
-      .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
-        .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
-
     // ────────────────── 抖音 ──────────────────
     body.createDiv({ cls: "vns-set-group-title", text: "抖音" });
     const dy = body.createDiv({ cls: "vns-set-group" });
@@ -7707,32 +7768,12 @@ display() {
 
     // ---------- ① 笔记：存放位置 + 生成方式 ----------
     sub("note", "存放位置", "");
-    const noteGroup = mount;
-    // 收件箱目录行加折叠箭头：低频目录（Canvas / OCR / 拆书 / 剪藏标签）收进展开区
-    const inboxSetting = text("note", "收件箱目录", "inboxFolder", "", "Clippings");
-    const inboxRow = rowEl(inboxSetting);
-    const inboxFold = inboxRow.createEl("div", { cls: "vns-env-fold" });
-    inboxFold.dataset.sec = "note";   // 让 sec(id) 把后续目录项挂进这个折叠区
-    try { inboxRow.insertAfter(inboxFold, inboxRow); } catch (e) { /* 离线桩：留在行内即可 */ }
-    inboxFold.style.display = "none";
-    const inboxName = inboxRow.querySelector(".setting-item-name");
-    if (inboxName) {
-      const inboxChev = inboxName.createSpan ? inboxName.createSpan({ cls: "vns-env-fold-btn" }) : inboxName.appendChild(document.createElement("span"));
-      inboxChev.className = "vns-env-fold-btn";
-      inboxChev.setAttribute("aria-label", "展开更多目录");
-      try { obsidian.setIcon(inboxChev, "chevron-down"); } catch (e) { inboxChev.setText("▾"); }
-      inboxChev.onclick = () => {
-        const open = inboxFold.classList.toggle("is-open");
-        inboxFold.style.display = open ? "" : "none";
-        inboxRow.toggleClass("is-open", open);
-      };
-    }
-    mount = inboxFold;   // 后续低频目录挂进折叠区
-    text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
-    text("note", "OCR 目录", "ocrFolder", "", "Clippings/OCR");
-    text("note", "拆书目录", "bookFolder", "", "Books");
+    const rootSetting = text("note", "内容主目录", "contentRoot",
+      "按课程或视频生成文件夹，笔记、白板、字幕和附件放在同组。", "VideoNote");
+    rootSetting.addButton((b) => b.setButtonText("预览迁移").onClick(() => {
+      this.plugin.previewContentMigration().catch((e) => this.plugin.fail(e));
+    }));
     text("note", "剪藏标签", "clipperTags", "", "clippings");
-    mount = noteGroup;   // 低频目录挂完，回到大卡继续后面的组
 
     sub("note", "生成方式", "");
     toggle("note", "生成笔记时自动摘要", "autoSummarize", "");
@@ -7921,21 +7962,8 @@ display() {
       .setDesc("重新看一遍「装好了」引导和必装项清单")
       .addButton((b) => b.setButtonText("打开引导").onClick(() => new VnsWelcomeModal(this.app, this.plugin).open()));
 
-    // ---------- ⑤ 抖音收藏 ----------
-    // ---------- ④ 收藏夹 ----------
-    // ---------- ④ 收藏夹：只剩存储与缓存 ----------
-    // 平台相关（登录、同步模式、同步节奏、自动同步、立即同步、B站收藏夹）都在
-    // 「播放与阅读 → 平台（B站 / 抖音）」窗口里，按平台分开排。
-    sub("fav", "存储与缓存", "放哪里、缓存多大；同步相关都在「播放与阅读 → 平台（B站 / 抖音）」窗口里");
-    new Setting(sec("fav")).setName("收藏笔记目录")
-      .setDesc("")
-      .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(this.plugin.settings.favFolder || "")
-        .onChange(async (v) => { this.plugin.settings.favFolder = v.trim(); await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("附件目录")
-      .setDesc("封面、配图、视频存放在这里（重量模式会下载视频文件）")
-      .addText((t) => t.setPlaceholder("抖音收藏/附件").setValue(this.plugin.settings.favAttachFolder || "抖音收藏/附件")
-        .onChange(async (v) => { this.plugin.settings.favAttachFolder = v.trim() || "抖音收藏/附件"; await this.plugin.saveSettings(); }));
-    new Setting(sec("fav")).setName("缓存目录")
+    sub("asr", "高级存储", "");
+    new Setting(sec("asr")).setName("收藏缓存目录")
       .setDesc("")
       .addText((t) => t.setPlaceholder(".vns").setValue(this.plugin.settings.favCacheDir || ".vns")
         .onChange(async (v) => {
@@ -7944,6 +7972,13 @@ display() {
           await this.plugin.saveSettings();
           this.plugin.loadCoverIndex().catch(() => {});
         }));
+
+    // ---------- ⑤ 抖音收藏 ----------
+    // ---------- ④ 收藏夹 ----------
+    // ---------- ④ 收藏夹：只剩存储与缓存 ----------
+    // 平台相关（登录、同步模式、同步节奏、自动同步、立即同步、B站收藏夹）都在
+    // 「播放与阅读 → 平台（B站 / 抖音）」窗口里，按平台分开排。
+    sub("fav", "收藏夹加速", "");
     // 合并开关：一个开关同时控制「封面缓存」与「后台预取」（都是打开收藏夹时的加速项）
     new Setting(sec("fav")).setName("收藏夹加速（缓存 + 预取）")
       .setDesc("封面缓存到本地：卡片封面下载一份到缓存目录，下次打开图片秒出、不占抖音 CDN 带宽（每张约 30–150KB，最多留 600 张）；后台预取：打开收藏窗口后把最近用过的几个收藏夹第 1 页先拉进缓存，点开分类卡片秒出。关闭则两者都停，完全现读")
@@ -8082,7 +8117,7 @@ display() {
         `内置 PDF 阅读器：${this.plugin.settings.pdfEmbedded === false ? "关闭" : "开启"}`,
         `转录：${this.plugin.settings.asrEnabled ? "开启" : "关闭"}（模型 ${this.plugin.settings.asrModel || "small"}，设备 ${this.plugin.settings.asrDevice || "auto"}）`,
         `模型：${this.plugin.settings.magpieEnabled ? "magpie 路由" : (this.plugin.settings.llmModel || "未配置")}`,
-        `收藏笔记目录：${this.plugin.settings.favFolder || "（库根目录）"}${this.plugin.settings.biliFavFolder ? ` / B站：${this.plugin.settings.biliFavFolder}` : ""}`,
+        `内容主目录：${this.plugin.videoNoteFolder()}`,
       ];
       const ok = await copyTextToClipboard(lines.join("\n"));
       new Notice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
@@ -8985,6 +9020,8 @@ class VideoNoteStudio extends Plugin {
     });
     cmd("video-index", "生成视频笔记索引页", () => this.buildVideoNoteIndex());
     cmd("update-video-note", "更新笔记：重新分析当前视频笔记", () => this.refreshActiveVideoNote());
+    cmd("regenerate-video-subtitle", "重新生成字幕", () => this.regenerateVideoSubtitle());
+    cmd("organize-bili-course-note", "预览并归档当前 B 站课程笔记", () => this.organizeActiveCourseNote());
     cmd("export-anki", "把当前笔记的金句导出为 Anki CSV", () => this.exportQuotesToAnki());
     cmd("ask-video", "就当前视频提问（基于逐字稿）", () => this.askAboutVideo());
     cmd("summarize-note", "用模型总结当前笔记", () => this.summarizeCurrentNote());
@@ -9485,6 +9522,8 @@ class VideoNoteStudio extends Plugin {
   async loadSettings() {
     const raw = await this.loadData();
     this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
+    const migrateRoot = !raw?.contentRoot && !!raw?.inboxFolder;
+    if (migrateRoot) this.settings.contentRoot = raw.inboxFolder;
     const previousAsrError = this.settings.lastAsrError;
     this.settings.lastAsrError = redactProcessError(previousAsrError);
     // 密钥字段：磁盘只存密文，内存里用明文；老版本留下的明文配置在下次保存时自动换成密文
@@ -9507,7 +9546,6 @@ class VideoNoteStudio extends Plugin {
       this.settings.onboarded = !isFresh;
     }
     // 0.9.10 起收藏笔记按收藏夹分类直接落在库根目录，旧的默认目录「抖音收藏」按未设置处理
-    if (this.settings.favFolder === "抖音收藏") this.settings.favFolder = "";
     // 0.9.35：内置 PDF 阅读器改成在插件里直接渲染，0.9.34 默认关掉的配置一次性打开
     if (this.settings.pdfEmbeddedMigrated !== true) {
       this.settings.pdfEmbedded = true;
@@ -9522,7 +9560,7 @@ class VideoNoteStudio extends Plugin {
     }
     this._coverIndex = null;
     this.loadCoverIndex().catch(() => {});
-    if (previousAsrError !== this.settings.lastAsrError) await this.saveSettings().catch(() => {});
+    if (migrateRoot || previousAsrError !== this.settings.lastAsrError) await this.saveSettings().catch(() => {});
     await this.applyBiliCookies();
   }
   async saveSettings() {
@@ -9833,6 +9871,118 @@ class VideoNoteStudio extends Plugin {
       }
       return data;
     } catch (e) { return null; }
+  }
+
+  videoNoteFolder() {
+    const root = String(this.settings.contentRoot || this.settings.inboxFolder || "").trim().replace(/\\/g, "/");
+    return !root || /^[\/]|^[A-Za-z]:|(?:^|\/)\.\.?(?:\/|$)/.test(root)
+      ? "VideoNote" : normalizePath(root);
+  }
+
+  videoCollectionFolder(link, title) {
+    const key = videoNoteKey(link) || canonicalUrl(link.url);
+    const root = this.videoNoteFolder();
+    if (!key) return root;
+    this.videoFolders ||= new Map();
+    const scopedKey = root + "\n" + key;
+    if (this.videoFolders.has(scopedKey)) return this.videoFolders.get(scopedKey);
+    const named = `${root}/${slug(title || link.title || link.id || "视频")}`;
+    const occupied = ["OCR", "拆书", "_Canvas", "_索引"].some((name) => named === `${root}/${name}`)
+      || [...this.videoFolders.values(), ...(this.courseFolders?.values() || [])].includes(named)
+      || this.app.vault.getMarkdownFiles().some((file) => {
+        if (!file.path.startsWith(named + "/")) return false;
+        const source = this.noteSource(file);
+        return (videoNoteKey(detectLink(source)) || canonicalUrl(source)) !== key;
+      });
+    const suffix = require("crypto").createHash("sha256").update(key).digest("hex").slice(0, 8);
+    const folder = occupied ? `${named} (${suffix})` : named;
+    this.videoFolders.set(scopedKey, folder);
+    return folder;
+  }
+
+  noteParentFolder(file) {
+    return file.parent?.path || file.path.split("/").slice(0, -1).join("/") || "/";
+  }
+
+  courseFolder(link, course) {
+    this.courseFolders ||= new Map();
+    const root = this.videoNoteFolder();
+    const scopedKey = root + "\n" + link.id;
+    const reserved = this.courseFolders.get(scopedKey);
+    if (reserved) return reserved;
+    const named = `${root}/${slug(course.name)}`;
+    const files = this.app.vault.getMarkdownFiles();
+    const belongs = (file) => {
+      const source = this.noteSource(file);
+      return source && detectLink(source).id === link.id;
+    };
+    const existing = files.find((file) => file.path.startsWith(root + "/") && this.noteParentFolder(file) !== root && belongs(file)
+      && this.app.metadataCache.getFileCache(file)?.frontmatter?.课程);
+    const occupied = ["OCR", "拆书", "_Canvas", "_索引"].some((name) => named === `${root}/${name}`)
+      || [...this.courseFolders.values(), ...(this.videoFolders?.values() || [])].includes(named)
+      || files.some((file) => file.path.startsWith(named + "/") && !belongs(file));
+    const folder = existing?.parent?.path || (occupied ? `${named} (${link.id})` : named);
+    this.courseFolders.set(scopedKey, folder);
+    return folder;
+  }
+
+  subtitlePath(link, course, file, folder) {
+    const key = videoNoteKey(link);
+    if (!key) return "";
+    const property = file && this.app.metadataCache.getFileCache(file)?.frontmatter?.字幕;
+    const linked = typeof property === "string" && /^\[\[([^|\]]+\.vtt)(?:\|[^\]]+)?\]\]$/i.exec(property);
+    if (linked) {
+      const raw = linked[1];
+      const target = this.app.metadataCache.getFirstLinkpathDest?.(raw, file.path);
+      return target?.path || normalizePath(raw.includes("/") && !raw.startsWith("_字幕/") ? raw : `${file.path.split("/").slice(0, -1).join("/")}/${raw}`);
+    }
+    if (course) return `${this.courseFolder(link, course)}/_字幕/P${course.number}.vtt`;
+    const name = link.id
+      ? `${link.kind}-${this.panelKey(link)}`
+      : `video-${require("crypto").createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
+    const target = folder || (file && this.noteParentFolder(file));
+    return `${target || this.videoCollectionFolder(link)}/_字幕/${name}.vtt`;
+  }
+
+  async readVideoSubtitle(link, file, course = link.course, folder) {
+    try {
+      const path = this.subtitlePath(link, course, file, folder);
+      if (!path) return [];
+      const adapter = this.app.vault.adapter;
+      if (await adapter.exists(path)) return readTranscriptVtt(await adapter.read(path));
+      const legacy = `${this.videoNoteFolder()}/_字幕/${path.split("/").pop()}`;
+      return legacy !== path && await adapter.exists(legacy) ? readTranscriptVtt(await adapter.read(legacy)) : [];
+    } catch (e) { console.debug("[vns] 字幕读取失败", e.message); return []; }
+  }
+
+  async saveVideoSubtitle(path, rows) {
+    if (!path || !rows.length) return;
+    const vtt = transcriptVtt(rows);
+    if (!readTranscriptVtt(vtt).length) throw new Error("字幕没有可保存的时间段");
+    await ensureFolder(this.app, path.slice(0, path.lastIndexOf("/")));
+    await writeTextAtomic(this.app.vault.adapter, path, vtt);
+  }
+
+  async updateVideoProperties(file, course, subtitle) {
+    if (!course && !subtitle) return;
+    await this.app.fileManager.processFrontMatter(file, (fm) => {
+      if (course) {
+        fm.课程 ??= course.name;
+        if (course.teacher) fm.老师 ??= course.teacher;
+        fm.分集 ??= course.label;
+        fm.分集号 ??= course.page;
+      }
+      if (subtitle) fm.字幕 = `[[${subtitle}]]`;
+    });
+  }
+
+  async rememberFavoriteFolder(file, name) {
+    const folder = String(name || "").trim();
+    if (!folder) return;
+    await this.app.fileManager.processFrontMatter(file, (fm) => {
+      const values = Array.isArray(fm.收藏夹) ? fm.收藏夹 : [fm.收藏夹].filter(Boolean);
+      if (!values.includes(folder)) fm.收藏夹 = [...values, folder];
+    });
   }
 
   /** 从任意 href/文本里还原出视频 URL（兼容 obsidian://、相对链接、裸文本） */
@@ -12326,13 +12476,6 @@ class VideoNoteStudio extends Plugin {
      - 笔记走同一条 importLink 链路（B站有 CC 字幕就直接用字幕）
   ------------------------------------------------------------------ */
 
-  biliFavRootDir() {
-    const custom = normalizePath(String(this.settings.biliFavFolder || "").replace(/^\/+|\/+$/g, ""));
-    if (custom) return custom;
-    const base = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
-    return base ? normalizePath(`${base}/B站收藏`) : "B站收藏";
-  }
-
   biliFavIndexPath() { return ".vns/bili-fav-index.json"; }
 
   async biliFavIndex() {
@@ -12456,8 +12599,7 @@ class VideoNoteStudio extends Plugin {
 
   async biliFavNote(item, folderTitle) {
     if (!item || !item.url) throw new Error("这条收藏没有可用的视频链接");
-    const folder = normalizePath(`${this.biliFavRootDir()}/${this.favCategoryDir(folderTitle || "未分类")}`);
-    const file = await this.importLink(item.url, { folder, from: "bili-fav" });
+    const file = await this.importLink(item.url, { favorite: folderTitle });
     if (file && item.bvid) {
       const idx = await this.biliFavIndex();
       idx[item.bvid] = { p: file.path, at: Date.now(), title: item.title };
@@ -13141,6 +13283,8 @@ class VideoNoteStudio extends Plugin {
       `author: "${String(item.author || "").replace(/"/g, "'")}"`,
       "tags:",
       "  - douyin"];
+    if (extra.favorite) fm.splice(-2, 0, `收藏夹: [${fmValue(extra.favorite)}]`);
+    if (extra.subtitle) fm.splice(-2, 0, `字幕: ${fmValue(`[[${extra.subtitle}]]`)}`);
     for (const t of this.favTags(item)) fm.push(`  - ${t}`);
     fm.push("---", "");
 
@@ -13296,29 +13440,28 @@ class VideoNoteStudio extends Plugin {
   async importFavItem(item, mode, opts) {
     const url = `https://www.douyin.com/video/${item.id}`;
     const key = videoNoteKey(detectLink(url));
-    const { file } = await this.runNoteTask(this.videoNoteTasks, key, async () => {
+    const { file, reused } = await this.runNoteTask(this.videoNoteTasks, key, async () => {
       const existing = this.findVideoNote(key);
       if (existing) return { file: existing, reused: true };
       const path = await this.createFavNote(item, mode, opts);
       this.rememberNote(url, path);
       return { file: this.app.vault.getAbstractFileByPath(path), reused: false };
     });
+    if (reused) await this.rememberFavoriteFolder(file, opts?.subFolder || item.folderName || item.collectionName || item.collectFolderName);
     return file.path;
   }
 
   async createFavNote(item, mode, opts) {
     opts = opts || {};
-    // 按抖音收藏夹分类落盘：每个分类一个目录（默认直接在库根目录，可用设置指定父目录）
-    const parent = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
     // 「全部收藏」里选中的视频本身不带分类，尽量反查它属于哪个收藏夹（有缓存；查不到就归「未分类」）
     let catName = opts.subFolder || item.folderName || item.collectionName || item.collectFolderName || "";
     if (!catName) {
       try { catName = await this.resolveFavFolder(item, opts); } catch (e) { console.debug("[vns] 收藏夹归属识别失败", e.message); }
     }
-    const cat = this.favCategoryDir(catName);
-    const folder = parent ? normalizePath(`${parent}/${cat}`) : cat;
     const title = this.favTitle(item);
     const url = `https://www.douyin.com/video/${item.id}`;
+    const link = detectLink(url);
+    const folder = this.videoCollectionFolder(link, title);
     await ensureFolder(this.app, folder);
 
     let transcript = [];
@@ -13362,6 +13505,8 @@ class VideoNoteStudio extends Plugin {
       }
     }
 
+    const subtitle = transcript.length ? this.subtitlePath(link, null, null, folder) : "";
+    if (subtitle) await this.saveVideoSubtitle(subtitle, transcript);
     let summary = "";
     // 带时间标记交给模型，要点里才能给出真实时间戳
     const bodyText = transcript.length
@@ -13373,7 +13518,7 @@ class VideoNoteStudio extends Plugin {
       } catch (e) { console.debug("[vns] 收藏摘要失败", e.message); }
     }
 
-    const md = this.buildFavNote(item, { title, transcript, summary });
+    const md = this.buildFavNote(item, { title, transcript, summary, subtitle, favorite: catName });
     const path = uniquePath(this.app, folder, slug(title));
     await this.app.vault.create(path, md);
     // 概要 + 时间戳存到隐藏目录 .vns/panels：播放器下方的面板直接读这份，抖音笔记也能显示时间戳
@@ -13442,8 +13587,11 @@ class VideoNoteStudio extends Plugin {
     if (!b64) throw new Error("画布是空的，先让画面出图再截");
     const bytes = Buffer.from(b64, "base64");
     const title = (link && (link.title || link.id)) || "frame";
-    const root = String(this.settings.inboxFolder || "Clippings").replace(/^\/+|\/+$/g, "") || "Clippings";
-    const folder = normalizePath(`${root}/_frames`);
+    const key = link && videoNoteKey(link);
+    const note = key && this.findVideoNote(key);
+    const root = note ? this.noteParentFolder(note) : link?.course ? this.courseFolder(link, link.course)
+      : key ? this.videoCollectionFolder(link, title) : this.videoNoteFolder();
+    const folder = normalizePath(`${root}/_附件`);
     await ensureFolder(this.app, folder);
     const stamp = fmtTime(t).replace(/[:]/g, "-");
     const path = uniquePath(this.app, folder, `${slug(title)} ${stamp}`, "png");
@@ -13490,7 +13638,7 @@ class VideoNoteStudio extends Plugin {
       }
       lines.push("");
     }
-    const dir = "_meta";
+    const dir = `${this.videoNoteFolder()}/_索引`;
     await ensureFolder(this.app, dir);
     const path = normalizePath(`${dir}/视频笔记索引.md`);
     const text = lines.join("\n");
@@ -13528,7 +13676,7 @@ class VideoNoteStudio extends Plugin {
     if (!cards.length) { new Notice("这篇笔记里没有「金句」或「概念」小节", 6000); return; }
     const esc = (s) => `"${String(s).replace(/"/g, '""')}"`;
     const csv = ["Front,Back", ...cards.map(([a, b]) => `${esc(a)},${esc(b)}`)].join("\n");
-    const dir = "_meta";
+    const dir = `${this.noteParentFolder(file)}/_附件`;
     await ensureFolder(this.app, dir);
     const path = uniquePath(this.app, dir, `Anki-${slug(title)}`, "csv");
     await this.app.vault.create(path, csv);
@@ -13551,13 +13699,13 @@ class VideoNoteStudio extends Plugin {
       this.setStatus && this.setStatus("正在就视频提问…");
       new Notice("正在读逐字稿并回答…", 3000);
       try {
-        const data = await this.loadPanelData(link);
-        const rows = (data && data.transcript) || [];
+        const bound = this.lookupNote(link.url);
+        const file = bound ? this.app.vault.getAbstractFileByPath(bound) : null;
+        const saved = await this.readVideoSubtitle(link, file);
+        const rows = saved.length ? saved : (await this.loadPanelData(link))?.transcript || [];
         let material = rows.map(([t, s]) => `[${fmtTime(t)}] ${s}`).join("\n");
         if (!material) {
-          const bound = this.lookupNote(link.url);
-          const f = bound ? this.app.vault.getAbstractFileByPath(bound) : null;
-          if (f instanceof TFile) material = (await this.app.vault.cachedRead(f)).slice(0, 24000);
+          if (file instanceof TFile) material = (await this.app.vault.cachedRead(file)).slice(0, 24000);
         }
         if (!material) { new Notice("这个视频还没有逐字稿：先生成笔记（会顺带存逐字稿）", 8000); return; }
         const ans = await chat(this.settings, [
@@ -14629,6 +14777,7 @@ class VideoNoteStudio extends Plugin {
         meta.published = d.pubdate ? new Date(d.pubdate * 1000).toISOString().slice(0, 10) : "";
         meta.description = d.desc || "";
         const part = biliPage(d, link.page);
+        meta.course = biliCourse(d, part);
         meta.cid = part?.cid || ((link.page || 1) === 1 ? d.cid : undefined);
         if (part) meta.duration = part.duration ?? meta.duration;
         if (part && d.pages.length > 1) {
@@ -15149,6 +15298,7 @@ class VideoNoteStudio extends Plugin {
       return { file, reused: false };
     });
     const { file, reused } = result;
+    if (reused) await this.rememberFavoriteFolder(file, opts.favorite);
     const player = opts.player;
     if (player instanceof VideoPlayerView && (!player.link ||
         (key ? videoNoteKey(player.link) === key : canonicalUrl(player.link.url) === canonicalUrl(link.url)))) {
@@ -15165,6 +15315,202 @@ class VideoNoteStudio extends Plugin {
     const source = file && this.noteSource(file);
     if (!source || !videoNoteKey(detectLink(source))) throw new Error("请先打开要更新的视频笔记");
     await this.importLink(source, { refresh: true });
+  }
+
+  async collectVideoSubtitle(link, course, file, regenerate = false, folder) {
+    const path = this.subtitlePath(link, course, file, folder);
+    if (!path) return { rows: [], path: "" };
+    if (!regenerate) {
+      const saved = await this.readVideoSubtitle(link, file, course, folder);
+      if (saved.length) {
+        if (!(await this.app.vault.adapter.exists(path))) await this.saveVideoSubtitle(path, saved);
+        return { rows: saved, path };
+      }
+    }
+    let rows = regenerate ? [] : (await this.loadPanelData(link))?.transcript || [];
+    if (!rows.length) rows = await this.fetchTranscript(link);
+    if (!rows.length && this.settings.asrEnabled) {
+      new Notice("没有平台字幕，改用本地 Whisper 转录（可能要 1–3 分钟）…", 6000);
+      rows = await this.localTranscript(link);
+    }
+    if (!rows.length) return { rows, path: "" };
+    await this.saveVideoSubtitle(path, rows);
+    return { rows, path };
+  }
+
+  async regenerateVideoSubtitle(requestedPlayer) {
+    const active = requestedPlayer ? null : this.app.workspace.getActiveFile();
+    const player = requestedPlayer || this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0]?.view;
+    const source = active && this.noteSource(active);
+    const noteLink = source && detectLink(source);
+    const link = noteLink && videoNoteKey(noteLink)
+      ? (player?.link && videoNoteKey(player.link) === videoNoteKey(noteLink) ? player.link : noteLink)
+      : player?.link;
+    const key = link && videoNoteKey(link);
+    if (!key) throw new Error("请先打开视频笔记或在播放器加载视频");
+    this.subtitleTasks ||= new Map();
+    await this.runNoteTask(this.subtitleTasks, key, async () => {
+      const pendingNote = this.videoNoteTasks.get(key);
+      if (pendingNote) await pendingNote.catch(() => {});
+      return this.runNoteTask(this.videoNoteTasks, key, async () => {
+        const file = this.findVideoNote(key);
+        const course = link.course || (link.kind === "bilibili" ? (await this.fetchMeta(link)).course : null);
+        const subtitle = await this.collectVideoSubtitle(link, course, file, !requestedPlayer);
+        if (!subtitle.path) throw new Error("未获取到可保存的新字幕");
+        if (file) await this.updateVideoProperties(file, course, subtitle.path);
+        const saved = await this.loadPanelData(link);
+        await this.savePanelData(link, {
+          title: saved?.title || file?.basename || link.title,
+          overview: saved?.overview || "",
+          outline: saved?.outline || [],
+          transcript: subtitle.rows,
+      });
+      new Notice("字幕已更新");
+      });
+    });
+    if (player?.link && key === videoNoteKey(player.link)) await player.loadSummaryPanel();
+  }
+
+  async planCourseNote(file) {
+    const source = file && this.noteSource(file);
+    const link = source && detectLink(source);
+    if (link?.kind !== "bilibili") throw new Error("请先打开 B 站课程笔记");
+    const { course } = await this.fetchMeta(link);
+    if (!course) throw new Error("这个视频没有可归档的分集");
+    const folder = this.courseFolder(link, course);
+    return {
+      file, link, course, folder,
+      destination: `${folder}/${slug(course.basename)}.md`,
+      attachments: await this.planVideoAttachments(file, folder, course.basename, link, course),
+    };
+  }
+
+  async planVideoAttachments(file, folder, basename, link, course) {
+    const text = await this.app.vault.read(file);
+    const canvas = this.noteCanvas(file, text);
+    const subtitle = this.app.vault.getAbstractFileByPath(this.subtitlePath(link, course, file));
+    const moves = [];
+    const add = (asset, subfolder, name) => {
+      const target = `${folder}/${subfolder}`;
+      if (asset instanceof TFile && this.noteParentFolder(asset) !== target && !moves.some((move) => move.file === asset)) {
+        moves.push({ file: asset, destination: `${target}/${name}.${asset.extension}` });
+      }
+    };
+    add(canvas, "_Canvas", `${slug(basename)}-拆解`);
+    if (subtitle instanceof TFile) add(subtitle, "_字幕", course ? `P${course.number}` : subtitle.basename);
+    for (const [, raw] of text.matchAll(/!\[\[([^|\]\r\n]+\.png)(?:\|[^\]]+)?\]\]/gi)) {
+      const image = this.app.vault.getAbstractFileByPath(raw)
+        || this.app.metadataCache.getFirstLinkpathDest(raw, file.path);
+      if (["_frames", "_附件"].includes(image?.parent?.name)) add(image, "_附件", image.basename);
+    }
+    return moves;
+  }
+
+  async archiveCourseNote(plan) {
+    const { file, link, course, folder, destination } = plan;
+    return this.runNoteTask(this.videoNoteTasks, videoNoteKey(link), async () => {
+      const attachments = plan.attachments || [];
+      const moves = [{ file, destination }, ...attachments];
+      for (const move of moves) {
+        const occupied = this.app.vault.getAbstractFileByPath(move.destination);
+        if (occupied && occupied !== move.file) throw new Error(`目标已存在：${move.destination}`);
+      }
+      const subtitleMove = attachments.find((move) => move.file.extension === "vtt");
+      const previousSubtitle = subtitleMove?.file || this.app.vault.getAbstractFileByPath(this.subtitlePath(link, course, file));
+      let subtitle = "";
+      if (previousSubtitle instanceof TFile) {
+        subtitle = subtitleMove?.destination || previousSubtitle.path;
+      } else {
+        let rows = await this.readVideoSubtitle(link, file, course);
+        if (!rows.length) rows = (await this.loadPanelData(link))?.transcript || [];
+        if (rows.length) {
+          subtitle = this.subtitlePath(link, course, null, folder);
+          if (!(await this.app.vault.adapter.exists(subtitle))) await this.saveVideoSubtitle(subtitle, rows);
+        }
+      }
+      // 先移动关联资源，让 Obsidian 用原笔记位置更新现有链接。
+      for (const move of [...attachments, moves[0]]) {
+        if (move.file.path === move.destination) continue;
+        await ensureFolder(this.app, move.destination.slice(0, move.destination.lastIndexOf("/")));
+        await this.app.fileManager.renameFile(move.file, move.destination);
+      }
+      if (course || subtitle) await this.updateVideoProperties(file, course, subtitle);
+      this.rememberNote(link.url, file.path);
+      return file;
+    });
+  }
+
+  async organizeActiveCourseNote() {
+    const plan = await this.planCourseNote(this.app.workspace.getActiveFile());
+    this.showContentMigration([plan]);
+  }
+
+  async previewContentMigration() {
+    const plans = [];
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const source = this.noteSource(file);
+      if (!source) continue;
+      const link = detectLink(source);
+      const key = videoNoteKey(link);
+      if (!key || this.findVideoNote(key) !== file) continue;
+      const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+      if (!fm?.douyin_id && !fm?.tags?.includes?.("videos")) continue;
+      const meta = link.kind === "bilibili" ? await this.fetchMeta(link) : {};
+      // 上游暂不可用时留着这份笔记，下次取得分集信息后再迁移。
+      if (link.kind === "bilibili" && !meta.biliEpisodes?.length) continue;
+      const course = meta.course;
+      const basename = course?.basename || fm.title || file.basename;
+      const folder = course ? this.courseFolder(link, course) : this.videoCollectionFolder(link, basename);
+      const inFolder = this.noteParentFolder(file) === folder;
+      const attachments = await this.planVideoAttachments(file, folder, basename, link, course);
+      if (inFolder && !attachments.length) continue;
+      plans.push({ file, link, course, folder, attachments,
+        destination: inFolder ? file.path : `${folder}/${slug(basename)}.md` });
+    }
+    this.showContentMigration(plans);
+  }
+
+  showContentMigration(plans) {
+    const modal = new Modal(this.app);
+    modal.onOpen = () => {
+      modal.setTitle("预览内容迁移");
+      if (!plans.length) {
+        modal.contentEl.createEl("p", { text: "没有需要迁移的视频笔记。" });
+        return;
+      }
+      const targets = new Set();
+      const blocked = new Set();
+      for (const plan of plans) {
+        const moves = [{ file: plan.file, destination: plan.destination }, ...plan.attachments];
+        for (const move of moves) {
+          if (move.file.path === move.destination) continue;
+          const conflict = targets.has(move.destination) || this.app.vault.getAbstractFileByPath(move.destination);
+          targets.add(move.destination);
+          if (conflict) blocked.add(plan);
+          modal.contentEl.createEl("p", { text: `${move.file.path} → ${move.destination}${conflict ? "（目标已存在）" : ""}` });
+        }
+      }
+      const buttons = modal.contentEl.createDiv({ cls: "modal-button-container" });
+      const button = buttons.createEl("button", { cls: "mod-cta", text: "迁移", attr: { type: "button" } });
+      button.disabled = blocked.size === plans.length;
+      button.onclick = async () => {
+        button.disabled = true;
+        let moved = 0;
+        try {
+          for (const plan of plans) {
+            if (blocked.has(plan)) continue;
+            await this.archiveCourseNote(plan);
+            moved += 1;
+          }
+          modal.close();
+          new Notice(`已迁移 ${moved} 篇笔记${blocked.size ? `，${blocked.size} 篇存在同名路径` : ""}`);
+        } catch (e) {
+          modal.close();
+          this.fail(new Error(`已迁移 ${moved} 篇笔记。${e.message}`));
+        }
+      };
+    };
+    modal.open();
   }
 
   async writeLinkNote(link, meta, opts, existing) {
@@ -15239,22 +15585,10 @@ class VideoNoteStudio extends Plugin {
     if (link.videoDesc && (!meta.description || meta.description.length < link.videoDesc.length)) {
       meta.description = link.videoDesc;
     }
-    let transcript = [];
-    if (["bilibili", "youtube", "douyin", "direct"].includes(link.kind)) {
-      transcript = await this.fetchTranscript(link);
-      if (!transcript.length) {
-        // 复用上次的转录缓存，避免同一视频重复跑 Whisper
-        const cached = await this.loadPanelData(link);
-        if (cached && Array.isArray(cached.transcript) && cached.transcript.length) {
-          transcript = cached.transcript;
-          new Notice("复用上次的转录缓存", 3000);
-        }
-      }
-      if (!transcript.length && this.settings.asrEnabled) {
-        new Notice("没有平台字幕，改用本地 Whisper 转录（可能要 1-3 分钟）…", 6000);
-        transcript = await this.localTranscript(link);
-      }
-    }
+    const targetDir = existing ? this.noteParentFolder(existing) : meta.course
+      ? this.courseFolder(link, meta.course) : this.videoCollectionFolder(link, meta.title);
+    const { rows: transcript, path: subtitle } = await this.collectVideoSubtitle(link, meta.course, existing, false, targetDir);
+    if (existing && subtitle) await this.updateVideoProperties(existing, meta.course, subtitle);
     let article = "";
     if (meta.html && ["weixin", "web", "netdisk"].includes(link.kind)) {
       // 只取正文：先按站点选择器/密度算法抽，抽不出来才退回整页转文本
@@ -15288,7 +15622,7 @@ class VideoNoteStudio extends Plugin {
       meta.title = `抖音视频 ${link.id}`;
     }
 
-    const md = this.buildNote(link, meta, { transcript, article, summary });
+    const md = this.buildNote(link, meta, { transcript, article, summary, subtitle, favorite: opts.favorite });
     const key = videoNoteKey(link);
     const frontmatter = /^---\n[\s\S]*?\n---\n/.exec(md);
     const analysis = frontmatter ? md.slice(frontmatter[0].length).trim() : md.trim();
@@ -15308,12 +15642,8 @@ class VideoNoteStudio extends Plugin {
       new Notice("已更新视频笔记", 5000);
       return existing;
     }
-    // opts.folder：调用方指定落盘目录（B站收藏夹按「<收藏目录>/B站收藏/<夹名>」分类）
-    const targetDir = normalizePath(
-      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
-    );
     await ensureFolder(this.app, targetDir);
-    const path = uniquePath(this.app, targetDir, slug(meta.title));
+    const path = uniquePath(this.app, targetDir, slug(meta.course?.basename || meta.title));
     const content = key && analysis && frontmatter ? updateGeneratedVideoBody(frontmatter[0], analysis) : md;
     const file = await this.app.vault.create(path, content);
     this.rememberNote(link.url, path);
@@ -15337,9 +15667,14 @@ class VideoNoteStudio extends Plugin {
     const tags = ["videos"];
     if (this.settings.clipperCompat) tags.push(this.settings.clipperTags || "clippings");
 
-    // 视频 / 文章笔记统一只保留 title / source / author / tags 四个属性
     const fm = ["---", `title: ${fmValue(meta.title)}`, `source: ${fmValue(link.url)}`];
     if (meta.author) fm.push(`author: [${fmValue(meta.author)}]`);
+    if (meta.course) {
+      fm.push(`课程: ${fmValue(meta.course.name)}`, `分集: ${fmValue(meta.course.label)}`, `分集号: ${meta.course.page}`);
+      if (meta.course.teacher) fm.push(`老师: ${fmValue(meta.course.teacher)}`);
+    }
+    if (parts.favorite) fm.push(`收藏夹: [${fmValue(parts.favorite)}]`);
+    if (parts.subtitle) fm.push(`字幕: ${fmValue(`[[${parts.subtitle}]]`)}`);
     fm.push("tags:");
     for (const t of tags) fm.push(`  - ${t}`);
     fm.push("---", "");
@@ -15391,7 +15726,10 @@ class VideoNoteStudio extends Plugin {
       const text = await this.app.vault.read(primary);
       const existing = this.noteCanvas(primary, text);
       if (existing) return existing.path;
-      const path = await this.makeCanvas(primary.basename, text, this.settings.canvasFolder);
+      const folder = key || this.noteSource(primary)
+        ? `${this.noteParentFolder(primary)}/_Canvas`
+        : `${this.videoNoteFolder()}/_Canvas`;
+      const path = await this.makeCanvas(primary.basename, text, folder);
       try {
         await this.linkCanvasInNote(primary, path);
       } catch (e) {
@@ -15497,7 +15835,7 @@ class VideoNoteStudio extends Plugin {
       if (!chapters.length) chapters = [{ name: file.basename, text }];
     }
     if (!chapters.length) throw new Error("没能切出章节");
-    const outDir = `${this.settings.bookFolder}/${slug(file.basename)}`;
+    const outDir = `${this.videoNoteFolder()}/拆书/${slug(file.basename)}`;
     await ensureFolder(this.app, outDir);
     const index = [`# 《${file.basename}》拆解`, "", `- 章节数：${chapters.length}`, `- 生成时间：${new Date().toLocaleString()}`, "", "## 章节", ""];
     let n = 0;
@@ -15541,9 +15879,10 @@ class VideoNoteStudio extends Plugin {
       ],
     }], { model: this.settings.visionModel, maxTokens: 3000 });
 
-    await ensureFolder(this.app, this.settings.ocrFolder);
+    const folder = `${this.videoNoteFolder()}/OCR`;
+    await ensureFolder(this.app, folder);
     const head = `---\ntitle: ${fmValue(file.basename)}\nsource: ${fmValue(file.path)}\ntype: ocr\ncreated: ${new Date().toISOString().slice(0, 10)}\ntags:\n  - ocr\n---\n\n![[${file.name}]]\n\n`;
-    const path = uniquePath(this.app, this.settings.ocrFolder, `${slug(file.basename)}-OCR`);
+    const path = uniquePath(this.app, folder, `${slug(file.basename)}-OCR`);
     await this.app.vault.create(path, head + md + "\n");
     new Notice(`OCR 完成：${path}`, 6000);
   }
@@ -15653,7 +15992,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   async enrichClippings() {
-    const folder = this.settings.inboxFolder;
+    const folder = this.videoNoteFolder();
     const files = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${folder}/`));
     let done = 0;
     for (const f of files) {
