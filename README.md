@@ -65,13 +65,16 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 
 | 依赖 | 用途 | 是否必需 | 怎么装 |
 | --- | --- | --- | --- |
-| Python 3.9+ 与 `faster-whisper`、`opencc` | 本机语音转录 | 转录才需要 | 设置 →「Python 依赖」→「安装/更新」，自动 pip 安装 |
+| Python 3.11+ 与 `faster-whisper`、`opencc` | 本机语音转录 | 转录才需要 | 先安装 Python，再点设置 →「转录与环境」→「Python 依赖」→「安装/更新」 |
 | Whisper 模型文件（tiny…large-v3） | 转录权重，76 MB–3 GB | 转录才需要 | 设置 →「语音模型文件」→「下载模型」；不下载也行，首次转录自动联网拉取 |
-| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 抓 B站/YouTube 字幕与音频 | 转录才需要 | 随「安装/更新」一起 pip 装；也可用设置里的「yt-dlp 路径」指向已有 exe |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 抓 B站/YouTube 字幕与音频 | 下载字幕或音频时需要 | 随「安装/更新」安装，也可以在环境体检中单独安装或填已有可执行文件路径 |
+| FFmpeg | 本地转录的音频解码 | 转录才需要 | 通过系统包管理器安装，运行「环境体检」确认可用 |
 | OpenAI 兼容模型 API（或本机 magpie 网关） | 摘要 / 校对 / 翻译 / OCR / 拆书 | 摘要类功能需要 | 设置里填 Base URL + Key + 模型名，点「测试模型连接」验证 |
 | NVIDIA CUDA 运行库（可选） | GPU 转录加速，约 1 GB | 可选 | 设置 →「Python 依赖」→「安装 GPU 加速」 |
 
-插件本体只分发 `main.js` / `manifest.json` / `styles.css`（三个文件合计约 3.7 MB），二维码库、转录脚本与 **pdf.js** 都已内嵌进 `main.js`，不需要额外文件、也不用 `npm install`。PDF 引擎在**首次打开 PDF 时**才解到插件目录的 `pdfjs/`，解出后按 **SHA-256 校验**；媒体服务只监听 `127.0.0.1`、带每次会话随机生成的令牌。ffmpeg 仅 yt-dlp 的音频场景需要，本插件不直接调用。
+「安装/更新」优先检测系统的 `python3`，再尝试 `python`。也可以在设置里指定 Python 路径。插件用检测到的解释器在用户目录的 `.vns` 下创建专用虚拟环境，用该环境的 pip 安装和更新依赖，并通过 `python -m yt_dlp` 下载字幕和音频。
+
+插件本体只分发 `main.js` / `manifest.json` / `styles.css`（三个文件合计约 3.7 MB），二维码库、转录脚本与 **pdf.js** 都已内嵌进 `main.js`，不需要额外文件、也不用 `npm install`。PDF 引擎在**首次打开 PDF 时**才解到插件目录的 `pdfjs/`，解出后按 **SHA-256 校验**；媒体服务只监听 `127.0.0.1`、带每次会话随机生成的令牌。
 
 ## 模型接入（两种方式）
 
@@ -129,7 +132,7 @@ yt-dlp 下音频 → ffmpeg 解成 16 kHz PCM → faster-whisper 逐段识别 �
 ```
 
 - 文件：插件目录下的 `asr_bridge.py`（也内嵌在 `main.js` 里，官方安装器只装 `main.js`/`manifest.json`/`styles.css` 也能跑）
-- 依赖：本机 Python 3 + `faster-whisper`（`pip install faster-whisper`），外加 `yt-dlp` 与 `ffmpeg`
+- 本地转录需要 Python 和 FFmpeg，Python 依赖通过「转录与环境」里的「安装/更新」安装。
 - 设置项：`没有字幕时用本地 Whisper 转录`、`Python 路径`、`Whisper 模型`、`转录语言`
 - 实测：4 分 54 秒的 B站 视频，`small` 模型在 CPU 上约 1 分钟出 29 行带时间戳文本
 

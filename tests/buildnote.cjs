@@ -145,5 +145,49 @@ try {
   ok("B17 视频笔记不带简介/数据/标签/分P", false, `${e.constructor.name}: ${e.message}`);
 }
 
-fs.rmSync(tmp, { recursive: true, force: true });
-if (failed) process.exitCode = 1;
+async function testBiliEpisodes() {
+  const id = "BV1xx411c7mD";
+  const url = `https://www.bilibili.com/video/${id}`;
+  const p1 = { kind: "bilibili", id, page: 1, url };
+  const p2 = { ...p1, page: 2, url: url + "?p=2" };
+  const secondId = "BV1Tb421b7mi";
+  const data = {
+    title: "课程", cid: 101, duration: 80,
+    pages: [{ page: 1, cid: 101, part: "导入", duration: 30 }, { page: 2, cid: 202, part: "练习", duration: 50 }],
+    ugc_season: { sections: [{ episodes: [{ bvid: id }, { bvid: secondId, title: "下篇" }] }] },
+  };
+  let played;
+  inst.requestJson = async (address) => {
+    if (address.includes("/view?")) return { code: 0, data };
+    played = new URL(address).searchParams.get("cid");
+    return { code: 0, data: { dash: { video: [{}] } } };
+  };
+  const meta = await inst.fetchMeta(p2);
+  ok("B18 分 P 与合集均可选，元数据使用当前分 P",
+    meta.biliEpisodes.map((x) => x.url).join("|") === [url, p2.url, `https://www.bilibili.com/video/${secondId}`].join("|")
+    && meta.cid === 202 && meta.duration === 50 && meta.title.includes("P2 练习"));
+  await inst.resolveBiliStream(p2);
+  ok("B19 直接打开带 p=2 的地址时播放第二集", played === "202");
+
+  const stored = new Map();
+  inst.app.vault.adapter = {
+    exists: async (name) => stored.has(name),
+    mkdir: async (name) => stored.set(name, ""),
+    read: async (name) => stored.get(name),
+    write: async (name, value) => stored.set(name, value),
+  };
+  stored.set(`.vns/panels/${id}.json`, JSON.stringify({ url: p2.url, transcript: [[0, "旧版第二集"]] }));
+  ok("B20 旧缓存只回填匹配的分集",
+    await inst.loadPanelData(p1) === null && (await inst.loadPanelData(p2))?.transcript[0][1] === "旧版第二集");
+  await inst.savePanelData(p1, { overview: "第一集" });
+  await inst.savePanelData(p2, { overview: "第二集" });
+  ok("B21 各分集独立缓存", (await inst.loadPanelData(p1))?.overview === "第一集"
+    && (await inst.loadPanelData(p2))?.overview === "第二集");
+}
+
+testBiliEpisodes().catch((e) => {
+  ok("B站分集运行回归", false, e.stack);
+}).finally(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+  if (failed) process.exitCode = 1;
+});

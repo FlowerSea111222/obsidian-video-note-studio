@@ -125,13 +125,25 @@ body {
   background: var(--background-primary);
   border-bottom: 1px solid var(--vns-border);
   flex-shrink: 0;
-  /* 工具栏只放输入行这一行，不允许被任何后代撑高或换行 */
+  /* 输入行保持单行 */
   flex-wrap: nowrap;
   overflow: visible;
 }
 
 .vns-input-row {
   display: flex; align-items: center; gap: var(--vns-space-2);
+}
+.vns-bili-episodes:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--vns-space-2);
+  font-size: var(--vns-fs-small);
+}
+.vns-bili-episodes > .dropdown {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--vns-control-h);
+  text-overflow: ellipsis;
 }
 .vns-url {
   flex: 1 1 auto; min-width: 0;
@@ -562,6 +574,13 @@ body {
   flex-shrink: 0;
 }
 .vns-actionbar-spacer { flex: 1; }
+.vns-actionbar > .vns-bili-episodes {
+  flex: 2 1 6rem;
+  min-width: 0;
+  max-width: 15rem;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
 /* 统一操作条内所有按钮：同一尺寸、同一描边风格。
    与收藏界面等全部 vns 按钮统一为 30px（--vns-control-h） */
 .vns-actionbar .vns-btn {
