@@ -342,7 +342,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("I4 媒体代理只放行 CDN 域名", /const allowed = /.test(proxyBody) && /host not allowed/.test(proxyBody));
   ok("I5 媒体代理透传 Range", /req\.headers\.range/.test(proxyBody) && /content-range/i.test(proxyBody));
   const loadBili = sliceMethod("loadBilibili");
-  ok("I6 B站 原生播放走代理地址", loadBili.indexOf("mediaProxyUrl(pick.videoUrl)") >= 0 && loadBili.indexOf("mediaProxyUrl(first.url)") >= 0);
+  ok("I6 B站 原生播放将视频主地址和备用地址交给代理",
+    loadBili.includes("mediaProxyUrl(pick.videoUrl, pick.videoBackups)") && loadBili.includes("mediaProxyUrl(first.url, first.backup_url || first.backupUrl)"));
   ok("I7 音频轨也走代理", /aUrl = pick\.audioUrl \? await this\.plugin\.mediaProxyUrl/.test(loadBili));
 
   /* ---------------- J. 公众号阅读模式 ---------------- */

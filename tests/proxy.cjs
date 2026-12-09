@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const http = require("http");
+const { Readable } = require("stream");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8").replace(/\r\n/g, "\n");
 
@@ -56,7 +57,28 @@ const plugin = {
   manifest: { id: "video-note-studio" },
 };
 // 源码已把 fs/path/os 提升为顶层常量，这里同步注入（原来只注入 require）
-const runProxy = factory(require, { debug() {}, log() {}, error: console.error }, fs, path, require("os"));
+const upstreamCalls = [];
+const testRequire = (name) => name === "https" ? {
+  request(options, respond) {
+    upstreamCalls.push(options);
+    const req = new (require("events").EventEmitter)();
+    req.setTimeout = () => {};
+    req.end = () => {
+      const path = options.path;
+      const body = path === "/stream" ? "mp4-data" : "error page";
+      const response = Readable.from([body]);
+      response.statusCode = path === "/stream" ? 206 : 302;
+      response.headers = path === "/jump"
+        ? { location: "https://txl5.nexitech.cn/stream" }
+        : path === "/blocked" ? { location: "https://example.invalid/stream" }
+        : path === "/loop" ? { location: "/loop" }
+        : { "content-type": "video/mp4", "content-range": "bytes 0-7/80" };
+      respond(response);
+    };
+    return req;
+  },
+} : require(name);
+const runProxy = factory(testRequire, { debug() {}, log() {}, error: console.error }, fs, path, require("os"));
 
 function get(port, pathAndQuery, headers) {
   return new Promise((resolve) => {
@@ -99,6 +121,26 @@ function get(port, pathAndQuery, headers) {
 
   const noTokenMedia = await get(port, "/media?u=" + encodeURIComponent("https://x.bilivideo.com/a.mp4"));
   ok("S13 /media 无令牌 → 403", noTokenMedia === 403);
+  const media = (...urls) => "/media?" + new URLSearchParams([["t", token], ...urls.map((url) => ["u", url])]);
+  const cdn = "https://test.bilivideo.com";
+  const range = { Range: "bytes=0-7" };
+  const redirected = await get(port, media(cdn + "/jump"), range);
+  ok("S15 代理跟随 CDN 跳转，向新地址继续发送 Range",
+    redirected === 206 && upstreamCalls.at(-1).hostname === "txl5.nexitech.cn"
+      && upstreamCalls.at(-1).headers.Range === range.Range
+      && upstreamCalls.at(-1).headers.Referer === "https://www.bilibili.com/");
+  const start = upstreamCalls.length;
+  const fallbacks = media(cdn + "/blocked", cdn + "/stream");
+  const fallback = await get(port, fallbacks, range);
+  ok("S16 拒绝白名单外的跳转并切换到备用地址",
+    fallback === 206 && upstreamCalls.slice(start).map((r) => r.path).join() === "/blocked,/stream");
+  const beforeReuse = upstreamCalls.length;
+  const reused = await get(port, fallbacks, range);
+  ok("S17 后续 Range 优先请求可用的备用地址",
+    reused === 206 && upstreamCalls.length === beforeReuse + 1 && upstreamCalls.at(-1).path === "/stream");
+  const beforeLoop = upstreamCalls.length;
+  const loop = await get(port, media(cdn + "/loop"), range);
+  ok("S18 CDN 循环跳转会停止", loop === 502 && upstreamCalls.length - beforeLoop === 5);
 
   // 关闭后端口必须释放
   plugin._mediaProxy.closeAllConnections?.();

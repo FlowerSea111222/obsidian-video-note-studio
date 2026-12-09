@@ -4472,8 +4472,8 @@ class VideoPlayerView extends ItemView {
       if (stream.mode === "dash") {
         const pick = this.plugin.pickDashStream(stream, stream.current);
         if (!pick.videoUrl) throw new Error("DASH 没有可用视频流");
-        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
-        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
+        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl, pick.videoBackups);
+        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl, pick.audioBackups) : "";
         if (this.link !== link) return;
         this.mountNativePlayer(vUrl, {
           startAt,
@@ -4487,7 +4487,7 @@ class VideoPlayerView extends ItemView {
       } else {
         const first = stream.durl[0];
         if (!first || !first.url) throw new Error("没有可用播放地址");
-        const dUrl = await this.plugin.mediaProxyUrl(first.url);
+        const dUrl = await this.plugin.mediaProxyUrl(first.url, first.backup_url || first.backupUrl);
         if (this.link !== link) return;
         this.mountNativePlayer(dUrl, {
           startAt,
@@ -4552,8 +4552,8 @@ class VideoPlayerView extends ItemView {
       if (stream.mode === "dash") {
         const pick = this.plugin.pickDashStream(stream, qn);
         if (!pick.videoUrl) throw new Error(`${biliQualityLabel(qn)} 没有可用流`);
-        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
-        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
+        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl, pick.videoBackups);
+        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl, pick.audioBackups) : "";
         if (this.link !== link) return;
         this.mountNativePlayer(vUrl, {
           startAt: current,
@@ -4564,7 +4564,10 @@ class VideoPlayerView extends ItemView {
           autoplay: wasPlaying,
         });
       } else {
-        this.mountNativePlayer(stream.durl[0].url, {
+        const first = stream.durl[0];
+        const url = await this.plugin.mediaProxyUrl(first.url, first.backup_url || first.backupUrl);
+        if (this.link !== link) return;
+        this.mountNativePlayer(url, {
           startAt: current,
           title: this.link.title,
           qualities: stream.qualities,
@@ -4994,6 +4997,10 @@ class VideoPlayerView extends ItemView {
 
   mountIframe(src) {
     if (!src) return;
+    this.destroyPlayerChrome();
+    this.videoEl = null;
+    this.audioEl = null;
+    this.stage.empty();
     this.iframeEl = this.stage.createEl("iframe", {
       attr: { src, allow: "autoplay; fullscreen; picture-in-picture", allowfullscreen: "true", referrerpolicy: "no-referrer" },
     });
@@ -5007,6 +5014,8 @@ class VideoPlayerView extends ItemView {
     this.destroyPlayerChrome();
     // 重挂（换直链/换画质）时清掉上一份播放器 DOM，避免叠层
     if (this.stage) this.stage.empty();
+    this.audioEl = null;
+    this.iframeEl = null;
 
     const wrap = this.stage.createDiv({ cls: "vns-player" });
 
@@ -13687,7 +13696,9 @@ class VideoNoteStudio extends Plugin {
     const fsMod = nodeFs;
     const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
     const allowed = /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net|douyinvod\.com|bytecdn\.cn|byteimg\.com|douyinpic\.com|ibytedtos\.com|amemv\.com|snssdk\.com|douyin\.com)$/i;
-    const refererFor = (host) => (/bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com" : "https://www.douyin.com");
+    const biliEdge = /^(?:[\w-]+\.edge\.mountaintoys\.cn|txl\d+\.nexitech\.cn)$/i;
+    const refererFor = (host) => (biliEdge.test(host) || /bilibili|biliapi|bilivideo|hdslb|akamaized|szbdyd/i.test(host)
+      ? "https://www.bilibili.com" : "https://www.douyin.com");
     this._localAllowed = this._localAllowed || new Set();
     // 会话级随机令牌：别的网页即使扫到端口，没有令牌也读不到内容
     if (!this._proxyToken) this._proxyToken = require("crypto").randomBytes(24).toString("hex");
@@ -13705,20 +13716,38 @@ class VideoNoteStudio extends Plugin {
     const deny = (res, code, why) => {
       try { res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); res.end(why); } catch (e) { /* ignore */ }
     };
-    const upstream = (target, range) => new Promise((resolve, reject) => {
-      const t = new URL(target);
+    const cdnTarget = (raw, base) => {
+      try {
+        const url = new URL(raw, base);
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port) return null;
+        return allowed.test(url.hostname) || biliEdge.test(url.hostname) ? url : null;
+      } catch (e) { return null; }
+    };
+    const upstream = (t, range, ref, signal) => new Promise((resolve, reject) => {
       const mod = t.protocol === "http:" ? httpMod : httpsMod;
-      const ref = refererFor(t.hostname);
       const headers = { "User-Agent": UA, Referer: ref + "/", Origin: ref, Accept: "*/*" };
       if (range) headers.Range = range;
       const upReq = mod.request({
         protocol: t.protocol, hostname: t.hostname, port: t.port || undefined,
-        path: t.pathname + t.search, method: "GET", headers,
+        path: t.pathname + t.search, method: "GET", headers, signal,
       }, (upRes) => resolve(upRes));
       upReq.on("error", reject);
       upReq.setTimeout(30000, () => upReq.destroy(new Error("upstream timeout")));
       upReq.end();
     });
+    const followMedia = async (target, range, signal) => {
+      const ref = refererFor(target.hostname);
+      for (let hops = 0; hops <= 4; hops += 1) {
+        const response = await upstream(target, range, ref, signal);
+        if (![301, 302, 303, 307, 308].includes(response.statusCode)) return response;
+        const next = response.headers.location && cdnTarget(response.headers.location, target);
+        response.destroy();
+        if (!next || (target.protocol === "https:" && next.protocol !== "https:")) break;
+        target = next;
+      }
+      return null;
+    };
+    const preferredMedia = new Map();
     const server = httpMod.createServer(async (req, res) => {
       try {
         // 1) 只收 GET/HEAD
@@ -13802,11 +13831,39 @@ class VideoNoteStudio extends Plugin {
         }
 
         // ---- 远端 CDN ----
-        const target = u.searchParams.get("u") || "";
-        if (!target) { deny(res, 400, "missing u"); return; }
-        const t = new URL(target);
-        if (!allowed.test(t.hostname)) { deny(res, 403, "host not allowed"); return; }
-        const up = await upstream(target, req.headers.range);
+        const candidates = [...new Set(u.searchParams.getAll("u").slice(0, 6))]
+          .map((url) => cdnTarget(url)).filter(Boolean);
+        if (!u.searchParams.get("u")) { deny(res, 400, "missing u"); return; }
+        if (!candidates.length) { deny(res, 403, "host not allowed"); return; }
+        const preferred = preferredMedia.get(u.search);
+        const preferredIndex = candidates.findIndex((url) => url.href === preferred);
+        if (preferredIndex > 0) candidates.unshift(...candidates.splice(preferredIndex, 1));
+        const active = new AbortController();
+        res.once("close", () => active.abort());
+        let up = null;
+        let invalidRange = "";
+        for (const target of candidates) {
+          try {
+            const response = await followMedia(target, req.headers.range, active.signal);
+            if (!response) continue;
+            const type = String(response.headers["content-type"] || "");
+            if ([200, 206].includes(response.statusCode) && !/^(?:text\/|application\/(?:json|xml|problem\+json))/i.test(type)) {
+              up = response;
+              preferredMedia.set(u.search, target.href);
+              if (preferredMedia.size > 128) preferredMedia.delete(preferredMedia.keys().next().value);
+              break;
+            }
+            if (response.statusCode === 416) invalidRange ||= response.headers["content-range"] || "";
+            response.destroy();
+          } catch (e) {
+            if (active.signal.aborted) return;
+          }
+        }
+        if (!up) {
+          if (invalidRange) { res.writeHead(416, { "Content-Range": invalidRange, ...cors }); res.end(); }
+          else deny(res, 502, "CDN media unavailable");
+          return;
+        }
         const out = {
           "Content-Type": up.headers["content-type"] || "video/mp4",
           "Accept-Ranges": "bytes",
@@ -13816,9 +13873,9 @@ class VideoNoteStudio extends Plugin {
         if (up.headers["content-length"]) out["Content-Length"] = up.headers["content-length"];
         if (up.headers["content-range"]) out["Content-Range"] = up.headers["content-range"];
         res.writeHead(up.statusCode || 200, out);
-        up.pipe(res);
         up.on("error", () => { try { res.destroy(); } catch (e) { /* ignore */ } });
-        res.on("close", () => { try { up.destroy(); } catch (e) { /* ignore */ } });
+        if (req.method === "HEAD") { up.destroy(); res.end(); return; }
+        up.pipe(res);
       } catch (e) {
         deny(res, 502, "proxy error");
       }
@@ -13846,10 +13903,14 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 把 CDN 地址换成走本机代理的地址 */
-  async mediaProxyUrl(raw) {
+  async mediaProxyUrl(raw, backups) {
     if (!raw) return "";
     const port = await this.ensureMediaProxy();
-    return "http://127.0.0.1:" + port + "/media?u=" + encodeURIComponent(raw) + "&t=" + this._proxyToken;
+    const query = new URLSearchParams({ u: raw, t: this._proxyToken });
+    for (const url of Array.isArray(backups) ? backups.slice(0, 5) : []) {
+      if (typeof url === "string" && url && url !== raw) query.append("u", url);
+    }
+    return "http://127.0.0.1:" + port + "/media?" + query;
   }
 
   /** 磁盘上的任意音视频文件 → 本机 http 地址（file:// 与 app://local/ 在 Obsidian 里都会被拦） */
@@ -14720,6 +14781,8 @@ class VideoNoteStudio extends Plugin {
     return {
       videoUrl: video ? (video.baseUrl || video.base_url) : "",
       audioUrl: audio ? (audio.baseUrl || audio.base_url) : "",
+      videoBackups: video?.backupUrl || video?.backup_url || [],
+      audioBackups: audio?.backupUrl || audio?.backup_url || [],
       width: video ? video.width : 0,
       height: video ? video.height : 0,
       qn: video ? video.id : 0,
