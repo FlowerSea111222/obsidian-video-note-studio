@@ -1,10 +1,10 @@
-// 把 asr_bridge.py 重新嵌入 main.js 的 ASR_BRIDGE_B64
+// 把 asr_bridge.py 重新嵌入 src/main.js 的 ASR_BRIDGE_B64（改了 asr_bridge.py 之后跑一次，再 build）
 const fs = require("fs");
 const path = require("path");
 const dir = __dirname;
 const py = fs.readFileSync(path.join(dir, "asr_bridge.py"));
 const b64 = py.toString("base64");
-const file = path.join(dir, "main.js");
+const file = path.join(dir, "src", "main.js");
 let src = fs.readFileSync(file, "utf8");
 const re = /const ASR_BRIDGE_B64 = "[^"]*";/;
 if (!re.test(src)) throw new Error("ASR_BRIDGE_B64 没找到");

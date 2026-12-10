@@ -8,8 +8,9 @@
                        [--ytdlp yt-dlp]
 
 输出（stdout 最后一行）：
-  {"segments": [[秒, "文本"], ...], "language": "zh", "duration": 294.3,
+  {"segments": [[秒, "文本", 0或1], ...], "language": "zh", "duration": 294.3,
    "device": "cuda", "model": "large-v3", "count": 42, "vad": true, "lowconf": 3}
+segments 每段第三项：1 = 置信度低（插件只校对这类段）。
 日志一律走 stderr，不影响插件解析。
 """
 import argparse
@@ -106,25 +107,25 @@ NOISE_RE = re.compile(r"^[\s♪🎵*\[\(（]*(music|音乐|applause|掌声|静�
 def drop_noise(items):
     """whisper 对纯音乐视频会吐出 "Music" 这类标签，不能当转录用。"""
     out = []
-    for start, text in items:
+    for start, text, unsure in items:
         t = (text or "").strip()
         if not t or NOISE_RE.match(t):
             continue
-        out.append([start, t])
+        out.append([start, t, unsure])
     return out
 
 
 def merge(items, min_chars=24, max_gap=8.0, max_chars=140):
     out = []
-    for start, text in items:
+    for start, text, unsure in items:
         if out:
-            ls, lt = out[-1]
+            ls, lt, lu = out[-1]
             ended = bool(re.search(r"[。？！?!.；;]$", lt)) and len(lt) >= min_chars
             if (not ended and len(lt) < max_chars and len(lt) < min_chars * 4
                     and start - ls <= max_gap and len(lt) + len(text) <= max_chars):
-                out[-1] = [ls, (lt + " " + text).strip()]
+                out[-1] = [ls, (lt + " " + text).strip(), 1 if (lu or unsure) else 0]
                 continue
-        out.append([start, text])
+        out.append([start, text, unsure])
     return out
 
 
@@ -301,14 +302,16 @@ def main():
                 text = simplified(seg.text.strip())
                 if not text:
                     continue
-                got.append([round(float(seg.start), 2), text])
                 try:
                     lp = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
                     ns = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
-                    if lp < -0.85 and ns < 0.45:
-                        low += 1
+                    unsure = lp < -0.85 and ns < 0.45
                 except Exception:
-                    pass
+                    unsure = False
+                if unsure:
+                    low += 1
+                # 第三项 1 = 拿不准（插件只把这类段送模型校对，省 token）
+                got.append([round(float(seg.start), 2), text, 1 if unsure else 0])
             return got, info, low
 
         try:

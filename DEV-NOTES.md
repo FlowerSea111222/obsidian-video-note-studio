@@ -147,6 +147,7 @@ Obsidian 内「生成笔记」成功写出 `## 时间戳`，前端 `## 概要`/`
 
 - B站 iframe 不暴露播放进度，时间戳用内部计时器，偏近似值；
 - 抖音正文抓不到，通常只有标题/封面；
+- 无声视频（内容都在画面里）：两条路都走 ffmpeg 抽帧 + 视觉模型，不依赖音轨。①「画面笔记」`generateVisualNote`：每 step 秒取一帧、8×8 均值哈希去重（`frameHash`/`frameHashDistance`），逐帧问视觉模型「这页讲什么 + 原样抄文字」，再交给 `summarizeDeep` 出章节/要点，页面截图落 `Clippings/_frames` 并在「## 画面」里带时间戳引用；②「字幕转写」`generateSubtitleNote`：裁底部 24% 只读字幕、1.2s 一帧、`cleanSubtitleLine` 清洗占位行与中文字间空格、相邻重复行合并，得到带时间戳的伪逐字稿并写进面板。两者都必须先有 `settings.visionModel`（能读图的模型），默认 60 帧 / 12 张截图 / 1.2s 步长；ffmpeg 从 PATH 取，输入优先用 `link.playSrc`（本机代理/HLS），抖音可直接用 `mediaUrl`；
 - 网盘分两条路：① 分享链接（别人的）→ 整页交给内嵌浏览器，链接带 `?pwd=` 自动解锁，window.open 改写成当前页跳转，再轮询 `<video>`；② 网盘「在线播放」地址 `pan.baidu.com/play/video#/video?path=…`（路径在 hash 里、不含 token，可永久存笔记）→ 隐藏 webview 跑一次页面取 HLS 列表文本 → 经本机 `/hls` 代理（分片走 Node，不需要 Cookie）→ 插件自绘播放器。注意：**服务端直接取列表是 errno -6，必须由页面 fetch 后 POST 到 `/hls/put`**；分片签名会过期，过期提示重开链接重新取流。当前内核（Chromium 120+）原生支持 m3u8，hls.js 只是老内核退路（随插件分发 `hls.light.min.js`）。**自己的分享链接会自动到位**：解锁分享页 → 标题取文件名 → `/api/search` 在自己网盘里找同名视频 → 拼 play/video 取流；只认本人分享（页面出现「取消分享」）且同名文件唯一时才走，否则退回内嵌浏览器（别人的分享没权限取流）。注意两个坑：① 标题是「<文件名>_免费高速下载|百度网盘…」，要先剥后缀再取名字；② 隐藏 webview 冷启动时 `executeJavaScript` 会挂住，必须先 `waitWebviewNav` 等 dom-ready；play/video 只是 hash 变化不会再触发 dom-ready，那一步直接轮询；
 - PDF 拆书未实现，需先转 txt/md/epub；
 - 桌面端专用（依赖 Electron 的 `child_process` / `readBinary`）。

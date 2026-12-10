@@ -2464,6 +2464,22 @@ select.vns-model-select option { text-align: center; }
 }
 .vns-secret-state.is-empty { color: var(--text-muted); }
 
+/* ---------- 模型 API：token 用量表 ---------- */
+.vns-token-usage { padding: var(--vns-space-2) 0 var(--vns-space-2); }
+.vns-token-usage p { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
+.vns-token-usage-table { width: 100%; border-collapse: collapse; font-size: var(--font-ui-small); }
+.vns-token-usage-table th,
+.vns-token-usage-table td {
+  padding: 4px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--background-modifier-border);
+  white-space: nowrap;
+}
+.vns-token-usage-table td:first-child,
+.vns-token-usage-table th:first-child { text-align: left; }
+.vns-token-usage-table th { color: var(--text-muted); font-weight: var(--font-medium); }
+.vns-token-usage-table tr:last-child th { color: var(--text-normal); border-bottom: none; }
+
 /* ---------- 阅读视图：只显示正文 ---------- */
 .vns-reader .vns-reader-body {
   flex: 1 1 auto;

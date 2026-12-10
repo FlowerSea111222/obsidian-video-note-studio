@@ -187,14 +187,20 @@ for (const magpie of [true, false]) {
       if (!cond) failed += 1;
     }
     // 2026-12-09：两个提示词模板要收进「自定义提示词模板」的折叠体（details > fold-body）
+    // 1.2.2 起「token 用量」也是一个 details 折叠体，所以不再假设全页只有一个 details
     const walkAll = (el, out) => { for (const c of el.children) { out.push(c); walkAll(c, out); } return out; };
-    const detailsNodes = walkAll(tab.containerEl, []).filter((n) => n.tagName === "details");
-    const foldBody = detailsNodes.length === 1 ? detailsNodes[0].children.find((c) => c.tagName === "div") : null;
-    const tmplOk = foldBody && ["视频笔记提示词模板", "文章笔记提示词模板"].every((n) => {
-      const r = byName(n); return r && r.container === foldBody;
-    });
+    const inDetails = (name) => {
+      const r = byName(name);
+      if (!r) return false;
+      for (let p = r.container; p; p = p.parentElement) if (p.tagName === "details") return true;
+      return false;
+    };
+    const tmplOk = ["视频笔记提示词模板", "文章笔记提示词模板"].every(inDetails);
     console.log(`  ${tmplOk ? "PASS" : "FAIL"} 两个提示词模板收进「自定义提示词模板」折叠体`);
     if (!tmplOk) failed += 1;
+    const usageOk = inDetails("清空 token 用量") && !!byName("清空 token 用量");
+    console.log(`  ${usageOk ? "PASS" : "FAIL"} token 用量表收进折叠体`);
+    if (!usageOk) failed += 1;
     console.log("  按钮:", [...new Set(btnTexts)].join(" / "));
 
     // 2026-12-10：平台小窗口整体迁入设置页——顶层只留两条登录情况，平台选项收进各自展开区（div.vns-env-fold.vns-platform-fold）

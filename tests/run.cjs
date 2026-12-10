@@ -781,6 +781,86 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /文件\\s\*\[:：\]\\s\*\(\[\^\\n\\r\]\+\?/.test(src));
   }
 
+  /* ---------------- N11. 转录结果质量闸门 ---------------- */
+  {
+    const bad = new Function(`${sliceFn("transcriptLooksBad")}\nreturn transcriptLooksBad;`)();
+    ok("N11a 只识别出一两个词的「ooo」对长视频判为坏结果", bad([[0, "ooo"]], 48) === true);
+    ok("N11b 正常转录不算坏", bad([[0, "这一集讲省考的申论结构"], [8, "先看评分标准再看范文"]], 48) === false);
+    ok("N11c 短视频的一两段是正常", bad([[0, "哦"]], 12) === false);
+    ok("N11d 空结果交给原有分支处理", bad([], 48) === false && bad(null, 48) === false);
+    ok("N11e 坏结果不进面板、笔记里写明原因",
+      /if \(!transcript\.length \|\| bad\) \{/.test(src)
+      && /这篇只有文案：平台没有字幕，本地转录这次也没拿到可用内容/.test(src)
+      && /多半拿到的是占位片或广告音轨/.test(src));
+  }
+
+  /* ---------------- N12. 画面笔记 / 字幕转写 ---------------- */
+  {
+    const hash = new Function(`${sliceFn("frameHash")}\nreturn frameHash;`)();
+    const dist = new Function(`${sliceFn("frameHashDistance")}\nreturn frameHashDistance;`)();
+    const same = Buffer.alloc(64, 10);
+    const diff = Buffer.alloc(64, 10);
+    for (let i = 0; i < 32; i += 1) diff[i] = 250;
+    ok("N12a 同一画面的指纹距离为 0", dist(hash(same), hash(same)) === 0);
+    ok("N12b 画面变化时指纹距离明显变大", dist(hash(same), hash(diff)) > 20, String(dist(hash(same), hash(diff))));
+    ok("N12c 指纹长度不对时按「完全不同」处理", dist([], hash(same)) === 64 && dist(hash(same), null) === 64);
+
+    const clean = new Function(`${sliceFn("cleanSubtitleLine")}\nreturn cleanSubtitleLine;`)();
+    ok("N12d 字幕占位行被清掉", clean("-") === "" && clean("无字幕") === "" && clean("no subtitles") === "");
+    ok("N12e 中文之间被插的空格会被去掉", clean("文 件 与 链 接") === "文件与链接");
+    ok("N12f 正常字幕原样保留（英文空格不动）", clean(" 用 KV Cache 省显存 ") === "用 KV Cache 省显存");
+
+    ok("N12g 画面笔记：抽帧 + 视觉模型读页 + 画面小节 + 截图落库",
+      /async generateVisualNote\(link, opts\)/.test(src)
+      && /async extractKeyFrames\(src, dur, opts\)/.test(src)
+      && /async describeFrame\(b64, t, idx, total\)/.test(src)
+      && /if \(opts\.hls\)|this\.link\.playSrc = videoSrc/.test(src)
+      && /const frames = \(parts && parts\.frames\) \|\| \[\];/.test(src)
+      && /body\.push\("## 画面", ""\);/.test(src)
+      && /await this\.saveFrameImage\(link, rows\[i\]\.t/.test(src));
+    ok("N12h 字幕转写：只读底部字幕区 → 去重 → 伪逐字稿进面板",
+      /async generateSubtitleNote\(link, opts\)/.test(src)
+      && /cropBottom: 0\.24/.test(src)
+      && /brightMaskXor\(prevHash, g\) < 0\.3/.test(src)
+      && /if \(item\.line === last\) continue;/.test(src)
+      && /savePanelData\(link, \{ title: meta\.title, overview: splitSummary\(summary\)\.overview, transcript \}\);/.test(src));
+    ok("N12i 两个入口都挂在播放器按钮和命令上",
+      /this\.visualBtn = actionBtn\("画面笔记"/.test(src)
+      && /this\.subtitleBtn = actionBtn\("字幕转写"/.test(src)
+      && /cmd\("visual-note"/.test(src)
+      && /cmd\("subtitle-note"/.test(src));
+
+    /* ---------------- O. 1.2.2 省 token：新逻辑的行为检查 ---------------- */
+    const bx = new Function(`${sliceFn("brightMaskXor")}\nreturn brightMaskXor;`)();
+    const W = 320 * 62;
+    const strip = (seed) => { const b = Buffer.alloc(W, 60); for (let i = 0; i < 400; i += 1) b[(i * 997 + seed * 7919) % W] = 255; return b; };
+    const stripA = strip(1), stripB = Buffer.from(stripA), stripC = strip(2);
+    ok("O1a 字幕条：同一句（微小差异）→ 差异比例低", bx(stripA, stripB) < 0.05, String(bx(stripA, stripB)));
+    ok("O1b 字幕条：换了字幕 → 差异比例高", bx(stripA, stripC) > 0.5, String(bx(stripA, stripC)));
+    ok("O1c 字幕条：没有亮像素 / 长度不一致 → 当作「不同」", bx(Buffer.alloc(W, 0), Buffer.alloc(W, 0)) === 0 && bx(null, stripA) === 1 && bx(Buffer.alloc(10, 255), stripA) === 1);
+
+    const pick = new Function(`function fmtTime(s){return "[" + s + "]";}\n${sliceFn("pickRelevantTranscript")}\nreturn pickRelevantTranscript;`)();
+    const rows = [[0, "开场白"], [10, "讲一下缓存怎么命中"], [20, "缓存失效的几种情况"], [30, "别的 unrelated"], [40, "结尾"]];
+    const picked = pick(rows, "缓存什么时候失效");
+    // 关键词：缓存 / 失效（「什么」「时候」被滤掉）。只有第 20 行同时命中 2 个 → 命中；
+    // 带前后各一行上下文 → 10/20/30。第 10 行只有「缓存」1 个词，不算命中，只作为上下文出现
+    ok("O6a 提问：命中 ≥2 个关键词的行才算相关，并带上下各一行；疑问词不算关键词",
+      ["[10]", "[20]", "[30]"].every((t) => picked.includes(t)) && !picked.includes("[0]") && !picked.includes("[40]"), picked);
+    ok("O6b 提问：一个词都不命中 → 返回空（调用方退回截断）", pick(rows, "xyzabc") === "");
+    ok("O6c 提问：只有单个 2 字词碰巧撞上不算相关", pick(rows, "别的呢") === "");
+
+    const mig = new Function(`${(src.match(/\/\/ 1\.2\.2 之前的内置模板[\s\S]*?const OLD_PROMPT_TAIL = [^\n]*\n/) || [""])[0]}${sliceFn("migratePromptTemplates")}\nreturn migratePromptTemplates;`)();
+    const oldTpl = "请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：\n## 概要\n3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。\n## 章节\n3-8 行，每行 `- [mm:ss] 小标题 — 一句话说明这一段讲了什么`，时间必须取自材料里出现过的 [mm:ss]，不要编造。\n## 要点\n6-10 条，每条 1-2 句，写具体观点/步骤/数字/结论，禁止「介绍了…」这类空话；每条以 [mm:ss] 开头，时间只能取自材料。\n## 概念\n2-6 行，每行 `- **术语**：一句话解释`（材料里出现的工具、方法、专有名词）。\n## 金句\n1-4 行，每行 `> 原话`（值得原样保留的判断或结论，必须是材料里的原话）。";
+    const s1 = { promptDeep: oldTpl, promptDeepArticle: "" };
+    ok("O8a 模板迁移：设置里存的是旧内置模板（已删行动清单）→ 清空改用新模板", mig(s1) === true && s1.promptDeep === "" && s1.promptMerged === true);
+    const s2 = { promptDeep: oldTpl + "\n## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。" };
+    ok("O8b 模板迁移：带行动清单的旧内置模板同样被替换", mig(s2) === true && s2.promptDeep === "");
+    const s3 = { promptDeep: oldTpl.replace("3-5 句", "自定义的 7 句") };
+    ok("O8c 模板迁移：用户自己改过的模板原样保留", mig(s3) === false && /自定义的 7 句/.test(s3.promptDeep));
+    ok("O8d 新内置模板不再有章节 / 行动清单", !/## 章节|## 行动清单/.test((src.match(/const DEFAULT_PROMPT_DEEP_TS =[\s\S]*?;/) || [""])[0] + (src.match(/const DEFAULT_PROMPT_DEEP_ARTICLE =[\s\S]*?;/) || [""])[0]));
+    ok("O8e 笔记正文：行动清单小节不再写出", !/sec\.get\("行动清单"/.test(src) && !/body\.push\("## 行动清单"/.test(src));
+  }
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
