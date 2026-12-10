@@ -705,6 +705,82 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && !/\.vns-player:focus-within \.vns-ctl/.test(css)
     && /\.vns-ctl:focus-within/.test(css));
 
+  /* ---------------- N. 网盘分享链接识别 ---------------- */
+  {
+    const lib = new Function(`${sliceFn("extractUrl")}\n${sliceFn("netdiskSite")}\n${sliceFn("netdiskShare")}\n${sliceFn("douyinIdOf")}\n${sliceFn("detectLink")}\nreturn { detectLink };`)();
+    const a = lib.detectLink("https://pan.baidu.com/s/{{SECRET_kpngg83i}}?pwd=5m3c");
+    ok("N1 百度分享链接识别为网盘，提取码留在链接里",
+      a.kind === "netdisk" && a.pwd === "5m3c" && /[?&]pwd=5m3c$/.test(a.url), JSON.stringify(a));
+    const b = lib.detectLink("通过百度网盘分享的文件：演示.mp4\n链接：https://pan.baidu.com/s/{{SECRET_kpngg83i}}\n提取码：5m3c");
+    ok("N2 分享文案里的提取码拼进 ?pwd=",
+      b.kind === "netdisk" && b.pwd === "5m3c" && /[?&]pwd=5m3c$/.test(b.url), JSON.stringify(b));
+    const c = lib.detectLink("pan.baidu.com/s/{{SECRET_kpngg83i}}#pwd=abcd");
+    ok("N3 没写协议头、提取码在 # 后面也能识别",
+      c.kind === "netdisk" && c.pwd === "abcd" && c.url === "https://pan.baidu.com/s/{{SECRET_kpngg83i}}?pwd=abcd", JSON.stringify(c));
+    ok("N4 其他网盘仍归 netdisk", lib.detectLink("https://pan.quark.cn/s/abcdef12345678").kind === "netdisk");
+    ok("N5 网盘走内嵌浏览器，不再丢给正文阅读视图",
+      /if \(link\.kind === "netdisk"\) \{\n\s+this\.urlInput\.value = link\.url;/.test(src)
+      && /this\.plugin\.isBaiduPlayUrl\(link\.url\)/.test(src)
+      && /this\.mountWebview\(link, startAt\);/.test(src)
+      && /if \(\["web", "weixin"\]\.includes\(link\.kind\)\) \{/.test(src));
+    ok("N6 内嵌播放器也有倍速：改的是 guest 里 <video>.playbackRate",
+      /this\.wvRateBtn = mk\(/.test(src)
+      && /if \(v\) v\.playbackRate = \$\{r\};/.test(src)
+      && /cycleWvRate\(\) \{/.test(src));
+  }
+
+  /* ---------------- N7. 网盘 HLS 播放列表改写 ---------------- */
+  {
+    const rewrite = new Function(`${sliceFn("rewriteHlsPlaylist")}\nreturn rewriteHlsPlaylist;`)();
+    const base = "https://pan.baidu.com/api/streaming?path=%2Fa.mp4&type=M3U8_AUTO_1080";
+    const wrap = (u) => "/hls?u=" + encodeURIComponent(u);
+    const text = [
+      "#EXTM3U",
+      "#EXT-X-TARGETDURATION:10",
+      "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"",
+      "seg1.ts",
+      "https://gzct06.baidupcs.com/video/x/2.ts",
+      "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",URI=\"https://yqall06.baidupcs.com/sub/srt\"",
+      "",
+      "#EXT-X-ENDLIST",
+    ].join("\n");
+    const out = rewrite(text, base, wrap);
+    const lines = out.split("\n");
+    ok("N7a 分片相对地址按 m3u8 的地址补全并改写",
+      lines[3] === "/hls?u=" + encodeURIComponent("https://pan.baidu.com/api/seg1.ts"), lines[3]);
+    ok("N7b 绝对分片地址照样改写",
+      lines[4] === "/hls?u=" + encodeURIComponent("https://gzct06.baidupcs.com/video/x/2.ts"), lines[4]);
+    ok("N7c 标签行保留，URI=\"…\" 里的地址也改写",
+      lines[2] === "#EXT-X-KEY:METHOD=AES-128,URI=\"/hls?u=" + encodeURIComponent("https://pan.baidu.com/api/key.bin") + "\""
+      && lines[5].startsWith("#EXT-X-MEDIA:") && lines[5].includes("/hls?u=https%3A%2F%2Fyqall06"), lines[2] + " | " + lines[5]);
+    ok("N7d 注释和空行原样保留", lines[0] === "#EXTM3U" && lines[6] === "" && lines[7] === "#EXT-X-ENDLIST");
+    ok("N7e 播放列表走本机 /hls，且 hls.js 是懒加载的外部资源",
+      /const hlsTarget = u\.searchParams\.get\("u"\)/.test(src)
+      && /rewriteHlsPlaylist\(body\.toString\("utf8"\), hlsTarget/.test(src)
+      && /async ensureHlsJs\(\)/.test(src)
+      && /hls\.light\.min\.js/.test(src));
+    // 网盘「在线播放」地址的路径在 hash 里，必须原样保留（N1~N3 那套「切 hash」会把路径切掉）
+    const dl = new Function(`${sliceFn("extractUrl")}\n${sliceFn("netdiskSite")}\n${sliceFn("netdiskShare")}\n${sliceFn("douyinIdOf")}\n${sliceFn("detectLink")}\nreturn { detectLink };`)();
+    const playUrl = "https://pan.baidu.com/play/video#/video?path=%2Fa%2Fb.mp4&t=0";
+    const play = dl.detectLink(playUrl);
+    ok("N8 play/video 地址识别为网盘且保留 #/video?path=…",
+      play.kind === "netdisk" && play.url === playUrl, JSON.stringify(play));
+    ok("N9 设置里有网盘开关和一句用法说明（合并到同一行小字）",
+      /netdiskNative: true/.test(src)
+      && /toggle\("play", "网盘视频用插件播放器直连", "netdiskNative",\n\s+"贴网盘分享链接/.test(src)
+      && /settings\.netdiskNative !== false/.test(src)
+      && /isBaiduPlayUrl\(link\.url\)\) \{ this\.tryNetdiskNative\(link, startAt, "play"\)/.test(src)
+      && /isBaiduShareUrl\(link\.url\)\) \{ this\.tryNetdiskNative\(link, startAt, "share"\)/.test(src)
+      && !/sub\("play", "网盘链接"/.test(src));
+    ok("N10 分享链接自动化：只认本人分享 + 同名视频文件，否则退回内嵌浏览器",
+      /async resolveBaiduShareToHls\(shareUrl, hintName, timeoutMs\)/.test(src)
+      && /b\.indexOf\('取消分享'\) >= 0/.test(src)
+      && /String\(f\.server_filename\) === \$\{JSON\.stringify\(name\)\}/.test(src)
+      && /if \(!hits\.length \|\| !hits\[0\]\.path\) return null;/.test(src)
+      && /isBaiduShareUrl\(url\) \{/.test(src)
+      && /文件\\s\*\[:：\]\\s\*\(\[\^\\n\\r\]\+\?/.test(src));
+  }
+
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }

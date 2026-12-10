@@ -9,6 +9,7 @@ _test/
 
 # 构建生成（pdf.js 打包资源，由 tools 脚本重新生成）
 pdfjs-bundle.b64
+.obsidian/
 
 # 构建产物：PDF 引擎包，作为 Release 资产单独上传（社区安装只认三个文件，引擎按需下载）
 pdfjs.pack

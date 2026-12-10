@@ -1,17 +1,17 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
- * Video Note Studio —— 一键同步脚本
+ * Video Note Studio 鈥斺€?涓€閿悓姝ヨ剼鏈?
  *
- * 开发目录：D:\video note studio
- * 安装目录：<vault>\.obsidian\plugins\video-note-studio
+ * 寮€鍙戠洰褰曪細D:\video note studio
+ * 瀹夎鐩綍锛?vault>\.obsidian\plugins\video-note-studio
  *
- * 用法：
- *   node deploy.mjs            # 复制到 Obsidian 插件目录
- *   node deploy.mjs --check    # 只做语法检查 + 校验文件齐全
+ * 鐢ㄦ硶锛?
+ *   node deploy.mjs            # 澶嶅埗鍒?Obsidian 鎻掍欢鐩綍
+ *   node deploy.mjs --check    # 鍙仛璇硶妫€鏌?+ 鏍￠獙鏂囦欢榻愬叏
  *
- * 说明：本插件没有构建步骤，main.js 就是产物；改完 main.js 后运行本脚本，
- * 再在 Obsidian 命令面板（Ctrl+P）搜「Reload app without saving」重载，
- * 或到 设置 → 第三方插件 里关闭再启用本插件。
+ * 璇存槑锛氭湰鎻掍欢娌℃湁鏋勫缓姝ラ锛宮ain.js 灏辨槸浜х墿锛涙敼瀹?main.js 鍚庤繍琛屾湰鑴氭湰锛?
+ * 鍐嶅湪 Obsidian 鍛戒护闈㈡澘锛圕trl+P锛夋悳銆孯eload app without saving銆嶉噸杞斤紝
+ * 鎴栧埌 璁剧疆 鈫?绗笁鏂规彃浠?閲屽叧闂啀鍚敤鏈彃浠躲€?
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -24,13 +24,13 @@ const manifest = JSON.parse(readFileSync(join(HERE, 'manifest.json'), 'utf8'));
 const PLUGIN_ID = manifest.id || 'video-note-studio';
 const TARGET = join(VAULT, '.obsidian', 'plugins', PLUGIN_ID);
 
-const FILES = ['manifest.json', 'main.js', 'styles.css', 'asr_bridge.py'];
-// pdf.js 引擎包（可选）：带上它，本机第一次开 PDF 就不用联网下载
+const FILES = ['manifest.json', 'main.js', 'styles.css', 'asr_bridge.py', 'hls.light.min.js'];
+// pdf.js 寮曟搸鍖咃紙鍙€夛級锛氬甫涓婂畠锛屾湰鏈虹涓€娆″紑 PDF 灏变笉鐢ㄨ仈缃戜笅杞?
 if (existsSync(join(HERE, 'pdfjs.pack'))) FILES.push('pdfjs.pack');
 
 const missing = FILES.filter((f) => !existsSync(join(HERE, f)));
 if (missing.length) {
-  console.error('缺少文件：', missing.join(', '));
+  console.error('缂哄皯鏂囦欢锛?, missing.join(', '));
   process.exit(1);
 }
 
@@ -39,14 +39,14 @@ if (process.argv.includes('--check')) {
     const st = statSync(join(HERE, f));
     console.log(`ok  ${f}  ${st.size} bytes`);
   }
-  console.log(`插件 id: ${PLUGIN_ID}  version: ${manifest.version}`);
+  console.log(`鎻掍欢 id: ${PLUGIN_ID}  version: ${manifest.version}`);
   process.exit(0);
 }
 
 mkdirSync(TARGET, { recursive: true });
 for (const f of FILES) {
   copyFileSync(join(HERE, f), join(TARGET, f));
-  console.log(`→ ${join(TARGET, f)}`);
+  console.log(`鈫?${join(TARGET, f)}`);
 }
-console.log(`\n已同步 ${FILES.length} 个文件到 ${TARGET}`);
-console.log('下一步：命令面板（Ctrl+P）搜「Reload app without saving」重载，或到 设置 → 第三方插件里关闭再启用 Video Note Studio');
+console.log(`\n宸插悓姝?${FILES.length} 涓枃浠跺埌 ${TARGET}`);
+console.log('涓嬩竴姝ワ細鍛戒护闈㈡澘锛圕trl+P锛夋悳銆孯eload app without saving銆嶉噸杞斤紝鎴栧埌 璁剧疆 鈫?绗笁鏂规彃浠堕噷鍏抽棴鍐嶅惎鐢?Video Note Studio');

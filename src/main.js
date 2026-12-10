@@ -2919,9 +2919,60 @@ function extractUrl(raw) {
   }
   const full = s.match(/https?:\/\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
   if (full) return full[0].replace(tail, "");
-  const bare = s.match(/(?:v\.douyin\.com|v\.iesdouyin\.com|www\.douyin\.com|douyin\.com|b23\.tv|bili2233\.cn|bilibili\.com|youtu\.be|youtube\.com)\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
+  const bare = s.match(/(?:v\.douyin\.com|v\.iesdouyin\.com|www\.douyin\.com|douyin\.com|b23\.tv|bili2233\.cn|bilibili\.com|youtu\.be|youtube\.com|pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
   if (bare) return `https://${bare[0].replace(tail, "")}`;
   return s.replace(tail, "");
+}
+
+/**
+ * 把 m3u8 里的每个地址改写成走本机代理的地址。
+ * hls.js 只需要连本机，跨域和 Cookie 都由 Node 侧代劳；相对地址按 baseUrl 解析。
+ */
+function rewriteHlsPlaylist(text, baseUrl, wrap) {
+  const abs = (raw) => {
+    try { return wrap(new URL(raw, baseUrl).href); } catch (e) { return raw; }
+  };
+  return String(text || "").split(/\r?\n/).map((line) => {
+    const s = line.trim();
+    if (!s) return line;
+    if (s.startsWith("#")) return s.replace(/URI="([^"]+)"/g, (m0, uri) => `URI="${abs(uri)}"`);
+    return abs(s);
+  }).join("\n");
+}
+
+/** 网盘站点名（用于卡片标题，没必要为它单独去抓页面） */
+function netdiskSite(url) {
+  const u = String(url || "");
+  if (/pan\.baidu\.com/i.test(u)) return "百度网盘";
+  if (/aliyundrive\.com|alipan\.com/i.test(u)) return "阿里云盘";
+  if (/pan\.quark\.cn/i.test(u)) return "夸克网盘";
+  if (/123pan\.com/i.test(u)) return "123 云盘";
+  if (/pan\.xunlei\.com/i.test(u)) return "迅雷云盘";
+  if (/cloud\.189\.cn/i.test(u)) return "天翼云盘";
+  return "网盘";
+}
+
+/**
+ * 网盘分享链接：把「提取码」统一挂到 ?pwd= 上。
+ * 百度分享页是 JS 列表页，正文抓不到；但 URL 上带 pwd 时它自己会解锁，
+ * 所以在链接里带上提取码就等于替用户点了一次「提交」。
+ * 提取码常见于：?pwd=abcd / #pwd=abcd / 分享文案里的「提取码：abcd」。
+ */
+function netdiskShare(raw) {
+  const text = String(raw || "");
+  const url = extractUrl(text) || text;
+  // 网盘的「在线播放」地址把文件路径放在 hash 里（#/video?path=…），不能像分享链接那样把 hash 切掉，
+  // 否则路径丢了，页面根本不知道要播哪个文件
+  const isPlay = /\/play\/video/i.test(url);
+  const m = /[?&#]pwd=([0-9a-zA-Z]{4,8})/i.exec(url)
+    || /(?:提取码|密码|pwd)\s*[:：=]?\s*([0-9a-zA-Z]{4,8})/i.exec(text);
+  const pwd = m ? m[1] : "";
+  // 分享文案里的「通过网盘分享的文件：xxx.mp4」直接给出文件名，省一次页面等待
+  const named = /文件\s*[:：]\s*([^\n\r]+?\.(?:mp4|mkv|mov|m4v|avi|ts|flv|webm))/i.exec(text);
+  const name = named ? named[1].trim() : "";
+  const clean = isPlay ? url : url.split("#")[0];
+  if (!pwd || /[?&]pwd=/i.test(clean)) return { url: clean, pwd, name };
+  return { url: `${clean}${clean.includes("?") ? "&" : "?"}pwd=${pwd}`, pwd, name };
 }
 
 /** 从抖音文案里挑一句像标题的（跳过纯链接行、去掉话题/艾特标签） */
@@ -2975,7 +3026,9 @@ function detectLink(raw) {
   if (/v\.douyin\.com|v\.iesdouyin\.com|b23\.tv|bili2233\.cn|bili22\.cn/.test(url)) return { kind: "short", id: "", url };
   if (/mp\.weixin\.qq\.com/.test(url)) return { kind: "weixin", id: "", url };
   if (/(pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)/.test(url)) {
-    return { kind: "netdisk", id: "", url };
+    // 传 raw 不是 url：提取码常常只写在分享文案里（「提取码：abcd」），不在链接上
+    const share = netdiskShare(raw);
+    return { kind: "netdisk", id: "", url: share.url, pwd: share.pwd, name: share.name };
   }
   if (/^[A-Za-z]:[\\/]/.test(url)) return { kind: "file", id: "", url };
   if (/\.(mp4|webm|mkv|mov|m4v|mp3|m4a|flac|wav|ogg)(\?|$)/i.test(url)) return { kind: "direct", id: "", url };
@@ -3149,6 +3202,7 @@ const DEFAULT_SETTINGS = {
   biliCookies: {},
   biliUser: null,
   webviewPages: true,
+  netdiskNative: true,   // 网盘「在线播放」地址走插件自绘播放器（关掉则一律内嵌浏览器）
   wvVolume: 1,
   douyinCookieHeader: "",
   douyinCookieAt: 0,
@@ -3499,7 +3553,8 @@ class VideoPlayerView extends ItemView {
     this.plugin.recordHabit("player-load");
     let link = detectLink(raw);
     // 抖音链接会被 detectLink 规范化成 https://www.douyin.com/video/<id>，这里不要用原始分享链接覆盖它
-    if (link.kind !== "douyin") link.url = link.kind === "file" ? raw : extractUrl(raw);
+    // 网盘链接同上：detectLink 已经把提取码拼进 ?pwd=，覆盖回原链接会丢提取码
+    if (link.kind !== "douyin" && link.kind !== "netdisk") link.url = link.kind === "file" ? raw : extractUrl(raw);
     if (link.kind === "file") {
       const f = this.app.vault.getAbstractFileByPath(normalizePath(raw));
       if (f instanceof TFile) return this.loadFile(f, startAt);
@@ -4135,10 +4190,64 @@ class VideoPlayerView extends ItemView {
     } catch (e) { /* 元数据拿不到不影响播放 */ }
   }
 
+  /**
+   * 网盘在线播放地址 → 插件自绘播放器：
+   * 隐藏 webview 跑一次播放页拿到 m3u8 → 经本机 /hls 代理 → hls.js 喂给 <video>。
+   * 成功的话倍速/进度/时间戳/转写和本地文件完全一样；失败退回内嵌浏览器。
+   */
+  async tryNetdiskNative(link, startAt, kind) {
+    this.setStatus("解析网盘播放流…");
+    const mode = kind || "play";
+    this.showStageHint(mode === "share"
+      ? "网盘分享链接：先看是不是你自己的分享，再在你网盘里找到这个文件取播放地址…"
+      : "网盘播放页：正在取播放地址（要跑一次百度页面）…");
+    const token = (this._netdiskToken = (this._netdiskToken || 0) + 1);
+    try {
+      let minted = null;
+      let title = "";
+      if (mode === "share") {
+        // 只有本人的分享才能在自己网盘里定位到原文件；不是就返回 null，退回内嵌浏览器
+        const hit = await this.plugin.resolveBaiduShareToHls(link.url, link.name);
+        if (token !== this._netdiskToken || this.link !== link) return;
+        if (!hit) throw new Error("这条分享不是你自己的（或找不到同名文件），只能在内嵌浏览器里看");
+        minted = { url: hit.playlistUrl, text: hit.text };
+        title = hit.name;
+      } else {
+        if (!this.plugin.baiduPlayPath(link.url)) throw new Error("这个网盘地址里没有文件路径（#/video?path=…）");
+        minted = await this.plugin.mintBaiduHls(link.url);
+        if (token !== this._netdiskToken || this.link !== link) return;
+      }
+      if (!minted || !minted.text) throw new Error("没取到播放地址（这个账号可能没有该文件的播放权限）");
+      const src = await this.plugin.publishHls(minted.url, minted.text);
+      // 标题用文件名：fetchMeta 对网盘只能给个占位名（页面是 JS 壳）
+      if (!title) title = this.plugin.baiduPlayPath(link.url).split("/").pop() || "";
+      if (!title) title = link.title || "网盘视频";
+      link.mediaUrl = minted.url;
+      link.title = title;
+      this.updateMeta(link);
+      this.mountNativePlayer(src, { startAt, title, hls: true });
+      this.setStatus(mode === "share" ? "网盘直连播放（分享链接）" : "网盘直连播放");
+      this.loadSummaryPanel().catch(() => {});
+    } catch (e) {
+      if (token !== this._netdiskToken || this.link !== link) return;
+      // 不是本人分享这种「正常回落」不用报错打扰，直接进内嵌浏览器
+      if (mode !== "share") new Notice(`网盘直连播放失败：${(e && e.message) || e}`, 9000);
+      this.mountWebview(link, startAt);
+    }
+  }
+
+  /** 播放器占据舞台时的单行提示（原生播放器没有 webview 那行 hint） */
+  showStageHint(text) {
+    if (!this.stage) return;
+    this.webviewWarnEl = this.stage.createDiv({ cls: "vns-webview-hint", text });
+  }
+
   attach(link, startAt) {
     this.link = link;
     this.notePath = null;
     this.lastKnownTime = 0;
+    this._netdiskToken = (this._netdiskToken || 0) + 1;   // 作废上一次还没回来的网盘取流
+    this.destroyHls();
     if (this.timer) clearInterval(this.timer);
     this.destroyPlayerChrome();
     this.resetStageAspect();
@@ -4188,7 +4297,22 @@ class VideoPlayerView extends ItemView {
       return;
     }
 
-    if (["web", "weixin", "netdisk"].includes(link.kind)) {
+    // 网盘分享页是 JS 渲染的文件列表，没有「正文」可读：抓 HTML 只会得到空壳，
+    // 所以不走阅读视图，直接进内嵌浏览器（链接里已带 ?pwd=，页面会自己解锁）
+    if (link.kind === "netdisk") {
+      this.urlInput.value = link.url;
+      // 网盘自己的「在线播放」地址（/play/video#/video?path=…）：能换成 HLS 就进插件播放器，
+      // 拿不到再退回内嵌浏览器。分享链接没有权限直接取流，仍然走内嵌浏览器。
+      if (this.plugin.settings.netdiskNative !== false) {
+        if (this.plugin.isBaiduPlayUrl(link.url)) { this.tryNetdiskNative(link, startAt, "play"); return; }
+        if (this.plugin.isBaiduShareUrl(link.url)) { this.tryNetdiskNative(link, startAt, "share"); return; }
+      }
+      this.mountWebview(link, startAt);
+      this.loadSummaryPanel().catch(() => {});
+      return;
+    }
+
+    if (["web", "weixin"].includes(link.kind)) {
       this.urlInput.value = link.url;
       // 默认只显示正文；想要原网页就在设置里切回「原网页」
       // 从笔记里点 source 进来时强制正文（opts.reader），不受设置影响
@@ -4467,7 +4591,9 @@ class VideoPlayerView extends ItemView {
     const url = link.url;
     link.url = url;
     this.stage.addClass("is-webview");
-    const hint = "网页加载中（内嵌浏览器，可播放被 iframe 拦截的视频）…";
+    const hint = link.kind === "netdisk"
+      ? `${netdiskSite(url)}分享页加载中（链接里带提取码时会自动解锁；点视频文件即可播放，需要登录就在页面里登录一次）…`
+      : "网页加载中（内嵌浏览器，可播放被 iframe 拦截的视频）…";
     this.webviewWarnEl = this.stage.createDiv({ cls: "vns-webview-hint", text: hint });
     this.webviewEl = this.plugin.createDouyinWebview(this.stage, url, link.kind);
     this.webviewEl.addEventListener("did-fail-load", (ev) => {
@@ -4480,13 +4606,75 @@ class VideoPlayerView extends ItemView {
       setTimeout(() => this.installWebviewKeys(), 1200);
       setTimeout(() => this.applySavedVolume(), 2500);
       this.onWebviewReady(link, startAt);
+      if (link.kind === "netdisk") this.installNetdiskAssist(link);
+      // 页面每次加载/跳转都会新建 <video>，倍速要重新补一次
+      const savedRate = Number(this.plugin.settings.playRate) || 1;
+      if (Math.abs(savedRate - 1) > 0.01) setTimeout(() => this.applyWvRate(savedRate), 2200);
     });
     this.webviewEl.addEventListener("did-finish-load", () => {
       this.installWebviewKeys();
+      if (link.kind === "netdisk") this.installNetdiskAssist(link);
     });
     this.mountWebviewControls();
     this.startTick(1000);
     this.updateClock();
+  }
+
+  /**
+   * 网盘分享页小修补（目前针对百度）：
+   *  1) 页面点视频/文件是 window.open 新窗口，Electron webview 里会被拦掉 —— 改成当前页跳转，
+   *     这样预览播放器能留在 webview 里，后面的 <video> 轮询才拿得到地址。
+   *  2) 万一还停在「请输入提取码」，替用户把 pwd 填上并提交（URL 带 ?pwd= 时百度通常自己会做）。
+   *  3) 顺手把分享名读回来当标题，免得标题栏只有一串分享码。
+   */
+  installNetdiskAssist(link) {
+    if (!this.webviewEl || !/pan\.baidu\.com/i.test(link.url)) return;
+    const code = JSON.stringify(link.pwd || "");
+    const js = `(() => {
+      if (!window.__vnsNetdisk) {
+        window.__vnsNetdisk = 1;
+        const rawOpen = window.open;
+        window.open = function (u) {
+          if (typeof u === 'string' && u) { location.href = u; return null; }
+          return rawOpen ? rawOpen.apply(window, arguments) : null;
+        };
+        document.addEventListener('click', (e) => {
+          const a = e.target && e.target.closest ? e.target.closest('a[target=_blank]') : null;
+          if (a && a.href) { e.preventDefault(); location.href = a.href; }
+        }, true);
+      }
+      const pwd = ${code};
+      const inp = document.querySelector('#accessCode, input[type=password]');
+      if (inp && pwd && !inp.value) {
+        inp.value = pwd;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        const btn = document.querySelector('#submitBtn, .g-submit, input[type=submit]');
+        if (btn) btn.click();
+      }
+      const el = document.querySelector('.share-name, .filename');
+      return JSON.stringify({
+        name: el ? (el.textContent || '').trim().slice(0, 80) : '',
+        pwdBox: !!document.querySelector('#accessCode, input[type=password]'),
+        // 只认真有画面的 <video>：百度所有者视图里那个空壳 <video> 不能算「找到播放器」
+        video: Array.from(document.querySelectorAll('video')).some((x) => x.videoWidth > 0),
+      });
+    })()`;
+    const tick = async () => {
+      if (!this.webviewEl || this.link !== link) return;
+      const raw = await this.webviewExec(js);
+      if (!raw) return;
+      try {
+        const st = JSON.parse(raw);
+        const placeholder = `${netdiskSite(link.url)}分享`;
+        if (st.name && this.link && (!this.link.title || this.link.title === placeholder)) {
+          this.link.title = st.name;
+          this.updateMeta(this.link);
+        }
+        if (this.webviewWarnEl && st.video) this.webviewWarnEl.setText("找到播放器：可以直接打时间戳 / 生成笔记");
+      } catch (e) { /* 页面还没渲染好 */ }
+    };
+    [0, 800, 2000, 4000].forEach((d) => setTimeout(tick, d));
   }
 
   /** 统一定时器入口：重复挂载时先清掉旧的，避免多个 interval 同时 tick */
@@ -4534,10 +4722,13 @@ class VideoPlayerView extends ItemView {
         setTimeout(poll, 900);
       } else {
         if (link.kind === "douyin") this.plugin.harvestDouyinCookies(wv).catch(() => {});
+        if (!(st && st.hasVideo)) this.setStatus("没找到可播放的画面");
         if (this.webviewWarnEl) {
-          this.webviewWarnEl.setText(st && st.hasVideo
-            ? "有播放器但还没拿到地址：点一下画面里的播放键试试"
-            : "页面已加载（没找到 <video>）：视频可能需要登录或点播放");
+          this.webviewWarnEl.setText(link.kind === "netdisk"
+            ? "没拿到能播的流：百度对未登录只给 90 秒试看，登录成分享者本人时又只给「管理视图」。要看完整版先「保存到网盘」，再从网盘打开或下载到本地播放"
+            : (st && st.hasVideo
+              ? "有播放器但还没拿到地址：点一下画面里的播放键试试"
+              : "页面已加载（没找到 <video>）：视频可能需要登录或点播放"));
         }
       }
     };
@@ -4732,6 +4923,10 @@ class VideoPlayerView extends ItemView {
     setCtlIcon(this.wvMuteBtn, "volume-2");
     this.wvVolSlider = this.makeVolTrack(volWrap, (pct) => this.webviewSetVolume(pct / 100));
     this.wvVolLabel = null;   // 数字显示在浮层内，不再需要旁边横排标签
+    // 倍速：百度/抖音页面的播放器只认 guest 里的 playbackRate，按钮改了它就等于换了统一播放器的倍速
+    const savedRate = Number(this.plugin.settings.playRate) || 1;
+    this.wvRate = savedRate;
+    this.wvRateBtn = mk(savedRate.toFixed(savedRate % 1 === 0 ? 1 : 2) + "x", "播放速度", () => this.cycleWvRate());
     this.wvStateTimer = setInterval(() => this.syncWebviewState(), 800);
     this.bindWebviewKeys();
   }
@@ -4875,6 +5070,38 @@ class VideoPlayerView extends ItemView {
     setTimeout(() => this.syncWebviewState(), 120);
   }
 
+  /**
+   * 倍速：内嵌页面里的播放器（百度 HLS / 抖音 MSE）都认 <video>.playbackRate，
+   * 直接改 guest 里那个元素就行，不用把流搬进插件自己的播放器。
+   */
+  applyWvRate(next) {
+    const r = Math.min(4, Math.max(0.25, Number(next) || 1));
+    this.wvRate = r;
+    if (this.wvRateBtn) this.wvRateBtn.setText(`${r.toFixed(r % 1 === 0 ? 1 : 2)}x`);
+    this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) v.playbackRate = ${r}; return 1; })()`);
+    // 百度网盘这类页面会把 playbackRate 钉死在 1（自己的 ratechange 立刻重置，反打也压不住），
+    // 所以回读一次：没生效就把按钮改回实际值并说明，别让按钮骗人
+    clearTimeout(this._wvRateCheck);
+    this._wvRateCheck = setTimeout(async () => {
+      const raw = await this.webviewExec(`(() => { ${this.webviewPickVideo()} return v ? String(v.playbackRate) : ''; })()`);
+      const real = Number(raw);
+      if (!Number.isFinite(real) || Math.abs(real - r) < 0.01) return;
+      this.wvRate = real;
+      if (this.wvRateBtn) this.wvRateBtn.setText(`${real.toFixed(real % 1 === 0 ? 1 : 2)}x`);
+      this.plugin.settings.playRate = real;
+      new Notice("这个页面的播放器锁死了倍速，改不动（百度网盘就是这样）");
+    }, 700);
+  }
+
+  cycleWvRate() {
+    const rates = [1, 1.25, 1.5, 2, 0.75];
+    const cur = Number(this.wvRate) || 1;
+    const idx = rates.findIndex((r) => Math.abs(r - cur) < 0.01);
+    this.applyWvRate(rates[(idx + 1) % rates.length]);
+    this.plugin.settings.playRate = this.wvRate;
+    try { this.plugin.saveSettings(); } catch (e) { /* ignore */ }
+  }
+
   mountIframe(src) {
     if (!src) return;
     this.iframeEl = this.stage.createEl("iframe", {
@@ -4885,6 +5112,34 @@ class VideoPlayerView extends ItemView {
   }
 
   /** 原生播放器：视频 + 可选独立音轨（DASH）+ 自绘控制条 */
+  /** 网盘 HLS：hls.js 接管 <video>（切播放源/关播放器时记得 destroy，否则分片请求不会停） */
+  async attachHls(src) {
+    try {
+      const Hls = await this.plugin.ensureHlsJs();
+      if (!this.videoEl) return;
+      this.destroyHls();
+      const hls = new Hls({ enableWorker: false, maxBufferLength: 30, backBufferLength: 60 });
+      this.hls = hls;
+      hls.on(Hls.Events.ERROR, (ev, data) => {
+        if (!data || !data.fatal) return;
+        console.debug("[vns] HLS 致命错误", data.type, data.details);
+        this.destroyHls();
+        if (this.playerMsg) { this.playerMsg.removeClass("is-hidden"); this.playerMsg.setText("网盘播放中断：地址过期，重新打开这个链接会重新取流"); }
+        this.setStatus("网盘播放中断（地址过期）");
+      });
+      hls.loadSource(src);
+      hls.attachMedia(this.videoEl);
+    } catch (e) {
+      // 只是退路：内核自己就能放 HLS 的时候不该打扰用户
+      console.debug("[vns] hls.js 不可用：", (e && e.message) || e);
+      this.setStatus("网盘直连播放（本机内核）");
+    }
+  }
+
+  destroyHls() {
+    if (this.hls) { try { this.hls.destroy(); } catch (e) { /* ignore */ } this.hls = null; }
+  }
+
   mountNativePlayer(videoSrc, opts) {
     opts = opts || {};
     this.destroyPlayerChrome();
@@ -4898,6 +5153,17 @@ class VideoPlayerView extends ItemView {
     // 不能无条件加：直连 CDN 时若对方不给 ACAO，加了这个视频本身就加载不出来。
     if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/i.test(String(videoSrc))) this.videoEl.crossOrigin = "anonymous";
     this.videoEl.src = videoSrc;
+    // 网盘直连：新版内核（Chromium 120+）自带 HLS，直接能把 m3u8 喂给 <video>；
+    // 老内核报了错再退到 hls.js（MSE），避免重复解码
+    if (opts.hls) {
+      this._hlsFallbackTried = false;
+      this.videoEl.addEventListener("error", () => {
+        if (this._hlsFallbackTried) return;
+        this._hlsFallbackTried = true;
+        try { this.videoEl.removeAttribute("src"); this.videoEl.load(); } catch (e) { /* ignore */ }
+        this.attachHls(videoSrc);
+      }, { once: true });
+    }
     if (opts.poster) this.videoEl.setAttribute("poster", opts.poster);
     this._nativeOpts = opts;
     if (opts.title) this.videoEl.title = opts.title;
@@ -7502,7 +7768,8 @@ display() {
     const noteGroup = mount;
     // 收件箱目录行加折叠箭头：所有「笔记存哪儿」的目录都收进展开区。
     // 展开区必须与该行同级、紧跟其后：放进行内会被 .setting-item 的 flex 拉到行的右侧。
-    const inboxSetting = text("note", "收件箱目录", "inboxFolder", "", "Clippings");
+    // 收件箱目录行只留标题 + 「更多目录」开关（用户要求去掉行内的输入框；inboxFolder 仍按默认 Clippings 生效）
+    const inboxSetting = new Setting(sec("note")).setName("收件箱目录");
     const inboxRow = rowEl(inboxSetting);
     inboxRow.addClass("vns-dir-row");
     const inboxFold = noteGroup.createEl("div", { cls: "vns-env-fold vns-inbox-fold" });
@@ -7515,7 +7782,7 @@ display() {
     }
     inboxFold.style.display = "none";
     // 展开开关：span + role=button + tabIndex（与收藏墙标题同一套写法），Tab 能到、Enter/空格能触发、
-    // 展开状态同步给读屏；放在控件区输入框左侧——输入框仍在最右，展开区各行输入框右缘与它对齐
+    // 展开状态同步给读屏；行内唯一的控件就是它，展开区各行输入框右缘与它对齐
     const setInboxOpen = (open) => {
       inboxFold.classList.toggle("is-open", open);
       inboxFold.style.display = open ? "" : "none";
@@ -7524,7 +7791,8 @@ display() {
       inboxBtn.setAttribute("aria-label", open ? "收起更多目录" : "展开更多目录");
     };
     const inboxCtl = inboxSetting.controlEl;
-    const inboxBtn = inboxCtl.createSpan({ cls: "vns-env-fold-btn vns-inbox-fold-btn" });
+    // 与「B站登录情况」的「更多设置」开关同一套样式（vns-env-fold-btn 基础类，无专属覆盖）
+    const inboxBtn = inboxCtl.createSpan({ cls: "vns-env-fold-btn vns-platform-fold-btn" });
     inboxBtn.setAttribute("role", "button");
     inboxBtn.tabIndex = 0;
     inboxBtn.setAttribute("aria-expanded", "false");
@@ -7775,6 +8043,12 @@ display() {
 
 
     toggle("play", "普通网页用内嵌浏览器打开", "webviewPages", "");
+
+    // ---------- ④ 网盘链接（百度网盘） ----------
+    // 用法与开关合在一行小字里：用户只想知道「贴链接就行」
+    toggle("play", "网盘视频用插件播放器直连", "netdiskNative",
+      "贴网盘分享链接（含提取码）即可：自己的分享直接在这里完整播放（倍速、拖动、时间戳、转写都可用），别人的分享改用内嵌浏览器（未登录 90 秒试看）。"
+      + "也可以贴网盘在线播放时地址栏的链接，存进笔记 source；关闭则一律用内嵌浏览器里的百度播放器。");
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放） ----------
     sub("play", "PDF 与阅读器", "");    new Setting(sec("play")).setName("PDF 打开方式")
@@ -13533,6 +13807,257 @@ class VideoNoteStudio extends Plugin {
    * 只监听 127.0.0.1；CDN 只放行已知域名，本地文件只放行本次会话里确实打开过的路径；
    * 上游一律用 Node 的 http/https/fs（浏览器的 fetch 不允许设置 Referer）。
    */
+  /**
+   * 百度网盘的「在线播放」页：pan.baidu.com/play/video#/video?path=<文件绝对路径>
+   * 这种地址里只有路径、没有任何 token，所以可以永久存进笔记；
+   * 每次打开时再拿登录态去换当次有效的 HLS 播放地址。
+   */
+  isBaiduPlayUrl(url) {
+    return /^https?:\/\/pan\.baidu\.com\/play\/video/i.test(String(url || ""));
+  }
+
+  /** 百度分享链接（/s/xxx 或 /share/init?surl=xxx） */
+  isBaiduShareUrl(url) {
+    return /^https?:\/\/pan\.baidu\.com\/(s\/|share\/init)/i.test(String(url || ""));
+  }
+
+  /**
+   * 等隐藏 webview 的这次导航就绪。
+   * 直接轮询 executeJavaScript 有个坑：guest 还没接上时它**永不 settle**，
+   * 每次 3s 超时白等，冷启动第一次尤其明显（表现为「第一次总是失败，第二次就好」）。
+   */
+  waitWebviewNav(wv, ms) {
+    return new Promise((resolve) => {
+      let done = false;
+      const ok = () => {
+        if (done) return;
+        done = true;
+        try { wv.removeEventListener("dom-ready", ok); wv.removeEventListener("did-finish-load", ok); } catch (e) { /* ignore */ }
+        resolve();
+      };
+      try { wv.addEventListener("dom-ready", ok); wv.addEventListener("did-finish-load", ok); } catch (e) { /* ignore */ }
+      setTimeout(ok, Math.max(4000, Number(ms) || 9000));
+    });
+  }
+
+  /**
+   * 只有一条分享链接时也能直连插件播放器——前提是「这是你自己的分享」：
+   * 解锁分享页 → 从页面标题拿到文件名 → 在你自己网盘里按名字找到同一个文件 → 再按 play/video 取 HLS。
+   * 任何一步不确定（不是本人的分享、找不到同名文件、同名的有多个）就返回 null，让上层退回内嵌浏览器，
+   * 绝不猜一个可能不一样的视频。
+   */
+  async resolveBaiduShareToHls(shareUrl, hintName, timeoutMs) {
+    if (typeof document === "undefined") throw new Error("当前环境不能渲染网页");
+    const budget = Math.max(15000, Number(timeoutMs) || 45000);
+    const box = document.createElement("div");
+    box.className = "vns-hidden-wv";
+    document.body.appendChild(box);
+    const wv = document.createElement("webview");
+    wv.setAttribute("partition", WEB_PARTITION);
+    wv.setAttribute("webpreferences", "backgroundThrottling=false");
+    wv.setAttribute("useragent", BROWSER_UA);
+    wv.style.width = "100%";
+    wv.style.height = "100%";
+    box.appendChild(wv);
+    const inFrame = (js) => wv.executeJavaScript(js, true).catch(() => "");
+    const inTime = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(""), ms))]);
+    const deadline = Date.now() + budget;
+    try {
+      const nav = this.waitWebviewNav(wv, 12000);
+      wv.setAttribute("src", shareUrl);
+      await nav;
+      // 1) 页面加载完：标题里带文件名，且能看到「取消分享」（只有分享者本人会看到）
+      // 分享文案里已经给了文件名时就不用等标题（省两秒）
+      let name = String(hintName || "").trim();
+      let ownerView = false;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 900));
+        const raw = await inTime(inFrame(
+          "(() => { const t = document.title || ''; const b = (document.body && document.body.innerText) || '';"
+          + " return JSON.stringify({ t, owner: b.indexOf('取消分享') >= 0, body: b.slice(0, 400) }); })()"), 3500);
+        if (!raw) continue;
+        let st = null;
+        try { st = JSON.parse(raw); } catch (e) { st = null; }
+        if (!st) continue;
+        // 百度把标题写成「<文件名>_免费高速下载|百度网盘-分享无限制」，先把后缀剥掉再取文件名
+        const titleRaw = String(st.t || "").replace(/[_|]\s*(免费高速下载|百度网盘)[\s\S]*$/i, "").trim();
+        const cand = titleRaw || String(st.body || "").trim();
+        const m = /([^\s/\\][^\n\r/\\]*\.(?:mp4|mkv|mov|m4v|avi|ts|flv|webm))$/i.exec(cand)
+          || /([^\s/\\][^\n\r/\\]*\.(?:mp4|mkv|mov|m4v|avi|ts|flv|webm))/i.exec(cand);
+        if (m) name = m[1];
+        ownerView = !!st.owner;
+        if (name && ownerView) break;
+      }
+      if (!name || !ownerView) return null;
+      // 2) 在自己网盘里按文件名找（只认同名的视频文件）
+      const found = await inTime(inFrame(
+        `fetch('/api/search?dir=%2F&recursion=1&key=' + encodeURIComponent(${JSON.stringify(name)})
+          + '&web=1&app_id=250528&channel=chunlei&clienttype=0', { credentials: 'include' })
+          .then((r) => r.json()).then((j) => JSON.stringify({
+            errno: j.errno,
+            files: (j.list || []).filter((f) => !f.isdir && String(f.server_filename) === ${JSON.stringify(name)})
+              .sort((a, b) => (b.size || 0) - (a.size || 0))
+              .map((f) => ({ path: f.path, size: f.size })),
+          })).catch(() => '')`), 12000);
+      let hits = [];
+      try { hits = (JSON.parse(found || "{}").files) || []; } catch (e) { hits = []; }
+      if (!hits.length || !hits[0].path) return null;
+      // 3) 用 play/video 地址取 HLS（和手动贴链接走的是同一条路）
+      const playUrl = `https://pan.baidu.com/play/video#/video?path=${encodeURIComponent(hits[0].path)}&t=0`;
+      // 这里只是 hash 变化，dom-ready 不一定再触发，所以不等导航、直接轮询它自己发出的 streaming 请求
+      wv.setAttribute("src", playUrl);
+      const playlistUrl = await (async () => {
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 800));
+          const got = await inTime(inFrame(
+            "(() => { const e = performance.getEntriesByType('resource').filter((x) => /\\/api\\/streaming/.test(x.name));"
+            + " const big = e.filter((x) => (x.transferSize || 0) > 4000);"
+            + " return (big.length ? big[big.length - 1] : e[e.length - 1] || {}).name || ''; })()"), 3000);
+          if (got && /\/api\/streaming/.test(got)) return got;
+        }
+        return "";
+      })();
+      if (!playlistUrl) return null;
+      // 列表可能有 1MB 多（带字幕轨），给足时间；冷启动这一次尤其慢
+      const text = await inTime(inFrame(
+        `fetch(${JSON.stringify(playlistUrl)}, { credentials: 'include' }).then((r) => r.text())
+          .then((t) => (t.slice(0, 7) === '#EXTM3U' ? t : '')).catch(() => '')`), 20000);
+      if (!text || text.indexOf("#EXTM3U") !== 0) return null;
+      return { playUrl, playlistUrl, text, name };
+    } finally {
+      try { wv.remove(); } catch (e) { /* ignore */ }
+      try { box.remove(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  /** 取 play/video 地址里的文件绝对路径 */
+  baiduPlayPath(url) {
+    const raw = String(url || "");
+    const i = raw.indexOf("path=");
+    if (i < 0) return "";
+    const tail = raw.slice(i + 5).split("&")[0];
+    try { return decodeURIComponent(tail); } catch (e) { return tail; }
+  }
+
+  /** 网盘登录态 Cookie（persist:vns-web 分区），5 分钟内复用 */
+  async baiduCookieHeader() {
+    const now = Date.now();
+    if (this._baiduCookie && this._baiduCookieAt && now - this._baiduCookieAt < 5 * 60 * 1000) return this._baiduCookie;
+    try {
+      const remote = require("electron").remote;
+      const ses = remote.session.fromPartition(WEB_PARTITION);
+      const list = await ses.cookies.get({ domain: ".baidu.com" });
+      const header = (list || []).map((c) => `${c.name}=${c.value}`).join("; ");
+      this._baiduCookie = header;
+      this._baiduCookieAt = now;
+      return header;
+    } catch (e) {
+      return this._baiduCookie || "";
+    }
+  }
+
+  /**
+   * 网盘播放地址必须现算：/api/streaming 的 sign / jsToken 是页面 JS 给的。
+   * 所以开一个隐藏 webview 跑一次播放页，等它自己请求出 m3u8 就把它捞回来，页面随即销毁。
+   */
+  async mintBaiduHls(url, timeoutMs) {
+    if (typeof document === "undefined") throw new Error("当前环境不能渲染网页");
+    const budget = Math.max(9000, Number(timeoutMs) || 25000);
+    const box = document.createElement("div");
+    box.className = "vns-hidden-wv";
+    document.body.appendChild(box);
+    const wv = document.createElement("webview");
+    wv.setAttribute("partition", WEB_PARTITION);
+    wv.setAttribute("webpreferences", "backgroundThrottling=false");
+    wv.setAttribute("useragent", BROWSER_UA);
+    wv.style.width = "100%";
+    wv.style.height = "100%";
+    box.appendChild(wv);
+    const read = () => wv.executeJavaScript(
+      "(() => { const e = performance.getEntriesByType('resource').filter((x) => /\\/api\\/streaming/.test(x.name));"
+      + " const big = e.filter((x) => (x.transferSize || 0) > 4000);"
+      + " return (big.length ? big[big.length - 1] : e[e.length - 1] || {}).name || ''; })()", true).catch(() => "");
+    // executeJavaScript 在 guest 还没接上时可能永不 settle：每次读都要单独限时，
+    // 否则 while 循环会永远停在这里，finally 也执行不到，隐藏 webview 反而泄漏
+    // executeJavaScript 在 guest 还没接上时可能永不 settle：每次读都要单独限时，
+    // 否则 while 循环会永远停在这里，finally 也执行不到，隐藏 webview 反而泄漏
+    const readInTime = (ms) => Promise.race([read(), new Promise((r) => setTimeout(() => r(""), ms))]);
+    const readText = (u) => wv.executeJavaScript(
+      `fetch(${JSON.stringify(u)}, { credentials: 'include' }).then((r) => r.text()).then((t) => (t.slice(0, 7) === '#EXTM3U' ? t : '')).catch(() => '')`, true).catch(() => "");
+    try {
+      const nav = this.waitWebviewNav(wv, 12000);
+      wv.setAttribute("src", url);
+      await nav;
+      const started = Date.now();
+      while (Date.now() - started < budget) {
+        await new Promise((r) => setTimeout(r, 800));
+        const found = await readInTime(3000);
+        if (found && /\/api\/streaming/.test(found)) {
+          // 列表文本必须在页面里取（签名绑会话；服务端拿去是 errno -6），分片则不需要 Cookie
+          const text = await Promise.race([readText(found), new Promise((r) => setTimeout(() => r(""), 8000))]);
+          if (text && text.indexOf("#EXTM3U") === 0) return { url: found, text };
+        }
+      }
+      return null;
+    } finally {
+      try { wv.remove(); } catch (e) { /* ignore */ }
+      try { box.remove(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  /** 把网盘 m3u8 变成本机可播地址（走 ensureMediaProxy 的 /hls） */
+  async hlsProxyUrl(target) {
+    await this.ensureMediaProxy();
+    const port = this._mediaProxyPort;
+    if (!port || !this._proxyToken) throw new Error("本机媒体服务没起来");
+    return `http://127.0.0.1:${port}/hls?t=${this._proxyToken}&u=${encodeURIComponent(target)}`;
+  }
+
+  /** 把页面里取到的播放列表文本交给本机服务，拿回一个本机播放列表地址 */
+  async publishHls(base, text) {
+    await this.ensureMediaProxy();
+    const port = this._mediaProxyPort;
+    if (!port || !this._proxyToken) throw new Error("本机媒体服务没起来");
+    const res = await fetch(`http://127.0.0.1:${port}/hls/put?t=${this._proxyToken}`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ base, text }),
+    });
+    const j = await res.json().catch(() => null);
+    if (!j || !j.key) throw new Error("播放列表提交失败");
+    return `http://127.0.0.1:${port}/hls?t=${this._proxyToken}&k=${j.key}`;
+  }
+
+  /** 懒加载 hls.js（随插件目录一起分发，和 pdfjs.pack 一样属于外部资源） */
+  async ensureHlsJs() {
+    if (this._hlsLib) return this._hlsLib;
+    if (!this._hlsLoading) {
+      this._hlsLoading = (async () => {
+        const dir = this.manifest && this.manifest.dir;
+        if (!dir) throw new Error("拿不到插件目录，找不到 hls.js");
+        let code = "";
+        try {
+          code = await this.app.vault.adapter.read(`${dir}/hls.light.min.js`);
+        } catch (e) {
+          throw new Error("缺少 hls.light.min.js（插件目录里没这个文件）");
+        }
+        // 直接按 UMD 跑：库里会看 module/exports，赋值落在我们传进去的对象上。
+        // 别用 Object.create(window) 做沙箱——Window 的 window 属性是只读的，赋值直接抛。
+        const mod = { exports: {} };
+        const factory = new Function("module", "exports",
+          `${code}\n;return (module.exports && (module.exports.Hls || module.exports.default)) || (typeof Hls !== "undefined" ? Hls : null);`);
+        const Hls = factory(mod, mod.exports);
+        try { delete window.Hls; } catch (e) { /* 清掉库顺手挂到全局的那份 */ }
+        if (!Hls || typeof Hls.isSupported !== "function" || !Hls.isSupported()) {
+          throw new Error("这个内核不支持 HLS（MSE 不可用）");
+        }
+        this._hlsLib = Hls;
+        return Hls;
+      })().finally(() => { this._hlsLoading = null; });
+    }
+    return this._hlsLoading;
+  }
+
   async ensureMediaProxy() {
     if (this._mediaProxy) {
       if (this._mediaProxyReady) await this._mediaProxyReady.catch(() => {});
@@ -13542,8 +14067,10 @@ class VideoNoteStudio extends Plugin {
     const httpsMod = require("https");
     const fsMod = nodeFs;
     const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
-    const allowed = /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net|douyinvod\.com|bytecdn\.cn|byteimg\.com|douyinpic\.com|ibytedtos\.com|amemv\.com|snssdk\.com|douyin\.com)$/i;
-    const refererFor = (host) => (/bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com" : "https://www.douyin.com");
+    const allowed = /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net|douyinvod\.com|bytecdn\.cn|byteimg\.com|douyinpic\.com|ibytedtos\.com|amemv\.com|snssdk\.com|douyin\.com|pcs\.baidu\.com|baidupcs\.com|pan\.baidu\.com)$/i;
+    const refererFor = (host) => (/bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com"
+      : /baidu/i.test(host) ? "https://pan.baidu.com"
+      : "https://www.douyin.com");
     this._localAllowed = this._localAllowed || new Set();
     // 会话级随机令牌：别的网页即使扫到端口，没有令牌也读不到内容
     if (!this._proxyToken) this._proxyToken = require("crypto").randomBytes(24).toString("hex");
@@ -13561,12 +14088,14 @@ class VideoNoteStudio extends Plugin {
     const deny = (res, code, why) => {
       try { res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); res.end(why); } catch (e) { /* ignore */ }
     };
-    const upstream = (target, range) => new Promise((resolve, reject) => {
+    const upstream = (target, range, cookie) => new Promise((resolve, reject) => {
       const t = new URL(target);
       const mod = t.protocol === "http:" ? httpMod : httpsMod;
       const ref = refererFor(t.hostname);
       const headers = { "User-Agent": UA, Referer: ref + "/", Origin: ref, Accept: "*/*" };
       if (range) headers.Range = range;
+      // 网盘（d.pcs / api/streaming）认登录态：cookie 从 persist:vns-web 分区现取
+      if (cookie) { headers.Cookie = cookie; headers["User-Agent"] = /pcs\.baidu\.com/i.test(t.hostname) ? "pan.baidu.com" : UA; }
       const upReq = mod.request({
         protocol: t.protocol, hostname: t.hostname, port: t.port || undefined,
         path: t.pathname + t.search, method: "GET", headers,
@@ -13578,7 +14107,7 @@ class VideoNoteStudio extends Plugin {
     const server = httpMod.createServer(async (req, res) => {
       try {
         // 1) 只收 GET/HEAD
-        if (req.method !== "GET" && req.method !== "HEAD") { deny(res, 405, "method not allowed"); return; }
+        if (req.method !== "GET" && req.method !== "HEAD" && !(req.method === "POST" && String(req.url || "").indexOf("/hls/put") === 0)) { deny(res, 405, "method not allowed"); return; }
         // 2) Host 必须是本机回环，挡 DNS rebinding
         const hostHdr = String(req.headers.host || "");
         const portNow = this._mediaProxyPort;
@@ -13616,6 +14145,69 @@ class VideoNoteStudio extends Plugin {
 
         // ---- 以下两类都要求查询参数 t= 令牌 ----
         if (u.searchParams.get("t") !== TOKEN) { deny(res, 403, "bad token"); return; }
+
+        // ---- 网盘 HLS：/hls/put 存一份页面里取到的播放列表；/hls?k= 再吐出来 ----
+        // 播放列表的签名绑页面会话，服务端拿它不是 403 就是 errno -6；
+        // 但页面里 fetch 一次是好的，所以让页面取文本、这里只做改写与分片代理（分片不需要 Cookie）。
+        if (req.method === "POST" && u.pathname === "/hls/put") {
+          if (u.searchParams.get("t") !== TOKEN) { deny(res, 403, "bad token"); return; }
+          const chunks = [];
+          for await (const c of req) chunks.push(c);
+          let payload = null;
+          try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) { payload = null; }
+          if (!payload || typeof payload.text !== "string" || payload.text.indexOf("#EXTM3U") !== 0) { deny(res, 400, "bad playlist"); return; }
+          const key = require("crypto").randomBytes(9).toString("hex");
+          this._hlsStore = this._hlsStore || new Map();
+          while (this._hlsStore.size > 24) { this._hlsStore.delete(this._hlsStore.keys().next().value); }
+          this._hlsStore.set(key, { base: String(payload.base || ""), text: payload.text });
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors });
+          res.end(JSON.stringify({ key }));
+          return;
+        }
+        const hlsKey = u.searchParams.get("k");
+        if (hlsKey) {
+          if (u.searchParams.get("t") !== TOKEN) { deny(res, 403, "bad token"); return; }
+          const rec = this._hlsStore && this._hlsStore.get(hlsKey);
+          if (!rec) { deny(res, 404, "playlist gone"); return; }
+          const text = rewriteHlsPlaylist(rec.text, rec.base, (x) => `/hls?t=${TOKEN}&u=${encodeURIComponent(x)}`);
+          res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8", "Cache-Control": "no-store", ...cors });
+          res.end(req.method === "HEAD" ? undefined : text);
+          return;
+        }
+
+        // ---- 网盘 HLS：/hls?u=<m3u8 或分片地址> ----
+        // 百度给的播放地址是 m3u8（分片在 baidupcs CDN 上，签名自带有效期），
+        // 浏览器直连会被 CORS 挡、也带不了 Cookie，所以统一从这里代取；
+        // 播放列表里的每个地址改写成再走一次本服务，hls.js 就只需连本机。
+        const hlsTarget = u.searchParams.get("u");
+        if (hlsTarget) {
+          let th = null;
+          try { th = new URL(hlsTarget); } catch (e) { deny(res, 400, "bad u"); return; }
+          if (!allowed.test(th.hostname)) { deny(res, 403, "host not allowed"); return; }
+          const cookie = /baidu/i.test(th.hostname) ? await this.baiduCookieHeader() : "";
+          const upRes = await upstream(hlsTarget, req.headers.range, cookie);
+          const chunks = [];
+          for await (const c of upRes) chunks.push(c);
+          const body = Buffer.concat(chunks);
+          const out = { "Cache-Control": "no-store", ...cors };
+          if (body.slice(0, 7).toString("utf8") === "#EXTM3U") {
+            const owner = `/hls?t=${TOKEN}&u=`;
+            const text = rewriteHlsPlaylist(body.toString("utf8"), hlsTarget, (u) => owner + encodeURIComponent(u));
+            res.writeHead(200, { ...out, "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8" });
+            res.end(req.method === "HEAD" ? undefined : text);
+            return;
+          }
+          if (upRes.statusCode >= 400) { deny(res, upRes.statusCode, body.toString("utf8").slice(0, 200) || "upstream error"); return; }
+          if (upRes.headers["content-range"]) out["Content-Range"] = upRes.headers["content-range"];
+          res.writeHead(upRes.statusCode || 200, {
+            ...out,
+            "Content-Type": upRes.headers["content-type"] || "application/octet-stream",
+            "Content-Length": String(body.length),
+            "Accept-Ranges": "bytes",
+          });
+          res.end(req.method === "HEAD" ? undefined : body);
+          return;
+        }
 
         // ---- 本地文件 ----
         const localPath = u.searchParams.get("p");
@@ -14095,7 +14687,9 @@ class VideoNoteStudio extends Plugin {
       const bodyText = ((document.body && document.body.innerText) || '').slice(0, 4000);
       return JSON.stringify({
         hasVideo: !!v,
-        src: v ? (v.currentSrc || v.src || '') : '',
+        // 没有画面的 <video>（广告遮罩、加载失败后的占位）不能当播放地址：
+        // 百度所有者视图里 <video src> 就是页面 URL 本身，误当直链会让时间戳全错
+        src: v && v.videoWidth > 0 ? (v.currentSrc || v.src || '') : '',
         t: v ? v.currentTime : 0,
         dur: v && isFinite(v.duration) ? v.duration : 0,
         vw: v ? v.videoWidth : 0,
@@ -14409,7 +15003,14 @@ class VideoNoteStudio extends Plugin {
         return meta;
       }
       if (link.kind === "douyin") return await this.douyinMeta(link, true);
-      if (link.kind === "netdisk" || link.kind === "weixin" || link.kind === "web" || link.kind === "short") {
+      if (link.kind === "netdisk") {
+        // 网盘分享页是 JS 文件列表：抓 HTML 只有「请输入提取码」空壳，别浪费一次请求，
+        // 标题用站点名占位，真正的分享名由内嵌浏览器加载后回填（见 installNetdiskAssist）
+        meta.title = `${netdiskSite(link.url)}分享`;
+        if (link.pwd) meta.extra = `提取码：${link.pwd}`;
+        return meta;
+      }
+      if (link.kind === "weixin" || link.kind === "web" || link.kind === "short") {
         let html = await this.requestHtml(link.url);
         // 拿到的像登录墙 / 纯 JS 渲染的空壳：改用带登录态的 webview 再渲染一次
         if (looksLikeLoginWall(html)) {

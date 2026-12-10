@@ -2731,14 +2731,8 @@ select.vns-model-select option { text-align: center; }
 /* 展开时只转箭头：整块旋转会把「更多目录」几个字倒过来 */
 .vns-env-row.is-open .vns-env-fold-btn svg,
 .vns-settings .setting-item.is-open .vns-env-fold-btn svg { transform: rotate(180deg); }
-/* 设置页「收件箱目录」行：开关 = 箭头 + 「更多目录」+ 行数，键盘可达 */
-.vns-settings .vns-inbox-fold-btn {
-  margin-left: 0;
-  gap: 4px;
-  font-size: var(--vns-fs-small);
-  line-height: 1.6;
-  white-space: nowrap;
-}
+/* 「更多目录」开关与「B站登录情况」的「更多设置」共用 vns-env-fold-btn + vns-platform-fold-btn，
+   不再单独覆盖（曾有的 margin/gap/字号覆盖导致两处观感不一致） */
 .vns-inbox-fold-count {
   padding: 0 5px;
   border: 1px solid var(--background-modifier-border);

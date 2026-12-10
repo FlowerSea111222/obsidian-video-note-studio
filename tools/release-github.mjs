@@ -27,19 +27,22 @@ async function api(url, init = {}) {
   return json;
 }
 
-// Release 说明：把 CHANGELOG 里 1.1.12 起的条目摘出来
-const changelog = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
-const lines = changelog.split(/\r?\n/);
-const startIdx = lines.findIndex((l) => /^###\s+1\.1\.17\b/.test(l));
-const endIdx = lines.findIndex((l, i) => i > startIdx && /^###\s+1\.1\.11\b/.test(l));
+// Release 说明：取 README「更新日志」里的最近 5 个版本（README 只保留版本数量上限）
+const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+const logIdx = readme.indexOf("## 更新日志");
+const logText = logIdx >= 0 ? readme.slice(logIdx) : "";
+const heads = [...logText.matchAll(/^### /gm)];
+const lastFiveStart = heads.length > 5 ? heads[heads.length - 5].index : (heads[0] ? heads[0].index : 0);
+const lastFive = logText.slice(lastFiveStart).trim();
 const body = [
   "把视频 / 网页 / 书变成笔记的 Obsidian 插件。",
   "",
-  ...lines.slice(startIdx, endIdx > 0 ? endIdx : undefined),
+  lastFive,
   "",
   "### 下载",
   "- `main.js` / `manifest.json` / `styles.css`：装到 `<vault>/.obsidian/plugins/video-note-studio/`",
   "- `pdfjs.pack`：PDF 内置阅读器的引擎包，插件会按 `pdfjsPackUrl` 自动下载，也可手动放插件目录",
+  "- `hls.light.min.js`（可选）：老内核播放网盘 HLS 的退路；新版 Obsidian 自带 HLS，不放也能用",
 ].join("\n").trim();
 
 const head = await api(`/git/ref/heads/main`);
@@ -74,6 +77,7 @@ const ASSETS = [
   ["manifest.json", "application/json"],
   ["styles.css", "text/css"],
   ["pdfjs.pack", "application/octet-stream"],
+  ["hls.light.min.js", "text/javascript"],
 ];
 const existing = new Set((release.assets || []).map((a) => a.name));
 for (const [name, type] of ASSETS) {
