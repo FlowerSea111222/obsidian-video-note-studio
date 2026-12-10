@@ -92,9 +92,18 @@ for (const f of [...changed, ...added]) {
 }
 const tree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: headSha, tree: entries }) });
 const version = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8")).version;
+// 提交信息按当前版本的更新日志生成，别再手写死（以前那串写死了，会跟着版本漂）
+const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+const top = new RegExp(`^### ${version.replace(/\./g, "\\.")}[\\s\\S]*?(?=^### |$)`, "m").exec(readme.slice(readme.indexOf("## 更新日志")));
+const bullets = (top ? top[0] : "").split(/\r?\n/)
+  .map((l) => l.trim())
+  .filter((l) => l.startsWith("> ") || l.startsWith("- "))
+  .map((l) => (l.startsWith("> ") ? l.slice(2) : l))
+  .slice(0, 8);
+const message = [`release: ${version}`, "", ...bullets].join("\n").trim();
 const commit = await api("/git/commits", {
   method: "POST",
-  body: JSON.stringify({ message: `release: ${version}\n\n- 文章笔记只保留 title / source / author / tags\n- 点 source 在右侧打开文章阅读视图\n- 打开文章笔记自动在右侧加载正文\n- 视频 / 文章笔记模板拆成两套，按小节原样落盘，概要不进正文`, tree: tree.sha, parents: [headSha] }),
+  body: JSON.stringify({ message, tree: tree.sha, parents: [headSha] }),
 });
 await api(`/git/refs/heads/${BRANCH}`, { method: "PATCH", body: JSON.stringify({ sha: commit.sha, force: false }) });
 console.log(`已提交 ${commit.sha.slice(0, 8)} → ${BRANCH}`);
