@@ -2996,6 +2996,16 @@ function videoNoteKey(link) {
 }
 
 const VIDEO_NOTE_ARCHIVE = "重复视频笔记归档";
+const MISSING_VIDEO_TRANSCRIPT = "> [!warning] 没拿到正文：平台字幕没有，本地转录未成功，也没配模型。";
+const VIDEO_TRANSCRIPT_RECOVERED = "> 字幕已保存，可在播放器查看。运行「更新笔记」可根据字幕补写分析。";
+
+function reconcileVideoTranscript(markdown, hasAnalysis) {
+  const warning = /^> \[!warning\] 没拿到正文：平台字幕没有，本地转录未成功，也没配模型。\r?$(?:\r?\n(?:[ \t]*\r?\n)*> 本地转录报错：`[^`\r\n]*`\r?$)?/m;
+  const body = markdown.replace(warning, hasAnalysis ? "" : VIDEO_TRANSCRIPT_RECOVERED);
+  return hasAnalysis
+    ? body.replace(VIDEO_TRANSCRIPT_RECOVERED, "").replace(/^<!-- vns-analysis:[a-f0-9]{64} -->\s*<!-- \/vns-analysis -->\r?\n?/m, "")
+    : body;
+}
 
 function updateGeneratedVideoBody(markdown, analysis) {
   const hash = (text) => require("crypto").createHash("sha256").update(text).digest("hex");
@@ -3472,6 +3482,14 @@ class VideoPlayerView extends ItemView {
       }
     }
     if (this.link !== link || this.summaryRequest !== request) return;
+    if (noteFile || data?.overview) {
+      const head = this.summaryPanel.createDiv({ cls: "vns-summary-head" });
+      if (data?.overview) head.createSpan({ cls: "vns-summary-title", text: "概要" });
+      if (noteFile) {
+        const linkEl = head.createEl("button", { cls: "vns-summary-open", text: "打开笔记", attr: { type: "button" } });
+        linkEl.addEventListener("click", () => this.plugin.openGeneratedNote(noteFile, link.url));
+      }
+    }
     if (!data || (!data.overview && !(data.outline || []).length && !(data.transcript || []).length)) {
       this.summaryPanel.createDiv({
         cls: "vns-summary-empty",
@@ -3484,12 +3502,6 @@ class VideoPlayerView extends ItemView {
     }
 
     if (data.overview) {
-      const head = this.summaryPanel.createDiv({ cls: "vns-summary-head" });
-      head.createSpan({ cls: "vns-summary-title", text: "概要" });
-      if (noteFile) {
-        const linkEl = head.createEl("button", { cls: "vns-summary-open", text: "打开笔记", attr: { type: "button" } });
-        linkEl.addEventListener("click", () => this.app.workspace.getLeaf("tab").openFile(noteFile));
-      }
       this.summaryPanel.createDiv({ cls: "vns-summary-body" }).createEl("p", { text: data.overview });
     }
 
@@ -6547,7 +6559,7 @@ class DouyinFavGalleryModal extends Modal {
 
       const acts = body.createDiv({ cls: "vns-fav-card-actions" });
       const one = acts.createEl("button", { cls: "is-accent", text: done ? "打开笔记" : "生成" });
-      if (done) one.onclick = () => this.app.workspace.openLinkText(done, "", false);
+      if (done) one.onclick = () => this.plugin.openGeneratedNote(done, `https://www.douyin.com/video/${item.id}`, () => this.close());
       else one.onclick = () => this.generateOne(item, one);
       const openLink = acts.createEl("button", { cls: "is-ghost", text: "打开" });
       openLink.onclick = () => this.plugin.playVideoUrl(`https://www.douyin.com/video/${item.id}`);
@@ -6595,7 +6607,7 @@ class DouyinFavGalleryModal extends Modal {
       await this.plugin.saveFavIndex(this.index);
       this.selected.delete(item.id);
       this.setStatus(`✅ 已生成：${path}`);
-      new Notice(`已生成笔记：${path}`, 5000);
+      this.plugin.noticeGeneratedNote(this.app.vault.getAbstractFileByPath(path), () => this.close());
     } catch (e) {
       this.setStatus(`❌ 生成失败：${e.message}`);
       new Notice(`生成失败：${e.message}`, 8000);
@@ -6989,7 +7001,7 @@ class BiliFavModal extends Modal {
       playBtn.onclick = () => this.playItem(item);
       if (doneRec) {
         const openBtn = actions.createEl("button", { text: "打开笔记", cls: "is-ghost" });
-        openBtn.onclick = () => { this.app.workspace.openLinkText(doneRec.p, "", false); };
+        openBtn.onclick = () => this.plugin.openGeneratedNote(doneRec.p, item.url, () => this.close());
       } else {
         const noteBtn = actions.createEl("button", { text: "生成笔记", cls: "is-ghost" });
         noteBtn.onclick = () => this.makeNote(item, noteBtn);
@@ -7037,15 +7049,16 @@ class BiliFavModal extends Modal {
   async makeNote(item, btn) {
     if (!item || item.invalid) return;
     const label = btn ? btn.textContent : "";
+    let generated;
     if (btn) { btn.disabled = true; btn.textContent = "生成中…"; }
     this.setStatus(`正在生成笔记：${String(item.title || "").slice(0, 24)}…`);
     try {
-      const file = await this.plugin.biliFavNote(item, this.folderTitle || (this.currentFolder() || {}).title || "未分类");
+      const file = await this.plugin.biliFavNote(item, this.folderTitle || (this.currentFolder() || {}).title || "未分类", () => this.close());
       if (file && item.bvid) {
+        generated = file;
         this.done[item.bvid] = { p: file.path, at: Date.now() };
         this.selected.delete(item.bvid);
         this.selected.delete(item.aid);
-        new Notice(`已生成笔记：${file.path}`, 5000);
         this.refreshCardDone(item.bvid);
         this.updateSelInfo();
         this.setStatus(`已生成：${file.path}`);
@@ -7057,7 +7070,11 @@ class BiliFavModal extends Modal {
       new Notice("生成失败：" + msg, 8000);
       this.setStatus("生成失败：" + msg);
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = label || "生成笔记"; }
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = generated ? "打开笔记" : label || "生成笔记";
+        if (generated) btn.onclick = () => this.plugin.openGeneratedNote(generated, item.url, () => this.close());
+      }
     }
   }
 
@@ -12597,9 +12614,9 @@ class VideoNoteStudio extends Plugin {
     };
   }
 
-  async biliFavNote(item, folderTitle) {
+  async biliFavNote(item, folderTitle, beforeOpen) {
     if (!item || !item.url) throw new Error("这条收藏没有可用的视频链接");
-    const file = await this.importLink(item.url, { favorite: folderTitle });
+    const file = await this.importLink(item.url, { favorite: folderTitle, beforeOpen, quiet: !beforeOpen });
     if (file && item.bvid) {
       const idx = await this.biliFavIndex();
       idx[item.bvid] = { p: file.path, at: Date.now(), title: item.title };
@@ -15306,8 +15323,47 @@ class VideoNoteStudio extends Plugin {
       player.link = player.link || link;
       player.loadSummaryPanel().catch(() => {});
     }
-    if (reused && opts.openExisting) await this.app.workspace.getLeaf("tab").openFile(file);
+    if (reused && opts.openExisting) await this.openGeneratedNote(file, link.url);
+    if (!reused && !opts.refresh && !opts.quiet) this.noticeGeneratedNote(file, opts.beforeOpen);
     return file;
+  }
+
+  async openGeneratedNote(reference, url, beforeOpen) {
+    const path = typeof reference === "string" ? reference : reference?.path;
+    let file = path && this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) && url) {
+      const current = this.lookupNote(url);
+      file = current && this.app.vault.getAbstractFileByPath(current);
+    }
+    if (!(file instanceof TFile) || file.extension !== "md") {
+      new Notice("找不到已生成的笔记");
+      return false;
+    }
+    try {
+      beforeOpen?.();
+      const existing = this.app.workspace.getLeavesOfType("markdown").find((leaf) => leaf.view.file === file);
+      if (existing) await this.app.workspace.revealLeaf(existing);
+      else await this.app.workspace.getLeaf("tab").openFile(file, { active: true });
+      return true;
+    } catch (e) {
+      this.fail(new Error(`打开笔记失败：${e.message}`));
+      return false;
+    }
+  }
+
+  noticeGeneratedNote(file, beforeOpen) {
+    if (!(file instanceof TFile)) return;
+    const content = document.createDocumentFragment();
+    content.append(`已生成笔记：${file.basename} `);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "打开笔记";
+    content.append(button);
+    const notice = new Notice(content, 8000);
+    button.onclick = async (event) => {
+      event.stopPropagation();
+      if (await this.openGeneratedNote(file, null, beforeOpen)) notice.hide();
+    };
   }
 
   async refreshActiveVideoNote() {
@@ -15357,15 +15413,18 @@ class VideoNoteStudio extends Plugin {
         const course = link.course || (link.kind === "bilibili" ? (await this.fetchMeta(link)).course : null);
         const subtitle = await this.collectVideoSubtitle(link, course, file, !requestedPlayer);
         if (!subtitle.path) throw new Error("未获取到可保存的新字幕");
-        if (file) await this.updateVideoProperties(file, course, subtitle.path);
+        if (file) {
+          await this.updateVideoProperties(file, course, subtitle.path);
+          await this.syncRecoveredVideoNote(file);
+        }
         const saved = await this.loadPanelData(link);
         await this.savePanelData(link, {
           title: saved?.title || file?.basename || link.title,
           overview: saved?.overview || "",
           outline: saved?.outline || [],
           transcript: subtitle.rows,
-      });
-      new Notice("字幕已更新");
+        });
+        new Notice("字幕已更新");
       });
     });
     if (player?.link && key === videoNoteKey(player.link)) await player.loadSummaryPanel();
@@ -15628,9 +15687,8 @@ class VideoNoteStudio extends Plugin {
     const analysis = frontmatter ? md.slice(frontmatter[0].length).trim() : md.trim();
     if (existing) {
       if (!transcript.length && !summary) throw new Error("未获取到可更新的字幕或分析");
-      if (summary && analysis) {
-        await this.app.vault.process(existing, (current) => updateGeneratedVideoBody(current, analysis));
-      }
+      if (transcript.length) await this.syncRecoveredVideoNote(existing, summary ? analysis : "");
+      else if (summary && analysis) await this.app.vault.process(existing, (current) => updateGeneratedVideoBody(current, analysis));
       const saved = await this.loadPanelData(link);
       const overview = splitSummary(summary).overview;
       await this.savePanelData(link, {
@@ -15659,7 +15717,6 @@ class VideoNoteStudio extends Plugin {
         await this.ensureNoteCanvas(file);
       } catch (e) { console.debug(e); new Notice(`Canvas 生成失败：${e.message}`, 6000); }
     }
-    new Notice(`已生成笔记：${path}`, 6000);
     return file;
   }
 
@@ -15709,7 +15766,7 @@ class VideoNoteStudio extends Plugin {
     }
     // 「概要」与「时间戳」不再写进笔记：它们在播放器下方面板显示
     if (!parts.summary && !(parts.transcript || []).length && !articleBody) {
-      body.push("> [!warning] 没拿到正文：平台字幕没有，本地转录未成功，也没配模型。", "");
+      body.push(MISSING_VIDEO_TRANSCRIPT, "");
       if (this.settings.lastAsrError) {
         body.push(`> 本地转录报错：\`${String(this.settings.lastAsrError).slice(0, 200)}\``, "");
       }
@@ -15718,6 +15775,35 @@ class VideoNoteStudio extends Plugin {
   }
 
   /* ---------- Canvas ---------- */
+  async syncRecoveredVideoNote(file, analysis = "") {
+    await this.app.vault.process(file, (current) => {
+      const corrected = reconcileVideoTranscript(current, Boolean(analysis));
+      return analysis ? updateGeneratedVideoBody(corrected, analysis) : corrected;
+    });
+    return this.runNoteTask(this.noteCanvasTasks, file.path, async () => {
+      const canvas = this.noteCanvas(file, await this.app.vault.read(file));
+      if (!canvas) return;
+      const placeholder = /\[!warning\] 没拿到正文：平台字幕没有，本地转录未成功，也没配模型。(?:\r?\n(?:[ \t]*\r?\n)*[ \t]*本地转录报错：[^\r\n]*)?/;
+      const recovered = VIDEO_TRANSCRIPT_RECOVERED.slice(2);
+      const points = analysis && splitSections(analysis).get("要点", "核心论点", "可执行启发");
+      const replacement = analysis ? (points || analysis).trim().slice(0, 700) : recovered;
+      await this.app.vault.process(canvas, (current) => {
+        const board = JSON.parse(current);
+        let changed = false;
+        for (const node of board.nodes || []) {
+          if (node.type !== "text" || typeof node.text !== "string") continue;
+          // 旧版 Canvas 把整段笔记作为兜底节点，保留节点中已有的内容和布局。
+          let text = node.text.replace(placeholder, () => replacement);
+          if (analysis) text = text.replace(recovered, () => replacement);
+          if (text === node.text) continue;
+          node.text = text;
+          changed = true;
+        }
+        return changed ? JSON.stringify(board, null, 2) : current;
+      });
+    });
+  }
+
   async ensureNoteCanvas(file) {
     const source = this.noteSource(file);
     const key = source && videoNoteKey(detectLink(source));

@@ -51,7 +51,7 @@ const sandbox = {
   process, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
   TextEncoder, TextDecoder, URL, URLSearchParams,
   navigator: { clipboard: { readText: async () => "" } },
-  document: { createElement: () => el() },
+  document: { createElement: () => el(), createDocumentFragment: () => ({ append() {} }) },
   window: {},
 };
 sandbox.exports = sandbox.module.exports;
@@ -258,6 +258,24 @@ async function testVideoNoteReuse() {
   const [canvas, duplicate] = await Promise.all([p.ensureNoteCanvas(first), p.ensureNoteCanvas(first)]);
   ok("B23 Canvas 与课程笔记同组，手动生成复用自动生成的白板",
     canvas === duplicate && canvas.startsWith("Clippings/课程测试/_Canvas/") && files.size === 2);
+  const warning = "[!warning] 没拿到正文：平台字幕没有，本地转录未成功，也没配模型。";
+  const originalNote = contents.get(first.path);
+  const originalBoard = contents.get(canvas);
+  const board = JSON.parse(originalBoard);
+  board.nodes.push({ id: "old-warning", type: "text", text: warning, x: 100, y: 50 });
+  contents.set(canvas, JSON.stringify(board));
+  contents.set(first.path, originalNote + `\n> ${warning}\n\n手写备注\n`);
+  await p.syncRecoveredVideoNote(first);
+  ok("B30 字幕重试成功后同步笔记和 Canvas 的缺字幕状态",
+    contents.get(first.path).includes("手写备注") && !contents.get(first.path).includes(warning)
+    && JSON.parse(contents.get(canvas)).nodes.at(-1).text.includes("字幕已保存"));
+  await p.syncRecoveredVideoNote(first, "## 要点\n- 恢复后补写的要点");
+  const updatedBoard = JSON.parse(contents.get(canvas));
+  ok("B31 分析补写回原 Canvas 节点并保留布局",
+    updatedBoard.nodes.at(-1).text.includes("恢复后补写的要点") && updatedBoard.nodes.at(-1).x === 100
+    && updatedBoard.nodes[0].id === board.nodes[0].id && files.size === 2);
+  contents.set(first.path, originalNote);
+  contents.set(canvas, originalBoard);
   contents.set(first.path, contents.get(first.path) + "\n## 手写内容\n我的备注\n");
   await p.importLink(p8, { refresh: true });
   let body = contents.get(first.path);
