@@ -94,7 +94,7 @@ const tree = await api("/git/trees", { method: "POST", body: JSON.stringify({ ba
 const version = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8")).version;
 // 提交信息按当前版本的更新日志生成，别再手写死（以前那串写死了，会跟着版本漂）
 const readme = readFileSync(join(ROOT, "README.md"), "utf8");
-const top = new RegExp(`^### ${version.replace(/\./g, "\\.")}[\\s\\S]*?(?=^### |$)`, "m").exec(readme.slice(readme.indexOf("## 更新日志")));
+const top = new RegExp(`^### ${version.replace(/\./g, "\\.")}[\\s\\S]*?(?=^### )`, "m").exec(readme.slice(readme.indexOf("## 更新日志")));
 const bullets = (top ? top[0] : "").split(/\r?\n/)
   .map((l) => l.trim())
   .filter((l) => l.startsWith("> ") || l.startsWith("- "))
