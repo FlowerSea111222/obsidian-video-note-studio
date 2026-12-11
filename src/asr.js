@@ -1,0 +1,491 @@
+// 由 tools/extract-mixin.mjs 从 src/main.js 抽出（2026-12-11）。
+// 这些方法只用 this 和传入的 h（模块级工具函数），所以用工厂 + mixin 挂回原型，
+// 调用点一行都不用改。
+module.exports = function build(h) {
+  const {
+    runProcess, runProcessBinary, mapLimit, chat,
+    cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
+    frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
+    ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
+    ensureFolder, uniquePath, normalizePath, Notice, splitSummary, douyinTitleFromDesc, VideoPlayerView
+  } = h;
+  void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
+  void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
+  void brightMaskXor; void fmtTime; void slug; void ASR_BRIDGE_B64; void LIVE_PROCS; void cp;
+  void nodeFs; void nodePath; void nodeOs; void ensureFolder; void uniquePath; void normalizePath;
+  void splitSummary; void douyinTitleFromDesc; void VideoPlayerView;
+  void Notice; void chat; void runProcess;
+  return {
+  /**
+   * pip 安装转录依赖。gpu=true 时装 CUDA 运行库（可选，约 1 GB）。
+   * 默认先走官方源，失败再用清华镜像重试一次。
+   */
+  async installAsrDeps(gpu, opts) {
+    const pkgs = gpu
+      ? ["nvidia-cublas-cu12", "nvidia-cudnn-cu12", "nvidia-cuda-nvrtc-cu12"]
+      : ((opts && opts.ytDlpOnly) ? ["yt-dlp"] : ["faster-whisper", "opencc-python-reimplemented", "yt-dlp"]);
+    const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
+    let lastErr = null;
+    for (const bin of this.pythonCandidates()) {
+      try {
+        try {
+          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", ...pkgs], undefined, 20 * 60 * 1000);
+        } catch (e) {
+          lastErr = e;
+          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "-i", mirror, ...pkgs], undefined, 20 * 60 * 1000);
+        }
+      } catch (e) {
+        lastErr = e;
+        if (/ENOENT|无法运行|not found|不是内部或外部命令/i.test(String((e && e.message) || e))) continue;
+        break;
+      }
+    }
+    throw lastErr || new Error("没找到可用的 Python，请先在设置里填对「Python 路径」");
+  },
+
+  /** 装本地 OCR（rapidocr-onnxruntime）：字幕转写用它就不花 token */
+  async installOcrDeps() {
+    const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
+    let lastErr = null;
+    for (const bin of this.pythonCandidates()) {
+      try {
+        this._localOcrOk = undefined;   // 装完重新探测
+        try {
+          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "rapidocr-onnxruntime"], undefined, 15 * 60 * 1000);
+        } catch (e) {
+          lastErr = e;
+          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "-i", mirror, "rapidocr-onnxruntime"], undefined, 15 * 60 * 1000);
+        }
+      } catch (e) {
+        lastErr = e;
+        if (/ENOENT|无法运行|not found|不是内部或外部命令/i.test(String((e && e.message) || e))) continue;
+        break;
+      }
+    }
+    throw lastErr || new Error("没找到可用的 Python，请先在设置里填对「Python 路径」");
+  },
+
+  pythonCandidates() {
+    const list = [this.settings.pythonPath, "python", "python3", "py"];
+    try {
+      const fs = nodeFs;
+      const roots = [
+        process.env.LOCALAPPDATA && nodePath.join(process.env.LOCALAPPDATA, "Programs", "Python"),
+        "C:\\Python312",
+        "C:\\Python311",
+        "C:\\Program Files\\Python312",
+      ].filter(Boolean);
+      for (const root of roots) {
+        if (!fs.existsSync(root)) continue;
+        for (const d of fs.readdirSync(root)) {
+          const exe = nodePath.join(root, d, "python.exe");
+          try { if (fs.existsSync(exe)) list.push(exe); } catch (e) { /* ignore */ }
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return [...new Set(list.filter(Boolean))];
+  },
+
+  async testBridge() {
+    if (!cp) return "当前环境起不了外部进程（仅桌面版）";
+    for (const bin of this.pythonCandidates()) {
+      try {
+        const out = await runProcess(bin,
+          ["-c", "import sys,faster_whisper,opencc;print('ok python',sys.version.split()[0],'faster-whisper',faster_whisper.__version__,'OpenCC 就绪')"],
+          nodeOs.tmpdir(), 60000);
+        return `${bin} 可用 → ${out.trim()}`;
+      } catch (e) {
+        if (!/ENOENT|not found|不是内部或外部命令/i.test(e.message)) return `${bin} 不可用 → ${e.message}`;
+      }
+    }
+    return "找不到可用的 Python，请把「Python 路径」填成 python.exe 的完整路径";
+  },
+
+  /** 拉起（或复用）常驻 worker；拿不到 Python 就返回 null，调用方退回一次性进程 */
+  async ensureAsrWorker() {
+    if (this._asrWorker && !this._asrWorker.dead) return this._asrWorker;
+    if (!cp || !nodeFs) return null;
+    if (this.settings.asrWorker === false) return null;
+    const bin = (this.pythonCandidates() || [])[0];
+    if (!bin) return null;
+    const script = this.ensureBridgeFile() || this.bridgePath;
+    const useFile = !!(script && nodeFs.existsSync(script));
+    if (!useFile && !this.bridgePath) return null;
+    const args = useFile
+      ? [script, "--serve"]
+      : ["-c", Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8"), "--serve"];
+    const cwd = useFile ? nodePath.dirname(script) : nodeOs.tmpdir();
+    let proc = null;
+    try { proc = cp.spawn(bin, args, { cwd, windowsHide: true }); } catch (e) { return null; }
+    const w = { proc, buf: "", waiters: new Map(), seq: 0, dead: false };
+    LIVE_PROCS.add(proc);
+    proc.stdout.setEncoding("utf8");
+    proc.stdout.on("data", (d) => {
+      w.buf += d;
+      let i = w.buf.indexOf("\n");
+      while (i >= 0) {
+        const line = w.buf.slice(0, i).trim();
+        w.buf = w.buf.slice(i + 1);
+        i = w.buf.indexOf("\n");
+        if (!line) continue;
+        let msg = null;
+        try { msg = JSON.parse(line); } catch (e) { continue; }
+        const waiter = w.waiters.get(msg.id);
+        if (waiter) { w.waiters.delete(msg.id); clearTimeout(waiter.timer); waiter.resolve(msg); }
+      }
+    });
+    // stderr 必须消费，不然管道写满会把子进程卡住
+    proc.stderr.setEncoding("utf8");
+    proc.stderr.on("data", (d) => { console.debug("[vns][asr-worker]", String(d).trim().slice(0, 300)); });
+    const bury = () => {
+      w.dead = true;
+      LIVE_PROCS.delete(proc);
+      for (const [, waiter] of w.waiters) { clearTimeout(waiter.timer); waiter.reject(new Error("worker 已退出")); }
+      w.waiters.clear();
+      if (this._asrWorker === w) this._asrWorker = null;
+    };
+    proc.on("close", bury);
+    proc.on("error", bury);
+    this._asrWorker = w;
+    console.debug("[vns] 常驻转录 worker 已启动:", bin);
+    return w;
+  },
+
+  /** 往 worker 发一条请求（串行）；失败返回 null 让调用方走一次性进程 */
+  async asrWorkerCall(req, timeoutMs) {
+    const w = await this.ensureAsrWorker().catch(() => null);
+    if (!w) return null;
+    return new Promise((resolve) => {
+      const id = ++w.seq;
+      const timer = setTimeout(() => {
+        w.waiters.delete(id);
+        // 超时就整个重启，避免半死状态一直卡着
+        this.stopAsrWorker();
+        resolve(null);
+      }, timeoutMs || 30 * 60 * 1000);
+      w.waiters.set(id, { resolve, reject: () => resolve(null), timer });
+      try { w.proc.stdin.write(JSON.stringify(Object.assign({ id }, req)) + "\n"); }
+      catch (e) { clearTimeout(timer); w.waiters.delete(id); resolve(null); }
+    });
+  },
+
+  stopAsrWorker() {
+    const w = this._asrWorker;
+    if (!w) return;
+    this._asrWorker = null;
+    try { w.proc.stdin.write(JSON.stringify({ cmd: "quit" }) + "\n"); } catch (e) { /* ignore */ }
+    setTimeout(() => { try { w.proc.kill(); } catch (e) { /* ignore */ } }, 1500);
+  },
+
+  /** 空闲 10 分钟就把 worker 收掉：large-v3 常驻要占 2–3 GB 显存 */
+  touchAsrWorkerIdle() {
+    if (this._asrIdleTimer) clearTimeout(this._asrIdleTimer);
+    this._asrIdleTimer = setTimeout(() => { this.stopAsrWorker(); }, 10 * 60 * 1000);
+  },
+
+  /** 转录结果统一处理（一次性进程与常驻 worker 共用） */
+  async finishAsrPayload(parsed, link, onProgress, quiet) {
+    this.settings.lastAsrError = "";
+    await this.saveSettings();
+    // 第三项是「置信度低」标记（asr_bridge.py 给的），校对时只送这类段；老版脚本没有这一项就当 1
+    const segs = (parsed.segments || []).map((x) => [Number(x[0]), String(x[1]), x.length > 2 ? Number(x[2]) : 1]);
+    // VAD 预检判定没人声：桥接层连识别模型都没加载，比转完再看文本准得多
+    if (parsed.no_speech) {
+      const speech = Number(parsed.speech_seconds) || 0;
+      this.settings.lastAsrError = `这个视频基本没有人声（${Math.round(Number(parsed.duration) || 0)}s 里只测到 ${speech.toFixed(1)}s 人声）`
+        + "，内容多半在画面里";
+      await this.saveSettings();
+      if (!quiet) new Notice(this.settings.lastAsrError, 8000);
+      return [];
+    }
+    if (!segs.length) {
+      this.settings.lastAsrError = `识别到 0 段语音（语言检测 ${parsed.language || "?"}），这个视频大概率没人声/只有配乐`;
+      await this.saveSettings();
+      if (!quiet) new Notice(this.settings.lastAsrError, 8000);
+      return [];
+    }
+    if (transcriptLooksBad(segs, link && link.duration)) {
+      const chars = segs.reduce((n, r) => n + String(r[1] || "").length, 0);
+      // 把模型实际「听到」的第一句带上：纯音乐视频里 whisper 常编出一句无关的话，
+      // 光说「结果异常」用户没法判断到底是环境坏了还是视频没人声
+      const sample = String((segs[0] && segs[0][1]) || "").slice(0, 40);
+      throw new Error(`这个视频基本没有人声（${segs.length} 段 / 共 ${chars} 字${sample ? `，只听到「${sample}」` : ""}）`
+        + "——多半只有背景音乐，内容在画面里。请改用画面笔记 / 字幕转写");
+    }
+    console.debug(`[vns] 转录完成 ${segs.length} 段（${parsed.device || "?"} / ${parsed.model || "?"} / 低置信 ${parsed.lowconf || 0}）`);
+    this.settings.lastAsrDevice = parsed.device || "";
+    this.settings.lastAsrModel = parsed.model || "";
+    this.settings.lastAsrLowconf = Number(parsed.lowconf) || 0;
+    if (this.settings.asrProofread !== false && this.hasLlm()) {
+      try {
+        const lowN = segs.filter((x) => x[2] === 1).length;
+        new Notice(`转录完成（${parsed.device === "cuda" ? "GPU" : "CPU"}，${segs.length} 段），正在校对错别字（${this.settings.asrProofreadAll === true ? "全部" : `${lowN} 段拿不准`}）…`, 5000);
+        return (await this.proofreadTranscript(segs, onProgress)).map(([t, s]) => [t, s]);
+      } catch (e) {
+        console.debug("[vns] 转录校对跳过", e);
+      }
+    }
+    // 置信度标记只在本次转录内用，存进面板 / 笔记的逐字稿回到两列
+    return segs.map(([t, s]) => [t, s]);
+  },
+
+  async localTranscript(link, onProgress, opts) {
+    const quiet = !!(opts && opts.quiet);
+    if (!cp || !this.settings.asrEnabled) {
+      this.settings.lastAsrError = "本地转录开关没打开";
+      return [];
+    }
+    const fs = nodeFs;
+    const script = this.ensureBridgeFile() || this.bridgePath;
+    const hasFile = !!(script && fs.existsSync(script));
+    const embeddedSource = Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8");
+    const workDir = hasFile ? nodePath.dirname(script) : nodeOs.tmpdir();
+    const askModel = String(this.settings.asrModel || "small").trim() || "small";
+    // 本地已下载就直接喂目录给 faster-whisper，省掉每次联网校验权重
+    const modelArg = this.localModelDirReady(askModel) ? this.localModelDir(askModel) : askModel;
+    let lastErr = "";
+
+    // ① 先走常驻 worker：模型已经加载好，第二次起省掉 10–35 秒
+    const workerReq = {
+      cmd: "transcribe", url: link.url, model: modelArg, beam: 5,
+      language: this.settings.asrLanguage || "",
+      device: this.settings.asrDevice || "auto",
+      prompt: String(this.settings.asrGlossary || "").trim(),
+      ytdlp: this.ytDlpCmd(),
+    };
+    if (link.mediaUrl) {
+      workerReq.media_url = link.mediaUrl;
+      workerReq.referer = link.kind === "douyin" ? "https://www.douyin.com/" : link.url;
+    } else if (link.kind === "bilibili" && this.biliCookieHeader()) {
+      workerReq.cookie = this.biliCookieHeader();
+    } else if (link.kind === "douyin" && this.douyinCookieHeader()) {
+      workerReq.cookie = this.douyinCookieHeader();
+    }
+    const viaWorker = await this.asrWorkerCall(workerReq, 30 * 60 * 1000);
+    if (viaWorker && !viaWorker.error) {
+      this.touchAsrWorkerIdle();
+      try {
+        return await this.finishAsrPayload(viaWorker, link, onProgress, quiet);
+      } catch (e) {
+        lastErr = `worker → ${e.message}`;
+        console.debug("[vns] 常驻 worker 转录失败", lastErr);
+      }
+    } else if (viaWorker && viaWorker.error) {
+      lastErr = `worker → ${viaWorker.error}`;
+      console.debug("[vns] 常驻 worker 报错，改用一次性进程", viaWorker.error);
+    }
+
+    for (const bin of this.pythonCandidates()) {
+      try {
+        const bridgeArgs = hasFile ? [script] : ["-c", embeddedSource];
+        bridgeArgs.push(
+          "--url", link.url,
+          "--model", modelArg,
+          "--language", this.settings.asrLanguage || "",
+          "--ytdlp", this.ytDlpCmd(),
+        );
+        if (this.settings.asrDevice) bridgeArgs.push("--device", this.settings.asrDevice);
+        const gl = String(this.settings.asrGlossary || "").trim();
+        if (gl) bridgeArgs.push("--prompt", gl);
+        if (link.mediaUrl) {
+          bridgeArgs.push("--media-url", link.mediaUrl);
+          bridgeArgs.push("--referer", link.kind === "douyin" ? "https://www.douyin.com/" : link.url);
+        } else if (link.kind === "bilibili" && this.biliCookieHeader()) {
+          bridgeArgs.push("--cookie", this.biliCookieHeader());
+        } else if (link.kind === "douyin" && this.douyinCookieHeader()) {
+          bridgeArgs.push("--cookie", this.douyinCookieHeader());
+        }
+        const out = await runProcess(bin, bridgeArgs, workDir, 30 * 60 * 1000);
+        const line = String(out).trim().split(/\r?\n/).filter(Boolean).pop() || "{}";
+        const parsed = JSON.parse(line);
+        if (parsed.error) throw new Error(parsed.error);
+        return await this.finishAsrPayload(parsed, link, onProgress, quiet);
+      } catch (e) {
+        lastErr = `${bin} → ${e.message}`;
+        console.debug("[vns] 本地转录尝试失败", lastErr);
+        if (!/ENOENT|not found|不是内部或外部命令/i.test(e.message)) break;
+      }
+    }
+    // 抖音直链要么是 CDN 占位片（有画面没音轨），要么已经过期：重新解析一次，换候选再试
+    if (link && link.kind === "douyin" && link.id && !link._vnsRetried
+      && /does not contain any stream|没有音轨|占位|403|404|Forbidden|timed out|下载的文件太小/i.test(lastErr)) {
+      link._vnsRetried = true;
+      try {
+        const fresh = await this.resolveDouyinPlay(link.id);
+        const cands = ((fresh && fresh.urls) || [])
+          .filter((u) => isRealPlayUrl(u) && u !== link.mediaUrl).slice(0, 3);
+        if (cands.length) {
+          new Notice(`这条视频的直链像占位片或已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
+          for (const u of cands) {
+            link.mediaUrl = u;
+            const got = await this.localTranscript(link);
+            if (got && got.length) return got;
+          }
+        }
+      } catch (e) {
+        console.debug("[vns] 直链重解析失败", e && e.message);
+      }
+    }
+    this.settings.lastAsrError = lastErr;
+    await this.saveSettings();
+    // quiet：自动挑路时由调用方决定下一步（改走画面/字幕），这里不要先弹一条红字吓人
+    if (!quiet) new Notice(`本地转录失败：${lastErr}`, 10000);
+    return [];
+  },
+
+  /** 逐字稿校对：只修同音错字与专有名词；行号对不上就整批保留原文 */
+  async proofreadTranscript(segs, onProgress) {
+    const model = String(this.settings.asrProofreadModel || "").trim() || undefined;
+    const sys = "你是逐字稿校对员。任务：\n1. 修正语音识别造成的同音错别字与专有名词（如 figma→Figma、cloud code→Claude Code、全站开发→全栈开发）；\n2. 原文没有标点，请补上逗号、句号等标点并合理断句，让句子读得通；\n3. 不要改写句子、不要增删字词、不要合并或拆分条目，数字与英文专名用正确写法。\n严格按「序号|文本」原样输出，行数与序号必须完全一致，不要输出任何解释。";
+    let fixedCount = 0;
+    const runPart = async (part) => {
+      const numbered = part.map((x, j) => `${j + 1}|${x[1]}`).join("\n");
+      let fixed = "";
+      try {
+        // 额度按输入长度估：输出≈输入（约 1 字 ≈ 1.3 token），固定 8000 对 40 行来说白白放大了上限
+        fixed = await chat(this.settings, [
+          { role: "system", content: sys },
+          { role: "user", content: numbered },
+        ], { model, temperature: 0, maxTokens: Math.min(8000, Math.ceil(numbered.length * 1.6) + 400), tag: "转录校对" });
+      } catch (e) {
+        console.debug("[vns] 校对请求失败，保留原文", e);
+        return null;
+      }
+      const got = new Map();
+      for (const ln of String(fixed || "").split(/\r?\n/)) {
+        const m = ln.match(/^\s*(\d+)\s*[|｜]\s*(.+?)\s*$/);
+        if (m) got.set(Number(m[1]), m[2]);
+      }
+      if (!part.every((x, j) => got.has(j + 1))) return null;
+      return part.map((x, j) => [x[0], got.get(j + 1)]);
+    };
+    const handle = async (part) => {
+      const r = await runPart(part);
+      if (r) { fixedCount += r.length; return r; }
+      if (part.length > 6) {
+        // 对半拆开后两半彼此独立，一起跑（拆到不能再拆的降级路径，量很小）
+        const mid = Math.ceil(part.length / 2);
+        const [a, b] = await Promise.all([handle(part.slice(0, mid)), handle(part.slice(mid))]);
+        return a.concat(b);
+      }
+      return part;
+    };
+    // ③ 省钱：Whisper 给了每段置信度。只把「拿不准」的段送模型校对，拿得准的原文直接用。
+    //   开关「校对全部段落」可以退回旧行为。
+    const all = this.settings.asrProofreadAll !== false;
+    const idx = segs.map((_, i) => i).filter((i) => all || Number(segs[i][2]) === 1);
+    const out = segs.map((x) => [x[0], x[1]]);
+    // 批次之间彼此独立：串行时 500 条字幕 = 25 次模型往返。
+    // 并发 3 批（每批 40 条），总耗时压到约 1/3；fixedCount 是同步累加，并发下依然准确。
+    const batch = 40;
+    const batches = [];
+    for (let i = 0; i < idx.length; i += batch) batches.push(idx.slice(i, i + batch).map((k) => segs[k]));
+    let doneBatches = 0;
+    if (batches.length && typeof onProgress === "function") onProgress({ stage: "校对逐字稿", done: 0, total: batches.length });
+    const results = await mapLimit(batches, 3, async (part) => {
+      const got = await handle(part);
+      doneBatches += 1;
+      if (typeof onProgress === "function") onProgress({ stage: "校对逐字稿", done: doneBatches, total: batches.length });
+      return got;
+    });
+    // handle 按批内顺序返回，要按原序号写回
+    let cursor = 0;
+    for (const got of results) {
+      for (const x of got) { out[idx[cursor]] = [x[0], x[1]]; cursor += 1; }
+    }
+    this.settings.lastProofread = `${fixedCount}/${idx.length}`;
+    this.settings.lastProofreadAt = new Date().toISOString();
+    try { const p = this.saveSettings(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ }
+    console.debug(`[vns] 校对完成：${fixedCount}/${idx.length} 段已处理`);
+    return out;
+  },
+
+  /** 本地 OCR 是否可用（第一次探一下，结果缓存；装不上就永远走视觉模型） */
+  async localOcrReady() {
+    if (this._localOcrOk !== undefined) return this._localOcrOk;
+    this._localOcrOk = false;
+    if (!cp) return false;
+    for (const bin of this.pythonCandidates()) {
+      try {
+        await runProcess(bin, ["-c", "import rapidocr_onnxruntime"], undefined, 25000);
+        this._localOcrOk = true;
+        break;
+      } catch (e) { /* 换下一个解释器 */ }
+    }
+    console.debug("[vns] 本地 OCR 可用：", this._localOcrOk);
+    return this._localOcrOk;
+  },
+
+  /**
+   * 用本地 OCR 抄字幕条：0 token、不联网。
+   * 抽帧（含亮字掩码去重 + 空白帧跳过）→ asr_bridge.py --ocr → 合并 [[秒, 文本]]
+   */
+  async ocrSubtitleFrames(src, dur, opts, onProgress) {
+    const report = this.progressReporter({ onProgress });
+    const frames = await this.extractKeyFrames(src, dur, Object.assign({}, opts, { pathsOnly: true }));
+    if (!frames.length) return [];
+    const dir = nodePath.dirname(frames[0].path);
+    try {
+      report({ stage: "本地 OCR 抄字幕", done: 0, total: frames.length });
+      // 实测：拆成多进程反而更慢（每进程要多花 ~15s 初始化，而且 onnxruntime 本身已经多线程），
+      // 所以固定一次调用传完全部图片。
+      const rows = await this.runOcrBatch(frames.map((f) => f.path), report);
+      report({ stage: "本地 OCR 抄字幕", done: frames.length, total: frames.length });
+      return rows.sort((a, b) => a[0] - b[0]);
+    } finally {
+      try { nodeFs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+  },
+
+  /** 跑一批本地 OCR：优先常驻 worker（RapidOCR 也只初始化一次），失败再起一次性进程 */
+  async runOcrBatch(paths, report) {
+    const viaWorker = await this.asrWorkerCall({ cmd: "ocr", images: paths }, 20 * 60 * 1000);
+    if (viaWorker && !viaWorker.error && Array.isArray(viaWorker.segments)) {
+      this.touchAsrWorkerIdle();
+      return viaWorker.segments
+        .map((x) => [Number(x[0]), cleanSubtitleLine(x[1])])
+        .filter((x) => x[1]);
+    }
+    const script = this.ensureBridgeFile() || this.bridgePath;
+    const hasFile = !!(script && nodeFs.existsSync(script));
+    const embeddedSource = Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8");
+    const workDir = hasFile ? nodePath.dirname(script) : nodeOs.tmpdir();
+    const args = (hasFile ? [script] : ["-c", embeddedSource]).concat(["--ocr", "--images"], paths);
+    let out = "";
+    for (const bin of this.pythonCandidates()) {
+      try { out = await runProcess(bin, args, workDir, 20 * 60 * 1000); break; } catch (e) {
+        console.debug("[vns] 本地 OCR 失败", bin, (e && e.message) || e);
+      }
+    }
+    const line = String(out || "").trim().split(/\r?\n/).filter(Boolean).pop() || "{}";
+    const parsed = JSON.parse(line);
+    if (parsed.error) throw new Error(parsed.error);
+    return (parsed.segments || [])
+      .map((x) => [Number(x[0]), cleanSubtitleLine(x[1])])
+      .filter((x) => x[1]);
+  },
+
+  /**
+   * 本地 OCR 一张图（传 base64）：写临时文件 → rapidocr → 返回换行拼接的文本。
+   * 本机没装 OCR 或读不出字时返回 ""，调用方自己决定要不要退回视觉模型。
+   */
+  async ocrDataUrlLocal(b64) {
+    if (!b64 || !nodeFs || !nodePath || !nodeOs) return "";
+    if (this.settings.localOcr === false) return "";
+    if (!(await this.localOcrReady())) return "";
+    const dir = nodePath.join(nodeOs.tmpdir(), `vns-ocr-${Date.now()}`);
+    const png = nodePath.join(dir, "img.png");
+    try {
+      nodeFs.mkdirSync(dir, { recursive: true });
+      nodeFs.writeFileSync(png, Buffer.from(String(b64), "base64"));
+      const rows = await this.runOcrBatch([png], null);
+      return rows.map((r) => r[1]).join("\n").trim();
+    } catch (e) {
+      console.debug("[vns] 本地 OCR 失败", (e && e.message) || e);
+      return "";
+    } finally {
+      try { nodeFs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+  }
+  };
+};

@@ -216,5 +216,41 @@ it("诊断日志：超过容量后丢掉最旧的", () => {
   log.clear();
 });
 
+/* ---------------- 子系统拆分：mixin 挂载是否完整 ---------------- */
+it("产物原型上有 asr.js 提供的方法（mixin 挂载成功）", () => {
+  const inst = makeInstance();
+  for (const m of ["localTranscript", "finishAsrPayload", "ensureAsrWorker", "asrWorkerCall", "ocrSubtitleFrames", "runOcrBatch", "proofreadTranscript", "installOcrDeps", "pythonCandidates", "testBridge"]) {
+    assert.strictEqual(typeof inst[m], "function", `原型上缺方法 ${m}`);
+  }
+});
+
+it("产物原型上有 visual.js 提供的方法", () => {
+  const inst = makeInstance();
+  for (const m of ["generateVisualNote", "generateSubtitleNote", "extractKeyFrames", "describeFrame", "readSubtitleFrame", "probeBurnedSubtitles", "visualMediaSource", "hasAudioStream", "visionModelHint"]) {
+    assert.strictEqual(typeof inst[m], "function", `原型上缺方法 ${m}`);
+  }
+});
+
+it("两个 mixin 工厂能独立加载，返回同名方法（拆文件后导出仍然对）", () => {
+  const path = require("path");
+  const stub = new Proxy({}, { get: () => () => undefined });
+  const asrMixin = require(path.join(__dirname, "..", "src", "asr.js"))(stub);
+  const visualMixin = require(path.join(__dirname, "..", "src", "visual.js"))(stub);
+  assert.strictEqual(typeof asrMixin.localTranscript, "function");
+  assert.strictEqual(typeof asrMixin.ensureAsrWorker, "function");
+  assert.strictEqual(typeof visualMixin.generateVisualNote, "function");
+  assert.strictEqual(typeof visualMixin.extractKeyFrames, "function");
+});
+
+it("拆分后 main.js 不再自己定义这些方法（避免同名两份）", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
+  for (const m of ["localTranscript", "generateVisualNote", "extractKeyFrames", "ensureAsrWorker"]) {
+    const re = new RegExp("^  (async )?" + m + "\\(", "m");
+    assert.strictEqual(re.test(main), false, `main.js 里不该再有 ${m}`);
+  }
+});
+
 console.log(`\n${pass} passed / ${fails.length} failed  （行为测试）`);
 if (fails.length) { console.log("失败项:\n" + fails.join("\n")); process.exit(1); }

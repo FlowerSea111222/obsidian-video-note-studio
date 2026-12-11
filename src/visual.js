@@ -1,0 +1,481 @@
+// 由 tools/extract-mixin.mjs 从 src/main.js 抽出（2026-12-11）。
+// 这些方法只用 this 和传入的 h（模块级工具函数），所以用工厂 + mixin 挂回原型，
+// 调用点一行都不用改。
+module.exports = function build(h) {
+  const {
+    runProcess, runProcessBinary, mapLimit, chat,
+    cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
+    frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
+    ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
+    ensureFolder, uniquePath, normalizePath, Notice, splitSummary, douyinTitleFromDesc, VideoPlayerView
+  } = h;
+  void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
+  void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
+  void brightMaskXor; void fmtTime; void slug; void ASR_BRIDGE_B64; void LIVE_PROCS; void cp;
+  void nodeFs; void nodePath; void nodeOs; void ensureFolder; void uniquePath; void normalizePath;
+  void splitSummary; void douyinTitleFromDesc; void VideoPlayerView;
+  void Notice; void chat; void runProcess;
+  const isLocalMedia = (src) => !!src && !/^https?:\/\//i.test(src) && nodeFs.existsSync(src);
+  return {
+  /** 把一帧 PNG 存进库内，返回相对路径（供笔记里 ![[...]] 引用） */
+  async saveFrameImage(link, t, dataUrl) {
+    const b64 = String(dataUrl || "").split(",")[1] || "";
+    if (!b64) throw new Error("画布是空的，先让画面出图再截");
+    const bytes = Buffer.from(b64, "base64");
+    const title = (link && (link.title || link.id)) || "frame";
+    const root = String(this.settings.inboxFolder || "Clippings").replace(/^\/+|\/+$/g, "") || "Clippings";
+    const folder = normalizePath(`${root}/_frames`);
+    await ensureFolder(this.app, folder);
+    const stamp = fmtTime(t).replace(/[:]/g, "-");
+    const path = uniquePath(this.app, folder, `${slug(title)} ${stamp}`, "png");
+    await this.app.vault.createBinary(path, bytes);
+    return path;
+  },
+
+  /** ffprobe 看一眼有没有音轨：没音轨的视频，Whisper 那条路必然空转 */
+  async hasAudioStream(src) {
+    try {
+      const out = await runProcess("ffprobe",
+        ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", src],
+        undefined, 20000);
+      return String(out || "").trim().length > 0;
+    } catch (e) {
+      return true;   // 探测失败就当有音轨，保持原来的行为
+    }
+  },
+
+  /** 抽 3 帧底部画面，看有没有字幕文字（判「字幕烧在画面里」用）。
+   *  优先本地 OCR（0 token）；装不上或读不出来才用视觉模型 */
+  async probeBurnedSubtitles(src, dur) {
+    const total = Number(dur) || 0;
+    if (!total) return false;
+    const frameOpts = { maxFrames: 3, cropBottom: 0.24, width: 1280, step: Math.max(1, total / 4) };
+    if (this.settings.localOcr !== false && await this.localOcrReady()) {
+      try {
+        const rows = await this.ocrSubtitleFrames(src, total, frameOpts, null);
+        return rows.length > 0;
+      } catch (e) { /* 落到视觉模型 */ }
+    }
+    if (!this.visualModelName()) return false;
+    try {
+      const frames = await this.extractKeyFrames(src, total, frameOpts);
+      let hit = 0;
+      for (const fr of frames.slice(0, 3)) {
+        try { if (cleanSubtitleLine(await this.readSubtitleFrame(fr.b64, fr.t))) hit += 1; } catch (e) { /* 单帧失败不算 */ }
+      }
+      return hit > 0;
+    } catch (e) {
+      return false;
+    }
+  },
+
+  visualModelName() { return String(this.settings.visionModel || "").trim(); },
+
+  /**
+   * 视觉模型体检：配的模型已经不在当前 magpie 网关列表里时（改名/下线，调用会 403/404），
+   * 给一句照着做就行的提示。列表没拉到时不做判断，避免误报。
+   */
+  visionModelHint() {
+    const m = this.visualModelName();
+    if (!m) return "先设置视觉模型（设置 → 模型 API → 视觉模型；要能读图的那种）";
+    const list = this.magpieModels || [];
+    if (this.settings.magpieEnabled && list.length && !list.includes(m)) {
+      return `视觉模型「${m}」不在这台网关的模型列表里（可能已下线或改名），读图会失败。`
+        + "到 设置 → 模型 API → 视觉模型，点「刷新」后换一个能读图的模型";
+    }
+    return "";
+  },
+
+  /** ffmpeg 的输入：本地文件给路径，网络流给本机代理地址（能补 Referer/Cookie，HLS 也能读） */
+  async visualMediaSource(link) {
+    if (!link) return "";
+    if (link.playSrc && /^http:\/\/127\.0\.0\.1:/i.test(link.playSrc)) return link.playSrc;
+    if (link.kind === "file") {
+      const p = String(link.url || "");
+      if (nodeFs && p && nodeFs.existsSync(p)) return p;
+      const f = link.file || this.app.vault.getAbstractFileByPath(normalizePath(p));
+      if (f && f.path && this.app.vault.adapter.getFullPath) {
+        const abs = this.app.vault.adapter.getFullPath(f.path);
+        if (abs && nodeFs && nodeFs.existsSync(abs)) return abs;
+      }
+      return "";
+    }
+    // 抖音：播放器还没解析直链时自己解析一次（不需要等播放器就绪）
+    if (link.kind === "douyin" && !link.mediaUrl) {
+      try {
+        const det = await this.resolveDouyinPlay(link.id);
+        const u = ((det && det.urls) || []).find((x) => isRealPlayUrl(x));
+        if (u) {
+          link.mediaUrl = u;
+          if (!link.duration && det.dur) link.duration = det.dur;
+        }
+      } catch (e) { /* 解析失败就按没有源处理 */ }
+    }
+    if (link.mediaUrl) return await this.mediaProxyUrl(link.mediaUrl);
+    return "";
+  },
+
+  async probeMediaDuration(src) {
+    try {
+      const out = await runProcess("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src], undefined, 30000);
+      const d = Number(String(out).trim());
+      return Number.isFinite(d) && d > 0 ? d : 0;
+    } catch (e) {
+      return 0;
+    }
+  },
+
+  /**
+   * 抽关键帧：每 step 秒取一帧，8×8 指纹去重（没翻页的帧直接扔掉）。
+   * 返回 [{ t, b64 }]。
+   */
+  async extractKeyFrames(src, dur, opts) {
+    opts = opts || {};
+    const maxFrames = Math.max(3, Math.min(240, Number(opts.maxFrames) || 60));
+    const wantStep = Math.max(0.5, Number(opts.step) || Math.max(2, (Number(dur) || 0) / maxFrames || 2));
+    // 帧数有硬上限：长视频按原步长抽，会在前几分钟就把额度用光（后半段完全没覆盖，笔记只剩开头）。
+    // 所以步长至少放到「刚好覆盖整段」——抽稀总比只覆盖开头强。
+    const step = Math.max(wantStep, (Number(dur) || 0) / maxFrames);
+    // 字幕模式：裁掉画面上部 24%，保留下方大部分（字幕在这一带，留宽一点能容纳两行和不规则位置）。
+    // 实测只留最底 24% 反而更慢、还多出噪声行，所以保持现在的裁法
+    const crop = Math.max(0, Math.min(0.5, Number(opts.cropBottom) || 0));
+    const vf = crop > 0
+      ? `crop=iw:ih*${(1 - crop).toFixed(3)}:0:ih*${crop.toFixed(3)},scale=${opts.width || 1280}:-2`
+      : `scale=${opts.width || 1280}:-2`;
+    const tmpRoot = nodePath.join(nodeOs.tmpdir(), `vns-frames-${Date.now()}`);
+    nodeFs.mkdirSync(tmpRoot, { recursive: true });
+    const frames = [];
+    let prevHash = null;
+    try {
+      const total = Number(dur) || step * maxFrames;
+      // 本地文件可以批量：一次 ffmpeg 出全部帧、一次出全部指纹（原来每帧要起两次进程）。
+      // 网络源仍走逐帧 seek——顺序解码 HLS 往往比 seek 更慢。
+      if (opts.batch !== false && opts.dedupe !== false && crop === 0 && !opts.pathsOnly && isLocalMedia(src)) {
+        try {
+          const got = await this.extractFramesBatchLocal(src, total, step, maxFrames, vf, tmpRoot);
+          if (got && got.length) return got;
+        } catch (e) {
+          console.debug("[vns] 批量抽帧失败，退回逐帧", (e && e.message) || e);
+        }
+      }
+      for (let t = Math.min(step, total); t < total - 0.3; t += step) {
+        const png = nodePath.join(tmpRoot, `f-${Math.round(t * 10)}.png`);
+        try {
+          await runProcess("ffmpeg", ["-v", "error", "-ss", t.toFixed(2), "-i", src, "-frames:v", "1",
+            "-vf", vf, "-y", png], undefined, 60000);
+        } catch (e) {
+          continue;
+        }
+        if (!nodeFs.existsSync(png)) continue;
+        // 字幕模式：8×8 哈希分不清字幕，改比「亮字掩码」——同一句字幕的帧直接跳过，不送视觉模型
+        if (opts.dedupe !== false && crop > 0) {
+          try {
+            const g = await runProcessBinary("ffmpeg", ["-v", "error", "-i", png, "-vf", "scale=320:-2",
+              "-pix_fmt", "gray", "-f", "rawvideo", "-"], 20000);
+            if (prevHash && brightMaskXor(prevHash, g) < 0.3) {
+              if (!opts.pathsOnly) continue;
+              try { nodeFs.unlinkSync(png); } catch (e) { /* ignore */ }
+              continue;
+            }
+            // 整条字幕区几乎是纯色（没有字）：别浪费一次 OCR
+            let lo = 255;
+            let hi = 0;
+            for (let k = 0; k < g.length; k += 1) { const v = g[k]; if (v < lo) lo = v; if (v > hi) hi = v; }
+            if (g.length && hi - lo < 32) {
+              try { nodeFs.unlinkSync(png); } catch (e) { /* ignore */ }
+              prevHash = g;
+              continue;
+            }
+            prevHash = g;
+          } catch (e) { /* 指纹取不到就当没重复 */ }
+          // pathsOnly：本地 OCR 用，只记路径、不转 base64（省内存），临时目录留给调用方删
+          frames.push(opts.pathsOnly ? { t, path: png } : { t, b64: nodeFs.readFileSync(png).toString("base64") });
+          if (frames.length >= maxFrames) break;
+          continue;
+        }
+        let hash = [];
+        try {
+          const raw = await runProcessBinary("ffmpeg", ["-v", "error", "-i", png, "-vf", "scale=8:8",
+            "-pix_fmt", "gray", "-f", "rawvideo", "-"], 20000);
+          hash = frameHash(raw);
+        } catch (e) { hash = []; }
+        if (opts.dedupe !== false && prevHash && hash.length && frameHashDistance(prevHash, hash) < 8) continue;
+        if (hash.length) prevHash = hash;
+        frames.push(opts.pathsOnly ? { t, path: png } : { t, b64: nodeFs.readFileSync(png).toString("base64") });
+        if (frames.length >= maxFrames) break;
+      }
+      return frames;
+    } finally {
+      // pathsOnly：临时目录交给调用方删（OCR 还要用里面的图）
+      if (!opts.pathsOnly) {
+        try { nodeFs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+      }
+    }
+  },
+
+  /**
+   * 本地文件的批量抽帧：一次 ffmpeg 出所有帧，再一次拿所有 8×8 指纹。
+   * 逐帧 seek 版本对网络源更友好，所以只对本地路径启用（调用方已判断）。
+   */
+  async extractFramesBatchLocal(src, total, step, maxFrames, vf, tmpRoot) {
+    const fps = (1 / step).toFixed(6);
+    const pattern = nodePath.join(tmpRoot, "b-%05d.png");
+    await runProcess("ffmpeg", ["-v", "error", "-i", src, "-vf", `fps=${fps},${vf}`, "-y", pattern],
+      undefined, 10 * 60 * 1000);
+    const files = nodeFs.readdirSync(tmpRoot).filter((f) => f.startsWith("b-")).sort();
+    if (!files.length) return [];
+    const raw = await runProcessBinary("ffmpeg", ["-v", "error", "-i", src,
+      "-vf", `fps=${fps},scale=8:8`, "-pix_fmt", "gray", "-f", "rawvideo", "-"], 5 * 60 * 1000);
+    if (!raw || raw.length < files.length * 64) return [];
+    const frames = [];
+    let prevHash = null;
+    // 第 0 帧（t=0）跳过：和逐帧版的起点保持一致（从 step 开始取）
+    for (let i = 1; i < files.length; i += 1) {
+      const hash = frameHash(raw.slice(i * 64, i * 64 + 64));
+      if (prevHash && hash.length && frameHashDistance(prevHash, hash) < 8) continue;
+      if (hash.length) prevHash = hash;
+      const png = nodePath.join(tmpRoot, files[i]);
+      if (!nodeFs.existsSync(png)) continue;
+      frames.push({ t: i * step, b64: nodeFs.readFileSync(png).toString("base64") });
+      if (frames.length >= maxFrames) break;
+    }
+    return frames;
+  },
+
+  /** 视觉模型读一帧：只让它抄画面里真实出现的东西，不让它推测画面外内容 */
+  async describeFrame(b64, t, idx, total) {
+    const model = this.visualModelName();
+    if (!model) throw new Error("先设置视觉模型（设置 → 模型 API → 视觉模型）");
+    const ask = `这是视频第 ${idx + 1}/${total} 个关键画面（${fmtTime(t)}）。用两行格式输出：\n`
+      + "第一行：一句话标题（这一页在讲什么）\n"
+      + "第二行起：把画面里出现的标题/要点/表格文字原样抄下来，一行一条（没有文字就写一句客观描述）。\n"
+      + "只写画面里真实出现的内容，不要推测、不要补充背景知识。";
+    const text = await chat(this.settings, [{
+      role: "user",
+      content: [
+        { type: "text", text: ask },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+      ],
+    }], { model, maxTokens: 500, timeoutMs: 90000, temperature: 0.1, tag: "画面笔记" });
+    return String(text || "").trim();
+  },
+
+  /** 字幕模式：只读画面底部那条字幕，原样抄下来 */
+  async readSubtitleFrame(b64, t) {
+    const model = this.visualModelName();
+    if (!model) throw new Error("先设置视觉模型（设置 → 模型 API → 视觉模型）");
+    const text = await chat(this.settings, [{
+      role: "user",
+      content: [
+        { type: "text", text: `这是视频 ${fmtTime(t)} 处的画面（已裁到字幕区）。只做一件事：把画面里的字幕文字原样抄下来，一行一条；`
+          + "没有字幕就只输出一个减号 -。不要描述画面、不要翻译、不要补字。" },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+      ],
+    }], { model, maxTokens: 200, timeoutMs: 60000, temperature: 0, tag: "字幕转写" });
+    return String(text || "").trim();
+  },
+
+  /**
+   * 字幕转写（方案 2）：画面里烧着字幕的视频，逐秒取底部字幕区 → 视觉模型抄字 →
+   * 去掉重复行 → 得到带时间戳的「伪逐字稿」，之后走的就是现有笔记管线。
+   */
+  async generateSubtitleNote(link, opts) {
+    opts = opts || {};
+    if (!link) throw new Error("先加载一个视频");
+    if (!this.hasLlm()) throw new Error("先配好模型（magpie 路由或 API Key）");
+    const src = await this.visualMediaSource(link);
+    if (!src) throw new Error("拿不到视频源：先用播放器打开它，或改成「本地文件」");
+    const dur = Number(link.duration) || await this.probeMediaDuration(src);
+    if (!dur) throw new Error("拿不到时长，字幕转写需要时长才能按时抽帧");
+    const wantStep = Math.max(0.6, Math.min(4, Number(opts.step) || Number(this.settings.visualSubtitleStep) || 1.2));
+    // 抽帧硬上限 240（extractKeyFrames 里那一层）。按原步长算，20 分钟的视频只能覆盖前 4.8 分钟，
+    // 后半段字幕直接丢——所以这里先把步长拉到能盖住整段，再按实际步长抽。
+    const maxFrames = Math.max(10, Math.min(240, Math.ceil(dur / wantStep)));
+    const stepSec = Math.max(wantStep, dur / maxFrames);
+    const report = this.progressReporter(opts);
+
+    // ① 先试本地 OCR：0 token、不联网，装得上就不必用视觉模型
+    let rows = [];
+    const frameOpts = { step: stepSec, maxFrames, cropBottom: 0.24, width: 1280 };
+    if (this.settings.localOcr !== false && await this.localOcrReady()) {
+      report({ stage: "本地 OCR 抄字幕", done: 0, total: 0 });
+      new Notice(`正在抽字幕帧并本地 OCR（每 ${stepSec.toFixed(1)}s 一帧）…`, 5000);
+      try {
+        rows = dedupeSubtitleRows(await this.ocrSubtitleFrames(src, dur, frameOpts, report));
+        console.debug(`[vns] 本地 OCR 抄到 ${rows.length} 行`);
+      } catch (e) {
+        console.debug("[vns] 本地 OCR 失败，改走视觉模型", (e && e.message) || e);
+        rows = [];
+      }
+    }
+
+    // ② 本地 OCR 不可用 / 抄不到东西 → 视觉模型
+    if (rows.length < 3) {
+      const vHint = this.visionModelHint();
+      if (vHint) throw new Error(vHint);
+      report({ stage: "抽字幕帧", done: 0, total: 0 });
+      new Notice(`正在抽字幕帧（每 ${stepSec.toFixed(1)}s 一帧，约 ${maxFrames} 帧）…`, 5000);
+      // 抽帧时就按「亮字掩码」去掉同一句字幕的重复帧，只把字幕变了的帧交给视觉模型
+      const frames = await this.extractKeyFrames(src, dur, frameOpts);
+      if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
+      new Notice(`字幕条 ${frames.length} 帧（已去掉重复画面），开始抄字…`, 5000);
+      let done = 0;
+      const tasks = frames.map((fr, i) => async () => {
+        let line = "";
+        try { line = cleanSubtitleLine(await this.readSubtitleFrame(fr.b64, fr.t)); } catch (e) { line = ""; }
+        done += 1;
+        report({ stage: "抄字幕", done, total: frames.length });
+        return { t: fr.t, line, i };
+      });
+      const got = await mapLimit(tasks, 2, (fn) => fn());
+      rows = dedupeSubtitleRows(got.sort((a, b) => a.t - b.t).map((x) => [x.t, x.line]));
+      if (!rows.length) throw new Error("画面里没读到可用字幕（本地 OCR 与视觉模型都没读到）");
+    }
+    if (rows.length < 3) throw new Error(`画面里只读到 ${rows.length} 行字幕，够不成一篇笔记`);
+    const transcript = rows;
+    const meta = {
+      title: this.visualNoteTitle(link, rows.map((r) => ({ t: r[0], text: r[1] }))),
+      author: link.author || "",
+      description: link.description || "",
+    };
+    const bodyText = transcript.map((x) => `[${fmtTime(x[0])}] ${x[1]}`).join("\n");
+    let summary = "";
+    try {
+      report({ stage: "写成笔记", done: 0, total: 0 });
+      summary = await this.summarize({ title: meta.title, author: meta.author }, bodyText, { withTimestamps: true, onProgress: report });
+    } catch (e) {
+      summary = `> 字幕笔记合成失败：${(e && e.message) || e}`;
+    }
+    const md = this.buildNote(link, meta, { summary, transcript });
+    const targetDir = normalizePath(
+      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
+    );
+    await ensureFolder(this.app, targetDir);
+    const path = uniquePath(this.app, targetDir, slug(meta.title));
+    const file = await this.app.vault.create(path, md);
+    this.rememberNote(link.url, path);
+    await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript, source: "字幕识别" });
+    if (opts.player instanceof VideoPlayerView) {
+      opts.player.notePath = path;
+      opts.player.loadSummaryPanel().catch(() => {});
+    }
+    new Notice(`已生成字幕笔记：${path}（${transcript.length} 句）`, 6000);
+    return file;
+  },
+
+  /** 画面笔记的标题：链接标题是 URL 时，用第一页画面的标题行兜底 */
+  visualNoteTitle(link, rows) {
+    const raw = String((link && link.title) || "").trim();
+    if (raw && !/^https?:/i.test(raw)) return raw;
+    const first = (rows || [])
+      .map((r) => String((r && r.text) || "").split(/\r?\n/)[0].trim())
+      .find((x) => x.length > 2) || "";
+    const head = first.split(/[—–:|：]/)[0].trim();
+    if (head) return head.slice(0, 40);
+    const desc = douyinTitleFromDesc((link && link.description) || "");
+    return desc || `画面笔记 ${new Date().toISOString().slice(0, 10)}`;
+  },
+
+  /**
+   * 画面笔记：抽关键帧 → 视觉模型逐页读 → 合成笔记。
+   * 入口是命令面板的「用画面生成笔记」；播放器打开着的视频优先用它自己的源。
+   */
+  async generateVisualNote(link, opts) {
+    opts = opts || {};
+    if (!link) throw new Error("先加载一个视频");
+    const vHint = this.visionModelHint();
+    if (vHint) throw new Error(vHint);
+    if (!this.hasLlm()) throw new Error("先配好模型（magpie 路由或 API Key）");
+    const src = await this.visualMediaSource(link);
+    if (!src) throw new Error("拿不到视频源：先用播放器打开它，或改成「本地文件」");
+    const dur = Number(link.duration) || await this.probeMediaDuration(src);
+    const limit = Math.max(3, Math.min(120, Number(opts.maxFrames) || Number(this.settings.visualMaxFrames) || 60));
+    // ② 图片 token 跟分辨率走：默认 960 宽（比 1280 约省 40%）；字小的页面用 opts.width 传 1280
+    const width = Math.max(480, Math.min(1920, Number(opts.width) || Number(this.settings.visualFrameWidth) || 960));
+    const report = this.progressReporter(opts);
+    report({ stage: "抽关键帧", done: 0, total: 0 });
+    new Notice(`正在抽关键帧（上限 ${limit} 帧，${width} 宽）…`, 5000);
+    const frames = await this.extractKeyFrames(src, dur, { maxFrames: limit, width });
+    if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
+
+    // 截图落库并在笔记里引用；最多放 N 张，避免笔记变成图库
+    const imgLimit = Math.max(0, Math.min(24, Number(this.settings.visualNoteImages) || 12));
+    const picks = new Set();
+    if (imgLimit > 0 && frames.length) {
+      for (let k = 0; k < Math.min(imgLimit, frames.length); k += 1) {
+        picks.add(imgLimit === 1 ? 0 : Math.round((k * (frames.length - 1)) / (Math.min(imgLimit, frames.length) - 1)));
+      }
+    }
+
+    const rows = new Array(frames.length);
+    let done = 0;
+    await mapLimit(frames, 2, async (fr, i) => {
+      let text = "";
+      try {
+        text = await this.describeFrame(fr.b64, fr.t, i, frames.length);
+      } catch (e) {
+        text = `（第 ${i + 1} 页读取失败：${(e && e.message) || e}）`;
+      }
+      // 只有要落库的那几张才留 base64，其余读完就丢（240 帧全留约 12–30 MB）
+      rows[i] = { t: fr.t, text, b64: picks.has(i) ? fr.b64 : "" };
+      frames[i] = null;
+      done += 1;
+      report({ stage: "读画面", done, total: frames.length });
+    });
+
+    let savedImgs = 0;
+    let imgErr = "";
+    for (const i of picks) {
+      try {
+        rows[i].img = await this.saveFrameImage(link, rows[i].t, `data:image/png;base64,${rows[i].b64}`);
+        rows[i].b64 = "";
+        savedImgs += 1;
+      } catch (e) {
+        if (!imgErr) imgErr = (e && e.message) || String(e);   // 图存不下不影响正文，但要说清为什么
+      }
+    }
+    if (picks.size && !savedImgs) {
+      // 一张都没存下：把 saveFrameImage 里顺手建出来的空 _frames 删掉，别在库里留个没用过的目录
+      try {
+        const adapter = this.app.vault.adapter;
+        const dir = normalizePath(`${String(this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"}/_frames`);
+        const listed = await adapter.list(dir);
+        if (!(listed.files || []).length && !(listed.folders || []).length) await adapter.rmdir(dir, false);
+      } catch (e) { /* 删不掉就算了，不影响笔记 */ }
+      new Notice(`截图没能存进库里（${imgErr || "未知原因"}），这篇笔记里只有文字`, 8000);
+    }
+
+    const material = rows.map((r) => `[${fmtTime(r.t)}] ${String(r.text).replace(/\r?\n/g, " / ")}`).join("\n");
+    let summary = "";
+    try {
+      report({ stage: "写成笔记", done: 0, total: 0 });
+      summary = await this.summarize({ title: link.title || "视频", author: link.author || "" }, material, { withTimestamps: true, onProgress: report });
+    } catch (e) {
+      summary = `> 画面笔记合成失败：${(e && e.message) || e}`;
+    }
+    const meta = {
+      title: this.visualNoteTitle(link, rows),
+      author: link.author || "",
+      description: link.description || "",
+    };
+    const md = this.buildNote(link, meta, {
+      summary,
+      frames: rows.map((r) => ({ t: r.t, brief: String(r.text || "").split(/\r?\n/)[0], img: r.img })),
+    });
+    const targetDir = normalizePath(
+      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
+    );
+    await ensureFolder(this.app, targetDir);
+    const path = uniquePath(this.app, targetDir, slug(meta.title));
+    const file = await this.app.vault.create(path, md);
+    this.rememberNote(link.url, path);
+    await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript: [], source: "画面识别" });
+    if (opts.player instanceof VideoPlayerView) {
+      opts.player.notePath = path;
+      opts.player.loadSummaryPanel().catch(() => {});
+    }
+    new Notice(`已生成画面笔记：${path}`, 6000);
+    return file;
+  }
+  };
+};

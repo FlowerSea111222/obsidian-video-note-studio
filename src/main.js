@@ -9958,54 +9958,7 @@ class VideoNoteStudio extends Plugin {
     return { dir, bytes: finished };
   }
 
-  /**
-   * pip 安装转录依赖。gpu=true 时装 CUDA 运行库（可选，约 1 GB）。
-   * 默认先走官方源，失败再用清华镜像重试一次。
-   */
-  async installAsrDeps(gpu, opts) {
-    const pkgs = gpu
-      ? ["nvidia-cublas-cu12", "nvidia-cudnn-cu12", "nvidia-cuda-nvrtc-cu12"]
-      : ((opts && opts.ytDlpOnly) ? ["yt-dlp"] : ["faster-whisper", "opencc-python-reimplemented", "yt-dlp"]);
-    const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
-    let lastErr = null;
-    for (const bin of this.pythonCandidates()) {
-      try {
-        try {
-          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", ...pkgs], undefined, 20 * 60 * 1000);
-        } catch (e) {
-          lastErr = e;
-          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "-i", mirror, ...pkgs], undefined, 20 * 60 * 1000);
-        }
-      } catch (e) {
-        lastErr = e;
-        if (/ENOENT|无法运行|not found|不是内部或外部命令/i.test(String((e && e.message) || e))) continue;
-        break;
-      }
-    }
-    throw lastErr || new Error("没找到可用的 Python，请先在设置里填对「Python 路径」");
-  }
 
-  /** 装本地 OCR（rapidocr-onnxruntime）：字幕转写用它就不花 token */
-  async installOcrDeps() {
-    const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
-    let lastErr = null;
-    for (const bin of this.pythonCandidates()) {
-      try {
-        this._localOcrOk = undefined;   // 装完重新探测
-        try {
-          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "rapidocr-onnxruntime"], undefined, 15 * 60 * 1000);
-        } catch (e) {
-          lastErr = e;
-          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "-i", mirror, "rapidocr-onnxruntime"], undefined, 15 * 60 * 1000);
-        }
-      } catch (e) {
-        lastErr = e;
-        if (/ENOENT|无法运行|not found|不是内部或外部命令/i.test(String((e && e.message) || e))) continue;
-        break;
-      }
-    }
-    throw lastErr || new Error("没找到可用的 Python，请先在设置里填对「Python 路径」");
-  }
 
   /** yt-dlp 可执行文件：自定义路径 → PATH 默认名 → Python 的 Scripts 目录（pip 装的那份） */  ytDlpCmd() {
     const fs = nodeFs;
@@ -10028,26 +9981,6 @@ class VideoNoteStudio extends Plugin {
     return custom || "yt-dlp";
   }
 
-  pythonCandidates() {
-    const list = [this.settings.pythonPath, "python", "python3", "py"];
-    try {
-      const fs = nodeFs;
-      const roots = [
-        process.env.LOCALAPPDATA && nodePath.join(process.env.LOCALAPPDATA, "Programs", "Python"),
-        "C:\\Python312",
-        "C:\\Python311",
-        "C:\\Program Files\\Python312",
-      ].filter(Boolean);
-      for (const root of roots) {
-        if (!fs.existsSync(root)) continue;
-        for (const d of fs.readdirSync(root)) {
-          const exe = nodePath.join(root, d, "python.exe");
-          try { if (fs.existsSync(exe)) list.push(exe); } catch (e) { /* ignore */ }
-        }
-      }
-    } catch (e) { /* ignore */ }
-    return [...new Set(list.filter(Boolean))];
-  }
 
   async loadSettings() {
     const raw = await this.loadData();
@@ -10190,20 +10123,6 @@ class VideoNoteStudio extends Plugin {
     return lines.join("\n");
   }
 
-  async testBridge() {
-    if (!cp) return "当前环境起不了外部进程（仅桌面版）";
-    for (const bin of this.pythonCandidates()) {
-      try {
-        const out = await runProcess(bin,
-          ["-c", "import sys,faster_whisper,opencc;print('ok python',sys.version.split()[0],'faster-whisper',faster_whisper.__version__,'OpenCC 就绪')"],
-          nodeOs.tmpdir(), 60000);
-        return `${bin} 可用 → ${out.trim()}`;
-      } catch (e) {
-        if (!/ENOENT|not found|不是内部或外部命令/i.test(e.message)) return `${bin} 不可用 → ${e.message}`;
-      }
-    }
-    return "找不到可用的 Python，请把「Python 路径」填成 python.exe 的完整路径";
-  }
 
   /** 探测 faster-whisper / opencc 是否已安装（结果缓存 60s，避免每次重渲染都起 Python） */
   async checkAsrDeps() {
@@ -14044,20 +13963,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /** 把一帧 PNG 存进库内，返回相对路径（供笔记里 ![[...]] 引用） */
-  async saveFrameImage(link, t, dataUrl) {
-    const b64 = String(dataUrl || "").split(",")[1] || "";
-    if (!b64) throw new Error("画布是空的，先让画面出图再截");
-    const bytes = Buffer.from(b64, "base64");
-    const title = (link && (link.title || link.id)) || "frame";
-    const root = String(this.settings.inboxFolder || "Clippings").replace(/^\/+|\/+$/g, "") || "Clippings";
-    const folder = normalizePath(`${root}/_frames`);
-    await ensureFolder(this.app, folder);
-    const stamp = fmtTime(t).replace(/[:]/g, "-");
-    const path = uniquePath(this.app, folder, `${slug(title)} ${stamp}`, "png");
-    await this.app.vault.createBinary(path, bytes);
-    return path;
-  }
 
   /**
    * 视频笔记索引页（MOC）：把所有带 source 的视频笔记按平台分组列出来。
@@ -15681,237 +15586,11 @@ class VideoNoteStudio extends Plugin {
 
   /* ---------- 常驻转录 worker：模型只加载一次，省掉每次 10–35 秒 ---------- */
 
-  /** 拉起（或复用）常驻 worker；拿不到 Python 就返回 null，调用方退回一次性进程 */
-  async ensureAsrWorker() {
-    if (this._asrWorker && !this._asrWorker.dead) return this._asrWorker;
-    if (!cp || !nodeFs) return null;
-    if (this.settings.asrWorker === false) return null;
-    const bin = (this.pythonCandidates() || [])[0];
-    if (!bin) return null;
-    const script = this.ensureBridgeFile() || this.bridgePath;
-    const useFile = !!(script && nodeFs.existsSync(script));
-    if (!useFile && !this.bridgePath) return null;
-    const args = useFile
-      ? [script, "--serve"]
-      : ["-c", Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8"), "--serve"];
-    const cwd = useFile ? nodePath.dirname(script) : nodeOs.tmpdir();
-    let proc = null;
-    try { proc = cp.spawn(bin, args, { cwd, windowsHide: true }); } catch (e) { return null; }
-    const w = { proc, buf: "", waiters: new Map(), seq: 0, dead: false };
-    LIVE_PROCS.add(proc);
-    proc.stdout.setEncoding("utf8");
-    proc.stdout.on("data", (d) => {
-      w.buf += d;
-      let i = w.buf.indexOf("\n");
-      while (i >= 0) {
-        const line = w.buf.slice(0, i).trim();
-        w.buf = w.buf.slice(i + 1);
-        i = w.buf.indexOf("\n");
-        if (!line) continue;
-        let msg = null;
-        try { msg = JSON.parse(line); } catch (e) { continue; }
-        const waiter = w.waiters.get(msg.id);
-        if (waiter) { w.waiters.delete(msg.id); clearTimeout(waiter.timer); waiter.resolve(msg); }
-      }
-    });
-    // stderr 必须消费，不然管道写满会把子进程卡住
-    proc.stderr.setEncoding("utf8");
-    proc.stderr.on("data", (d) => { console.debug("[vns][asr-worker]", String(d).trim().slice(0, 300)); });
-    const bury = () => {
-      w.dead = true;
-      LIVE_PROCS.delete(proc);
-      for (const [, waiter] of w.waiters) { clearTimeout(waiter.timer); waiter.reject(new Error("worker 已退出")); }
-      w.waiters.clear();
-      if (this._asrWorker === w) this._asrWorker = null;
-    };
-    proc.on("close", bury);
-    proc.on("error", bury);
-    this._asrWorker = w;
-    console.debug("[vns] 常驻转录 worker 已启动:", bin);
-    return w;
-  }
 
-  /** 往 worker 发一条请求（串行）；失败返回 null 让调用方走一次性进程 */
-  async asrWorkerCall(req, timeoutMs) {
-    const w = await this.ensureAsrWorker().catch(() => null);
-    if (!w) return null;
-    return new Promise((resolve) => {
-      const id = ++w.seq;
-      const timer = setTimeout(() => {
-        w.waiters.delete(id);
-        // 超时就整个重启，避免半死状态一直卡着
-        this.stopAsrWorker();
-        resolve(null);
-      }, timeoutMs || 30 * 60 * 1000);
-      w.waiters.set(id, { resolve, reject: () => resolve(null), timer });
-      try { w.proc.stdin.write(JSON.stringify(Object.assign({ id }, req)) + "\n"); }
-      catch (e) { clearTimeout(timer); w.waiters.delete(id); resolve(null); }
-    });
-  }
 
-  stopAsrWorker() {
-    const w = this._asrWorker;
-    if (!w) return;
-    this._asrWorker = null;
-    try { w.proc.stdin.write(JSON.stringify({ cmd: "quit" }) + "\n"); } catch (e) { /* ignore */ }
-    setTimeout(() => { try { w.proc.kill(); } catch (e) { /* ignore */ } }, 1500);
-  }
 
-  /** 空闲 10 分钟就把 worker 收掉：large-v3 常驻要占 2–3 GB 显存 */
-  touchAsrWorkerIdle() {
-    if (this._asrIdleTimer) clearTimeout(this._asrIdleTimer);
-    this._asrIdleTimer = setTimeout(() => { this.stopAsrWorker(); }, 10 * 60 * 1000);
-  }
 
-  /** 转录结果统一处理（一次性进程与常驻 worker 共用） */
-  async finishAsrPayload(parsed, link, onProgress, quiet) {
-    this.settings.lastAsrError = "";
-    await this.saveSettings();
-    // 第三项是「置信度低」标记（asr_bridge.py 给的），校对时只送这类段；老版脚本没有这一项就当 1
-    const segs = (parsed.segments || []).map((x) => [Number(x[0]), String(x[1]), x.length > 2 ? Number(x[2]) : 1]);
-    // VAD 预检判定没人声：桥接层连识别模型都没加载，比转完再看文本准得多
-    if (parsed.no_speech) {
-      const speech = Number(parsed.speech_seconds) || 0;
-      this.settings.lastAsrError = `这个视频基本没有人声（${Math.round(Number(parsed.duration) || 0)}s 里只测到 ${speech.toFixed(1)}s 人声）`
-        + "，内容多半在画面里";
-      await this.saveSettings();
-      if (!quiet) new Notice(this.settings.lastAsrError, 8000);
-      return [];
-    }
-    if (!segs.length) {
-      this.settings.lastAsrError = `识别到 0 段语音（语言检测 ${parsed.language || "?"}），这个视频大概率没人声/只有配乐`;
-      await this.saveSettings();
-      if (!quiet) new Notice(this.settings.lastAsrError, 8000);
-      return [];
-    }
-    if (transcriptLooksBad(segs, link && link.duration)) {
-      const chars = segs.reduce((n, r) => n + String(r[1] || "").length, 0);
-      // 把模型实际「听到」的第一句带上：纯音乐视频里 whisper 常编出一句无关的话，
-      // 光说「结果异常」用户没法判断到底是环境坏了还是视频没人声
-      const sample = String((segs[0] && segs[0][1]) || "").slice(0, 40);
-      throw new Error(`这个视频基本没有人声（${segs.length} 段 / 共 ${chars} 字${sample ? `，只听到「${sample}」` : ""}）`
-        + "——多半只有背景音乐，内容在画面里。请改用画面笔记 / 字幕转写");
-    }
-    console.debug(`[vns] 转录完成 ${segs.length} 段（${parsed.device || "?"} / ${parsed.model || "?"} / 低置信 ${parsed.lowconf || 0}）`);
-    this.settings.lastAsrDevice = parsed.device || "";
-    this.settings.lastAsrModel = parsed.model || "";
-    this.settings.lastAsrLowconf = Number(parsed.lowconf) || 0;
-    if (this.settings.asrProofread !== false && this.hasLlm()) {
-      try {
-        const lowN = segs.filter((x) => x[2] === 1).length;
-        new Notice(`转录完成（${parsed.device === "cuda" ? "GPU" : "CPU"}，${segs.length} 段），正在校对错别字（${this.settings.asrProofreadAll === true ? "全部" : `${lowN} 段拿不准`}）…`, 5000);
-        return (await this.proofreadTranscript(segs, onProgress)).map(([t, s]) => [t, s]);
-      } catch (e) {
-        console.debug("[vns] 转录校对跳过", e);
-      }
-    }
-    // 置信度标记只在本次转录内用，存进面板 / 笔记的逐字稿回到两列
-    return segs.map(([t, s]) => [t, s]);
-  }
 
-  async localTranscript(link, onProgress, opts) {
-    const quiet = !!(opts && opts.quiet);
-    if (!cp || !this.settings.asrEnabled) {
-      this.settings.lastAsrError = "本地转录开关没打开";
-      return [];
-    }
-    const fs = nodeFs;
-    const script = this.ensureBridgeFile() || this.bridgePath;
-    const hasFile = !!(script && fs.existsSync(script));
-    const embeddedSource = Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8");
-    const workDir = hasFile ? nodePath.dirname(script) : nodeOs.tmpdir();
-    const askModel = String(this.settings.asrModel || "small").trim() || "small";
-    // 本地已下载就直接喂目录给 faster-whisper，省掉每次联网校验权重
-    const modelArg = this.localModelDirReady(askModel) ? this.localModelDir(askModel) : askModel;
-    let lastErr = "";
-
-    // ① 先走常驻 worker：模型已经加载好，第二次起省掉 10–35 秒
-    const workerReq = {
-      cmd: "transcribe", url: link.url, model: modelArg, beam: 5,
-      language: this.settings.asrLanguage || "",
-      device: this.settings.asrDevice || "auto",
-      prompt: String(this.settings.asrGlossary || "").trim(),
-      ytdlp: this.ytDlpCmd(),
-    };
-    if (link.mediaUrl) {
-      workerReq.media_url = link.mediaUrl;
-      workerReq.referer = link.kind === "douyin" ? "https://www.douyin.com/" : link.url;
-    } else if (link.kind === "bilibili" && this.biliCookieHeader()) {
-      workerReq.cookie = this.biliCookieHeader();
-    } else if (link.kind === "douyin" && this.douyinCookieHeader()) {
-      workerReq.cookie = this.douyinCookieHeader();
-    }
-    const viaWorker = await this.asrWorkerCall(workerReq, 30 * 60 * 1000);
-    if (viaWorker && !viaWorker.error) {
-      this.touchAsrWorkerIdle();
-      try {
-        return await this.finishAsrPayload(viaWorker, link, onProgress, quiet);
-      } catch (e) {
-        lastErr = `worker → ${e.message}`;
-        console.debug("[vns] 常驻 worker 转录失败", lastErr);
-      }
-    } else if (viaWorker && viaWorker.error) {
-      lastErr = `worker → ${viaWorker.error}`;
-      console.debug("[vns] 常驻 worker 报错，改用一次性进程", viaWorker.error);
-    }
-
-    for (const bin of this.pythonCandidates()) {
-      try {
-        const bridgeArgs = hasFile ? [script] : ["-c", embeddedSource];
-        bridgeArgs.push(
-          "--url", link.url,
-          "--model", modelArg,
-          "--language", this.settings.asrLanguage || "",
-          "--ytdlp", this.ytDlpCmd(),
-        );
-        if (this.settings.asrDevice) bridgeArgs.push("--device", this.settings.asrDevice);
-        const gl = String(this.settings.asrGlossary || "").trim();
-        if (gl) bridgeArgs.push("--prompt", gl);
-        if (link.mediaUrl) {
-          bridgeArgs.push("--media-url", link.mediaUrl);
-          bridgeArgs.push("--referer", link.kind === "douyin" ? "https://www.douyin.com/" : link.url);
-        } else if (link.kind === "bilibili" && this.biliCookieHeader()) {
-          bridgeArgs.push("--cookie", this.biliCookieHeader());
-        } else if (link.kind === "douyin" && this.douyinCookieHeader()) {
-          bridgeArgs.push("--cookie", this.douyinCookieHeader());
-        }
-        const out = await runProcess(bin, bridgeArgs, workDir, 30 * 60 * 1000);
-        const line = String(out).trim().split(/\r?\n/).filter(Boolean).pop() || "{}";
-        const parsed = JSON.parse(line);
-        if (parsed.error) throw new Error(parsed.error);
-        return await this.finishAsrPayload(parsed, link, onProgress, quiet);
-      } catch (e) {
-        lastErr = `${bin} → ${e.message}`;
-        console.debug("[vns] 本地转录尝试失败", lastErr);
-        if (!/ENOENT|not found|不是内部或外部命令/i.test(e.message)) break;
-      }
-    }
-    // 抖音直链要么是 CDN 占位片（有画面没音轨），要么已经过期：重新解析一次，换候选再试
-    if (link && link.kind === "douyin" && link.id && !link._vnsRetried
-      && /does not contain any stream|没有音轨|占位|403|404|Forbidden|timed out|下载的文件太小/i.test(lastErr)) {
-      link._vnsRetried = true;
-      try {
-        const fresh = await this.resolveDouyinPlay(link.id);
-        const cands = ((fresh && fresh.urls) || [])
-          .filter((u) => isRealPlayUrl(u) && u !== link.mediaUrl).slice(0, 3);
-        if (cands.length) {
-          new Notice(`这条视频的直链像占位片或已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
-          for (const u of cands) {
-            link.mediaUrl = u;
-            const got = await this.localTranscript(link);
-            if (got && got.length) return got;
-          }
-        }
-      } catch (e) {
-        console.debug("[vns] 直链重解析失败", e && e.message);
-      }
-    }
-    this.settings.lastAsrError = lastErr;
-    await this.saveSettings();
-    // quiet：自动挑路时由调用方决定下一步（改走画面/字幕），这里不要先弹一条红字吓人
-    if (!quiet) new Notice(`本地转录失败：${lastErr}`, 10000);
-    return [];
-  }
 
   /* ---------- 模型能力 ---------- */
   async summarize(meta, text, opts) {
@@ -16025,72 +15704,6 @@ class VideoNoteStudio extends Plugin {
     return out;
   }
 
-  /** 逐字稿校对：只修同音错字与专有名词；行号对不上就整批保留原文 */
-  async proofreadTranscript(segs, onProgress) {
-    const model = String(this.settings.asrProofreadModel || "").trim() || undefined;
-    const sys = "你是逐字稿校对员。任务：\n1. 修正语音识别造成的同音错别字与专有名词（如 figma→Figma、cloud code→Claude Code、全站开发→全栈开发）；\n2. 原文没有标点，请补上逗号、句号等标点并合理断句，让句子读得通；\n3. 不要改写句子、不要增删字词、不要合并或拆分条目，数字与英文专名用正确写法。\n严格按「序号|文本」原样输出，行数与序号必须完全一致，不要输出任何解释。";
-    let fixedCount = 0;
-    const runPart = async (part) => {
-      const numbered = part.map((x, j) => `${j + 1}|${x[1]}`).join("\n");
-      let fixed = "";
-      try {
-        // 额度按输入长度估：输出≈输入（约 1 字 ≈ 1.3 token），固定 8000 对 40 行来说白白放大了上限
-        fixed = await chat(this.settings, [
-          { role: "system", content: sys },
-          { role: "user", content: numbered },
-        ], { model, temperature: 0, maxTokens: Math.min(8000, Math.ceil(numbered.length * 1.6) + 400), tag: "转录校对" });
-      } catch (e) {
-        console.debug("[vns] 校对请求失败，保留原文", e);
-        return null;
-      }
-      const got = new Map();
-      for (const ln of String(fixed || "").split(/\r?\n/)) {
-        const m = ln.match(/^\s*(\d+)\s*[|｜]\s*(.+?)\s*$/);
-        if (m) got.set(Number(m[1]), m[2]);
-      }
-      if (!part.every((x, j) => got.has(j + 1))) return null;
-      return part.map((x, j) => [x[0], got.get(j + 1)]);
-    };
-    const handle = async (part) => {
-      const r = await runPart(part);
-      if (r) { fixedCount += r.length; return r; }
-      if (part.length > 6) {
-        // 对半拆开后两半彼此独立，一起跑（拆到不能再拆的降级路径，量很小）
-        const mid = Math.ceil(part.length / 2);
-        const [a, b] = await Promise.all([handle(part.slice(0, mid)), handle(part.slice(mid))]);
-        return a.concat(b);
-      }
-      return part;
-    };
-    // ③ 省钱：Whisper 给了每段置信度。只把「拿不准」的段送模型校对，拿得准的原文直接用。
-    //   开关「校对全部段落」可以退回旧行为。
-    const all = this.settings.asrProofreadAll !== false;
-    const idx = segs.map((_, i) => i).filter((i) => all || Number(segs[i][2]) === 1);
-    const out = segs.map((x) => [x[0], x[1]]);
-    // 批次之间彼此独立：串行时 500 条字幕 = 25 次模型往返。
-    // 并发 3 批（每批 40 条），总耗时压到约 1/3；fixedCount 是同步累加，并发下依然准确。
-    const batch = 40;
-    const batches = [];
-    for (let i = 0; i < idx.length; i += batch) batches.push(idx.slice(i, i + batch).map((k) => segs[k]));
-    let doneBatches = 0;
-    if (batches.length && typeof onProgress === "function") onProgress({ stage: "校对逐字稿", done: 0, total: batches.length });
-    const results = await mapLimit(batches, 3, async (part) => {
-      const got = await handle(part);
-      doneBatches += 1;
-      if (typeof onProgress === "function") onProgress({ stage: "校对逐字稿", done: doneBatches, total: batches.length });
-      return got;
-    });
-    // handle 按批内顺序返回，要按原序号写回
-    let cursor = 0;
-    for (const got of results) {
-      for (const x of got) { out[idx[cursor]] = [x[0], x[1]]; cursor += 1; }
-    }
-    this.settings.lastProofread = `${fixedCount}/${idx.length}`;
-    this.settings.lastProofreadAt = new Date().toISOString();
-    try { const p = this.saveSettings(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ }
-    console.debug(`[vns] 校对完成：${fixedCount}/${idx.length} 段已处理`);
-    return out;
-  }
 
   async translate(text) {
     const chunks = String(text).match(/[\s\S]{1,4000}/g) || [];
@@ -16383,479 +15996,22 @@ class VideoNoteStudio extends Plugin {
     return this.generateVisualNote(link, { player, onProgress: report });
   }
 
-  /** ffprobe 看一眼有没有音轨：没音轨的视频，Whisper 那条路必然空转 */
-  async hasAudioStream(src) {
-    try {
-      const out = await runProcess("ffprobe",
-        ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", src],
-        undefined, 20000);
-      return String(out || "").trim().length > 0;
-    } catch (e) {
-      return true;   // 探测失败就当有音轨，保持原来的行为
-    }
-  }
 
-  /** 抽 3 帧底部画面，看有没有字幕文字（判「字幕烧在画面里」用）。
-   *  优先本地 OCR（0 token）；装不上或读不出来才用视觉模型 */
-  async probeBurnedSubtitles(src, dur) {
-    const total = Number(dur) || 0;
-    if (!total) return false;
-    const frameOpts = { maxFrames: 3, cropBottom: 0.24, width: 1280, step: Math.max(1, total / 4) };
-    if (this.settings.localOcr !== false && await this.localOcrReady()) {
-      try {
-        const rows = await this.ocrSubtitleFrames(src, total, frameOpts, null);
-        return rows.length > 0;
-      } catch (e) { /* 落到视觉模型 */ }
-    }
-    if (!this.visualModelName()) return false;
-    try {
-      const frames = await this.extractKeyFrames(src, total, frameOpts);
-      let hit = 0;
-      for (const fr of frames.slice(0, 3)) {
-        try { if (cleanSubtitleLine(await this.readSubtitleFrame(fr.b64, fr.t))) hit += 1; } catch (e) { /* 单帧失败不算 */ }
-      }
-      return hit > 0;
-    } catch (e) {
-      return false;
-    }
-  }
 
   /* ---------- 画面笔记（无音轨视频：内容都在画面里） ---------- */
 
-  visualModelName() { return String(this.settings.visionModel || "").trim(); }
 
-  /**
-   * 视觉模型体检：配的模型已经不在当前 magpie 网关列表里时（改名/下线，调用会 403/404），
-   * 给一句照着做就行的提示。列表没拉到时不做判断，避免误报。
-   */
-  visionModelHint() {
-    const m = this.visualModelName();
-    if (!m) return "先设置视觉模型（设置 → 模型 API → 视觉模型；要能读图的那种）";
-    const list = this.magpieModels || [];
-    if (this.settings.magpieEnabled && list.length && !list.includes(m)) {
-      return `视觉模型「${m}」不在这台网关的模型列表里（可能已下线或改名），读图会失败。`
-        + "到 设置 → 模型 API → 视觉模型，点「刷新」后换一个能读图的模型";
-    }
-    return "";
-  }
 
-  /** ffmpeg 的输入：本地文件给路径，网络流给本机代理地址（能补 Referer/Cookie，HLS 也能读） */
-  async visualMediaSource(link) {
-    if (!link) return "";
-    if (link.playSrc && /^http:\/\/127\.0\.0\.1:/i.test(link.playSrc)) return link.playSrc;
-    if (link.kind === "file") {
-      const p = String(link.url || "");
-      if (nodeFs && p && nodeFs.existsSync(p)) return p;
-      const f = link.file || this.app.vault.getAbstractFileByPath(normalizePath(p));
-      if (f && f.path && this.app.vault.adapter.getFullPath) {
-        const abs = this.app.vault.adapter.getFullPath(f.path);
-        if (abs && nodeFs && nodeFs.existsSync(abs)) return abs;
-      }
-      return "";
-    }
-    // 抖音：播放器还没解析直链时自己解析一次（不需要等播放器就绪）
-    if (link.kind === "douyin" && !link.mediaUrl) {
-      try {
-        const det = await this.resolveDouyinPlay(link.id);
-        const u = ((det && det.urls) || []).find((x) => isRealPlayUrl(x));
-        if (u) {
-          link.mediaUrl = u;
-          if (!link.duration && det.dur) link.duration = det.dur;
-        }
-      } catch (e) { /* 解析失败就按没有源处理 */ }
-    }
-    if (link.mediaUrl) return await this.mediaProxyUrl(link.mediaUrl);
-    return "";
-  }
 
-  async probeMediaDuration(src) {
-    try {
-      const out = await runProcess("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src], undefined, 30000);
-      const d = Number(String(out).trim());
-      return Number.isFinite(d) && d > 0 ? d : 0;
-    } catch (e) {
-      return 0;
-    }
-  }
 
-  /**
-   * 抽关键帧：每 step 秒取一帧，8×8 指纹去重（没翻页的帧直接扔掉）。
-   * 返回 [{ t, b64 }]。
-   */
-  async extractKeyFrames(src, dur, opts) {
-    opts = opts || {};
-    const maxFrames = Math.max(3, Math.min(240, Number(opts.maxFrames) || 60));
-    const wantStep = Math.max(0.5, Number(opts.step) || Math.max(2, (Number(dur) || 0) / maxFrames || 2));
-    // 帧数有硬上限：长视频按原步长抽，会在前几分钟就把额度用光（后半段完全没覆盖，笔记只剩开头）。
-    // 所以步长至少放到「刚好覆盖整段」——抽稀总比只覆盖开头强。
-    const step = Math.max(wantStep, (Number(dur) || 0) / maxFrames);
-    // 字幕模式：裁掉画面上部 24%，保留下方大部分（字幕在这一带，留宽一点能容纳两行和不规则位置）。
-    // 实测只留最底 24% 反而更慢、还多出噪声行，所以保持现在的裁法
-    const crop = Math.max(0, Math.min(0.5, Number(opts.cropBottom) || 0));
-    const vf = crop > 0
-      ? `crop=iw:ih*${(1 - crop).toFixed(3)}:0:ih*${crop.toFixed(3)},scale=${opts.width || 1280}:-2`
-      : `scale=${opts.width || 1280}:-2`;
-    const tmpRoot = nodePath.join(nodeOs.tmpdir(), `vns-frames-${Date.now()}`);
-    nodeFs.mkdirSync(tmpRoot, { recursive: true });
-    const frames = [];
-    let prevHash = null;
-    try {
-      const total = Number(dur) || step * maxFrames;
-      for (let t = Math.min(step, total); t < total - 0.3; t += step) {
-        const png = nodePath.join(tmpRoot, `f-${Math.round(t * 10)}.png`);
-        try {
-          await runProcess("ffmpeg", ["-v", "error", "-ss", t.toFixed(2), "-i", src, "-frames:v", "1",
-            "-vf", vf, "-y", png], undefined, 60000);
-        } catch (e) {
-          continue;
-        }
-        if (!nodeFs.existsSync(png)) continue;
-        // 字幕模式：8×8 哈希分不清字幕，改比「亮字掩码」——同一句字幕的帧直接跳过，不送视觉模型
-        if (opts.dedupe !== false && crop > 0) {
-          try {
-            const g = await runProcessBinary("ffmpeg", ["-v", "error", "-i", png, "-vf", "scale=320:-2",
-              "-pix_fmt", "gray", "-f", "rawvideo", "-"], 20000);
-            if (prevHash && brightMaskXor(prevHash, g) < 0.3) {
-              if (!opts.pathsOnly) continue;
-              try { nodeFs.unlinkSync(png); } catch (e) { /* ignore */ }
-              continue;
-            }
-            // 整条字幕区几乎是纯色（没有字）：别浪费一次 OCR
-            let lo = 255;
-            let hi = 0;
-            for (let k = 0; k < g.length; k += 1) { const v = g[k]; if (v < lo) lo = v; if (v > hi) hi = v; }
-            if (g.length && hi - lo < 32) {
-              try { nodeFs.unlinkSync(png); } catch (e) { /* ignore */ }
-              prevHash = g;
-              continue;
-            }
-            prevHash = g;
-          } catch (e) { /* 指纹取不到就当没重复 */ }
-          // pathsOnly：本地 OCR 用，只记路径、不转 base64（省内存），临时目录留给调用方删
-          frames.push(opts.pathsOnly ? { t, path: png } : { t, b64: nodeFs.readFileSync(png).toString("base64") });
-          if (frames.length >= maxFrames) break;
-          continue;
-        }
-        let hash = [];
-        try {
-          const raw = await runProcessBinary("ffmpeg", ["-v", "error", "-i", png, "-vf", "scale=8:8",
-            "-pix_fmt", "gray", "-f", "rawvideo", "-"], 20000);
-          hash = frameHash(raw);
-        } catch (e) { hash = []; }
-        if (opts.dedupe !== false && prevHash && hash.length && frameHashDistance(prevHash, hash) < 8) continue;
-        if (hash.length) prevHash = hash;
-        frames.push({ t, b64: nodeFs.readFileSync(png).toString("base64") });
-        if (frames.length >= maxFrames) break;
-      }
-      return frames;
-    } finally {
-      // pathsOnly：临时目录交给调用方删（OCR 还要用里面的图）
-      if (!opts.pathsOnly) {
-        try { nodeFs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
-      }
-    }
-  }
 
-  /** 本地 OCR 是否可用（第一次探一下，结果缓存；装不上就永远走视觉模型） */
-  async localOcrReady() {
-    if (this._localOcrOk !== undefined) return this._localOcrOk;
-    this._localOcrOk = false;
-    if (!cp) return false;
-    for (const bin of this.pythonCandidates()) {
-      try {
-        await runProcess(bin, ["-c", "import rapidocr_onnxruntime"], undefined, 25000);
-        this._localOcrOk = true;
-        break;
-      } catch (e) { /* 换下一个解释器 */ }
-    }
-    console.debug("[vns] 本地 OCR 可用：", this._localOcrOk);
-    return this._localOcrOk;
-  }
 
-  /**
-   * 用本地 OCR 抄字幕条：0 token、不联网。
-   * 抽帧（含亮字掩码去重 + 空白帧跳过）→ asr_bridge.py --ocr → 合并 [[秒, 文本]]
-   */
-  async ocrSubtitleFrames(src, dur, opts, onProgress) {
-    const report = this.progressReporter({ onProgress });
-    const frames = await this.extractKeyFrames(src, dur, Object.assign({}, opts, { pathsOnly: true }));
-    if (!frames.length) return [];
-    const dir = nodePath.dirname(frames[0].path);
-    try {
-      report({ stage: "本地 OCR 抄字幕", done: 0, total: frames.length });
-      // 实测：拆成多进程反而更慢（每进程要多花 ~15s 初始化，而且 onnxruntime 本身已经多线程），
-      // 所以固定一次调用传完全部图片。
-      const rows = await this.runOcrBatch(frames.map((f) => f.path), report);
-      report({ stage: "本地 OCR 抄字幕", done: frames.length, total: frames.length });
-      return rows.sort((a, b) => a[0] - b[0]);
-    } finally {
-      try { nodeFs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
-    }
-  }
 
-  /** 跑一批本地 OCR：优先常驻 worker（RapidOCR 也只初始化一次），失败再起一次性进程 */
-  async runOcrBatch(paths, report) {
-    const viaWorker = await this.asrWorkerCall({ cmd: "ocr", images: paths }, 20 * 60 * 1000);
-    if (viaWorker && !viaWorker.error && Array.isArray(viaWorker.segments)) {
-      this.touchAsrWorkerIdle();
-      return viaWorker.segments
-        .map((x) => [Number(x[0]), cleanSubtitleLine(x[1])])
-        .filter((x) => x[1]);
-    }
-    const script = this.ensureBridgeFile() || this.bridgePath;
-    const hasFile = !!(script && nodeFs.existsSync(script));
-    const embeddedSource = Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8");
-    const workDir = hasFile ? nodePath.dirname(script) : nodeOs.tmpdir();
-    const args = (hasFile ? [script] : ["-c", embeddedSource]).concat(["--ocr", "--images"], paths);
-    let out = "";
-    for (const bin of this.pythonCandidates()) {
-      try { out = await runProcess(bin, args, workDir, 20 * 60 * 1000); break; } catch (e) {
-        console.debug("[vns] 本地 OCR 失败", bin, (e && e.message) || e);
-      }
-    }
-    const line = String(out || "").trim().split(/\r?\n/).filter(Boolean).pop() || "{}";
-    const parsed = JSON.parse(line);
-    if (parsed.error) throw new Error(parsed.error);
-    return (parsed.segments || [])
-      .map((x) => [Number(x[0]), cleanSubtitleLine(x[1])])
-      .filter((x) => x[1]);
-  }
 
-  /** 视觉模型读一帧：只让它抄画面里真实出现的东西，不让它推测画面外内容 */
-  async describeFrame(b64, t, idx, total) {
-    const model = this.visualModelName();
-    if (!model) throw new Error("先设置视觉模型（设置 → 模型 API → 视觉模型）");
-    const ask = `这是视频第 ${idx + 1}/${total} 个关键画面（${fmtTime(t)}）。用两行格式输出：\n`
-      + "第一行：一句话标题（这一页在讲什么）\n"
-      + "第二行起：把画面里出现的标题/要点/表格文字原样抄下来，一行一条（没有文字就写一句客观描述）。\n"
-      + "只写画面里真实出现的内容，不要推测、不要补充背景知识。";
-    const text = await chat(this.settings, [{
-      role: "user",
-      content: [
-        { type: "text", text: ask },
-        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
-      ],
-    }], { model, maxTokens: 500, timeoutMs: 90000, temperature: 0.1, tag: "画面笔记" });
-    return String(text || "").trim();
-  }
 
-  /** 字幕模式：只读画面底部那条字幕，原样抄下来 */
-  async readSubtitleFrame(b64, t) {
-    const model = this.visualModelName();
-    if (!model) throw new Error("先设置视觉模型（设置 → 模型 API → 视觉模型）");
-    const text = await chat(this.settings, [{
-      role: "user",
-      content: [
-        { type: "text", text: `这是视频 ${fmtTime(t)} 处的画面（已裁到字幕区）。只做一件事：把画面里的字幕文字原样抄下来，一行一条；`
-          + "没有字幕就只输出一个减号 -。不要描述画面、不要翻译、不要补字。" },
-        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
-      ],
-    }], { model, maxTokens: 200, timeoutMs: 60000, temperature: 0, tag: "字幕转写" });
-    return String(text || "").trim();
-  }
 
-  /**
-   * 字幕转写（方案 2）：画面里烧着字幕的视频，逐秒取底部字幕区 → 视觉模型抄字 →
-   * 去掉重复行 → 得到带时间戳的「伪逐字稿」，之后走的就是现有笔记管线。
-   */
-  async generateSubtitleNote(link, opts) {
-    opts = opts || {};
-    if (!link) throw new Error("先加载一个视频");
-    if (!this.hasLlm()) throw new Error("先配好模型（magpie 路由或 API Key）");
-    const src = await this.visualMediaSource(link);
-    if (!src) throw new Error("拿不到视频源：先用播放器打开它，或改成「本地文件」");
-    const dur = Number(link.duration) || await this.probeMediaDuration(src);
-    if (!dur) throw new Error("拿不到时长，字幕转写需要时长才能按时抽帧");
-    const wantStep = Math.max(0.6, Math.min(4, Number(opts.step) || Number(this.settings.visualSubtitleStep) || 1.2));
-    // 抽帧硬上限 240（extractKeyFrames 里那一层）。按原步长算，20 分钟的视频只能覆盖前 4.8 分钟，
-    // 后半段字幕直接丢——所以这里先把步长拉到能盖住整段，再按实际步长抽。
-    const maxFrames = Math.max(10, Math.min(240, Math.ceil(dur / wantStep)));
-    const stepSec = Math.max(wantStep, dur / maxFrames);
-    const report = this.progressReporter(opts);
 
-    // ① 先试本地 OCR：0 token、不联网，装得上就不必用视觉模型
-    let rows = [];
-    const frameOpts = { step: stepSec, maxFrames, cropBottom: 0.24, width: 1280 };
-    if (this.settings.localOcr !== false && await this.localOcrReady()) {
-      report({ stage: "本地 OCR 抄字幕", done: 0, total: 0 });
-      new Notice(`正在抽字幕帧并本地 OCR（每 ${stepSec.toFixed(1)}s 一帧）…`, 5000);
-      try {
-        rows = dedupeSubtitleRows(await this.ocrSubtitleFrames(src, dur, frameOpts, report));
-        console.debug(`[vns] 本地 OCR 抄到 ${rows.length} 行`);
-      } catch (e) {
-        console.debug("[vns] 本地 OCR 失败，改走视觉模型", (e && e.message) || e);
-        rows = [];
-      }
-    }
 
-    // ② 本地 OCR 不可用 / 抄不到东西 → 视觉模型
-    if (rows.length < 3) {
-      const vHint = this.visionModelHint();
-      if (vHint) throw new Error(vHint);
-      report({ stage: "抽字幕帧", done: 0, total: 0 });
-      new Notice(`正在抽字幕帧（每 ${stepSec.toFixed(1)}s 一帧，约 ${maxFrames} 帧）…`, 5000);
-      // 抽帧时就按「亮字掩码」去掉同一句字幕的重复帧，只把字幕变了的帧交给视觉模型
-      const frames = await this.extractKeyFrames(src, dur, frameOpts);
-      if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
-      new Notice(`字幕条 ${frames.length} 帧（已去掉重复画面），开始抄字…`, 5000);
-      let done = 0;
-      const tasks = frames.map((fr, i) => async () => {
-        let line = "";
-        try { line = cleanSubtitleLine(await this.readSubtitleFrame(fr.b64, fr.t)); } catch (e) { line = ""; }
-        done += 1;
-        report({ stage: "抄字幕", done, total: frames.length });
-        return { t: fr.t, line, i };
-      });
-      const got = await mapLimit(tasks, 2, (fn) => fn());
-      rows = dedupeSubtitleRows(got.sort((a, b) => a.t - b.t).map((x) => [x.t, x.line]));
-      if (!rows.length) throw new Error("画面里没读到可用字幕（本地 OCR 与视觉模型都没读到）");
-    }
-    if (rows.length < 3) throw new Error(`画面里只读到 ${rows.length} 行字幕，够不成一篇笔记`);
-    const transcript = rows;
-    const meta = {
-      title: this.visualNoteTitle(link, rows.map((r) => ({ t: r[0], text: r[1] }))),
-      author: link.author || "",
-      description: link.description || "",
-    };
-    const bodyText = transcript.map((x) => `[${fmtTime(x[0])}] ${x[1]}`).join("\n");
-    let summary = "";
-    try {
-      report({ stage: "写成笔记", done: 0, total: 0 });
-      summary = await this.summarize({ title: meta.title, author: meta.author }, bodyText, { withTimestamps: true, onProgress: report });
-    } catch (e) {
-      summary = `> 字幕笔记合成失败：${(e && e.message) || e}`;
-    }
-    const md = this.buildNote(link, meta, { summary, transcript });
-    const targetDir = normalizePath(
-      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
-    );
-    await ensureFolder(this.app, targetDir);
-    const path = uniquePath(this.app, targetDir, slug(meta.title));
-    const file = await this.app.vault.create(path, md);
-    this.rememberNote(link.url, path);
-    await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript, source: "字幕识别" });
-    if (opts.player instanceof VideoPlayerView) {
-      opts.player.notePath = path;
-      opts.player.loadSummaryPanel().catch(() => {});
-    }
-    new Notice(`已生成字幕笔记：${path}（${transcript.length} 句）`, 6000);
-    return file;
-  }
-
-  /** 画面笔记的标题：链接标题是 URL 时，用第一页画面的标题行兜底 */
-  visualNoteTitle(link, rows) {
-    const raw = String((link && link.title) || "").trim();
-    if (raw && !/^https?:/i.test(raw)) return raw;
-    const first = (rows || [])
-      .map((r) => String((r && r.text) || "").split(/\r?\n/)[0].trim())
-      .find((x) => x.length > 2) || "";
-    const head = first.split(/[—–:|：]/)[0].trim();
-    if (head) return head.slice(0, 40);
-    const desc = douyinTitleFromDesc((link && link.description) || "");
-    return desc || `画面笔记 ${new Date().toISOString().slice(0, 10)}`;
-  }
-
-  /**
-   * 画面笔记：抽关键帧 → 视觉模型逐页读 → 合成笔记。
-   * 入口是命令面板的「用画面生成笔记」；播放器打开着的视频优先用它自己的源。
-   */
-  async generateVisualNote(link, opts) {
-    opts = opts || {};
-    if (!link) throw new Error("先加载一个视频");
-    const vHint = this.visionModelHint();
-    if (vHint) throw new Error(vHint);
-    if (!this.hasLlm()) throw new Error("先配好模型（magpie 路由或 API Key）");
-    const src = await this.visualMediaSource(link);
-    if (!src) throw new Error("拿不到视频源：先用播放器打开它，或改成「本地文件」");
-    const dur = Number(link.duration) || await this.probeMediaDuration(src);
-    const limit = Math.max(3, Math.min(120, Number(opts.maxFrames) || Number(this.settings.visualMaxFrames) || 60));
-    // ② 图片 token 跟分辨率走：默认 960 宽（比 1280 约省 40%）；字小的页面用 opts.width 传 1280
-    const width = Math.max(480, Math.min(1920, Number(opts.width) || Number(this.settings.visualFrameWidth) || 960));
-    const report = this.progressReporter(opts);
-    report({ stage: "抽关键帧", done: 0, total: 0 });
-    new Notice(`正在抽关键帧（上限 ${limit} 帧，${width} 宽）…`, 5000);
-    const frames = await this.extractKeyFrames(src, dur, { maxFrames: limit, width });
-    if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
-
-    // 截图落库并在笔记里引用；最多放 N 张，避免笔记变成图库
-    const imgLimit = Math.max(0, Math.min(24, Number(this.settings.visualNoteImages) || 12));
-    const picks = new Set();
-    if (imgLimit > 0 && frames.length) {
-      for (let k = 0; k < Math.min(imgLimit, frames.length); k += 1) {
-        picks.add(imgLimit === 1 ? 0 : Math.round((k * (frames.length - 1)) / (Math.min(imgLimit, frames.length) - 1)));
-      }
-    }
-
-    const rows = new Array(frames.length);
-    let done = 0;
-    await mapLimit(frames, 2, async (fr, i) => {
-      let text = "";
-      try {
-        text = await this.describeFrame(fr.b64, fr.t, i, frames.length);
-      } catch (e) {
-        text = `（第 ${i + 1} 页读取失败：${(e && e.message) || e}）`;
-      }
-      // 只有要落库的那几张才留 base64，其余读完就丢（240 帧全留约 12–30 MB）
-      rows[i] = { t: fr.t, text, b64: picks.has(i) ? fr.b64 : "" };
-      frames[i] = null;
-      done += 1;
-      report({ stage: "读画面", done, total: frames.length });
-    });
-
-    let savedImgs = 0;
-    let imgErr = "";
-    for (const i of picks) {
-      try {
-        rows[i].img = await this.saveFrameImage(link, rows[i].t, `data:image/png;base64,${rows[i].b64}`);
-        rows[i].b64 = "";
-        savedImgs += 1;
-      } catch (e) {
-        if (!imgErr) imgErr = (e && e.message) || String(e);   // 图存不下不影响正文，但要说清为什么
-      }
-    }
-    if (picks.size && !savedImgs) {
-      // 一张都没存下：把 saveFrameImage 里顺手建出来的空 _frames 删掉，别在库里留个没用过的目录
-      try {
-        const adapter = this.app.vault.adapter;
-        const dir = normalizePath(`${String(this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"}/_frames`);
-        const listed = await adapter.list(dir);
-        if (!(listed.files || []).length && !(listed.folders || []).length) await adapter.rmdir(dir, false);
-      } catch (e) { /* 删不掉就算了，不影响笔记 */ }
-      new Notice(`截图没能存进库里（${imgErr || "未知原因"}），这篇笔记里只有文字`, 8000);
-    }
-
-    const material = rows.map((r) => `[${fmtTime(r.t)}] ${String(r.text).replace(/\r?\n/g, " / ")}`).join("\n");
-    let summary = "";
-    try {
-      report({ stage: "写成笔记", done: 0, total: 0 });
-      summary = await this.summarize({ title: link.title || "视频", author: link.author || "" }, material, { withTimestamps: true, onProgress: report });
-    } catch (e) {
-      summary = `> 画面笔记合成失败：${(e && e.message) || e}`;
-    }
-    const meta = {
-      title: this.visualNoteTitle(link, rows),
-      author: link.author || "",
-      description: link.description || "",
-    };
-    const md = this.buildNote(link, meta, {
-      summary,
-      frames: rows.map((r) => ({ t: r.t, brief: String(r.text || "").split(/\r?\n/)[0], img: r.img })),
-    });
-    const targetDir = normalizePath(
-      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
-    );
-    await ensureFolder(this.app, targetDir);
-    const path = uniquePath(this.app, targetDir, slug(meta.title));
-    const file = await this.app.vault.create(path, md);
-    this.rememberNote(link.url, path);
-    await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript: [], source: "画面识别" });
-    if (opts.player instanceof VideoPlayerView) {
-      opts.player.notePath = path;
-      opts.player.loadSummaryPanel().catch(() => {});
-    }
-    new Notice(`已生成画面笔记：${path}`, 6000);
-    return file;
-  }
 
   buildNote(link, meta, parts) {
     const tags = ["videos"];
@@ -17032,28 +16188,6 @@ class VideoNoteStudio extends Plugin {
     new FilePickModal(this.app, ["png", "jpg", "jpeg", "webp", "gif", "bmp"], (f) => this.ocrImage(f).catch((e) => this.fail(e)), "选一张图片").open();
   }
 
-  /**
-   * 本地 OCR 一张图（传 base64）：写临时文件 → rapidocr → 返回换行拼接的文本。
-   * 本机没装 OCR 或读不出字时返回 ""，调用方自己决定要不要退回视觉模型。
-   */
-  async ocrDataUrlLocal(b64) {
-    if (!b64 || !nodeFs || !nodePath || !nodeOs) return "";
-    if (this.settings.localOcr === false) return "";
-    if (!(await this.localOcrReady())) return "";
-    const dir = nodePath.join(nodeOs.tmpdir(), `vns-ocr-${Date.now()}`);
-    const png = nodePath.join(dir, "img.png");
-    try {
-      nodeFs.mkdirSync(dir, { recursive: true });
-      nodeFs.writeFileSync(png, Buffer.from(String(b64), "base64"));
-      const rows = await this.runOcrBatch([png], null);
-      return rows.map((r) => r[1]).join("\n").trim();
-    } catch (e) {
-      console.debug("[vns] 本地 OCR 失败", (e && e.message) || e);
-      return "";
-    } finally {
-      try { nodeFs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
-    }
-  }
 
   async ocrImage(file) {
     const buf = await this.app.vault.readBinary(file);
@@ -17367,6 +16501,20 @@ class VideoNoteStudio extends Plugin {
     }
   }
 }
+
+// ---- 子系统（src/asr.js / src/visual.js）----
+// 用工厂 + mixin 挂回原型：那 200 多个方法互相调 this.xxx，这样调用点一行都不用改。
+// toolbox 是它们用到的模块级工具；tools/check-mixin.cjs 会校验没有漏传。
+const SUBSYS_TOOLS = {
+  runProcess, runProcessBinary, mapLimit, chat,
+  cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
+  frameHash, frameHashDistance, brightMaskXor, fmtTime, slug, splitSummary,
+  isRealPlayUrl, douyinTitleFromDesc, ASR_BRIDGE_B64, LIVE_PROCS, cp,
+  nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView,
+};
+Object.assign(VideoNoteStudio.prototype,
+  require("./asr.js")(SUBSYS_TOOLS),
+  require("./visual.js")(SUBSYS_TOOLS));
 
 module.exports = VideoNoteStudio;
 
