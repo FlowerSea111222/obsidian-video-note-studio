@@ -244,34 +244,88 @@ def load_model(name, want):
     return m, "cpu", "int8"
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--url", required=True)
-    ap.add_argument("--model", default="small")
-    ap.add_argument("--language", default="")
-    ap.add_argument("--ytdlp", default="yt-dlp")
-    ap.add_argument("--cookie", default="")
-    ap.add_argument("--media-url", default="", help="播放器抓到的 CDN 直链（优先于 yt-dlp）")
-    ap.add_argument("--referer", default="")
-    ap.add_argument("--timeout", type=int, default=1800)
-    ap.add_argument("--device", default="auto", help="auto / cuda / cpu")
-    ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
-    ap.add_argument("--beam", type=int, default=5)
-    args = ap.parse_args()
+def ocr_dir(paths, lang="ch", engine=None):
+    """本地 OCR：把插件裁好的字幕条逐张读成文字（0 token，不联网）。
+
+    paths: 形如 .../f-<秒*10>.png 的图片列表，文件名里的数字就是该帧时间。
+    engine: 常驻模式里复用同一个 RapidOCR 实例（省掉每次约 15 秒的初始化）
+    """
+    from pathlib import Path
+    if engine is None:
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+        except Exception as exc:
+            raise RuntimeError(
+                "没装本地 OCR（rapidocr-onnxruntime）。到插件设置 → 转录与环境 → 本地字幕 OCR 点「安装」，"
+                "或 pip install rapidocr-onnxruntime。") from exc
+        engine = RapidOCR()
+    out = []
+    files = [Path(p) for p in paths if p]
+    if not files:
+        # 没给具体文件就当整个目录
+        return out
+    for idx, f in enumerate(files):
+        if not f.is_file():
+            continue
+        # 插件抽的字幕帧叫 f-<秒*10>.png；普通图片（img.png）没有时间，用序号占位
+        try:
+            t = int(f.stem.split("-")[1]) / 10.0
+        except Exception:
+            t = float(idx)
+        try:
+            res, _ = engine(str(f))
+        except Exception as exc:
+            log(f"[ocr] {f.name} 识别失败：{exc}")
+            continue
+        text = " ".join((x[1] or "").strip() for x in (res or []) if x and len(x) > 1).strip()
+        if text:
+            out.append([round(t, 2), text])
+    return out
+
+
+# 常驻模式下的模型缓存：同一个模型只加载一次
+_MODEL_CACHE = {}
+
+
+def get_model(name, want, cache=None):
+    cache = _MODEL_CACHE if cache is None else cache
+    key = (name, (want or "auto").lower())
+    if key in cache:
+        log(f"[asr] 复用已加载的模型 {name}")
+        return cache[key]
+    m = load_model(name, want)
+    cache[key] = m
+    return m
+
+
+def transcribe_job(o, cache=None):
+    """跑一次完整转录，返回 payload dict（不打印）。
+
+    o: url / media_url / referer / cookie / model / language / device / prompt / beam / ytdlp
+    """
+    url = o.get("url") or ""
+    media_url = o.get("media_url") or ""
+    referer = o.get("referer") or ""
+    cookie = o.get("cookie") or ""
+    model_name = o.get("model") or "small"
+    device_want = o.get("device") or "auto"
+    beam = int(o.get("beam") or 5)
+    want_prompt = (o.get("prompt") or "").strip() or None
+    ytdlp = o.get("ytdlp") or "yt-dlp"
 
     setup_cuda_dlls()
     tmp = tempfile.mkdtemp(prefix="vns-asr-")
     try:
         tmp_path = __import__("pathlib").Path(tmp)
-        if args.media_url and (DIRECT_MEDIA_RE.search(args.media_url) or "douyinvod" in args.media_url
-                               or "bytecdn" in args.media_url):
+        if media_url and (DIRECT_MEDIA_RE.search(media_url) or "douyinvod" in media_url
+                          or "bytecdn" in media_url):
             try:
-                audio = download_direct(args.media_url, tmp_path, args.referer)
+                audio = download_direct(media_url, tmp_path, referer)
             except Exception as exc:
                 log(f"[asr] 直链下载失败，回退 yt-dlp：{exc}")
-                audio = download_audio(args.url, args.ytdlp, tmp_path, args.cookie)
+                audio = download_audio(url, ytdlp, tmp_path, cookie)
         else:
-            audio = download_audio(args.url, args.ytdlp, tmp_path, args.cookie)
+            audio = download_audio(url, ytdlp, tmp_path, cookie)
         log(f"[asr] 音频就绪 {audio.stat().st_size // 1024} KB")
         if not has_audio_stream(audio):
             raise RuntimeError(
@@ -280,15 +334,35 @@ def main():
         samples = load_audio(audio)
         log(f"[asr] 采样点 {len(samples)}")
 
-        model, device, compute = load_model(args.model, args.device)
-        lang = args.language or None
-        prompt = (args.prompt or "").strip() or None
+        # 先做一次 VAD（很便宜，不加载识别模型）：纯音乐视频直接判「没人声」返回，
+        # 省掉加载 large-v3（约 10s）+ 整段识别的时间
+        speech_sec = 0.0
+        try:
+            from faster_whisper.vad import get_speech_timestamps, VadOptions
+            stamps = get_speech_timestamps(samples, VadOptions())
+            speech_sec = sum(float(s["end"] - s["start"]) for s in stamps) / 16000.0
+            log(f"[asr] VAD 人声时长 {speech_sec:.1f}s / 总时长 {len(samples)/16000:.1f}s")
+        except Exception as exc:
+            log(f"[asr] VAD 预检失败（继续正常识别）：{exc}")
+            speech_sec = -1.0
+
+        total_sec = len(samples) / 16000.0 if len(samples) else 0.0
+        if speech_sec >= 0 and total_sec > 5 and speech_sec < max(1.0, total_sec * 0.03):
+            return {
+                "segments": [], "language": "", "duration": round(total_sec, 2),
+                "count": 0, "vad": True, "device": "", "model": model_name,
+                "lowconf": 0, "no_speech": True, "speech_seconds": round(speech_sec, 2),
+            }
+
+        model, device, compute = get_model(model_name, device_want, cache)
+        lang = o.get("language") or None
+        prompt = want_prompt
         if prompt:
             log(f"[asr] 使用热词 initial_prompt（{len(prompt)} 字）")
 
         def collect(use_vad, use_model=None):
             segs, info = (use_model or model).transcribe(
-                samples, language=lang, vad_filter=use_vad, beam_size=args.beam,
+                samples, language=lang, vad_filter=use_vad, beam_size=beam,
                 condition_on_previous_text=False,
                 initial_prompt=prompt,
                 temperature=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
@@ -321,7 +395,7 @@ def main():
             if device == "cuda" and re.search(r"cublas|cudnn|cannot be loaded|CUDA", msg, re.I):
                 from faster_whisper import WhisperModel
                 log("[asr] GPU 转录失败，改 CPU 重试：" + msg[:200])
-                model = WhisperModel(args.model, device="cpu", compute_type="int8")
+                model = WhisperModel(model_name, device="cpu", compute_type="int8")
                 device, compute = "cpu", "int8"
                 items, info, low = collect(True)
             else:
@@ -332,7 +406,7 @@ def main():
             items, info, low = collect(False)
             used_vad = False
         items = merge(drop_noise(items))
-        payload = {
+        return {
             "segments": items,
             "language": getattr(info, "language", ""),
             "duration": round(float(getattr(info, "duration", 0) or 0), 2),
@@ -340,18 +414,107 @@ def main():
             "vad": used_vad,
             "device": device,
             "compute": compute,
-            "model": args.model,
+            "model": model_name,
             "lowconf": low,
             "prompt": bool(prompt),
         }
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def serve():
+    """常驻模式：一次加载模型，之后用 JSON 行收发（插件生成笔记时复用，省掉每次加载的 10-35 秒）。
+
+    stdin 每行一个请求 {"id":..,"cmd":"transcribe"|"ocr"|"ping"|"quit", ...}
+    stdout 每行一个响应，带同样的 id。
+    """
+    model_cache = {}
+    ocr_engine = [None]
+
+    def get_ocr():
+        if ocr_engine[0] is None:
+            from rapidocr_onnxruntime import RapidOCR
+            ocr_engine[0] = RapidOCR()
+        return ocr_engine[0]
+
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        req_id = None
+        try:
+            req = json.loads(line)
+            req_id = req.get("id")
+            cmd = req.get("cmd") or ""
+            if cmd == "quit":
+                out = {"ok": True}
+            elif cmd == "ping":
+                out = {"ok": True, "models": list(model_cache.keys()), "ocr": ocr_engine[0] is not None}
+            elif cmd == "ocr":
+                items = ocr_dir(req.get("images") or [], engine=get_ocr())
+                out = {"segments": items, "engine": "rapidocr", "count": len(items)}
+            elif cmd == "transcribe":
+                out = transcribe_job(req, model_cache)
+            else:
+                out = {"error": f"unknown cmd: {cmd}"}
+        except Exception as exc:
+            out = {"error": str(exc)}
+            log(f"[serve][error] {exc}")
+        out["id"] = req_id
+        print(json.dumps(out, ensure_ascii=False), flush=True)
+        if req_id is not None and isinstance(locals().get("req", None), dict) and req.get("cmd") == "quit":
+            return 0
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="", help="视频地址（--ocr / --serve 模式下可省略）")
+    ap.add_argument("--ocr", action="store_true", help="本地 OCR 模式：读 --images 里的字幕条图片")
+    ap.add_argument("--serve", action="store_true", help="常驻模式：stdin/stdout 收发 JSON 行，模型只加载一次")
+    ap.add_argument("--images", nargs="*", default=[], help="OCR 模式要读的图片路径")
+    ap.add_argument("--model", default="small")
+    ap.add_argument("--language", default="")
+    ap.add_argument("--ytdlp", default="yt-dlp")
+    ap.add_argument("--cookie", default="")
+    ap.add_argument("--media-url", default="", help="播放器抓到的 CDN 直链（优先于 yt-dlp）")
+    ap.add_argument("--referer", default="")
+    ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--device", default="auto", help="auto / cuda / cpu")
+    ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
+    ap.add_argument("--beam", type=int, default=5)
+    args = ap.parse_args()
+
+    if args.serve:
+        return serve()
+
+    # OCR 模式：不需要下载、不需要模型，直接读插件裁好的图
+    if args.ocr:
+        try:
+            items = ocr_dir(args.images)
+            print(json.dumps({"segments": items, "engine": "rapidocr", "count": len(items)}, ensure_ascii=False))
+            return 0
+        except Exception as exc:
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+            log(f"[ocr][error] {exc}")
+            return 1
+
+    if not args.url:
+        print(json.dumps({"error": "缺少 --url"}, ensure_ascii=False))
+        return 1
+
+    try:
+        payload = transcribe_job({
+            "url": args.url, "media_url": args.media_url, "referer": args.referer,
+            "cookie": args.cookie, "model": args.model, "language": args.language,
+            "device": args.device, "prompt": args.prompt, "beam": args.beam, "ytdlp": args.ytdlp,
+        })
         print(json.dumps(payload, ensure_ascii=False))
         return 0
     except Exception as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False))
         log(f"[error] {exc}")
         return 1
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

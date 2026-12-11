@@ -23,3 +23,7 @@ pdfjs/
 
 # 运行时产物：探针与缓存（如 .vns/pdf-probe.json）
 .vns/
+
+# Python 字节码缓存（跑 asr_bridge.py 时会生成）
+__pycache__/
+*.pyc

@@ -11,6 +11,7 @@ const SRC_PATH = path.join(ROOT, "src", "main.js");
 const ART_PATH = path.join(ROOT, "main.js");
 const src = fs.readFileSync(SRC_PATH, "utf8").replace(/\r\n/g, "\n"); // 源码：做函数抽取
 const artifact = fs.readFileSync(ART_PATH, "utf8"); // 产物：做分发检查
+const pySrc = fs.readFileSync(path.join(ROOT, "asr_bridge.py"), "utf8").replace(/\r\n/g, "\n"); // 桥接层源码
 
 let pass = 0;
 let fail = 0;
@@ -567,7 +568,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /"视频笔记提示词模板"/.test(src)
     && /"文章笔记提示词模板"/.test(src)
     && /const custom = isArticle \? this\.settings\.promptDeepArticle : this\.settings\.promptDeep;/.test(src)
-    && /await this\.summarize\(meta, bodyText, \{ article: isArticle \}\)/.test(src));
+    && /await this\.summarize\(meta, bodyText, \{ article: isArticle, onProgress: report \}\)/.test(src));
   /* ---------------- R11 抖音收藏选片：默认选中第一个收藏夹并自动加载 ---------------- */
   ok("R11 选片界面默认选中第一个收藏夹", /maybeAutoPickFolder\(list\)/.test(src)
     && /if \(this\.picked\) return false;/.test(src)
@@ -594,7 +595,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /require\("electron"\)/.test(src) && /safeStorage/.test(src) && /remote\.safeStorage/.test(src) &&
     /拿不到系统钥匙串/.test(src));
   ok("R13 保存设置时对密钥字段加密（不落明文）",
-    /const SECRET_FIELDS = \["llmApiKey"\]/.test(src) &&
+    /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader"\]/.test(src) &&
     /const enc = encryptSecret\(v\)/.test(src) && /delete data\[f\]/.test(src));
   ok("R13 加载设置时解密，并把旧明文迁移成密文",
     /decryptSecret\(v\)/.test(src) && /migrated = true/.test(src) && /if \(this\.secretStatus\.migrated\)/.test(src));
@@ -818,17 +819,190 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /const frames = \(parts && parts\.frames\) \|\| \[\];/.test(src)
       && /body\.push\("## 画面", ""\);/.test(src)
       && /await this\.saveFrameImage\(link, rows\[i\]\.t/.test(src));
-    ok("N12h 字幕转写：只读底部字幕区 → 去重 → 伪逐字稿进面板",
+    ok("N12h 字幕转写：本地 OCR 优先，读不到才用视觉模型（底部字幕区 + 去重）",
       /async generateSubtitleNote\(link, opts\)/.test(src)
       && /cropBottom: 0\.24/.test(src)
+      && /if \(this\.settings\.localOcr !== false && await this\.localOcrReady\(\)\)/.test(src)
+      && /rows = dedupeSubtitleRows\(await this\.ocrSubtitleFrames\(src, dur, frameOpts, report\)\)/.test(src)
       && /brightMaskXor\(prevHash, g\) < 0\.3/.test(src)
-      && /if \(item\.line === last\) continue;/.test(src)
-      && /savePanelData\(link, \{ title: meta\.title, overview: splitSummary\(summary\)\.overview, transcript \}\);/.test(src));
-    ok("N12i 两个入口都挂在播放器按钮和命令上",
-      /this\.visualBtn = actionBtn\("画面笔记"/.test(src)
-      && /this\.subtitleBtn = actionBtn\("字幕转写"/.test(src)
+      && /savePanelData\(link, \{ title: meta\.title, overview: splitSummary\(summary\)\.overview, transcript, source: "字幕识别" \}\);/.test(src));
+    ok("N12i 播放器上只剩一个「生成笔记」按钮（无下拉箭头），另外两条走命令面板",
+      /this\.noteBtn = actionBtn\("生成笔记", \(\) => this\.runGenerateNote\(\)/.test(src)
       && /cmd\("visual-note"/.test(src)
-      && /cmd\("subtitle-note"/.test(src));
+      && /cmd\("subtitle-note"/.test(src)
+      && !/this\.visualBtn = actionBtn/.test(src)
+      && !/this\.subtitleBtn = actionBtn/.test(src)
+      && !/showNoteMenu/.test(src)
+      && !/vns-btn-caret/.test(src));
+
+    /* 生成进度：阶段 / 进度条 / 已用时，以及「点了不重复跑」的闸门 */
+    ok("N12j 状态行有进度（阶段 + 进度条 + 已用时），且跑的时候按钮禁用",
+      /beginProgress\(title\) \{/.test(src)
+      && /updateProgress\(ev\) \{/.test(src)
+      && /endProgress\(text\) \{/.test(src)
+      && /已用 \$\{fmtTime\(secs\)\}/.test(src)
+      && /if \(this\._genRunning\) return;/.test(src)
+      && /vns-prog-fill/.test(src));
+    ok("N12k 三种生成共用同一个外壳（按钮禁用 + 进度 + 收尾还原）",
+      /async _runNoteJob\(title, run\) \{/.test(src)
+      && /runGenerateNote\(\)/.test(src)
+      && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress\)/.test(src)
+      && /this\.plugin\.generateVisualNote\(this\.link, \{ player: this, onProgress \}\)/.test(src)
+      && /this\.plugin\.generateSubtitleNote\(this\.link, \{ player: this, onProgress \}\)/.test(src));
+    ok("N12l 进度接进 importLink 的各个阶段",
+      /report\(\{ stage: "解析链接" \}\)/.test(src)
+      && /report\(\{ stage: "读取页面信息" \}\)/.test(src)
+      && /report\(\{ stage: "找平台字幕" \}\)/.test(src)
+      && /report\(\{ stage: "本地转录（Whisper）" \}\)/.test(src)
+      && /report\(\{ stage: "写入笔记" \}\)/.test(src)
+      && /onProgress: report \}/.test(src));
+    ok("N12m 有真实百分比的两处：分段提炼与逐字稿校对",
+      /report\(\{ stage: "分段提炼", done: doneChunks, total: chunks\.length \}\)/.test(src)
+      && /onProgress\(\{ stage: "校对逐字稿", done: doneBatches, total: batches\.length \}\)/.test(src));
+    ok("N12n 一个按钮自动挑路：探音轨 → 平台字幕 → Whisper → 字幕/画面",
+      /async generateNoteAuto\(link, url, player, onProgress, extra\)/.test(src)
+      && /const mode = String\(this\.settings\.noteMode \|\| "auto"\);/.test(src)
+      && /if \(mode === "transcript"\) return this\.importLink\(url, Object\.assign\(\{\}, base, \{ noteSource: "转录（手动指定）" \}\)\);/.test(src)
+      && /const hasAudio = src \? await this\.hasAudioStream\(src\) : true;/.test(src)
+      && /if \(!hasAudio\) \{\n\s+report\(\{ stage: "没有音轨，改读画面" \}\);/.test(src)
+      && /transcript: subs, noteSource: "平台字幕" \}/.test(src)
+      && /transcript: tr, noteSource: "本地转录" \}/.test(src)
+      && /await this\.probeBurnedSubtitles\(src, dur\)/.test(src)
+      && /async hasAudioStream\(src\)/.test(src)
+      && /async probeBurnedSubtitles\(src, dur\)/.test(src)
+      && /Array\.isArray\(opts\.transcript\) && opts\.transcript\.length/.test(src));
+    ok("N12o 自动挑路时不再重复跑转录（importLink 接受现成 transcript）",
+      /transcript = opts\.transcript;/.test(src)
+      && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress\)/.test(src));
+
+    /* 健壮性：外部进程超时 / 限流退避 / 缓存上限 / 凭据加密 */
+    ok("N13a yt-dlp 抓字幕有超时（不然网络卡住会永久挂起）",
+      /await runProcess\(this\.ytDlpCmd\(\), args, tmp, 90 \* 1000\);/.test(src));
+    ok("N13b 模型接口 429/5xx 会等一会儿重试一次",
+      /if \(\/模型接口 \(429\|500\|502\|503\|504\)\\b\/\.test\(msg\)\) \{/.test(src)
+      && /await new Promise\(\(r\) => setTimeout\(r, wait\)\);/.test(src));
+    ok("N13c 笔记请求默认超时 180s（6000 token 在慢模型上 120s 不够）",
+      /const timeoutMs = opts\.timeoutMs \|\| 180000;/.test(src));
+    ok("N13d 面板缓存有上限（超 240 个按 mtime 删到 200）",
+      /async prunePanelCache\(\)/.test(src)
+      && /if \(jsons\.length <= 240\) return;/.test(src)
+      && /stats\.slice\(0, stats\.length - 200\)/.test(src));
+    ok("N13e 抖音 Cookie 和 API Key 一样加密落盘",
+      /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader"\];/.test(src)
+      && /const SECRET_DROP_IF_UNSAFE = new Set\(\["llmApiKey"\]\);/.test(src)
+      && /data\[f\] = v;\n\s+console\.debug\("\[vns\] 拿不到系统钥匙串，Cookie 以明文落盘"/.test(src));
+    ok("N13f 抽帧步长会拉大以覆盖整段（长视频不再只抽到前几分钟）",
+      /const step = Math\.max\(wantStep, \(Number\(dur\) \|\| 0\) \/ maxFrames\);/.test(src)
+      && /const wantStep = Math\.max\(0\.6, Math\.min\(4, Number\(opts\.step\)/.test(src)
+      && /Math\.max\(10, Math\.min\(240, Math\.ceil\(dur \/ wantStep\)\)/.test(src));
+    ok("N13g 转录失败分得清「没人声」和「下载坏了」，并带出实际听到的那句",
+      /这个视频基本没有人声/.test(src) && /只听到「\$\{sample\}」/.test(src)
+      && !/多半拿到的是占位片或广告音轨`\);/.test(src)
+      && /const quiet = !!\(opts && opts\.quiet\);/.test(src)
+      && /\{ quiet: true \}/.test(src));
+    ok("N13h 视觉模型失效会给出可操作的提示（而不是读到一半才失败）",
+      /visionModelHint\(\) \{/.test(src)
+      && /不在这台网关的模型列表里/.test(src)
+      && /const vHint = this\.visionModelHint\(\);/.test(src));
+
+    /* P0：入口统一到自动挑路 + 先读面板缓存 + 标注实际走的路径 */
+    ok("N14a 贴链接 / 剪贴板 / vns:// 都走 importLinkAuto（和播放器同一套挑路）",
+      /async importLinkAuto\(rawUrl\)/.test(src)
+      && /new UrlModal\(this\.app, \(u\) => this\.importLinkAuto\(u\)\)/.test(src)
+      && /await this\.importLinkAuto\(text\.trim\(\)\)/.test(src)
+      && /params\.cmd === "import" && params\.u\) \{ await this\.importLinkAuto\(params\.u\)/.test(src));
+    ok("N14b 自动挑路先读面板缓存（不再每次重跑 Whisper）",
+      /const cached = await this\.loadPanelData\(link\)\.catch\(\(\) => null\);/.test(src)
+      && /report\(\{ stage: "复用上次的转录" \}\)/.test(src)
+      && /noteSource: "复用缓存"/.test(src));
+    ok("N14c 每条路径都标注来源，面板上显示「来自X」",
+      /noteSource: "平台字幕"/.test(src) && /noteSource: "本地转录"/.test(src)
+      && /noteSource: "网页正文"/.test(src) && /noteSource: "本地文件"/.test(src)
+      && /source: "字幕识别"/.test(src) && /source: "画面识别"/.test(src)
+      && /source: String\(\(opts && opts\.noteSource\) \|\| ""\)\.trim\(\)/.test(src)
+      && /text: `来自\$\{data\.source\}`/.test(src));
+
+    /* P2：本地 OCR 抄字幕（0 token） */
+    ok("N15a 字幕转写优先本地 OCR，且没装也能退回视觉模型",
+      /async localOcrReady\(\)/.test(src)
+      && /import rapidocr_onnxruntime/.test(src)
+      && /async ocrSubtitleFrames\(src, dur, opts, onProgress\)/.test(src)
+      && /"--ocr", "--images"/.test(src)
+      && /if \(rows\.length < 3\) \{\n\s+const vHint = this\.visionModelHint\(\);/.test(src));
+    ok("N15b 判「画面里有没有字幕」也用本地 OCR（省掉 2–3 次视觉调用）",
+      /const rows = await this\.ocrSubtitleFrames\(src, total, frameOpts, null\);/.test(src)
+      && /if \(!this\.visualModelName\(\)\) return false;/.test(src));
+    ok("N15c 设置页有本地 OCR 开关与安装按钮",
+      /localOcr: true/.test(src)
+      && /"字幕转写优先用本地 OCR", "localOcr"/.test(src)
+      && /async installOcrDeps\(\)/.test(src)
+      && /pip", "install", "--upgrade", "rapidocr-onnxruntime"/.test(src));
+    ok("N15d 抽帧支持 pathsOnly（OCR 用，不转 base64、临时目录留给调用方删）",
+      /frames\.push\(opts\.pathsOnly \? \{ t, path: png \}/.test(src)
+      && /if \(!opts\.pathsOnly\) \{/.test(src));
+
+    /* P1：VAD 前置探测 / 可强制生成方式 / 收藏条单条兜底 */
+    ok("N16a 桥接层先用 VAD 判有没有人声，没人声就不加载识别模型",
+      /from faster_whisper\.vad import get_speech_timestamps, VadOptions/.test(pySrc)
+      && /"no_speech": True/.test(pySrc)
+      && /speech_sec < max\(1\.0, total_sec \* 0\.03\)/.test(pySrc)
+      && /if \(parsed\.no_speech\) \{/.test(src)
+      && /只测到 \$\{speech\.toFixed\(1\)\}s 人声/.test(src));
+    ok("N16a2 桥接层支持本地 OCR 模式（--ocr / --images）与常驻模式（--serve）",
+      /def ocr_dir\(paths, lang="ch", engine=None\)/.test(pySrc)
+      && /ap\.add_argument\("--ocr", action="store_true"/.test(pySrc)
+      && /"--images", nargs="\*"/.test(pySrc)
+      && /from rapidocr_onnxruntime import RapidOCR/.test(pySrc)
+      && /def serve\(\)/.test(pySrc)
+      && /ap\.add_argument\("--serve", action="store_true"/.test(pySrc)
+      && /def get_model\(name, want, cache=None\)/.test(pySrc));
+    ok("N16b 设置里可强制生成方式（自动 / 总是转录 / 总是读画面）",
+      /noteMode: "auto"/.test(src)
+      && /selectSetting\("note", "生成方式", "noteMode"/.test(src)
+      && /if \(mode === "visual" && isVideo\)/.test(src));
+    ok("N16c 抖音收藏单条生成可兜底到画面笔记（批量不动）",
+      /favSmartRoute: false/.test(src)
+      && /opts\.smart === true && this\.settings\.favSmartRoute === true/.test(src)
+      && /smart: true,   \/\/ 单条生成/.test(src)
+      && /"转录不到人声时改读画面"/.test(src));
+
+    /* 收尾优化：OCR 单进程（实测并行更慢）/ 空白帧跳过 / 进度独立存 / 缓存键 / 本地 OCR 复用 */
+    ok("N17a 本地 OCR 固定一次调用（实测拆多进程反而慢 58%）",
+      /const rows = await this\.runOcrBatch\(frames\.map\(\(f\) => f\.path\), report\);/.test(src)
+      && /实测：拆成多进程反而更慢/.test(src)
+      && !/const shards = Math\.max/.test(src));
+    ok("N17b 纯色字幕帧直接跳过，不浪费 OCR",
+      /if \(g\.length && hi - lo < 32\) \{/.test(src));
+    ok("N17c 播放位置单独存 .vns/play-progress.json（不再每 5 秒重写 data.json）",
+      /progressFilePath\(\) \{ return "\.vns\/play-progress\.json"; \}/.test(src)
+      && /async ensureProgressLoaded\(\)/.test(src)
+      && /this\._progressTimer = setTimeout\(\(\) => \{ this\.flushProgress\(\)/.test(src)
+      && /const all = this\._progress \|\| this\.settings\.playProgress \|\| \{\};/.test(src)
+      && !/all\[key\] = \{ t: Math\.floor\(t\)[\s\S]{0,200}await this\.saveSettings\(\)/.test(src));
+    ok("N17d 摘要缓存键含深度笔记开关",
+      /const deep = settings\.deepNotes !== false \? 1 : 0;/.test(src)
+      && /cheapModel\(settings, ""\), custom, deep,/.test(src));
+    ok("N17e 图片 / PDF OCR 先试本地 OCR，读不出才用视觉模型",
+      /async ocrDataUrlLocal\(b64\)/.test(src)
+      && /let md = await this\.ocrDataUrlLocal\(b64\);/.test(src)
+      && /let text = await this\.plugin\.ocrDataUrlLocal\(b64\);/.test(src));
+    ok("N17f 画面笔记只保留要落库那几张的 base64",
+      /b64: picks\.has\(i\) \? fr\.b64 : ""/.test(src)
+      && /frames\[i\] = null;/.test(src));
+
+    /* 常驻 worker：模型只加载一次 */
+    ok("N18a 常驻 worker：转录与 OCR 都优先复用它，失败退回一次性进程",
+      /async ensureAsrWorker\(\)/.test(src)
+      && /async asrWorkerCall\(req, timeoutMs\)/.test(src)
+      && /const viaWorker = await this\.asrWorkerCall\(workerReq, 30 \* 60 \* 1000\);/.test(src)
+      && /const viaWorker = await this\.asrWorkerCall\(\{ cmd: "ocr", images: paths \}/.test(src)
+      && /async finishAsrPayload\(parsed, link, onProgress, quiet\)/.test(src));
+    ok("N18b worker 生命周期：空闲 10 分钟收掉、卸载时收掉、超时重启",
+      /touchAsrWorkerIdle\(\) \{/.test(src)
+      && /setTimeout\(\(\) => \{ this\.stopAsrWorker\(\); \}, 10 \* 60 \* 1000\)/.test(src)
+      && /try \{ this\.stopAsrWorker\(\); \} catch \(e\) \{ \/\* ignore \*\/ \}/.test(src)
+      && /this\.stopAsrWorker\(\);\n\s+resolve\(null\);/.test(src)
+      && /proc\.stderr\.setEncoding\("utf8"\)/.test(src));
 
     /* ---------------- O. 1.2.2 省 token：新逻辑的行为检查 ---------------- */
     const bx = new Function(`${sliceFn("brightMaskXor")}\nreturn brightMaskXor;`)();

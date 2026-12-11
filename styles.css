@@ -647,6 +647,13 @@ body {
   transition: color var(--vns-speed) var(--vns-ease);
 }
 .vns-summary-open:hover { color: var(--vns-accent); }
+/* 「来自本地转录」这类路径标注：靠右、弱化，不抢概要和「打开笔记」 */
+.vns-summary-src {
+  margin-left: auto;
+  font-size: var(--vns-fs-smaller);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
 
 /* 播放器状态行（概要面板下方）：有内容才占高度；role=status 已自带 polite 播报，不再叠加 live 属性 */
 .vns-player-status {
@@ -661,6 +668,43 @@ body {
 }
 .vns-player-status.is-empty {
   display: none;
+}
+/* 生成进度：状态行里的「阶段 · 已用 0:42」+ 一条细进度条 */
+.vns-player-status .vns-prog-text { display: block; }
+.vns-player-status .vns-prog {
+  position: relative;
+  height: 3px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+}
+/* 用 transform 推进（DESIGN-SYSTEM R5：布局属性不做过渡） */
+.vns-player-status .vns-prog-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: inherit;
+  background: var(--vns-accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 240ms var(--vns-ease);
+}
+/* 没有总数时（Whisper 这种不给中间进度的）走左右扫的条纹，表示「在跑但不知道还剩多少」 */
+.vns-player-status .vns-prog.is-indeterminate .vns-prog-fill {
+  transform: none;
+  transition: none;
+  background-image: linear-gradient(90deg, transparent 0%, var(--vns-accent) 35%, var(--vns-accent) 65%, transparent 100%);
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  animation: vns-prog-scan 1.15s linear infinite;
+}
+@keyframes vns-prog-scan {
+  0% { background-position: 130% 0; }
+  100% { background-position: -130% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vns-player-status .vns-prog.is-indeterminate .vns-prog-fill { animation: none !important; opacity: 0.5; }
+  .vns-player-status .vns-prog-fill { transition: none !important; }
 }
 .vns-summary-body p {
   margin: 0 0 var(--vns-space-3);
