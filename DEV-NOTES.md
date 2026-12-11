@@ -824,3 +824,20 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 - 修复只删这一行，不动 `## 章节 / ## 要点 / ## 文案 / 逐字稿 callout` 的顺序，也不碰图文帖的图片块。
 - 旧笔记清理放在插件方法 `stripNoteTitleDuplicates()`：只处理 frontmatter 有 `douyin_id` 的笔记，且只删「正文首个 H1 文本 === `fm.title` 或文件名」的那一行；`##` 开头的二级标题、内容不同的 H1 都不会被误删。
 - 教训：生成端和清理端要**用同一个判定口径**（标题相等），否则清理脚本很容易把用户自己写的标题删掉。
+
+## 25. 收藏笔记的落盘目录（1.7.3）
+
+规则集中在 `favNoteDir(catName)`（`src/main.js`，紧跟 `favCategoryDir` 之后），`importFavItem` 只调它：
+
+| 收藏夹 | 落盘目录（未设父目录） | 设了父目录 `favFolder` |
+|---|---|---|
+| `长视频`、`ai` …（有名字） | `长视频/`、`ai/` | `<favFolder>/长视频/` |
+| `默认收藏夹` | `Clippings/` | `<favFolder>/Clippings/` |
+| `未分类` / 空名 | `Clippings/` | `<favFolder>/Clippings/` |
+| `全部收藏`（反查失败时） | `Clippings/` | `<favFolder>/Clippings/` |
+
+- 判定用的正则：`/^(未分类|默认收藏夹|全部收藏|默认|收藏夹|全部)$/`；收件夹目录取 `settings.inboxFolder`（默认 `Clippings`）。
+- 之前的行为是「未分类也会建一个 `未分类/` 目录」，1.7.3 起统一进收件夹；**老笔记不迁移**（避免动用户的库），只有新生成的走新规则。
+- B站收藏仍走自己的 `biliFavRootDir()`，不受影响。
+- 实测（CDP 调插件自己的方法）：`长视频→长视频`、`默认收藏夹→Clippings`、`未分类→Clippings`、空→`Clippings`、`全部收藏→Clippings`、父目录下 `抖音收藏/长视频` 与 `抖音收藏/Clippings`。
+- 测试 R25 三条守行为（含「不许再出现旧的 `${parent}/${cat}` 拼法」）。

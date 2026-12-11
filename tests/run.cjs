@@ -729,6 +729,18 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /head\[1\]\.trim\(\) === title/.test(src)
     && /cmd\("strip-douyin-titles"/.test(src));
 
+  /* ---------------- R25 收藏笔记落盘目录：夹名 / 默认进收件夹 ---------------- */
+  ok("R25 收藏笔记按「收藏夹同名目录」落盘",
+    /favNoteDir\(catName\) \{/.test(src)
+    && /const folder = this\.favNoteDir\(catName\);/.test(src)
+    && !/const folder = parent \? normalizePath\(`\$\{parent\}\/\$\{cat\}`\) : cat;/.test(src));
+  ok("R25 默认收藏夹/未分类/全部收藏统一进收件夹（默认 Clippings）",
+    /\/\^\(未分类\|默认收藏夹\|全部收藏\|默认\|收藏夹\|全部\)\$\//.test(src)
+    && /this\.settings\.inboxFolder \|\| "Clippings"/.test(src)
+    && /if \(isDefault\) \{/.test(src));
+  ok("R25 指定父目录时仍挂在父目录下",
+    /const dir = parent \? normalizePath\(`\$\{parent\}\/\$\{name\}`\) : name;/.test(src));
+
   ok("[契约·结构] R16 直链有 20 分钟缓存（内存 + 磁盘）",
     /const PLAY_CACHE_TTL = 20 \* 60 \* 1000/.test(srcAll)
     && /playCachePath\(\) \{ return "\.vns\/douyin-play-cache\.json"; \}/.test(srcAll)

@@ -7097,6 +7097,25 @@ class VideoNoteStudio extends Plugin {
     return s;
   }
 
+  /**
+   * 抖音收藏笔记的落盘目录：有名字的收藏夹 → 同名目录；
+   * 「默认收藏夹 / 未分类 / 全部收藏」→ 收件夹目录（默认 Clippings，可在设置里改）。
+   * 设置里指定了父目录（favFolder）时，统一挂在它下面。
+   */
+  favNoteDir(catName) {
+    const parent = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
+    const raw = String(catName || "").replace(/[\u0000-\u001f]/g, "").trim();
+    const isDefault = !raw || /^(未分类|默认收藏夹|全部收藏|默认|收藏夹|全部)$/.test(raw);
+    let name;
+    if (isDefault) {
+      name = normalizePath(String(this.settings.inboxFolder || "Clippings").replace(/^\/+|\/+$/g, "")) || "Clippings";
+    } else {
+      name = this.favCategoryDir(raw);
+    }
+    const dir = parent ? normalizePath(`${parent}/${name}`) : name;
+    return dir;
+  }
+
   /* ---------- 收藏夹归属：给「全部收藏」里选中的视频找回分类 ---------- */
 
   favFolderMapPath() { return ".vns/fav-folder-map.json"; }
@@ -7170,15 +7189,13 @@ class VideoNoteStudio extends Plugin {
   /** 单条收藏 → 一篇笔记 */
   async importFavItem(item, mode, opts) {
     opts = opts || {};
-    // 按抖音收藏夹分类落盘：每个分类一个目录（默认直接在库根目录，可用设置指定父目录）
-    const parent = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
+    // 按抖音收藏夹分类落盘：有名字的夹 → 同名目录；默认收藏夹/未分类 → 收件夹（默认 Clippings）
     // 「全部收藏」里选中的视频本身不带分类，尽量反查它属于哪个收藏夹（有缓存；查不到就归「未分类」）
     let catName = opts.subFolder || item.folderName || item.collectionName || item.collectFolderName || "";
     if (!catName) {
       try { catName = await this.resolveFavFolder(item, opts); } catch (e) { console.debug("[vns] 收藏夹归属识别失败", e.message); }
     }
-    const cat = this.favCategoryDir(catName);
-    const folder = parent ? normalizePath(`${parent}/${cat}`) : cat;
+    const folder = this.favNoteDir(catName);
     const title = this.favTitle(item);
     const url = `https://www.douyin.com/video/${item.id}`;
     await ensureFolder(this.app, folder);

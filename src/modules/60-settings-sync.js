@@ -372,7 +372,7 @@ display() {
     // 收藏夹笔记的去向（原来散在「收藏夹」分区与「B站与抖音」窗口里）：也是笔记存哪儿，统一收到这里。
     // 这几条不用 text()：各自的清空兜底与缓存索引重读要原样保留
     new Setting(sec("note")).setName("收藏笔记目录")
-      .setDesc("留空 = 库根目录，收藏夹分类名直接作为一级目录")
+      .setDesc("留空 = 库根目录，收藏夹分类名直接作为一级目录；「默认收藏夹/未分类」统一进收件夹目录（默认 Clippings）")
       .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(s.favFolder || "")
         .onChange(async (v) => { s.favFolder = v.trim(); await this.plugin.saveSettings(); }));
     new Setting(sec("note")).setName("B站收藏笔记目录")
