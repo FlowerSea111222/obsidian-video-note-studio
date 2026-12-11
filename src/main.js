@@ -13,6 +13,13 @@ try { cp = require("child_process"); } catch (e) { cp = null; }
 const nodeFs = (() => { try { return require("fs"); } catch (e) { return null; } })();
 const nodePath = (() => { try { return require("path"); } catch (e) { return null; } })();
 const nodeOs = (() => { try { return require("os"); } catch (e) { return null; } })();
+// 诊断日志：接管 console.* 里带 [vns] 的记录，设置页「诊断」能看到
+const vnsLog = require("./log.js");
+// 纯文本工具（切片、时间格式化、文件名清洗）：已拆到 lib/text.js，行为不变
+const {
+  pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
+  dedupeSubtitleRows, cleanSubtitleLine, headingOf,
+} = require("./lib/text.js");
 /** 往系统临时目录写诊断 JSON（原实现里这段模板重复了 20 多次） */
 function writeTmpJson(name, data) {
   if (!nodeFs || !nodePath || !nodeOs) return;
@@ -2399,48 +2406,10 @@ const DOC_TEXT_EXT = ["md", "markdown", "txt"];
 
 /* ============================ utils ============================ */
 
-function pad2(n) { return String(n).padStart(2, "0"); }
+/** 把模型返回的 Markdown 拆成「概要 / 要点」两段 / 按 ## 切小节 —— 已移到 lib/text.js */
 
-/** 把模型返回的 Markdown 拆成「概要 / 要点」两段 */
-function splitSummary(md) {
-  const src = String(md || "");
-  const grab = (name) => {
-    const re = new RegExp(`##\\s*${name}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`);
-    const m = src.match(re);
-    return m ? m[1].trim() : "";
-  };
-  let overview = grab("概要");
-  let points = grab("要点");
-  // 模型没按格式来时，整体当作概要
-  if (!overview && !points && src.trim()) overview = src.trim();
-  return { overview, points };
-}
+/** 屏幕阅读用的时间格式（1:05 / 1:02:05）—— 已移到 lib/text.js */
 
-/** 把深度笔记的 Markdown 按 ## 标题切成若干节（get(name) 取内容，缺省返回空串） */
-function splitSections(md) {
-  const src = String(md || "").replace(/\r\n/g, "\n");
-  const order = [];
-  const map = {};
-  const re = /^##\s+(.+?)\s*$/gm;
-  let m;
-  let last = null;
-  let bodyAt = 0;
-  while ((m = re.exec(src))) {
-    if (last) map[last] = src.slice(bodyAt, m.index).trim();
-    last = m[1].trim();
-    bodyAt = re.lastIndex;
-    order.push(last);
-  }
-  if (last) map[last] = src.slice(bodyAt).trim();
-  return {
-    order,
-    map,
-    get(...names) {
-      for (const n of names) if (map[n]) return map[n];
-      return "";
-    },
-  };
-}
 
 /** B站 qn → 中文画质名 */
 function biliQualityLabel(qn) {
@@ -2450,12 +2419,6 @@ function biliQualityLabel(qn) {
     74: "720P60 高帧率", 64: "720P 准高清", 32: "480P 清晰", 16: "360P 流畅", 6: "240P 极速",
   };
   return map[qn] || `画质 ${qn}`;
-}
-
-function fmtTime(sec) {
-  sec = Math.max(0, Math.floor(sec || 0));
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
 }
 
 /** 习惯统计里那些命令 id 的中文名（AI 分析时给模型读得懂的标签） */
@@ -2829,18 +2792,6 @@ function extractMainHtml(html, baseUrl) {
   const byline = [am.author, am.published ? String(am.published).slice(0, 10) : ""].filter(Boolean).join(" · ");
   if (byline) headParts.push(`<div class="vns-doc-byline">${escapeHtml(byline)}</div>`);
   return (headParts.join("") + String(clone.innerHTML || "").trim()).trim();
-}
-
-function slug(name) {
-  return String(name || "untitled")
-    .replace(/[\\/:*?"<>|#^\[\]\r\n\t]/g, " ")
-    .replace(/\s+/g, " ").trim().slice(0, 80) || "untitled";
-}
-
-function fmValue(v) {
-  if (v === null || v === undefined) return '""';
-  const s = String(v).replace(/"/g, "'").replace(/\r?\n/g, " ");
-  return `"${s}"`;
 }
 
 /** 归一化后的平台名，写进 frontmatter 供 Dataview / Bases 分组 */
@@ -8573,6 +8524,25 @@ display() {
         try { await this.plugin.writeHabitNote(); } catch (e) { new Notice(`生成失败：${(e && e.message) || e}`, 9000); }
         finally { b.setDisabled(false); }
       }));
+    // 诊断日志：插件里被 catch 吞掉的错误都在这里，出问题时用户能直接复制给作者
+    sub("help", "诊断日志", "最近 30 条插件内部记录（含被静默忽略的错误）", { fold: true });
+    const logBox = sec("help").createDiv({ cls: "vns-log-box" });
+    const paintLog = () => {
+      try {
+        logBox.empty();
+        const rows = vnsLog.recent(30);
+        if (!rows.length) { logBox.createDiv({ cls: "vns-log-line is-empty", text: "还没有记录" }); return; }
+        for (const r of rows) logBox.createDiv({ cls: `vns-log-line is-${r.level}`, text: `${r.at} ${r.msg}` });
+      } catch (e) { /* 渲染失败不影响设置页 */ }
+    };
+    paintLog();
+    new Setting(sec("help")).setName("诊断日志").setDesc(`环形缓冲 ${vnsLog.CAP} 条，重启插件清空`)
+      .addButton((b) => b.setButtonText("复制").onClick(async () => {
+        const ok = await copyTextToClipboard(vnsLog.dump(30) || "（暂无记录）");
+        new Notice(ok ? "诊断日志已复制" : "复制失败", 5000);
+      }))
+      .addButton((b) => b.setButtonText("清空").onClick(() => { vnsLog.clear(); paintLog(); }));
+
     // 清空使用习惯：一步误点数据就没了，改成两步——点一下先进确认状态，3 秒不点自动恢复原样
     let habitArmedAt = 0;
     new Setting(helpSec).setName("清空使用习惯").setDesc("清空后「AI 分析使用习惯」要重新积累数据")
@@ -8705,19 +8675,6 @@ function pickRelevantTranscript(rows, question) {
   return [...keep].sort((a, b) => a - b).map((i) => `[${fmtTime(rows[i][0])}] ${rows[i][1]}`).join("\n");
 }
 
-/** 字幕行去重：丢掉空行和「和上一行一样」的行（相邻两帧掩码略有差异时会重复） */
-function dedupeSubtitleRows(rows) {
-  const out = [];
-  let last = "";
-  for (const r of rows || []) {
-    const line = String((r && r[1]) || "").trim();
-    if (!line || line === last) continue;
-    last = line;
-    out.push([Number(r[0]) || 0, line]);
-  }
-  return out;
-}
-
 /** 摘要缓存键：转录内容 + 标题 + 模板 + 模型 + 深度笔记开关，任一变化都算不同的一次生成 */
 function summaryCacheKey(settings, meta, body, opts) {
   const tpl = opts && opts.article ? "a" : "v";
@@ -8837,19 +8794,6 @@ function runProcess(bin, args, cwd, timeoutMs) {  return new Promise((resolve, r
       else reject(new Error((err || `退出码 ${code}`).trim().slice(-800)));
     });
   });
-}
-
-/**
- * 字幕行清洗：模型/OCR 常给「- 无」「no subtitle」这类占位，还会在中文之间插空格。
- * 空串表示这帧没有字幕。
- */
-function cleanSubtitleLine(text) {
-  let s = String(text || "").replace(/\r/g, "").trim();
-  s = s.replace(/^[-*>\s]+/, "").trim();
-  if (!s) return "";
-  if (/^(?:-|—|无|没有|无字幕|暂无|none|n\/a|no subtitles?)[\s。.!！]*$/i.test(s)) return "";
-  s = s.replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, "$1");
-  return s.replace(/\s+/g, " ").trim().slice(0, 160);
 }
 
 /** 同 runProcess，但要二进制 stdout（抽帧指纹用） */
@@ -9600,6 +9544,7 @@ class DouyinCaptureModal extends Modal {
 class VideoNoteStudio extends Plugin {
   async onload() {
     ACTIVE_PLUGIN = this;
+    vnsLog.install();
     await this.loadSettings();
     // 播放位置单独存文件（每 5 秒更新一次，不该反复重写整个 data.json）
     this.ensureProgressLoaded().catch(() => {});
@@ -9692,6 +9637,7 @@ class VideoNoteStudio extends Plugin {
 
   onunload() {
     // 官方指南：不要在 onunload 里 detachLeavesOfType——用户更新插件时 leaf 会被原地重建
+    try { vnsLog.uninstall(); } catch (e) { /* ignore */ }
     if (this._usageTimer) clearTimeout(this._usageTimer);
     if (this._summaryCacheTimer) clearTimeout(this._summaryCacheTimer);
     // 播放位置有 5 秒合并写窗口，卸载前补一次，别丢了最后那段
@@ -10170,7 +10116,13 @@ class VideoNoteStudio extends Plugin {
       }
       data[f] = enc;
     }
-    await this.saveData(data);
+    // 写盘失败是「设置看起来改了、重启又变回去」的根源，必须进诊断日志
+    try {
+      await this.saveData(data);
+    } catch (e) {
+      console.debug("[vns] 设置写入失败", (e && e.message) || e);
+      throw e;
+    }
   }
 
   fail(e) {
@@ -17416,6 +17368,18 @@ class VideoNoteStudio extends Plugin {
   }
 }
 
-function headingOf(name) { return String(name).replace(/[#\[\]|]/g, "").slice(0, 60); }
-
 module.exports = VideoNoteStudio;
+
+// 供离线测试直接调用内部纯函数（运行时没有任何影响，产物里只多几百字节）。
+// 有了它，tests/behavior.cjs 就不用再从源码里正则切函数了。
+module.exports.__internals = {
+  splitSections, splitSummary, dedupeSubtitleRows, summaryCacheKey,
+  brightMaskXor, frameHash, frameHashDistance, hashString, transcriptLooksBad,
+  pickRelevantTranscript, cleanSubtitleLine, mergeLines, fmtTime, slug, headingOf,
+  parseVtt,
+  // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
+  plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
+};
+
+// 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲
+module.exports.__log = vnsLog;

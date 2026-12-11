@@ -654,6 +654,22 @@ body {
   color: var(--text-faint);
   white-space: nowrap;
 }
+/* 设置页诊断日志：等宽、可滚动、按级别变色 */
+.vns-log-box {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: var(--vns-space-2) var(--vns-space-3);
+  border: 1px solid var(--vns-border);
+  border-radius: var(--vns-radius-s);
+  background: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+}
+.vns-log-line { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }
+.vns-log-line.is-warn { color: var(--text-warning, var(--text-normal)); }
+.vns-log-line.is-error { color: var(--text-error); }
+.vns-log-line.is-empty { color: var(--text-faint); }
 
 /* 播放器状态行（概要面板下方）：有内容才占高度；role=status 已自带 polite 播报，不再叠加 live 属性 */
 .vns-player-status {

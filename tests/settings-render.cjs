@@ -132,7 +132,7 @@ const WHISPER_MODELS = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_MODELS = (\[
 const WHISPER_DEVICES = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_DEVICES = (\[[\s\S]*?\]);/)[1]);
 const WHISPER_LANGS = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_LANGS = (\[[\s\S]*?\]);/)[1]);
 const factory = new Function(
-  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel",
+  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog",
   `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = " + JSON.stringify(DEFAULT_PROMPT_DEEP_TS) + ";var DEFAULT_PROMPT_DEEP_ARTICLE = " + JSON.stringify(DEFAULT_PROMPT_DEEP_ARTICLE) + ";
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
 var renderEnvPanel = renderEnvPanel;
@@ -144,11 +144,13 @@ const VoiceModelSetupModal = class { constructor() {} open() {} };
 const setIcon = (el, name) => { try { el.setText(""); } catch (e) { /* ignore */ } };
 // 离线环境没有系统钥匙串：返回 null 与真实行为一致（设置页据此提示「无法加密落盘」）
 const getSafeStorage = () => null;
+// 诊断日志 stub：设置页只需要 recent/CAP/dump/clear 四个接口
+const vnsLogStub = { CAP: 200, recent: () => [], dump: () => "", clear: () => {}, push: () => {} };
 const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl, undefined, setIcon, getSafeStorage, WHISPER_MODELS, WHISPER_DEVICES, WHISPER_LANGS, ((plugin, host, foldContent) => {
     const card = host.createDiv({ cls: "vns-env" });
     host.createDiv({ cls: "vns-env-status", text: "stub 检测中…" });
     if (foldContent) for (const build of Object.values(foldContent)) build(card);
-  }));
+  }), vnsLogStub);
 
 let failed = 0;
 for (const magpie of [true, false]) {

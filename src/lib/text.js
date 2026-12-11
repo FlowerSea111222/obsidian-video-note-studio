@@ -1,0 +1,96 @@
+// 纯文本工具：不依赖 Obsidian、不依赖 this，可以单独 require 和单独测试。
+// 从 src/main.js 抽出来只是拆文件，行为与原来逐字一致。
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+/** 把模型返回的 Markdown 拆成「概要 / 要点」两段 */
+function splitSummary(md) {
+  const src = String(md || "");
+  const grab = (name) => {
+    const re = new RegExp(`##\\s*${name}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`);
+    const m = src.match(re);
+    return m ? m[1].trim() : "";
+  };
+  let overview = grab("概要");
+  let points = grab("要点");
+  // 模型没按格式来时，整体当作概要
+  if (!overview && !points && src.trim()) overview = src.trim();
+  return { overview, points };
+}
+
+/** 把深度笔记的 Markdown 按 ## 标题切成若干节（get(name) 取内容，缺省返回空串） */
+function splitSections(md) {
+  const src = String(md || "").replace(/\r\n/g, "\n");
+  const order = [];
+  const map = {};
+  const re = /^##\s+(.+?)\s*$/gm;
+  let m;
+  let last = null;
+  let bodyAt = 0;
+  while ((m = re.exec(src))) {
+    if (last) map[last] = src.slice(bodyAt, m.index).trim();
+    last = m[1].trim();
+    bodyAt = re.lastIndex;
+    order.push(last);
+  }
+  if (last) map[last] = src.slice(bodyAt).trim();
+  return {
+    order,
+    map,
+    get(...names) {
+      for (const n of names) if (map[n]) return map[n];
+      return "";
+    },
+  };
+}
+
+function fmtTime(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
+}
+
+function slug(name) {
+  return String(name || "untitled")
+    .replace(/[\\/:*?"<>|#^\[\]\r\n\t]/g, " ")
+    .replace(/\s+/g, " ").trim().slice(0, 80) || "untitled";
+}
+
+function fmValue(v) {
+  if (v === null || v === undefined) return '""';
+  const s = String(v).replace(/"/g, "'").replace(/\r?\n/g, " ");
+  return `"${s}"`;
+}
+
+/** 字幕行去重：丢掉空行和「和上一行一样」的行（相邻两帧掩码略有差异时会重复） */
+function dedupeSubtitleRows(rows) {
+  const out = [];
+  let last = "";
+  for (const r of rows || []) {
+    const line = String((r && r[1]) || "").trim();
+    if (!line || line === last) continue;
+    last = line;
+    out.push([Number(r[0]) || 0, line]);
+  }
+  return out;
+}
+
+/**
+ * 字幕行清洗：模型/OCR 常给「- 无」「no subtitle」这类占位，还会在中文之间插空格。
+ * 空串表示这帧没有字幕。
+ */
+function cleanSubtitleLine(text) {
+  let s = String(text || "").replace(/\r/g, "").trim();
+  s = s.replace(/^[-*>\s]+/, "").trim();
+  if (!s) return "";
+  if (/^(?:-|—|无|没有|无字幕|暂无|none|n\/a|no subtitles?)[\s。.!！]*$/i.test(s)) return "";
+  s = s.replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, "$1");
+  return s.replace(/\s+/g, " ").trim().slice(0, 160);
+}
+
+function headingOf(name) { return String(name).replace(/[#\[\]|]/g, "").slice(0, 60); }
+
+module.exports = {
+  pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
+  dedupeSubtitleRows, cleanSubtitleLine, headingOf,
+};

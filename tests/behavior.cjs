@@ -1,0 +1,220 @@
+// 真行为测试：全部是对函数的实际调用与断言，不再用正则去匹配源码。
+// 运行：node tests/behavior.cjs
+const assert = require("assert");
+const { loadPlugin } = require("./harness.cjs");
+
+const { internals, makeInstance, log } = loadPlugin();
+let pass = 0;
+const fails = [];
+function it(name, fn) {
+  try { fn(); pass += 1; console.log(`PASS ${name}`); }
+  catch (e) { fails.push(`${name} | ${e.message}`); console.log(`FAIL ${name} | ${e.message}`); }
+}
+// 产物跑在 vm 沙箱里，数组的原型不是本 realm 的，deepStrictEqual 会因为原型不同而误报
+function eq(actual, expected, msg) { assert.deepStrictEqual(JSON.parse(JSON.stringify(actual)), expected, msg); }
+function has(name) {
+  assert.strictEqual(typeof internals[name], "function", `产物里没有暴露 ${name}（检查 __internals 导出）`);
+  return internals[name];
+}
+
+/* ---------------- splitSections / splitSummary ---------------- */
+it("splitSections 按 ## 切小节并保持顺序", () => {
+  const out = has("splitSections")("# 标题\n\n## 要点\n- a\n\n## 概念\n- b\n");
+  eq(out.order, ["要点", "概念"]);
+  assert.strictEqual(out.map["要点"], "- a");
+  assert.strictEqual(out.map["概念"], "- b");
+});
+
+it("splitSections 没有小节时 order 为空（调用方要能识别）", () => {
+  const out = has("splitSections")("只有一段话，没有井号标题");
+  eq(out.order, []);
+  assert.strictEqual(out.get("要点"), "");
+});
+
+it("splitSections 空小节保留名字、内容为空串", () => {
+  const out = has("splitSections")("## 空小节\n\n## 要点\n- a");
+  eq(out.order, ["空小节", "要点"]);
+  assert.strictEqual(out.map["空小节"], "");
+});
+
+it("splitSummary 取概要 / 要点两节", () => {
+  const out = has("splitSummary")("## 概要\n一句话\n## 要点\n- x");
+  assert.strictEqual(out.overview, "一句话");
+  assert.strictEqual(out.points, "- x");
+});
+
+it("splitSummary 模型没分节时整段当概要（不丢内容）", () => {
+  const out = has("splitSummary")("就是一整段没有标题的话");
+  assert.strictEqual(out.overview, "就是一整段没有标题的话");
+  assert.strictEqual(out.points, "");
+});
+
+/* ---------------- plainPoints ---------------- */
+it("plainPoints 去掉行首 [mm:ss] 时间戳", () => {
+  const out = has("plainPoints")("- [01:23] 第一点\n- 第二点");
+  assert.strictEqual(out, "- 第一点\n- 第二点");
+});
+
+it("plainPoints 兼容 1:23｜ 这种没有方括号的写法", () => {
+  const out = has("plainPoints")("- 1:23｜带中文竖线\n- [0:05](链接) 带括号");
+  assert.strictEqual(out, "- 带中文竖线\n- 带括号");
+});
+
+it("plainPoints 普通行原样保留", () => {
+  assert.strictEqual(has("plainPoints")("- 没有时间戳的一点"), "- 没有时间戳的一点");
+});
+
+/* ---------------- dedupeSubtitleRows ---------------- */
+it("dedupeSubtitleRows 丢掉连续重复行与空行", () => {
+  const out = has("dedupeSubtitleRows")([[1, "a"], [2, "a"], [3, ""], [4, "b"], [5, "a"]]);
+  eq(out, [[1, "a"], [4, "b"], [5, "a"]]);
+});
+
+it("dedupeSubtitleRows 保留时间戳为数字", () => {
+  const out = has("dedupeSubtitleRows")([["3.5", "x"]]);
+  assert.strictEqual(out[0][0], 3.5);
+});
+
+/* ---------------- 摘要缓存键 ---------------- */
+it("summaryCacheKey：模板不同 → key 不同", () => {
+  const inst = makeInstance();
+  const k = has("summaryCacheKey");
+  const a = k(inst.settings, { title: "t" }, "body", { article: true });
+  const b = k(inst.settings, { title: "t" }, "body", { article: false });
+  assert.notStrictEqual(a, b);
+});
+
+it("summaryCacheKey：关掉深度笔记 → key 不同（不会误用深度笔记的缓存）", () => {
+  const k = has("summaryCacheKey");
+  const on = makeInstance({ deepNotes: true });
+  const off = makeInstance({ deepNotes: false });
+  assert.notStrictEqual(
+    k(on.settings, { title: "t" }, "body", {}),
+    k(off.settings, { title: "t" }, "body", {}),
+  );
+});
+
+it("summaryCacheKey：正文变一个字 → key 不同", () => {
+  const k = has("summaryCacheKey");
+  const inst = makeInstance();
+  assert.notStrictEqual(
+    k(inst.settings, { title: "t" }, "abc", {}),
+    k(inst.settings, { title: "t" }, "abd", {}),
+  );
+});
+
+it("summaryCacheKey：同样输入 → 稳定同一个 key", () => {
+  const k = has("summaryCacheKey");
+  const inst = makeInstance();
+  assert.strictEqual(k(inst.settings, { title: "t" }, "abc", {}), k(inst.settings, { title: "t" }, "abc", {}));
+});
+
+/* ---------------- 画面指纹 / 亮字掩码 ---------------- */
+it("brightMaskXor：同一帧 → 0", () => {
+  const f = has("brightMaskXor");
+  const a = Buffer.alloc(100, 60); a[0] = 255;
+  assert.ok(f(a, Buffer.from(a)) < 0.05);
+});
+
+it("brightMaskXor：亮字位置全变 → 接近 1", () => {
+  const f = has("brightMaskXor");
+  const a = Buffer.alloc(100, 60); a[0] = 255;
+  const b = Buffer.alloc(100, 60); b[50] = 255;
+  assert.ok(f(a, b) > 0.5, String(f(a, b)));
+});
+
+it("brightMaskXor：长度不一致 / 空 → 当作完全不同", () => {
+  const f = has("brightMaskXor");
+  assert.strictEqual(f(Buffer.alloc(10, 255), Buffer.alloc(20, 255)), 1);
+  assert.strictEqual(f(null, Buffer.alloc(10, 255)), 1);
+});
+
+it("frameHash / frameHashDistance：同一画面距离 0，明显变化时变大", () => {
+  const hash = has("frameHash");
+  const dist = has("frameHashDistance");
+  const a = Buffer.alloc(64, 10);
+  const b = Buffer.alloc(64, 10);
+  for (let i = 0; i < 32; i += 1) b[i] = 250;
+  assert.strictEqual(dist(hash(a), hash(a)), 0);
+  assert.ok(dist(hash(a), hash(b)) > 20);
+});
+
+/* ---------------- 转录质量闸门 ---------------- */
+it("transcriptLooksBad：55 秒视频只有 1 段 3 字 → 判坏", () => {
+  assert.strictEqual(has("transcriptLooksBad")([[0, "谢谢观看"]], 55), true);
+});
+
+it("transcriptLooksBad：正常多段转录 → 不判坏", () => {
+  const segs = Array.from({ length: 6 }, (_, i) => [i * 8, "这是一段有实际内容的转录文本，包含观点和结论"]);
+  assert.strictEqual(has("transcriptLooksBad")(segs, 55), false);
+});
+
+it("transcriptLooksBad：短视频（<30s）不做判定", () => {
+  assert.strictEqual(has("transcriptLooksBad")([[0, "短"]], 10), false);
+});
+
+/* ---------------- 提问上下文挑选 ---------------- */
+it("pickRelevantTranscript：只留命中关键词的行 + 上下文", () => {
+  const rows = [[0, "开场白"], [10, "缓存怎么命中"], [20, "缓存失效的几种情况"], [30, "别的"], [40, "结尾"]];
+  const out = has("pickRelevantTranscript")(rows, "缓存什么时候失效");
+  assert.ok(out.includes("[0:20]"), out);
+  assert.ok(!out.includes("[0:40]"), out);
+});
+
+it("pickRelevantTranscript：一个词都不命中 → 空串（调用方退回截断）", () => {
+  assert.strictEqual(has("pickRelevantTranscript")([[0, "abc"]], "xyz"), "");
+});
+
+/* ---------------- 字幕行清洗 ---------------- */
+it("cleanSubtitleLine：占位行清成空串，中文间空格去掉", () => {
+  const f = has("cleanSubtitleLine");
+  assert.strictEqual(f("-"), "");
+  assert.strictEqual(f("无字幕"), "");
+  assert.strictEqual(f("no subtitles"), "");
+  assert.strictEqual(f("文 件 与 链 接"), "文件与链接");
+  assert.strictEqual(f(" 用 KV Cache 省显存 "), "用 KV Cache 省显存");
+});
+
+/* ---------------- 时间格式化 ---------------- */
+it("fmtTime：一小时以内 mm:ss，超过带小时", () => {
+  const f = has("fmtTime");
+  assert.strictEqual(f(0), "0:00");
+  assert.strictEqual(f(75), "1:15");
+  assert.strictEqual(f(3725), "1:02:05");
+  assert.strictEqual(f(-5), "0:00");
+});
+
+/* ---------------- 文件名 ---------------- */
+it("slug：去掉文件名非法字符并限量长度", () => {
+  const f = has("slug");
+  const out = f('a/b\\c:d*e?f"g<h>i|j#k^l');
+  assert.ok(!/[/\\:*?"<>|#^]/.test(out), out);
+  assert.ok(f("x".repeat(500)).length <= 120);
+});
+
+/* ---------------- 诊断日志缓冲 ---------------- */
+it("诊断日志：push 进环形缓冲，recent 按顺序返回最新几条", () => {
+  assert.ok(log, "产物里没有暴露 __log");
+  log.clear();
+  assert.strictEqual(log.recent(10).length, 0);
+  log.push("warn", "第一条");
+  log.push("error", "第二条");
+  const rows = log.recent(10);
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].msg, "第一条");
+  assert.strictEqual(rows[1].level, "error");
+  assert.ok(log.dump(10).includes("第二条"));
+  log.clear();
+});
+
+it("诊断日志：超过容量后丢掉最旧的", () => {
+  log.clear();
+  for (let i = 0; i < log.CAP + 5; i += 1) log.push("debug", "m" + i);
+  const rows = log.recent(log.CAP + 10);
+  assert.strictEqual(rows.length, log.CAP);
+  assert.strictEqual(rows[rows.length - 1].msg, "m" + (log.CAP + 4));
+  log.clear();
+});
+
+console.log(`\n${pass} passed / ${fails.length} failed  （行为测试）`);
+if (fails.length) { console.log("失败项:\n" + fails.join("\n")); process.exit(1); }

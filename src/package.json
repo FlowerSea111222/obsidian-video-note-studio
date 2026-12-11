@@ -1,0 +1,4 @@
+{
+  "//": "只为把 esbuild 的 package.json 解析限制在 src/ 内：上层工作区目录里有个 0 字节的 package.json，会让 esbuild 直接报 JSON 解析错误。",
+  "type": "commonjs"
+}

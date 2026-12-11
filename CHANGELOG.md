@@ -3,6 +3,17 @@
 > Video Note Studio 的版本历史（0.9.9 → 1.1.18）。README 只保留最近两版，完整条目在本文件。
 > 条目顺序与文字沿用 README 原稿，未改写。README 只保留最近五个版本，完整条目在本文件。
 
+### 1.3.1
+
+> 工程改造：能拆的模块拆出去了，测试开始真的跑代码，被吞掉的错误能看见了。功能没有变化。
+
+- **源码可以分模块了**：`build.mjs` 打开 esbuild 的 bundle，`src/main.js` 里可以 `require("./lib/xxx.js")`，产物仍然是单文件（obsidian 与 Node 内置模块保持外部）。
+- **纯文本工具拆到 `src/lib/text.js`**：`splitSections` / `splitSummary` / `plainPoints` / `fmtTime` / `slug` / `fmValue` / `cleanSubtitleLine` / `dedupeSubtitleRows` / `headingOf`。行为逐字未变，但从此可以单独 require 和单独测。
+- **新增真行为测试 `tests/behavior.cjs`（28 项）**：不再用正则去匹配源码，而是把产物加载进 vm 沙箱、取出 `__internals` 直接调用并断言。覆盖分节解析、缓存键、画面指纹、字幕去重、质量闸门、时间格式、文件名清洗。改坏实现会真的挂。
+- **新增 `tests/harness.cjs`**：泛化了原来 `buildnote.cjs` 里的沙箱，后续写行为测试不用再各自复制一份 stub。
+- **设置页新增「诊断日志」**：插件里被 `catch` 吞掉的错误（以前只进 console）现在进 200 条环形缓冲，设置 → 支持与反馈 → 诊断日志里能看、能一键复制。卸载时还原 console，不影响 Obsidian 自己的日志。
+- **修**：`settings.magpieModel` 之类的保存失败、设置写盘失败不再静默。
+
 ### 1.3.0
 
 > 生成笔记看得见进度了；所有入口合成一个自动流程；字幕转写改本地 OCR，不再花 token。

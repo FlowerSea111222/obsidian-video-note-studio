@@ -24,15 +24,19 @@ function ok(name, cond, extra) {
 /* ---------------- A. 分发包独立性 ---------------- */
 {
   const relative = artifact.match(/require\s*\(\s*["']\.{1,2}\//g) || [];
-  ok("A1 产物无相对路径 require", relative.length === 0, `count=${relative.length}`);
-  ok("A1b 源码也无相对路径 require", (src.match(/require\s*\(\s*["']\.{1,2}\//g) || []).length === 0);
+  ok("A1 产物无相对路径 require（源码模块已被打进单文件）", relative.length === 0, `count=${relative.length}`);
+  // 源码现在可以 require("./log.js") 这类同目录模块：build.mjs 会把它们 bundle 进产物。
+  // 这里改为“相对 require 必须真的存在”，防止写错路径后只在加载时才炸。
+  const relIds = [...new Set([...src.matchAll(/require\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g)].map((m) => m[1]))];
+  const missingRel = relIds.filter((id) => !fs.existsSync(path.join(ROOT, "src", id)));
+  ok("A1b 源码里的相对 require 都能找到文件", missingRel.length === 0, missingRel.join(","));
 
   const allowed = new Set(["obsidian", "electron", "fs", "path", "os", "child_process", "zlib", "https", "http", "crypto", "url", "util", "stream"]);
   const idsOf = (text) => [...new Set([...text.matchAll(/require\s*\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]))];
   const badArt = idsOf(artifact).filter((id) => !allowed.has(id));
-  const badSrc = idsOf(src).filter((id) => !allowed.has(id));
+  const badSrc = idsOf(src).filter((id) => !allowed.has(id) && !id.startsWith("."));
   ok("A2 产物只依赖 obsidian/electron 与内置模块", badArt.length === 0, badArt.join(","));
-  ok("A2b 源码依赖同样在白名单内", badSrc.length === 0, badSrc.join(","));
+  ok("A2b 源码的外部依赖同样在白名单内", badSrc.length === 0, badSrc.join(","));
 
   const b64 = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/);
   const py = b64 ? Buffer.from(b64[1], "base64").toString("utf8") : "";
@@ -286,7 +290,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   const favDir = new Function(`class Q { ${sliceMethod("favCategoryDir")} }\nreturn new Q();`)();
   ok("F1 分类名非法字符替换", favDir.favCategoryDir("科技/数码") === "科技-数码", favDir.favCategoryDir("科技/数码"));
   ok("F2 空分类名回退未分类", favDir.favCategoryDir("   ") === "未分类");
-  const splitSectionsFn = new Function(`${sliceFn("splitSections")}\nreturn splitSections;`)();
+  // splitSections 已移到 src/lib/text.js：直接 require 真模块，不再从源码里切函数
+  const { splitSections: splitSectionsFn } = require(path.join(ROOT, "src", "lib", "text.js"));
   const secs = splitSectionsFn("## 概要\n内容A\n## 要点\n- [00:10] 甲");
   ok("F3 splitSections 按二级标题切段", secs.get("概要").indexOf("内容A") >= 0 && secs.get("要点").indexOf("甲") >= 0);
 
@@ -806,7 +811,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("N12b 画面变化时指纹距离明显变大", dist(hash(same), hash(diff)) > 20, String(dist(hash(same), hash(diff))));
     ok("N12c 指纹长度不对时按「完全不同」处理", dist([], hash(same)) === 64 && dist(hash(same), null) === 64);
 
-    const clean = new Function(`${sliceFn("cleanSubtitleLine")}\nreturn cleanSubtitleLine;`)();
+    const clean = require(path.join(ROOT, "src", "lib", "text.js")).cleanSubtitleLine;
     ok("N12d 字幕占位行被清掉", clean("-") === "" && clean("无字幕") === "" && clean("no subtitles") === "");
     ok("N12e 中文之间被插的空格会被去掉", clean("文 件 与 链 接") === "文件与链接");
     ok("N12f 正常字幕原样保留（英文空格不动）", clean(" 用 KV Cache 省显存 ") === "用 KV Cache 省显存");

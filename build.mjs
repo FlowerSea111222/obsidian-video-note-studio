@@ -5,6 +5,7 @@
 // 真正的引擎包另外产出 pdfjs.pack（base64 的 gzip tar），随 release 一起发。
 //   想回到「全部塞进 main.js」的老样子：VNS_EMBED_PDFJS=1 npm run build
 import { readFileSync, writeFileSync, statSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
@@ -74,12 +75,18 @@ source = source.replace(MARK, EMBED ? JSON.stringify(pdfjsB64) : '""');
 
 const t0 = Date.now();
 const result = await esbuild.build({
-  stdin: { contents: source, loader: "js", sourcefile: "main.js", resolveDir: process.cwd() },
+  // resolveDir 指向 src：源码里的 require("./log.js") 从这里解析。
+  // 注意别用 process.cwd()——上级目录有个 0 字节的 package.json，esbuild 会去解析它并报 JSON 错。
+  stdin: { contents: source, loader: "js", sourcefile: "main.js", resolveDir: join(process.cwd(), "src") },
   write: false,
   minify: true,
   format: "cjs",
   target: "node18",
   platform: "node",
+  // 源码可以 import/require 同目录下的模块（src/lib/*），产物依然是单文件；
+  // obsidian 与 Node 内置模块保持外部依赖，和插件加载方式一致。
+  bundle: true,
+  external: ["obsidian", "electron", "fs", "path", "os", "child_process", "https", "http", "crypto", "zlib", "url", "util", "stream"],
   legalComments: "inline",
   charset: "utf8",
   sourcemap: false,
