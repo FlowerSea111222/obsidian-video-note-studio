@@ -664,6 +664,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /const urls = \(\(st && st\.mediaUrls\) \|\| \[\]\)\.filter\(ok\)/.test(srcAll) &&
     /const router = \(\(st && st\.routerPlay\) \|\| \[\]\)\.filter\(ok\)/.test(srcAll) &&
     /return ok\(src\) \? src : ""/.test(srcAll));
+  ok("[契约·结构] R21 抖音 403 时主动提醒登录过期（10 分钟去重 + 可点重登）",
+    /notifyDouyinExpired\(reason\)/.test(src)
+    && /now - \(this\._dyExpiredAt \|\| 0\) < 10 \* 60 \* 1000/.test(src)
+    && /openFavGallery\(\{ relogin: true \}\)/.test(src));
+  ok("[契约·结构] R21 首次安装先欢迎页再三步向导",
+    /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
+    && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
+    && /cmd\("vns-onboarding", "三步开始用/.test(src));
   ok("[契约·结构] R15 播放器路线没拿到真直链时用详情接口兜底",
     /isRealPlayUrl\(cap\.mediaUrl\) \? cap\.mediaUrl : ""/.test(srcAll) && /播放器只抓到占位片/.test(srcAll));
 

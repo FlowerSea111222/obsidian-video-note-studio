@@ -736,3 +736,7 @@ JS 挂载时 `wakeUi()`，1.5s 静止或光标移出加 idle。
 排查「模板外置」时发现它**早就存在**：`settings.promptDeep` / `promptDeepArticle` 是完整可编辑的提示词，设置页有 textarea，生成时 `promptText()` 优先用自定义、留空回落到 `DEFAULT_PROMPT_DEEP_TS/ARTICLE`。问题不在缺能力，而在**没人能找到**。
 
 所以这版只做「暴露」：`VnsTemplateModal`（两个文本框 + 各自「恢复内置」+ 保存即 `saveSettings`）、命令「编辑提示词模板」、帮助页第 ② 节改成「想让笔记换个样子」。没有动生成逻辑——模板注入路径原本就是稳定且被测试覆盖的。
+
+## 18. 1.5.0：补「出问题」和「第一次用」两段体验
+
+登录过期提醒：插件级 `notifyDouyinExpired(reason)`，10 分钟去重，Notice 可点 → `openFavGallery({ relogin: true })` → 400ms 后自动 `loginFromGallery()`；状态行同时给动作文案。三步向导：`VnsOnboardingModal` 用打勾行（模型 `llmEndpoint && llmModel`、登录 `hasDouyinLogin()`、试生成跳收藏页），首次安装在欢迎页 1.2s 后弹，老用户 `onboarded` 已真不受影响。
