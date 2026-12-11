@@ -4,10 +4,16 @@ const path = require("path");
 const ROOT = path.resolve(__dirname, "..");
 
 const mixinFile = process.argv[2];
-const toolboxKeys = (process.argv[3] || "").split(",").filter(Boolean);
+const mainSrc = fs.readFileSync(path.join(ROOT, "src", "main.js"), "utf8");
+// toolbox 名单默认从 src/main.js 的 SUBSYS_TOOLS 里读，保证校验的就是真实传入的那份
+function toolboxFromMain() {
+  const m = /const SUBSYS_TOOLS = \{([\s\S]*?)\n\};/.exec(mainSrc);
+  if (!m) return [];
+  return m[1].split(/[,\n]/).map((s) => s.trim()).filter((s) => /^[A-Za-z_$][\w$]*$/.test(s));
+}
+const toolboxKeys = process.argv[3] ? process.argv[3].split(",").filter(Boolean) : toolboxFromMain();
 if (!mixinFile) { console.error("用法: node tools/check-mixin.cjs <src/xxx.js> [toolboxKeys,逗号分隔]"); process.exit(1); }
 
-const mainSrc = fs.readFileSync(path.join(ROOT, "src", "main.js"), "utf8");
 const mixinSrc = fs.readFileSync(path.join(ROOT, "src", mixinFile), "utf8");
 
 // main.js 里定义的顶层名字（function / const / let / class）

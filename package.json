@@ -6,7 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node tests/run.cjs && node tests/behavior.cjs && node tests/frames.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/buildnote.cjs && node scripts/lint-ui.cjs",
+    "test": "node tests/run.cjs && node tests/behavior.cjs && node tests/frames.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/buildnote.cjs && node tools/check-mixin.cjs asr.js && node tools/check-mixin.cjs visual.js && node scripts/lint-ui.cjs",
     "check": "node --check main.js",
     "lint:ui": "node scripts/lint-ui.cjs"
   },
