@@ -4,6 +4,8 @@
 // pdf.js 默认**外置**：产物只带一份「文件 → SHA-256」清单（约 16 KB），
 // 真正的引擎包另外产出 pdfjs.pack（base64 的 gzip tar），随 release 一起发。
 //   想回到「全部塞进 main.js」的老样子：VNS_EMBED_PDFJS=1 npm run build
+import * as nodeVmNs from "node:vm";
+import { createRequire } from "node:module";
 import { readFileSync, writeFileSync, statSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -21,7 +23,10 @@ const SHA_MARK = '"__PDFJS_FILES_SHA__"';
 /** 把 src/modules/*.js 按文件名排序拼到入口源码前，产物仍是单文件 */
 function concatModules(entry) {
   try {
-    const names = readdirSync(MOD_DIR).filter((f) => f.endsWith(".js")).sort();
+    const all = readdirSync(MOD_DIR).filter((f) => f.endsWith(".js")).sort();
+    // 共享依赖必须最先（模块里的 `class X extends Modal` 在加载时就要用这些绑定）
+    const FIRST = "00a-imports.js";
+    const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRST));
     if (!names.length) return entry;
     const parts = names.map((f) => readFileSync(join(MOD_DIR, f), "utf8"));
     console.log("拼入模块：" + names.join(", "));
@@ -29,6 +34,50 @@ function concatModules(entry) {
   } catch (e) {
     if (e && e.code === "ENOENT") return entry;
     throw e;
+  }
+}
+
+const nodeVm = nodeVmNs.default || nodeVmNs;
+const nodeRequire = createRequire(import.meta.url);
+
+/** 构建期冒烟：用 stub 的 obsidian 真跑一遍产物，抓「Class extends undefined / ReferenceError」这类加载期错误 */
+function smokeLoad(bundle, outFile) {
+  const vm = nodeVm;
+  const Dummy = class { constructor() { this.app = {}; } };
+  const SettingStub = class {
+    setName() { return this; } setDesc() { return this; } addButton() { return this; }
+    addText() { return this; } addToggle() { return this; } addDropdown() { return this; }
+    addTextArea() { return this; } addExtraButton() { return this; } addSlider() { return this; }
+    addMomentFormat() { return this; } addSearch() { return this; } setHeading() { return this; }
+  };
+  const obsidian = {
+    Plugin: Dummy, ItemView: Dummy, Modal: Dummy, PluginSettingTab: Dummy, Setting: SettingStub,
+    Notice: class { constructor() {} hide() {} },
+    FuzzySuggestModal: Dummy, SuggestModal: Dummy, TFile: class {}, TFolder: class {},
+    TAbstractFile: class {}, MarkdownView: class {}, MarkdownRenderer: { render: async () => {} },
+    normalizePath: (x) => x, requestUrl: async () => ({ status: 200, text: "", json: {} }),
+    setIcon: () => {}, Platform: { isDesktop: true, isMobile: false },
+    createDiv: () => ({ createEl: () => ({ createEl: () => ({}) }), style: {}, classList: { add() {} } }),
+  };
+  const sandbox = {
+    require: (id) => (id === "obsidian" ? obsidian : id.startsWith(".") ? {} : nodeRequire(id)),
+    module: { exports: {} }, exports: {}, console: { log() {}, debug() {}, warn() {}, error() {} },
+    process, Buffer, setTimeout, clearTimeout, setInterval, clearInterval,
+    TextEncoder, TextDecoder, URL, URLSearchParams,
+    navigator: { clipboard: { readText: async () => "", writeText: async () => {} } },
+  };
+  sandbox.exports = sandbox.module.exports;
+  vm.createContext(sandbox);
+  try {
+    vm.runInContext(bundle, sandbox, { filename: String(outFile).split(/[\\/]/).pop() });
+  } catch (e) {
+    console.error("\n产物无法加载：" + ((e && e.stack) || e));
+    console.error("提示：模块里若用 `class X extends Modal`，共享依赖必须最先加载（src/modules/00a-imports.js）。");
+    process.exit(1);
+  }
+  if (typeof sandbox.module.exports !== "function") {
+    console.error("产物没有导出插件类，加载校验失败");
+    process.exit(1);
   }
 }
 
@@ -129,6 +178,8 @@ if (bad.length) {
 }
 
 writeFileSync(OUT, code, "utf8");
+// 构建期就验证产物能被 Obsidian 加载，避免发出「Class extends undefined」这类死包
+smokeLoad(code, OUT);
 if (!EMBED) writeFileSync(PACK_OUT, pdfjsB64, "utf8");
 
 const kb = (n) => (n / 1024).toFixed(1);

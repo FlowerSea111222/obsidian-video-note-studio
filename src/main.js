@@ -1,26 +1,3 @@
-const obsidian = require("obsidian");
-const { createDiv } = obsidian;
-const {
-  Plugin, ItemView, WorkspaceLeaf, Notice, PluginSettingTab, Setting, Modal,
-  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer, setIcon, Platform,
-} = obsidian;
-
-let cp = null;
-try { cp = require("child_process"); } catch (e) { cp = null; }
-
-// Node 内置模块统一在顶部引入一次（原实现里散落着 70 多处 require("fs"/"path"/"os")，
-// 每次调用都要走一遍模块解析；桌面端一定存在，移动端拿不到时降级成 null，由调用方兜底）
-const nodeFs = (() => { try { return require("fs"); } catch (e) { return null; } })();
-const nodePath = (() => { try { return require("path"); } catch (e) { return null; } })();
-const nodeOs = (() => { try { return require("os"); } catch (e) { return null; } })();
-// 诊断日志：接管 console.* 里带 [vns] 的记录，设置页「诊断」能看到
-const vnsLog = require("./log.js");
-// 纯文本工具（切片、时间格式化、文件名清洗）：已拆到 lib/text.js，行为不变
-const {
-  pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
-  dedupeSubtitleRows, cleanSubtitleLine, headingOf,
-} = require("./lib/text.js");
-/** 往系统临时目录写诊断 JSON（原实现里这段模板重复了 20 多次） */
 const qrGenerator = (() => {
   const module = { exports: {} };
   const exports = module.exports;
@@ -2822,6 +2799,7 @@ class VideoNoteStudio extends Plugin {
     cmd("write-habits", "高级 · AI 分析我的使用习惯（生成一篇笔记）", () => this.writeHabitNote());
     cmd("open-fav-hub", "我的收藏：打开选片界面（抖音 / B站）", () => this.openFavHub());
     cmd("open-fav-gallery", "抖音收藏：打开选片界面", () => this.openFavGallery());
+    cmd("open-failures", "任务 · 失败清单（可重试）", () => this.openFailures());
     cmd("vns-help", "使用帮助 / 更多功能", () => this.openHelp());
     cmd("vns-onboarding", "三步开始用（模型 / 登录 / 试一条）", () => new VnsOnboardingModal(this.app, this).open());
     cmd("vns-templates", "高级 · 编辑提示词模板（决定笔记长什么样）", () => new VnsTemplateModal(this.app, this).open());
@@ -5674,6 +5652,42 @@ class VideoNoteStudio extends Plugin {
       const data = JSON.parse((await adapter.read(this.favIndexPath())) || "{}");
       return data && typeof data === "object" ? data : {};
     } catch (e) { return {}; }
+  }
+
+  /** 记一条失败（带快照，关窗口/重启都还在），同一来源同一 id 只留最新一条 */
+  async recordFavFailure(entry) {
+    try {
+      const list = await this.readFavFailures();
+      const key = vnsFailKey(entry);
+      const next = list.filter((x) => vnsFailKey(x) !== key);
+      next.unshift({ ...entry, at: Date.now() });
+      return await this.writeFavFailures(next.slice(0, VNS_FAILS_LIMIT));
+    } catch (e) { vnsLog("记录失败清单出错", String((e && e.message) || e)); return false; }
+  }
+
+  async readFavFailures() {
+    try {
+      const raw = await this.app.vault.adapter.read(VNS_FAILS_PATH);
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  async writeFavFailures(list) {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
+      await adapter.write(VNS_FAILS_PATH, JSON.stringify(Array.isArray(list) ? list : [], null, 1));
+      return true;
+    } catch (e) {
+      vnsLog("写入失败清单出错", String((e && e.message) || e));
+      return false;
+    }
+  }
+
+  /** 打开失败清单（任务中心） */
+  openFailures() {
+    new VnsFailureCenterModal(this.app, this).open();
   }
 
   async saveFavIndex(index) {

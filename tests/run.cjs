@@ -701,6 +701,22 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] R15 播放器路线没拿到真直链时用详情接口兜底",
     /isRealPlayUrl\(cap\.mediaUrl\) \? cap\.mediaUrl : ""/.test(srcAll) && /播放器只抓到占位片/.test(srcAll));
 
+  /* ---------------- R21 失败清单 ---------------- */
+  ok("R21 失败清单落盘 .vns/failures.json，上限 200",
+    /const VNS_FAILS_PATH = "\.vns\/failures\.json"/.test(src)
+    && /const VNS_FAILS_LIMIT = 200/.test(src));
+  ok("R21 三类失败来源都会记录（批量 / 单条 / 一键同步）",
+    /source: "批量生成"/.test(src) && /source: "单条生成"/.test(src) && /source: "一键同步"/.test(src));
+  ok("R21 同一来源同一 id 只留最新一条",
+    /const next = list\.filter\(\(x\) => vnsFailKey\(x\) !== key\)/.test(src)
+    && /next\.unshift\(\{ \.\.\.entry, at: Date\.now\(\) \}\)/.test(src));
+  ok("R21 重试用存下来的快照直接重新生成",
+    /await this\.plugin\.importFavItem\(f\.item, f\.mode \|\| "light"/.test(src));
+  ok("R21 快照只保留重试需要的字段",
+    /function vnsSnapshotFavItem\(item\)/.test(src) && /kind: pick\(item\.kind\)/.test(src));
+  ok("R21 命令面板可打开失败清单",
+    /cmd\("open-failures", "任务 · 失败清单（可重试）"/.test(src));
+
   /* ---------------- R16 打开笔记提速：直链缓存 + 预热 + 不阻塞渲染 ---------------- */
   ok("[契约·结构] R16 直链有 20 分钟缓存（内存 + 磁盘）",
     /const PLAY_CACHE_TTL = 20 \* 60 \* 1000/.test(srcAll)

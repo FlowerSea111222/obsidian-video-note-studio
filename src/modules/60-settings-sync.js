@@ -1223,7 +1223,12 @@ class DouyinFavSyncModal extends Modal {
           this.log(`✅ ${path}`);
         } catch (e) {
           failed += 1;
-          this.log(`❌ ${item.id}：${e.message}`);
+          const msg = (e && e.message) || String(e);
+          this.log(`❌ ${item.id}：${msg}`);
+          p.recordFavFailure({
+            source: "一键同步", id: item.id, title: String(item.desc || item.id).replace(/\n/g, " ").slice(0, 60), msg,
+            mode, item: vnsSnapshotFavItem(item),
+          });
         }
       }
       if (!res.hasMore || !res.cursor) break;

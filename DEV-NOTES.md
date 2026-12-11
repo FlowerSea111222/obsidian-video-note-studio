@@ -752,3 +752,33 @@ JS 挂载时 `wakeUi()`，1.5s 静止或光标移出加 idle。
 撞墙的地方：把最大的 `DouyinFavGalleryModal`（38.6 KB）搬出去后，测试报 E1 与一处 eval 切片 `ReferenceError: searchTimer` —— 这些用例靠「在源码里按锚点截取区间」定位代码，类一旦离开 `main.js`，区间就错位。回退后 258/258 恢复。
 
 结论：搬迁顺序必须与测试工装解耦同步改——先把 `sliceFn`/锚点切片改成跨文件查找（在「模块 + 入口」的拼接串里定位），再搬大块。已把这条写进计划，未完成前不再动 `DouyinFavGalleryModal`。
+
+## 21. 1.6.4：模块化埋的雷——「启用成功」其实没加载
+
+**症状**：Obsidian 里插件显示「已启用」，但命令面板没有它的任何命令；控制台只有一行
+`Plugin failure: video-note-studio TypeError: Class extends value undefined is not a constructor or null`。
+
+**根因**：`build.mjs` 的 `concatModules()` 把 `src/modules/*.js` 拼到 `src/main.js` 之前，而
+`const { Plugin, ItemView, Modal, … } = require("obsidian")` 还留在 `src/main.js` 顶部。
+模块里的 `class X extends Modal` 在**加载期**求值，此时解构还没执行 → `Modal` 是 `undefined`。
+esbuild 把解构编译成 `var {...} = obsidian`（var 提升、值为 undefined），所以报的是
+`Class extends value undefined` 而不是 `Cannot access before initialization`。
+
+**修法**：共享依赖单独成 `src/modules/00a-imports.js`，`build.mjs` 里显式置顶：
+
+```js
+const FIRST = "00a-imports.js";
+const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRST));
+```
+
+不要指望纯文件名排序：`00-constants.js` 会排在 `00a-imports.js` 前面（`-` < `a`），一样炸。
+
+**为什么测试没拦住**：`tests/dist-load.cjs` 能拦住（拿真实产物在 stub 里跑一遍会抛），
+但当时发布前用 `npm test | grep "passed /"` 看进度——管道的退出码来自 `grep`，
+`dist-load` 失败被吞掉了。**教训：看测试结果必须看退出码，不要用管道过滤后当结论。**
+
+**现在的护栏**：`build.mjs` 写完产物立刻 `smokeLoad()`（stub 的 obsidian 环境里真跑一遍），
+加载不了就让构建失败，发不出死包；`tests/dist-load.cjs` 仍然保留做三文件独立性校验。
+
+**顺带修的**：`writeFavFailures()` 里调了并不存在的 `this.ensureVnsDir()`，异常被空 catch 吞掉，
+失败清单永远为空；现在自己 `adapter.exists(".vns") → mkdir`，写失败进 `vnsLog`。

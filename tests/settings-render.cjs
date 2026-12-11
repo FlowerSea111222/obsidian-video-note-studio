@@ -1,7 +1,8 @@
 // 设置页渲染验证（不启动 Obsidian）：抽出 VnsSettingTab 类，用 stub 的 DOM/Setting 跑一遍 display()
 const fs = require("fs");
 
-const src = fs.readFileSync("src/main.js", "utf8").replace(/\r\n/g, "\n");
+const { readLogicalSource } = require("./logical-src.cjs");
+const src = readLogicalSource().src;
 
 function sliceClass(name) {
   const re = new RegExp(`^class ${name} extends [^{]+\\{`, "m");
@@ -127,7 +128,7 @@ const plugin = new Proxy(pluginBase, {
 });
 
 // 从 src/main.js 提取 WHISPER 三个字面量常量（工厂注入用）
-const WHISPER_CONSTS_SRC = fs.readFileSync("src/main.js", "utf8");
+const WHISPER_CONSTS_SRC = src;
 const WHISPER_MODELS = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_MODELS = (\[[\s\S]*?\]);/)[1]);
 const WHISPER_DEVICES = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_DEVICES = (\[[\s\S]*?\]);/)[1]);
 const WHISPER_LANGS = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_LANGS = (\[[\s\S]*?\]);/)[1]);

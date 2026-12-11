@@ -649,8 +649,13 @@ class DouyinFavGalleryModal extends Modal {
         this.index[item.id] = path;
         await this.plugin.saveFavIndex(this.index);
       } catch (e) {
-        this.setStatus(`❌ 生成失败：${e.message}`);
-        new Notice(`生成失败：${e.message}`, 8000);
+        const msg = (e && e.message) || String(e);
+        this.setStatus(`❌ 生成失败：${msg}`);
+        new Notice(`生成失败：${msg}（已记入失败清单，可重试）`, 8000);
+        this.plugin.recordFavFailure({
+          source: "单条生成", id: item.id, title: this.plugin.favTitle(item), msg,
+          mode: this.mode, item: vnsSnapshotFavItem(item),
+        });
         this.busy = false;
         return;
       }
@@ -861,8 +866,13 @@ class DouyinFavGalleryModal extends Modal {
           ok += 1;
         } catch (e) {
           fail += 1;
-          failed.push({ id: item.id, title: this.plugin.favTitle(item), msg: (e && e.message) || String(e) });
-          console.debug("[vns] 批量生成失败", item.id, e.message);
+          const msg = (e && e.message) || String(e);
+          failed.push({ id: item.id, title: this.plugin.favTitle(item), msg });
+          console.debug("[vns] 批量生成失败", item.id, msg);
+          this.plugin.recordFavFailure({
+            source: "批量生成", id: item.id, title: this.plugin.favTitle(item), msg,
+            mode: this.mode, item: vnsSnapshotFavItem(item),
+          });
         }
         // 并发时不要每条都整墙重建，收尾统一刷一次
       });
@@ -892,6 +902,8 @@ class DouyinFavGalleryModal extends Modal {
     retryLight.onclick = () => this.retryFailed("light");
     const retryAll = head.createEl("button", { text: "重试失败项" });
     retryAll.onclick = () => this.retryFailed();
+    const globalBtn = head.createEl("button", { text: "失败清单（全局）" });
+    globalBtn.onclick = () => this.plugin.openFailures && this.plugin.openFailures();
     const dismiss = head.createEl("button", { text: "知道了" });
     dismiss.onclick = () => { this.failed = null; this.renderFailed(); };
     for (const f of list) {

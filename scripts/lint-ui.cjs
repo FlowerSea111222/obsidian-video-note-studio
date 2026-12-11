@@ -13,7 +13,8 @@ const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
 const cssRaw = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8").replace(/\r\n/g, "\n");
-const jsRaw = fs.readFileSync(path.join(ROOT, "src", "main.js"), "utf8").replace(/\r\n/g, "\n");
+const { readLogicalSource } = require("../tests/logical-src.cjs");
+const jsRaw = readLogicalSource().src;
 
 let fail = 0;
 const failAt = (rule, file, line, msg) => {

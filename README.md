@@ -169,7 +169,7 @@ yt-dlp 下音频 → ffmpeg 解成 16 kHz PCM → faster-whisper 逐段识别 �
 ```bash
 npm install          # 只需一次（devDependency: esbuild）
 npm run build        # src/main.js → main.js（压缩 + 产物自检）
-npm test             # 76 项离线单测 + 三文件独立加载 + 设置页渲染
+npm test             # 264 项离线断言 + 真行为测试 + 三文件独立加载 + 设置页渲染
 node deploy.mjs      # 同步到本机 Obsidian vault（用 OBSIDIAN_VAULT 覆盖路径）
 ```
 
@@ -207,6 +207,12 @@ MIT
 - 收藏夹读取、Cookie 抓取仍然用后台隐藏的 webview，与播放无关。
 
 ## 更新日志
+
+### 1.6.4
+
+- **修（重要）**：v1.6.0–1.6.3 的发布包在 Obsidian 里**根本加载不起来**（控制台 `Class extends value undefined`，插件显示「已启用」但所有命令都不出现）。原因是源码模块化后 `src/modules/*.js` 被拼到入口之前，而 `const { Modal, ItemView, … } = require("obsidian")` 仍在 `src/main.js` 顶部，模块里的 `class X extends Modal` 在加载期拿到 `undefined`。现在共享依赖单独成 `src/modules/00a-imports.js` 并强制排最前；`node build.mjs` 结束时会用 stub 的 obsidian 真跑一遍产物（`smokeLoad`），这类死包在构建阶段就会报错。
+- **新**：任务中心「失败清单」——批量生成、单条生成、一键同步失败都会自动记一条（来源、原因、时间、条目快照，最多 200 条，同一条条目覆盖不重复），命令面板 `任务 · 失败清单（可重试）` 打开：可单条重试、全部重试、复制原因、移除，重试成功自动出清单。
+- **修**：低层错误不再静默——写 `.vns/` 目录失败等会进诊断日志（设置 → 支持与反馈 → 诊断日志）。
 
 ### 1.6.3
 

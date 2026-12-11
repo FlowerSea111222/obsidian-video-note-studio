@@ -2936,3 +2936,31 @@ select.vns-model-select option { text-align: center; }
 .vns-onb-title { font-weight: 600; font-size: 0.92em; }
 .vns-onb-desc { color: var(--text-muted); font-size: 0.8em; line-height: 1.5; margin: 2px 0 6px; }
 .vns-onb-btn { font-size: 0.78em; }
+
+/* ---------------- 失败清单（任务中心） ---------------- */
+.vns-failure-modal { max-width: 780px; }
+.vns-failure-head { display: flex; align-items: center; gap: var(--size-4-3); margin-bottom: var(--size-4-3); }
+.vns-failure-head h3 { margin: 0; font-size: var(--font-ui-large); }
+.vns-failure-count { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.vns-failure-btns { margin-left: auto; display: flex; gap: var(--size-4-2); }
+.vns-failure-empty { color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.7; }
+.vns-failure-list { display: flex; flex-direction: column; gap: var(--size-4-2); max-height: 62vh; overflow: auto; }
+.vns-failure-row {
+  display: flex; align-items: flex-start; gap: var(--size-4-3);
+  padding: var(--size-4-2) var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s); background: var(--background-secondary);
+}
+.vns-failure-main { flex: 1; min-width: 0; }
+.vns-failure-line1 { display: flex; align-items: center; gap: var(--size-4-2); min-width: 0; }
+.vns-failure-badge {
+  flex: none; font-size: var(--font-ui-smaller); padding: 0 6px; border-radius: var(--radius-s);
+  background: var(--background-modifier-border); color: var(--text-muted);
+}
+.vns-failure-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vns-failure-time { margin-left: auto; flex: none; color: var(--text-faint); font-size: var(--font-ui-smaller); }
+.vns-failure-msg {
+  margin-top: 2px; font-size: var(--font-ui-smaller); color: var(--text-muted);
+  word-break: break-word; line-height: 1.5;
+}
+.vns-failure-acts { display: flex; gap: var(--size-4-1); flex: none; }
