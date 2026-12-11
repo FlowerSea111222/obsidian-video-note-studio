@@ -1,0 +1,55 @@
+/* 本地文件选择 + URL 输入弹窗（纯搬迁；测试按类名跨文件查找） */
+
+class LocalChooserModal extends Modal {
+  constructor(app, onVault, onDisk) {
+    super(app);
+    this.onVault = onVault;
+    this.onDisk = onDisk;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("h3", { text: "打开本地文件" });
+    const row = contentEl.createDiv();
+    row.style.cssText = "display:flex;gap:8px;margin:12px 0 8px";
+    const b1 = row.createEl("button", { text: "库内文件（按名称搜索）" });
+    b1.onclick = () => { this.close(); this.onVault(); };
+    const b2 = row.createEl("button", { cls: "mod-cta", text: "从磁盘选择…" });
+    b2.onclick = () => { this.close(); this.onDisk(); };
+    contentEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "支持音视频、PDF、Markdown 与纯文本；也可以把完整路径（例如 D:\\视频\\a.mp4、D:\\资料\\手册.pdf）直接粘到地址栏，回车打开。",
+    });
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+class UrlModal extends Modal {
+  constructor(app, onSubmit, initial, titleText, okText) {
+    super(app);
+    this.onSubmit = onSubmit;
+    this.initial = initial || "";
+    this.titleText = titleText || "贴一个链接";
+    this.okText = okText || "生成笔记";
+  }
+  onOpen() {
+    const { contentEl } = this;
+    // 与播放器顶部输入行像素级同款：vns-input-row + vns-url + vns-btn-group（▶ 主按钮 + ✕ 清除）
+    // 无标题行——基准图（播放器 toolbar）里输入行就是第一行
+    this.modalEl.addClass("vns-url-modal");
+    const row = contentEl.createDiv({ cls: "vns-input-row" });
+    const input = row.createEl("input", { type: "text", cls: "vns-url", placeholder: "粘贴视频 / 网页链接…" });
+    input.value = this.initial;
+    input.focus();
+    const btns = row.createDiv({ cls: "vns-btn-group" });
+    const submit = () => { this.close(); this.onSubmit(input.value.trim()); };
+    const ok = vnsButton(btns, this.okText, "is-accent", "play");
+    ok.addEventListener("click", submit);
+    const clearBtn = btns.createEl("button", { cls: "clickable-icon" });
+    clearBtn.setAttribute("aria-label", "清除");
+    clearBtn.title = "清空输入";
+    setCtlIcon(clearBtn, "x");
+    clearBtn.addEventListener("click", () => { input.value = ""; input.focus(); });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  }
+  onClose() { this.contentEl.empty(); }
+}
