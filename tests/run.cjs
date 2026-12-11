@@ -314,11 +314,18 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
 
   /* ---------------- E. 搜索防抖 ---------------- */
   {
+    // 1.6.1：改成花括号配平取整段 handler——收藏页搬进 src/modules 后，原来靠 "120);" 定位的区间会错位
     const i = src.indexOf("this.searchEl.oninput = () => {");
-    const j = src.indexOf("120);", i);
-    const end = src.indexOf("};", j);
-    const handler = src.slice(i, end + 2).replace(/this\./g, "self.");
-    ok("[契约·结构] E1 搜索框改为防抖（120ms）", i > 0 && src.slice(i, end).indexOf("_searchTimer") >= 0 && src.slice(i, end).indexOf("setTimeout") >= 0);
+    const hStart = src.indexOf("{", i);
+    let d = 0;
+    let k = hStart;
+    do {
+      if (src[k] === "{") d += 1;
+      else if (src[k] === "}") d -= 1;
+      k += 1;
+    } while (d > 0 && k < src.length);
+    const handler = i >= 0 ? src.slice(i, k).replace(/this\./g, "self.") : "";
+    ok("[契约·结构] E1 搜索框改为防抖（120ms）", /_searchTimer/.test(handler) && /setTimeout/.test(handler), handler.slice(0, 60));
     const install = new Function("self", `return function () { ${handler} };`);
     const self = { searchEl: { value: "abc" }, gridEl: { isConnected: true }, query: "", renders: 0, renderGrid() { this.renders += 1; } };
     const fire = () => self.searchEl.oninput();
