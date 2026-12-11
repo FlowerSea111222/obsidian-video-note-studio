@@ -744,3 +744,11 @@ JS 挂载时 `wakeUi()`，1.5s 静止或光标移出加 idle。
 ## 19. 1.5.1：设置项 schema 化（C 组工程化第一步）
 
 `migrateSettingsSchema(settings)`：`SETTINGS_SCHEMA = 2`，在 `loadSettings()` 里紧跟 `Object.assign(DEFAULT_SETTINGS, raw)` 之后执行，返回变更数存到 `this.schemaMigrated` 便于诊断。v2 规则：补齐 `DEFAULT_SETTINGS` 里缺失的键；把 `favFolder/promptDeep/promptDeepArticle/llmEndpoint/llmModel` 的 undefined/null 收敛成空串（旧代码里混用两者会导致 `.trim()` 抛错）。迁移函数是纯函数、不碰磁盘，落盘仍由既有 `saveSettings` 负责，所以失败也不会损坏配置。
+
+## 20. 1.6.0：模块化的边界与踩到的墙
+
+已跑通的模式：`build.mjs` 读 `src/modules/*.js` 按文件名排序、拼到入口源码之前，产物仍是单文件（esbuild stdin 打包）。搬迁用「按 `class X extends` 做花括号配平 + 带走前置注释」的脚本，每次搬完立刻 `build + npm test`，产物字节数不变即证明是纯搬迁。
+
+撞墙的地方：把最大的 `DouyinFavGalleryModal`（38.6 KB）搬出去后，测试报 E1 与一处 eval 切片 `ReferenceError: searchTimer` —— 这些用例靠「在源码里按锚点截取区间」定位代码，类一旦离开 `main.js`，区间就错位。回退后 258/258 恢复。
+
+结论：搬迁顺序必须与测试工装解耦同步改——先把 `sliceFn`/锚点切片改成跨文件查找（在「模块 + 入口」的拼接串里定位），再搬大块。已把这条写进计划，未完成前不再动 `DouyinFavGalleryModal`。
