@@ -1,0 +1,1009 @@
+/* 无副作用的顶层纯工具函数（自动搬出：函数体不含 this.）——按名查找，调用点不变 */
+
+function writeTmpJson(name, data) {
+  if (!nodeFs || !nodePath || !nodeOs) return;
+  try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), name), JSON.stringify(data, null, 2)); } catch (e) { /* 诊断失败不影响主流程 */ }
+}
+
+function looksLikeLoginWall(html) {
+  const raw = String(html || "");
+  if (!raw.trim()) return true;
+  let text = "";
+  try { text = htmlToText(raw); } catch (e) { text = raw; }
+  const dense = String(text).replace(/\s+/g, "");
+  if (dense.length < 240) return true;
+  return LOGIN_WALL_RE.test(dense.slice(0, 8000));
+}
+
+function pdfjsNpmRename(name) {
+  const m = /^package\/(.+)$/.exec(name);
+  if (!m) return "";
+  const p = m[1];
+  if (p === "build/pdf.min.mjs") return "pdf.min.mjs";
+  if (p === "build/pdf.worker.min.mjs") return "pdf.worker.min.mjs";
+  if (p === "build/pdf_viewer.css") return "pdf_viewer.css";
+  if (p === "web/pdf_viewer.mjs") return "pdf_viewer.mjs";
+  if (/^(cmaps|standard_fonts|wasm|iccs)\//.test(p)) return p;
+  return "";
+}
+
+function biliQualityLabel(qn) {
+  const map = {
+    127: "8K 超高清", 126: "杜比视界", 125: "HDR 真彩", 120: "4K 超清",
+    116: "1080P60 高帧率", 112: "1080P+ 高码率", 80: "1080P 高清",
+    74: "720P60 高帧率", 64: "720P 准高清", 32: "480P 清晰", 16: "360P 流畅", 6: "240P 极速",
+  };
+  return map[qn] || `画质 ${qn}`;
+}
+
+function setCtlIcon(el, name) {
+  if (!el) return;
+  const fallback = name === "pause" ? "⏸" : name === "play" ? "▶"
+    : (name === "volume-x" || name === "volume-1") ? "🔈" : name === "volume-2" ? "🔊"
+    : name === "minimize" ? "⛶" : name === "maximize" ? "⛶" : name === "chevron-down" ? "▾" : "•";
+  try {
+    el.empty();
+    obsidian.setIcon(el, name);
+    if (el.querySelector && !el.querySelector("svg")) el.setText(fallback);
+  } catch (e) {
+    try { el.setText(fallback); } catch (e2) { /* ignore */ }
+  }
+}
+
+function vnsButton(parent, label, cls, icon) {
+  const b = parent.createEl("button", { cls: `vns-btn ${cls || ""}` });
+  if (icon) {
+    const ic = b.createSpan({ cls: "vns-btn-icon" });
+    setCtlIcon(ic, icon);
+  }
+  if (label) b.createSpan({ cls: "vns-btn-label", text: label });
+  return b;
+}
+
+async function copyTextToClipboard(text) {
+  const value = String(text == null ? "" : text);
+  if (!value) return false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch (e) { /* 掉到兜底 */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = value;
+    ta.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return !!ok;
+  } catch (e) { return false; }
+}
+
+function decodeEnt(str) {
+  return String(str)
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(parseInt(d, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function htmlToText(html) {
+  let s = String(html || "");
+  s = s.replace(/<!--[\s\S]*?-->/g, "");
+  s = s.replace(/<(script|style|noscript|svg|head)[\s\S]*?<\/\1>/gi, "");
+  s = s.replace(/<br\s*\/?>/gi, "\n");
+  s = s.replace(/<\/(p|div|li|h[1-6]|tr|section|article|blockquote)>/gi, "\n\n");
+  s = s.replace(/<li[^>]*>/gi, "- ");
+  s = s.replace(/<[^>]+>/g, "");
+  s = decodeEnt(s);
+  s = s.replace(/[ \t\u00a0]+/g, " ");
+  s = s.replace(/\n{3,}/g, "\n\n");
+  return s.trim();
+}
+
+function extractMainText(html) {
+  const raw = String(html || "");
+  if (!raw.trim()) return "";
+  if (typeof DOMParser === "undefined" || typeof document === "undefined") return "";
+  let doc = null;
+  try { doc = new DOMParser().parseFromString(raw, "text/html"); } catch (e) { return ""; }
+  const body = doc && doc.body;
+  if (!body) return "";
+  const density = (el) => String(el.textContent || "").replace(/\s+/g, "").length;
+
+  let target = null;
+  for (const sel of MAIN_SELECTORS) {
+    let el = null;
+    try { el = body.querySelector(sel); } catch (e) { el = null; }
+    if (el && density(el) > 200) { target = el; break; }
+  }
+  if (!target) {
+    let best = null;
+    let bestScore = 0;
+    const cands = [body].concat(Array.from(body.querySelectorAll("article, main, div, section")));
+    for (const el of cands) {
+      const text = density(el);
+      if (text < 200) continue;
+      let linkLen = 0;
+      for (const a of Array.from(el.querySelectorAll("a"))) linkLen += String(a.textContent || "").length;
+      const score = text - linkLen * 2;
+      if (score > bestScore) { bestScore = score; best = el; }
+    }
+    target = best;
+  }
+  if (!target) return "";
+  let clone = null;
+  try { clone = target.cloneNode(true); } catch (e) { return ""; }
+  try { Array.from(clone.querySelectorAll(JUNK_SELECTOR)).forEach((n) => { try { n.remove(); } catch (e2) { /* ignore */ } }); } catch (e) { /* ignore */ }
+  const text = String(clone.textContent || "");
+  const amT = extractArticleMeta(raw);
+  const flat = text.replace(/\n{3,}/g, "\n\n").replace(/[ \t\u00a0]+/g, " ").trim();
+  const headT = [amT.title, amT.author ? `作者：${amT.author}` : ""].filter(Boolean).join("\n");
+  return headT ? `${headT}\n\n${flat}` : flat;
+}
+
+function extractArticleMeta(html) {
+  const raw = String(html || "");
+  const empty = { title: "", author: "", published: "" };
+  if (!raw.trim()) return empty;
+  const pick = (re) => { const m = raw.match(re); return m ? decodeEnt(m[1]).trim() : ""; };
+  const textOf = (re) => {
+    const m = raw.match(re);
+    if (!m) return "";
+    return decodeEnt(String(m[1]).replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+  };
+  const title = pick(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i)
+    || pick(/<meta[^>]+name=["']twitter:title["'][^>]+content=["']([^"']+)/i)
+    || textOf(/<[^>]+id=["']activity-name["'][^>]*>([\s\S]*?)<\//i)
+    || textOf(/<h1[^>]*>([\s\S]*?)<\/h1>/i)
+    || pick(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const author = pick(/<meta[^>]+name=["']author["'][^>]+content=["']([^"']+)/i)
+    || pick(/<meta[^>]+property=["']article:author["'][^>]+content=["']([^"']+)/i)
+    || textOf(/<[^>]+id=["']js_name["'][^>]*>([\s\S]*?)<\//i)
+    || textOf(/<[^>]+class=["'][^"']*(?:author-name|article-author|author__name|byline)[^"']*["'][^>]*>([\s\S]*?)<\//i)
+    || pick(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)/i);
+  const published = pick(/<meta[^>]+property=["']article:published_time["'][^>]+content=["']([^"']+)/i)
+    || pick(/<meta[^>]+itemprop=["']datePublished["'][^>]+content=["']([^"']+)/i)
+    || pick(/<time[^>]+datetime=["']([^"']+)/i);
+  return { title, author, published };
+}
+
+function absUrl(u, base) {
+  const s = String(u || "").trim();
+  if (!s) return s;
+  if (/^(data:|blob:|https?:|file:)/i.test(s)) return s;
+  try { return new URL(s, base).href; } catch (e) { return s; }
+}
+
+function extractMainHtml(html, baseUrl) {
+  const raw = String(html || "");
+  if (!raw.trim()) return "";
+  if (typeof DOMParser === "undefined" || typeof document === "undefined") return "";
+  let doc = null;
+  try { doc = new DOMParser().parseFromString(raw, "text/html"); } catch (e) { return ""; }
+  const body = doc && doc.body;
+  if (!body) return "";
+  const density = (el) => String(el.textContent || "").replace(/\s+/g, "").length;
+
+  let target = null;
+  for (const sel of MAIN_SELECTORS) {
+    let el = null;
+    try { el = body.querySelector(sel); } catch (e) { el = null; }
+    if (el && density(el) > 200) { target = el; break; }
+  }
+  if (!target) {
+    let best = null;
+    let bestScore = 0;
+    const cands = [body].concat(Array.from(body.querySelectorAll("article, main, div, section")));
+    for (const el of cands) {
+      const text = density(el);
+      if (text < 200) continue;
+      let linkLen = 0;
+      for (const a of Array.from(el.querySelectorAll("a"))) linkLen += String(a.textContent || "").length;
+      const score = text - linkLen * 2;
+      if (score > bestScore) { bestScore = score; best = el; }
+    }
+    target = best;
+  }
+  if (!target) return "";
+  let clone = null;
+  try { clone = target.cloneNode(true); } catch (e) { return ""; }
+  try { Array.from(clone.querySelectorAll(JUNK_SELECTOR)).forEach((n) => { try { n.remove(); } catch (e2) { /* ignore */ } }); } catch (e) { /* ignore */ }
+  // 结构性标签一律去掉，避免外部页面影响 Obsidian 自身的样式与行为
+  try {
+    Array.from(clone.querySelectorAll("script,style,noscript,iframe,object,embed,link,meta,form,input,textarea,select,button,svg,video,audio,canvas"))
+      .forEach((n) => { try { n.remove(); } catch (e2) { /* ignore */ } });
+  } catch (e) { /* ignore */ }
+  // 属性清洗：去事件、去 javascript:、补绝对地址
+  try {
+    for (const el of Array.from(clone.querySelectorAll("*"))) {
+      for (const attr of Array.from(el.attributes || [])) {
+        const name = String(attr.name || "").toLowerCase();
+        if (name.startsWith("on") || name === "srcdoc" || name === "srcset" || name === "integrity") {
+          try { el.removeAttribute(attr.name); } catch (e2) { /* ignore */ }
+        }
+      }
+      const href = el.getAttribute && el.getAttribute("href");
+      if (href) {
+        if (/^\s*(javascript|data):/i.test(href)) el.removeAttribute("href");
+        else if (!href.startsWith("#")) el.setAttribute("href", absUrl(href, baseUrl));
+      }
+      const src = el.getAttribute && el.getAttribute("src");
+      if (src) {
+        if (/^\s*javascript:/i.test(src)) el.removeAttribute("src");
+        else el.setAttribute("src", absUrl(src, baseUrl));
+      }
+      // 内联样式一律剥掉：站点常带 position:fixed 的透明遮罩或 height:100vh;overflow:hidden 的容器，
+      // 会把阅读器盖住（表现为「内容卡住、点击没反应」）
+      if (el.removeAttribute && el.hasAttribute && el.hasAttribute("style")) el.removeAttribute("style");
+    }
+  } catch (e) { /* ignore */ }
+  const am = extractArticleMeta(raw);
+  const headParts = [];
+  if (am.title) headParts.push(`<h1 class="vns-doc-title">${escapeHtml(am.title)}</h1>`);
+  const byline = [am.author, am.published ? String(am.published).slice(0, 10) : ""].filter(Boolean).join(" · ");
+  if (byline) headParts.push(`<div class="vns-doc-byline">${escapeHtml(byline)}</div>`);
+  return (headParts.join("") + String(clone.innerHTML || "").trim()).trim();
+}
+
+function platformOf(link) {
+  const kind = (link && link.kind) || "";
+  if (kind === "bilibili") return "bilibili";
+  if (kind === "douyin") return "douyin";
+  if (kind === "youtube") return "youtube";
+  if (kind === "weixin") return "weixin";
+  if (kind === "file") return "local";
+  const u = String((link && link.url) || "");
+  if (/bilibili\.com/i.test(u)) return "bilibili";
+  if (/douyin\.com|iesdouyin/i.test(u)) return "douyin";
+  if (/youtu\.?be/i.test(u)) return "youtube";
+  if (/mp\.weixin\.qq\.com/i.test(u)) return "weixin";
+  return "";
+}
+
+function canonicalUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    u.hash = "";
+    u.hostname = u.hostname.toLowerCase();
+    // 只留下能定位视频的参数，其余（t/spm/share_* 等）全部丢掉
+    const keep = new Set(["v", "bvid", "aid", "p", "modal_id", "list"]);
+    const kept = [];
+    for (const [k, v] of u.searchParams) if (keep.has(k)) kept.push([k, v]);
+    u.search = "";
+    for (const [k, v] of kept) u.searchParams.append(k, v);
+    let out = u.toString();
+    out = out.replace(/\/+$/, "");
+    return out;
+  } catch (e) {
+    return s.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+function parseVtt(text) {
+  const out = [];
+  const seen = new Set();
+  let t = 0;
+  const rows = String(text || "").split(/\r?\n/);
+  for (let k = 0; k < rows.length; k += 1) {
+    const line = rows[k].trim();
+    if (line.indexOf("-->") >= 0) {
+      const m = VTT_TS.exec(line);
+      if (m) t = (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4]) / 1000;
+      continue;
+    }
+    if (!line) continue;
+    if (VTT_IDX.test(line) || VTT_META.test(line)) continue;
+    let clean = line.indexOf("<") >= 0 ? line.replace(VTT_TAG, "") : line;
+    if (clean.indexOf("&") >= 0) clean = decodeEnt(clean);
+    clean = clean.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push([t, clean]);
+  }
+  return out;
+}
+
+function mergeLines(items, minChars = 24, maxGap = 8, maxChars = 140) {
+  const merged = [];
+  for (const [start, text] of items) {
+    if (merged.length) {
+      const [lastStart, lastText] = merged[merged.length - 1];
+      const ended = /[。？！?!.；;]$/.test(lastText) && lastText.length >= minChars;
+      if (!ended && lastText.length < maxChars && lastText.length < minChars * 4 &&
+          start - lastStart <= maxGap && lastText.length + text.length <= maxChars) {
+        merged[merged.length - 1] = [lastStart, `${lastText} ${text}`.trim()];
+        continue;
+      }
+    }
+    merged.push([start, text]);
+  }
+  return merged;
+}
+
+function extractUrl(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return s;
+  const tail = /[\s，。！？、；：""''（）【】…《》<>]+$/u;
+  if (/^(https?:\/\/|obsidian:\/\/|file:\/\/)/i.test(s)) {
+    const lead = s.match(/^(https?:\/\/|obsidian:\/\/|file:\/\/)[^\s，。！？、；：""''（）【】…《》<>]+/i);
+    return lead ? lead[0] : s;
+  }
+  const full = s.match(/https?:\/\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
+  if (full) return full[0].replace(tail, "");
+  const bare = s.match(/(?:v\.douyin\.com|v\.iesdouyin\.com|www\.douyin\.com|douyin\.com|b23\.tv|bili2233\.cn|bilibili\.com|youtu\.be|youtube\.com|pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
+  if (bare) return `https://${bare[0].replace(tail, "")}`;
+  return s.replace(tail, "");
+}
+
+function transcriptLooksBad(rows, durSec) {
+  const sec = Number(durSec) || 0;
+  if (!rows || !rows.length) return false;      // 空结果走原来的「0 段」分支，不算这里
+  if (sec < 30) return false;                     // 太短的视频，一两段是正常的
+  const chars = rows.reduce((n, r) => n + String((r && r[1]) || "").length, 0);
+  return rows.length <= 2 && chars < 16;
+}
+
+function rewriteHlsPlaylist(text, baseUrl, wrap) {
+  const abs = (raw) => {
+    try { return wrap(new URL(raw, baseUrl).href); } catch (e) { return raw; }
+  };
+  return String(text || "").split(/\r?\n/).map((line) => {
+    const s = line.trim();
+    if (!s) return line;
+    if (s.startsWith("#")) return s.replace(/URI="([^"]+)"/g, (m0, uri) => `URI="${abs(uri)}"`);
+    return abs(s);
+  }).join("\n");
+}
+
+function netdiskSite(url) {
+  const u = String(url || "");
+  if (/pan\.baidu\.com/i.test(u)) return "百度网盘";
+  if (/aliyundrive\.com|alipan\.com/i.test(u)) return "阿里云盘";
+  if (/pan\.quark\.cn/i.test(u)) return "夸克网盘";
+  if (/123pan\.com/i.test(u)) return "123 云盘";
+  if (/pan\.xunlei\.com/i.test(u)) return "迅雷云盘";
+  if (/cloud\.189\.cn/i.test(u)) return "天翼云盘";
+  return "网盘";
+}
+
+function netdiskShare(raw) {
+  const text = String(raw || "");
+  const url = extractUrl(text) || text;
+  // 网盘的「在线播放」地址把文件路径放在 hash 里（#/video?path=…），不能像分享链接那样把 hash 切掉，
+  // 否则路径丢了，页面根本不知道要播哪个文件
+  const isPlay = /\/play\/video/i.test(url);
+  const m = /[?&#]pwd=([0-9a-zA-Z]{4,8})/i.exec(url)
+    || /(?:提取码|密码|pwd)\s*[:：=]?\s*([0-9a-zA-Z]{4,8})/i.exec(text);
+  const pwd = m ? m[1] : "";
+  // 分享文案里的「通过网盘分享的文件：xxx.mp4」直接给出文件名，省一次页面等待
+  const named = /文件\s*[:：]\s*([^\n\r]+?\.(?:mp4|mkv|mov|m4v|avi|ts|flv|webm))/i.exec(text);
+  const name = named ? named[1].trim() : "";
+  const clean = isPlay ? url : url.split("#")[0];
+  if (!pwd || /[?&]pwd=/i.test(clean)) return { url: clean, pwd, name };
+  return { url: `${clean}${clean.includes("?") ? "&" : "?"}pwd=${pwd}`, pwd, name };
+}
+
+function douyinTitleFromDesc(desc) {
+  const rows = String(desc || "").split(/[\n\r]+/).map((x) => x.trim());
+  for (const r of rows) {
+    if (r.length < 6 || /^https?:/i.test(r)) continue;
+    // 去掉话题/艾特标签与夹带的链接，避免把 URL 当标题
+    const t = r.replace(/[#@]\S*/g, "").replace(/https?:\/\/\S+/g, "").trim();
+    if (t.length >= 6 && !/^https?:\/\//i.test(t)) return t.slice(0, 60);
+  }
+  return "";
+}
+
+function douyinIdOf(rawUrl) {
+  const u = String(rawUrl || "");
+  if (!/(?:^|[.\/])(?:douyin|iesdouyin)\.com\//i.test(u)) return "";
+  let m = u.match(/\/(?:share\/)?(?:video|note|slides)\/(\d{10,})/);
+  if (m) return m[1];
+  m = u.match(/[?&]modal_id=(\d{10,})/);
+  if (m) return m[1];
+  m = u.match(/[?&]vid=(\d{10,})/);
+  if (m) return m[1];
+  return "";
+}
+
+function mimeForPath(p) {
+  const ext = String(p || "").split(".").pop().toLowerCase();
+  const map = {
+    mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", mkv: "video/x-matroska", avi: "video/x-msvideo",
+    mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", flac: "audio/flac", wav: "audio/wav", ogg: "audio/ogg", opus: "audio/ogg",
+  };
+  return map[ext] || "application/octet-stream";
+}
+
+function detectLink(raw) {
+  const url = extractUrl(raw);
+  let m;
+  if ((m = url.match(/bilibili\.com\/video\/(BV[0-9A-Za-z]{6,})/))) {
+    const p = url.match(/[?&]p=(\d+)/);
+    return { kind: "bilibili", id: m[1], page: p ? +p[1] : 1, url };
+  }
+  if ((m = url.match(/youtube\.com\/(?:watch\?.*v=|shorts\/)([0-9A-Za-z_-]{11})/)) ||
+      (m = url.match(/youtu\.be\/([0-9A-Za-z_-]{11})/))) {
+    return { kind: "youtube", id: m[1], url };
+  }
+  const dyId = douyinIdOf(url);
+  if (dyId) return { kind: "douyin", id: dyId, url: `https://www.douyin.com/video/${dyId}`, pageUrl: url };
+  if (/v\.douyin\.com|v\.iesdouyin\.com|b23\.tv|bili2233\.cn|bili22\.cn/.test(url)) return { kind: "short", id: "", url };
+  if (/mp\.weixin\.qq\.com/.test(url)) return { kind: "weixin", id: "", url };
+  if (/(pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)/.test(url)) {
+    // 传 raw 不是 url：提取码常常只写在分享文案里（「提取码：abcd」），不在链接上
+    const share = netdiskShare(raw);
+    return { kind: "netdisk", id: "", url: share.url, pwd: share.pwd, name: share.name };
+  }
+  if (/^[A-Za-z]:[\\/]/.test(url)) return { kind: "file", id: "", url };
+  if (/\.(mp4|webm|mkv|mov|m4v|mp3|m4a|flac|wav|ogg)(\?|$)/i.test(url)) return { kind: "direct", id: "", url };
+  if (/^https?:\/\//i.test(url)) return { kind: "web", id: "", url };
+  return { kind: "file", id: "", url };
+}
+
+function embedFor(link, startAt) {
+  const t = Math.max(0, Math.floor(startAt || 0));
+  const auto = t > 0 ? 1 : 0;
+  if (link.kind === "bilibili") {
+    return `https://player.bilibili.com/player.html?bvid=${link.id}&page=${link.page || 1}`
+      + `&high_quality=1&danmaku=0&autoplay=${auto}`;
+  }
+  if (link.kind === "youtube") {
+    return `https://www.youtube.com/embed/${link.id}?enablejsapi=1&rel=0`
+      + `${t ? `&start=${t}&autoplay=1` : ""}`;
+  }
+  if (link.kind === "douyin") {
+    return `https://open.douyin.com/player/video?vid=${link.id}&autoplay=${auto}`;
+  }
+  return null;
+}
+
+function tsLink(link, sec, mode) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  if (mode === "browser") return seekUrl(link, s);
+  const u = encodeURIComponent(link.url || "");
+  const p = link.kind === "bilibili" && link.page > 1 ? `&p=${link.page}` : "";
+  return `obsidian://vns?u=${u}&t=${s}${p}`;
+}
+
+function seekUrl(link, sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  if (link.kind === "bilibili") {
+    const base = (link.url || "").split("?")[0];
+    return `${base}?t=${s}${link.page > 1 ? `&p=${link.page}` : ""}`;
+  }
+  if (link.kind === "youtube") return `https://youtu.be/${link.id}?t=${s}`;
+  return link.url;
+}
+
+async function ensureFolder(app, path) {
+  const p = normalizePath(path);
+  if (!p) return;
+  if (app.vault.getAbstractFileByPath(p)) return;
+  try { await app.vault.createFolder(p); } catch (e) { /* exists */ }
+}
+
+function uniquePath(app, folder, base, ext = "md") {
+  const dir = normalizePath(folder);
+  let path = normalizePath(`${dir}/${base}.${ext}`);
+  let n = 2;
+  while (app.vault.getAbstractFileByPath(path)) {
+    path = normalizePath(`${dir}/${base} (${n}).${ext}`);
+    n += 1;
+  }
+  return path;
+}
+
+function getSafeStorage() {
+  try {
+    if (typeof Platform === "object" && Platform && Platform.isDesktopApp === false) return null;
+    const electron = require("electron");
+    const ss = (electron && electron.safeStorage) ||
+      (electron && electron.remote && electron.remote.safeStorage);
+    if (!ss || typeof ss.encryptString !== "function" || typeof ss.decryptString !== "function") return null;
+    if (typeof ss.isEncryptionAvailable === "function" && !ss.isEncryptionAvailable()) return null;
+    return ss;
+  } catch (e) {
+    return null;
+  }
+}
+
+function encryptSecret(plain) {
+  if (!plain) return "";
+  const ss = getSafeStorage();
+  if (!ss) return "";
+  try {
+    const buf = ss.encryptString(String(plain));
+    return SECRET_PREFIX + Buffer.from(buf).toString("base64");
+  } catch (e) {
+    return "";
+  }
+}
+
+function decryptSecret(enc) {
+  if (!isEncryptedSecret(enc)) return null;
+  const ss = getSafeStorage();
+  if (!ss) return null;
+  try {
+    return ss.decryptString(Buffer.from(enc.slice(SECRET_PREFIX.length), "base64"));
+  } catch (e) {
+    return null;
+  }
+}
+
+function renderEnvPanel(plugin, host, foldContent) {
+  const card = host.createDiv({ cls: "vns-env" });
+  card.createDiv({
+    cls: "vns-env-intro",
+    text: "这些是「可选增强」：播放、贴链接生成笔记、PDF 阅读、收藏夹（登录后）都不需要额外安装任何东西。缺哪个点后面的按钮补哪个。",
+  });
+  const listEl = card.createDiv({ cls: "vns-env-list" });
+  const statusEl = card.createDiv({ cls: "vns-env-status", text: "检测中…" });
+  // 本次窗口会话内的失败记录：装坏了的行显示「下载失败」，重新检测成功后自然消失
+  const failState = {};
+  // 折叠区构建器：row.id → 在折叠容器里 new Setting 的函数（由调用方传入）
+
+  const rerender = async () => {
+    statusEl.setText("检测中…（会短暂起子进程）");
+    let rows = [];
+    try { rows = await plugin.collectEnvStatus(); } catch (e) { rows = []; }
+    listEl.empty();
+    if (!rows.length) {
+      listEl.createDiv({ cls: "vns-env-row", text: "检测失败，点下面「重新检测」再试一次" });
+      statusEl.setText("");
+      return;
+    }
+    for (const row of rows) {
+      const failed = !!failState[row.id];
+      const cls = failed ? "is-bad" : (row.ok ? "is-ok" : (row.optional ? "is-warn" : "is-bad"));
+      const el = listEl.createDiv({ cls: `vns-env-row ${cls}` });
+      el.createSpan({ cls: "vns-env-dot" });
+      const main = el.createDiv({ cls: "vns-env-main" });
+      const nameEl = main.createDiv({ cls: "vns-env-name" });
+      nameEl.createSpan({ text: row.name });
+      // 名称后的折叠箭头（与名称同行）：展开 = 把相关设置项移进来；再点收起
+      const buildFold = foldContent && foldContent[row.id];
+      let foldEl = null, foldBuilt = false;
+      if (buildFold) {
+        // 折叠开关：span + role=button + tabIndex（键盘可达），展开状态同步给读屏
+        const chev = nameEl.createSpan({ cls: "vns-env-fold-btn" });
+        chev.setAttribute("role", "button");
+        chev.tabIndex = 0;
+        chev.setAttribute("aria-expanded", "false");
+        chev.setAttribute("aria-label", "展开相关设置");
+        try { setIcon(chev, "chevron-down"); } catch (e) { chev.setText("▾"); }
+        foldEl = document.createElement("div");
+        foldEl.className = "vns-env-fold";
+        foldEl.style.display = "none";
+        el.insertAdjacentElement("afterend", foldEl);
+        const toggleFold = () => {
+          if (!foldBuilt) { buildFold(foldEl); foldBuilt = true; }   // 首次展开就地构建相关设置项
+          const open = foldEl.classList.toggle("is-open");
+          foldEl.style.display = open ? "" : "none";
+          el.toggleClass("is-open", open);
+          chev.setAttribute("aria-expanded", open ? "true" : "false");
+          chev.setAttribute("aria-label", open ? "收起相关设置" : "展开相关设置");
+        };
+        chev.onclick = toggleFold;
+        chev.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleFold(); } };
+      }
+      // 红框位：解释这行是干嘛的小字；没装好时下面再补一行具体的指引/原因
+      main.createDiv({ cls: "vns-env-detail", text: row.desc || "" });
+      if (!row.ok && row.detail) main.createDiv({ cls: "vns-env-guide", text: row.detail });
+      const acts = el.createDiv({ cls: "vns-env-actions" });
+      // 蓝框位：安装状态徽标（已安装 / 未安装 / 下载失败）；版本号等细节收进悬停提示。
+      // 语义不同的行用配套说法：模型=已下载、账号=已登录、模型路由=已配置
+      const okText = { model: "已下载", accounts: "已登录", llm: "已配置" }[row.id] || "已安装";
+      const noText = { model: "未下载", accounts: "未登录", llm: "未配置" }[row.id] || "未安装";
+      const chip = acts.createSpan({
+        cls: failed ? "vns-env-chip is-bad" : (row.ok ? "vns-env-chip is-ok" : "vns-env-chip"),
+        text: failed ? "下载失败" : (row.ok ? okText : noText),
+      });
+      if (row.detail) chip.setAttribute("title", row.detail);
+      const mkAct = (label, cta, fn) => {
+        const b = acts.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
+        b.onclick = async () => {
+          b.disabled = true;
+          try { await fn(); }
+          catch (e) { failState[row.id] = true; await rerender(); new Notice(`操作失败：${(e && e.message) || e}`, 12000); }
+          finally { b.disabled = false; }
+        };
+      };
+      if (row.id === "llm" && !row.ok) {
+        mkAct("配置模型", true, async () => {
+          const ok = await plugin.ensureModel();
+          if (ok) await rerender();
+        });
+      }
+      if (row.id === "model" && !row.ok) {
+        mkAct("下载模型", true, async () => {
+          new VoiceModelSetupModal(plugin.app, plugin, { onDone: () => rerender() }).open();
+        });
+      }
+      if ((row.id === "faster-whisper" || row.id === "opencc") && !row.ok) {
+        mkAct("安装依赖", true, async () => {
+          const n = new Notice("正在安装 faster-whisper + opencc…（1–3 分钟）", 0);
+          try {
+            await plugin.installAsrDeps(false);
+            plugin._asrDepsCheck = null;
+          } finally { try { n.hide(); } catch (e) { /* ignore */ } }
+          await rerender();
+        });
+      }
+      if (row.id === "ytdlp" && (!row.ok || failed)) {
+        mkAct("尝试安装", true, async () => {
+          const n = new Notice("正在用 pip 安装/更新 yt-dlp…（约 1 分钟）", 0);
+          try {
+            const out = await plugin.installAsrDeps(false, { ytDlpOnly: true });
+            if (out) new Notice(String(out).slice(-300), 9000);
+          } finally { try { n.hide(); } catch (e) { /* ignore */ } }
+          await rerender();
+        });
+      }
+      if (row.id === "llm" && !row.ok) mkAct("去配置", true, () => plugin.openSettingsTo("api"));
+      if (row.id === "python" && !row.ok) mkAct("填 Python 路径", false, () => plugin.openSettingsTo("asr"));
+      if (row.id === "accounts" && !row.ok) {
+        mkAct("B站登录", true, () => { try { plugin.openSettingsTo("play"); } catch (e) { /* ignore */ } });
+        mkAct("抖音登录", true, () => plugin.openFavSync());
+      }
+    }
+    const missing = rows.filter((r) => !r.ok && !r.optional).length;
+    statusEl.setText(missing
+      ? `检测完成：${missing} 项必需组件缺失（其余缺的只是可选增强）`
+      : "检测完成：必需组件都就位");
+  };
+
+  const btn = card.createEl("button", { text: "重新检测" });
+  btn.onclick = async () => {
+    btn.disabled = true;
+    btn.textContent = "检测中…";
+    plugin._asrDepsCheck = null;
+    try { await rerender(); } finally { btn.disabled = false; btn.textContent = "重新检测"; }
+  };
+  // 这个面板只在小窗口里用（用户是主动点开的），直接开探；设置页不再内联它
+  Promise.resolve().then(() => rerender()).catch(() => {});
+  return { rerender, statusEl };
+}
+
+async function fetchLlmModels(settings) {
+  const base = String(settings.llmBaseUrl || "").trim().replace(/\/+$/, "");
+  if (!base) throw new Error("先在「模型 API」分区填 Base URL");
+  const headers = {};
+  if (settings.llmApiKey) headers.Authorization = `Bearer ${settings.llmApiKey}`;
+  let res;
+  try {
+    res = await requestUrl({ url: `${base}/models`, method: "GET", headers, throw: false });
+  } catch (e) {
+    throw new Error(`请求失败（${(e && e.message) || e}）`);
+  }
+  if (!res || res.status >= 400) throw new Error(`HTTP ${res ? res.status : "无响应"}：服务商未返回模型列表`);
+  let body = null;
+  try { body = res.json || JSON.parse(res.text || "{}"); } catch (e) { /* ignore */ }
+  const arr = body && (Array.isArray(body.data) ? body.data : Array.isArray(body.models) ? body.models : null);
+  const ids = (arr || [])
+    .map((m) => (typeof m === "string" ? m : (m && (m.id || m.name))))
+    .filter((x) => typeof x === "string" && x);
+  if (!ids.length) throw new Error("接口返回里没有模型列表（该服务商可能不支持 /models）");
+  return Array.from(new Set(ids)).sort();
+}
+
+async function pickMagpieModel(base) {
+  try {
+    const res = await requestUrl({ url: `${String(base || "").replace(/\/+$/, "")}/models`, method: "GET", throw: false });
+    if (!res || res.status >= 400) return "";
+    let body = null;
+    try { body = res.json || JSON.parse(res.text || "{}"); } catch (e) { return ""; }
+    const ids = (Array.isArray(body && body.data) ? body.data : [])
+      .map((m) => (typeof m === "string" ? m : (m && m.id)))
+      .filter(Boolean);
+    return ids.find((id) => /deepseek-v4\.1-flash$/i.test(id)) || ids.find((id) => /deepseek/i.test(id)) || ids[0] || "";
+  } catch (e) { return ""; }
+}
+
+function addTokenUsage(settings, tag, usage, model) {
+  if (!usage || typeof usage !== "object") return;
+  const u = settings.tokenUsage || (settings.tokenUsage = { total: { input: 0, cached: 0, output: 0, calls: 0 }, byTag: {}, byModel: {} });
+  const inp = Number(usage.prompt_tokens) || 0;
+  const out = Number(usage.completion_tokens) || 0;
+  const cached = Number(usage.prompt_cache_hit_tokens ?? (usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens)) || 0;
+  const add = (o) => { o.input += inp; o.cached += cached; o.output += out; o.calls += 1; };
+  add(u.total);
+  add(u.byTag[tag] || (u.byTag[tag] = { input: 0, cached: 0, output: 0, calls: 0 }));
+  add(u.byModel[model] || (u.byModel[model] = { input: 0, cached: 0, output: 0, calls: 0 }));
+  // 账本随设置落盘；2 秒内连续调用合并成一次写盘
+  if (!ACTIVE_PLUGIN) return;
+  clearTimeout(ACTIVE_PLUGIN._usageTimer);
+  ACTIVE_PLUGIN._usageTimer = setTimeout(() => { try { ACTIVE_PLUGIN.saveSettings().catch(() => {}); } catch (e) { /* ignore */ } }, 2000);
+}
+
+function hashString(s) {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
+}
+
+function pickRelevantTranscript(rows, question) {
+  // 中文按 2 字滑窗、英文/数字按整词切关键词；疑问词 / 口语词（「什么」「时候」…）切完再滤掉
+  const STOP = /^(什么|怎么|为什|如何|哪些|哪个|这个|那个|关于|请问|一下|时候|可以|是否|没有|吗|呢|的|了|是|有|和|与|及|或|在|把|被|对|给|从|到)$/;
+  const words = new Set();
+  for (const w of String(question || "").toLowerCase().match(/[a-z0-9_]{2,}|[\u4e00-\u9fa5]+/g) || []) {
+    if (!/[\u4e00-\u9fa5]/.test(w)) { words.add(w); continue; }
+    for (let i = 0; i + 2 <= w.length; i += 1) { const g = w.slice(i, i + 2); if (!STOP.test(g)) words.add(g); }
+  }
+  if (!words.size) return "";
+  // 命中数 ≥ 2 的行才算相关（单个 2 字词太容易碰巧撞上）
+  const score = rows.map(([t, s]) => {
+    const low = String(s).toLowerCase();
+    let n = 0;
+    for (const w of words) if (low.includes(w)) n += 1;
+    return n;
+  });
+  const hit = score.map((n, i) => (n >= 2 ? i : -1)).filter((i) => i >= 0);
+  if (!hit.length) return "";
+  const keep = new Set();
+  for (const i of hit) for (let j = Math.max(0, i - 1); j <= Math.min(rows.length - 1, i + 1); j += 1) keep.add(j);
+  return [...keep].sort((a, b) => a - b).map((i) => `[${fmtTime(rows[i][0])}] ${rows[i][1]}`).join("\n");
+}
+
+function summaryCacheKey(settings, meta, body, opts) {
+  const tpl = opts && opts.article ? "a" : "v";
+  const model = settings.noteModel || settings.magpieModel || settings.llmModel || "";
+  const custom = String((opts && opts.article ? settings.promptDeepArticle : settings.promptDeep) || "").trim();
+  // deepNotes 关掉后走的是简版模板，结果和深度笔记完全不同，必须算进 key
+  const deep = settings.deepNotes !== false ? 1 : 0;
+  return hashString(JSON.stringify([tpl, model, cheapModel(settings, ""), custom, deep, meta && meta.title, opts && opts.withTimestamps ? 1 : 0, body.length, body]));
+}
+
+async function chat(settings, messages, opts = {}) {
+  const useMagpie = !!settings.magpieEnabled;
+  if (!useMagpie && !settings.llmApiKey) {
+    throw new Error("还没配置模型 API Key（设置 → Video Note Studio；或开启「使用 magpie 路由」）");
+  }
+  const base = useMagpie
+    ? (settings.magpieBaseUrl || "http://127.0.0.1:3425/v1")
+    : settings.llmBaseUrl;
+  const model = useMagpie
+    ? (opts.model || settings.magpieModel || "auto/deepseek-v4.1-flash")
+    : (opts.model || settings.llmModel);
+  const headers = { "Content-Type": "application/json" };
+  if (!useMagpie && settings.llmApiKey) headers.Authorization = `Bearer ${settings.llmApiKey}`;
+
+  const url = `${String(base).replace(/\/+$/, "")}/chat/completions`;
+
+  const call = async (modelId, maxTokens) => {
+    // 模型接口挂起时命令会永久 pending，加一层超时（requestUrl 本身没有 deadline 参数）
+    // 默认放宽到 180s：6000 token 的笔记在慢模型上 120s 不够，会被自己的超时掐断
+    const timeoutMs = opts.timeoutMs || 180000;
+    let timer = null;
+    const res = await Promise.race([
+      requestUrl({
+        url, method: "POST", throw: false, headers,
+        body: JSON.stringify({ model: modelId, messages, temperature: opts.temperature ?? 0.3, max_tokens: maxTokens || opts.maxTokens || 2048 }),
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`模型接口超时（${Math.round(timeoutMs / 1000)}s）`)), timeoutMs);
+      }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+    if (res.status >= 400) {
+      const hint = useMagpie ? "（magpie 路由不可达？检查本地 magpie 服务是否在运行）" : "";
+      throw new Error(`模型接口 ${res.status}${hint}: ${String(res.text || "").slice(0, 200)}`);
+    }
+    const data = res.json || JSON.parse(res.text || "{}");
+    const msg = data.choices && data.choices[0] && data.choices[0].message;
+    addTokenUsage(settings, opts.tag || "其他", data.usage, modelId);
+    return (msg && msg.content ? msg.content : "").trim();
+  };
+
+  try {
+    return await call(model);
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    // ① 限流 / 网关抖动：等一会儿原样重试一次。分段提炼并发 3 批时最容易撞 429，
+    //    不重试的话整段会直接失败，用户看到的是「摘要生成失败」
+    if (/模型接口 (429|500|502|503|504)\b/.test(msg)) {
+      const wait = 1500 + Math.floor(Math.random() * 1500);
+      console.debug("[vns] 模型接口限流/抖动，", wait, "ms 后重试一次");
+      await new Promise((r) => setTimeout(r, wait));
+      try { return await call(model); } catch (e0) { /* 继续往下兜底 */ }
+    }
+    // ② magpie 里没有这个模型（路由组改名 / 默认值过期）→ 现场从 /v1/models 挑一个能用的再试
+    if (useMagpie && /knows no model/i.test(msg)) {
+      const alt = await pickMagpieModel(base);
+      if (alt && alt !== model) {
+        console.debug("[vns] magpie 没有模型", model, "→ 改用", alt);
+        try { return await call(alt); } catch (e2) { /* 继续往下兜底 */ }
+      }
+    }
+    // ③ 推理型模型把 max_tokens 全花在思考上（网关报 empty reply + limit）→ 放大额度再来一次
+    const lim = msg.match(/limit was (\d+) tokens/i);
+    if (lim) {
+      const bigger = Math.min(16000, Math.max(4000, Number(lim[1]) * 3));
+      console.debug("[vns] 模型额度被推理吃光，放大到", bigger);
+      try { return await call(model, bigger); } catch (e3) { /* 继续往下兜底 */ }
+    }
+    // ④ 主模型挂了就换备用模型试一次；备用也没配就把原始错误抛上去
+    const fb = String(settings.fallbackModel || "").trim();
+    if (!fb || fb === model) throw e;
+    console.debug("[vns] 主模型失败，改用备用模型", fb, msg);
+    return await call(fb);
+  }
+}
+
+function runProcess(bin, args, cwd, timeoutMs) {  return new Promise((resolve, reject) => {
+    if (!cp) return reject(new Error("当前环境不能启动外部进程（仅桌面版支持）"));
+    let out = "";
+    let err = "";
+    let timer = null;
+    const p = cp.spawn(bin, args, { cwd, windowsHide: true });
+    LIVE_PROCS.add(p);
+    const done = () => { LIVE_PROCS.delete(p); if (timer) clearTimeout(timer); };
+    if (timeoutMs) {
+      timer = setTimeout(() => {
+        try { p.kill(); } catch (e) { /* ignore */ }
+        done();
+        reject(new Error(`外部进程超时（${Math.round(timeoutMs / 1000)}s）`));
+      }, timeoutMs);
+    }
+    p.stdout.on("data", (d) => { out += d.toString("utf8"); });
+    p.stderr.on("data", (d) => { err += d.toString("utf8"); });
+    p.on("error", (e) => { done(); reject(new Error(`无法运行 ${bin}：${e.message}`)); });
+    p.on("close", (code) => {
+      done();
+      if (code === 0) resolve(out);
+      else reject(new Error((err || `退出码 ${code}`).trim().slice(-800)));
+    });
+  });
+}
+
+function runProcessBinary(bin, args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    if (!cp) return reject(new Error("当前环境不能启动外部进程（仅桌面版支持）"));
+    const bufs = [];
+    let err = "";
+    let timer = null;
+    const p = cp.spawn(bin, args, { windowsHide: true });
+    LIVE_PROCS.add(p);
+    const done = () => { LIVE_PROCS.delete(p); if (timer) clearTimeout(timer); };
+    if (timeoutMs) {
+      timer = setTimeout(() => {
+        try { p.kill(); } catch (e) { /* ignore */ }
+        done();
+        reject(new Error(`外部进程超时（${Math.round(timeoutMs / 1000)}s）`));
+      }, timeoutMs);
+    }
+    p.stdout.on("data", (d) => bufs.push(d));
+    p.stderr.on("data", (d) => { err += d.toString("utf8"); });
+    p.on("error", (e) => { done(); reject(new Error(`无法运行 ${bin}：${e.message}`)); });
+    p.on("close", (code) => {
+      done();
+      if (code === 0) resolve(Buffer.concat(bufs));
+      else reject(new Error((err || `退出码 ${code}`).trim().slice(-800)));
+    });
+  });
+}
+
+function frameHash(raw) {
+  if (!raw || raw.length < 64) return [];
+  const px = Array.from(raw.slice(0, 64));
+  const mean = px.reduce((s, v) => s + v, 0) / 64;
+  return px.map((v) => (v >= mean ? 1 : 0));
+}
+
+function brightMaskXor(a, b) {
+  if (!a || !b || a.length !== b.length || !a.length) return 1;
+  let on = 0;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i] > 215;
+    const y = b[i] > 215;
+    if (x) on += 1;
+    if (x !== y) diff += 1;
+  }
+  return on ? diff / on : 0;
+}
+
+async function mapLimit(items, limit, worker) {
+  const out = new Array(items.length);
+  let cursor = 0;
+  const n = Math.max(1, Math.min(limit, items.length));
+  const runners = [];
+  for (let k = 0; k < n; k += 1) {
+    runners.push((async () => {
+      while (true) {
+        const i = cursor;
+        cursor += 1;
+        if (i >= items.length) return;
+        out[i] = await worker(items[i], i);
+      }
+    })());
+  }
+  await Promise.all(runners);
+  return out;
+}
+
+function makeHostThrottle(minGapMs) {
+  const last = new Map();
+  return async function throttle(url) {
+    let host = "default";
+    try { host = new URL(String(url)).host || "default"; } catch (e) { /* ignore */ }
+    const prev = last.get(host) || 0;
+    const wait = prev + minGapMs - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    last.set(host, Date.now());
+  };
+}
+
+async function writeTextAtomic(adapter, path, text) {
+  const tmp = `${path}.tmp`;
+  await adapter.write(tmp, text);
+  try {
+    if (typeof adapter.rename === "function") { await adapter.rename(tmp, path); return; }
+  } catch (e) { /* 某些适配器不支持 rename，退化成覆盖写 */ }
+  await adapter.write(path, text);
+  try { if (await adapter.exists(tmp)) await adapter.remove(tmp); } catch (e) { /* ignore */ }
+}
+
+function parseEpub(buffer) {
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  const dec = new TextDecoder("utf-8");
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66000); i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("不是合法的 EPUB（找不到 zip 目录）");
+  const count = view.getUint16(eocd + 10, true);
+  let off = view.getUint32(eocd + 16, true);
+  const files = [];
+  for (let i = 0; i < count; i += 1) {
+    if (view.getUint32(off, true) !== 0x02014b50) break;
+    const method = view.getUint16(off + 10, true);
+    const csize = view.getUint32(off + 20, true);
+    const nameLen = view.getUint16(off + 28, true);
+    const extraLen = view.getUint16(off + 30, true);
+    const commentLen = view.getUint16(off + 32, true);
+    const localOff = view.getUint32(off + 42, true);
+    const name = dec.decode(bytes.subarray(off + 46, off + 46 + nameLen));
+    files.push({ name, method, csize, localOff });
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  const readEntry = (entry) => {
+    const lo = entry.localOff;
+    const nameLen = view.getUint16(lo + 26, true);
+    const extraLen = view.getUint16(lo + 28, true);
+    const start = lo + 30 + nameLen + extraLen;
+    const raw = bytes.subarray(start, start + entry.csize);
+    if (entry.method === 0) return new TextDecoder("utf-8").decode(raw);
+    return require("zlib").inflateRawSync(raw).toString("utf8");
+  };
+  const chapters = [];
+  for (const f of files) {
+    if (!/\.x?html?$/i.test(f.name)) continue;
+    try {
+      const text = htmlToText(readEntry(f));
+      if (text.length > 200) chapters.push({ name: f.name, text });
+    } catch (e) { /* 跳过坏条目 */ }
+  }
+  chapters.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return chapters;
+}
+
+function splitChapters(text) {
+  const parts = String(text).split(/\n(?=#{1,2}\s|第[一二三四五六七八九十百零\d]+[章回节]\s?)/);
+  return parts.filter((p) => p.trim().length > 200).map((p) => {
+    const first = p.trim().split(/\r?\n/)[0].replace(/^#+\s*/, "").slice(0, 60);
+    return { name: first || "章节", text: p.trim() };
+  });
+}
