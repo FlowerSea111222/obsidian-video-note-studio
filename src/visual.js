@@ -1,6 +1,7 @@
 // 由 tools/extract-mixin.mjs 从 src/main.js 抽出（2026-12-11）。
 // 这些方法只用 this 和传入的 h（模块级工具函数），所以用工厂 + mixin 挂回原型，
 // 调用点一行都不用改。
+const { estimateFrameStrategy } = require("./lib/frames.js");
 module.exports = function build(h) {
   const {
     runProcess, runProcessBinary, mapLimit, chat,
@@ -16,6 +17,8 @@ module.exports = function build(h) {
   void splitSummary; void douyinTitleFromDesc; void VideoPlayerView;
   void Notice; void chat; void runProcess;
   const isLocalMedia = (src) => !!src && !/^https?:\/\//i.test(src) && nodeFs.existsSync(src);
+  // 批量只对「本地文件」和「本机代理流」开放（远端直链顺序读会整段下载，得不偿失）
+  const batchableSource = (src) => isLocalMedia(src) || /^http:\/\/127\.0\.0\.1:/i.test(String(src || ""));
   return {
   /** 把一帧 PNG 存进库内，返回相对路径（供笔记里 ![[...]] 引用） */
   async saveFrameImage(link, t, dataUrl) {
@@ -150,12 +153,23 @@ module.exports = function build(h) {
       const total = Number(dur) || step * maxFrames;
       // 本地文件可以批量：一次 ffmpeg 出全部帧、一次出全部指纹（原来每帧要起两次进程）。
       // 网络源仍走逐帧 seek——顺序解码 HLS 往往比 seek 更慢。
-      if (opts.batch !== false && opts.dedupe !== false && crop === 0 && !opts.pathsOnly && isLocalMedia(src)) {
-        try {
-          const got = await this.extractFramesBatchLocal(src, total, step, maxFrames, vf, tmpRoot);
-          if (got && got.length) return got;
-        } catch (e) {
-          console.debug("[vns] 批量抽帧失败，退回逐帧", (e && e.message) || e);
+      if (opts.batch !== false && opts.dedupe !== false && crop === 0 && !opts.pathsOnly
+        && (batchableSource(src) || opts.batchForce === true)) {
+        // 批量是顺序解码整段（耗时跟时长走），逐帧是 N 次 seek（耗时跟帧数走）——
+        // 用实测常数估一下，短视频走批量、长视频仍逐帧（见 src/lib/frames.js）
+        const plan = estimateFrameStrategy(total, maxFrames, step);
+        if (opts.batchForce === true || plan.useBatch) {
+          try {
+            const got = await this.extractFramesBatchLocal(src, total, step, maxFrames, vf, tmpRoot);
+            if (got && got.length) {
+              console.debug(`[vns] 批量抽帧 ${got.length} 帧（估算 批量 ${plan.estBatchMs}ms / 逐帧 ${plan.estSeekMs}ms）`);
+              return got;
+            }
+          } catch (e) {
+            console.debug("[vns] 批量抽帧失败，退回逐帧", (e && e.message) || e);
+          }
+        } else {
+          console.debug(`[vns] 长视频走逐帧 seek（估算 批量 ${plan.estBatchMs}ms / 逐帧 ${plan.estSeekMs}ms）`);
         }
       }
       for (let t = Math.min(step, total); t < total - 0.3; t += step) {
@@ -214,18 +228,22 @@ module.exports = function build(h) {
   },
 
   /**
-   * 本地文件的批量抽帧：一次 ffmpeg 出所有帧，再一次拿所有 8×8 指纹。
-   * 逐帧 seek 版本对网络源更友好，所以只对本地路径启用（调用方已判断）。
+   * 批量抽帧：一次 ffmpeg 调用同时出「帧图片」和「8×8 指纹」（split 成两路输出，只解码一遍）。
+   * 实测 133 秒 720p 视频：两次调用 13.7s → 单次 6.6s。
    */
   async extractFramesBatchLocal(src, total, step, maxFrames, vf, tmpRoot) {
     const fps = (1 / step).toFixed(6);
     const pattern = nodePath.join(tmpRoot, "b-%05d.png");
-    await runProcess("ffmpeg", ["-v", "error", "-i", src, "-vf", `fps=${fps},${vf}`, "-y", pattern],
+    const hashFile = nodePath.join(tmpRoot, "h.bin");
+    // split 两路：一路缩到目标宽度出 PNG，一路缩到 8×8 灰度写原始字节
+    const fc = `[0:v]fps=${fps},split[big][small];[big]${vf}[b];[small]scale=8:8,format=gray[s]`;
+    await runProcess("ffmpeg", ["-v", "error", "-i", src, "-filter_complex", fc,
+      "-map", "[b]", "-y", pattern, "-map", "[s]", "-f", "rawvideo", hashFile],
       undefined, 10 * 60 * 1000);
     const files = nodeFs.readdirSync(tmpRoot).filter((f) => f.startsWith("b-")).sort();
     if (!files.length) return [];
-    const raw = await runProcessBinary("ffmpeg", ["-v", "error", "-i", src,
-      "-vf", `fps=${fps},scale=8:8`, "-pix_fmt", "gray", "-f", "rawvideo", "-"], 5 * 60 * 1000);
+    let raw = null;
+    try { raw = nodeFs.readFileSync(hashFile); } catch (e) { raw = null; }
     if (!raw || raw.length < files.length * 64) return [];
     const frames = [];
     let prevHash = null;

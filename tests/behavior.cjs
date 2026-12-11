@@ -252,5 +252,22 @@ it("拆分后 main.js 不再自己定义这些方法（避免同名两份）", (
   }
 });
 
+it("抽帧策略：短视频选批量，长视频选逐帧（成本模型不同）", () => {
+  const path = require("path");
+  const { estimateFrameStrategy } = require(path.join(__dirname, "..", "src", "lib", "frames.js"));
+  // 133 秒、60 帧：批量估算约 6.7s，逐帧约 20s → 选批量
+  const short = estimateFrameStrategy(133, 60, 2.23);
+  assert.strictEqual(short.useBatch, true, JSON.stringify(short));
+  // 60 分钟、60 帧：批量约 180s，逐帧约 20s → 选逐帧
+  const long = estimateFrameStrategy(3600, 60, 60);
+  assert.strictEqual(long.useBatch, false, JSON.stringify(long));
+  assert.ok(long.estBatchMs > long.estSeekMs);
+  // 时长未知：不能瞎猜批量（会顺序解码整段），退回逐帧
+  const unknown = estimateFrameStrategy(0, 60, 2);
+  assert.strictEqual(unknown.useBatch, false);
+  // 帧数很少且视频长 → 逐帧更划算
+  assert.strictEqual(estimateFrameStrategy(600, 5, 120).useBatch, false);
+});
+
 console.log(`\n${pass} passed / ${fails.length} failed  （行为测试）`);
 if (fails.length) { console.log("失败项:\n" + fails.join("\n")); process.exit(1); }
