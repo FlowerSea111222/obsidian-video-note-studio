@@ -153,11 +153,7 @@ for (const [k, v] of Object.entries(fixtures)) {
 /* ---------------- C. 时间戳文本解析 ---------------- */
 const parserClass = new Function(`class Q {\n${["plainPoints", "tagFavPoints", "parseFavPoints"].map(sliceMethod).join("\n")}\n}\nreturn new Q();`)();
 {
-  const md = "- [00:35](obsidian://vns?u=https%3A%2F%2Fx&t=35) 第一条要点\n- [01:15](obsidian://vns?u=https%3A%2F%2Fx&t=75) 第二条要点";
-  const plain = parserClass.plainPoints(md);
-  ok("[行为·已覆盖] C1 plainPoints 去掉时间戳链接只留文字", plain.indexOf("obsidian://") < 0 && plain.indexOf("第一条要点") >= 0 && plain.indexOf("00:35") < 0, plain.slice(0, 80));
-  const bare = parserClass.plainPoints("- 12:34 裸时间戳行\n- 普通一行");
-  ok("[行为·已覆盖] C2 plainPoints 处理裸时间戳", bare.indexOf("12:34") < 0 && bare.indexOf("普通一行") >= 0, bare);
+  // C1/C2（plainPoints 剥时间戳）已由 tests/behavior.cjs 真调用覆盖，此处不再重复
   const tagged = parserClass.tagFavPoints("- [00:35] 第一条要点", "https://www.douyin.com/video/123");
   ok("[契约·结构] C3 tagFavPoints 生成可点链接", tagged.indexOf("obsidian://vns?") >= 0 && tagged.indexOf("t=35") >= 0, tagged.slice(0, 120));
   const rows = parserClass.parseFavPoints("- [00:35] 甲\n- [01:15] 乙");
@@ -327,9 +323,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] F1 分类名非法字符替换", favDir.favCategoryDir("科技/数码") === "科技-数码", favDir.favCategoryDir("科技/数码"));
   ok("[契约·结构] F2 空分类名回退未分类", favDir.favCategoryDir("   ") === "未分类");
   // splitSections 已移到 src/lib/text.js：直接 require 真模块，不再从源码里切函数
-  const { splitSections: splitSectionsFn } = require(path.join(ROOT, "src", "lib", "text.js"));
-  const secs = splitSectionsFn("## 概要\n内容A\n## 要点\n- [00:10] 甲");
-  ok("[行为·已覆盖] F3 splitSections 按二级标题切段", secs.get("概要").indexOf("内容A") >= 0 && secs.get("要点").indexOf("甲") >= 0);
+  // F3（splitSections 分节）已由 tests/behavior.cjs 真调用覆盖，此处不再重复
 
   /* ---------------- G. 抖音分享链接识别 ---------------- */
   const linkFns = new Function(`${sliceFn("extractUrl")}\n${sliceFn("douyinIdOf")}\n${sliceFn("detectLink")}\nreturn { detectLink };`)();
@@ -860,7 +854,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /const frames = \(parts && parts\.frames\) \|\| \[\];/.test(srcAll)
       && /body\.push\("## 画面", ""\);/.test(srcAll)
       && /await this\.saveFrameImage\(link, rows\[i\]\.t/.test(srcAll));
-    ok("[行为·已覆盖] N12h 字幕转写：本地 OCR 优先，读不到才用视觉模型（底部字幕区 + 去重）",
+    ok("[契约·结构] N12h 字幕转写：本地 OCR 优先，读不到才用视觉模型（底部字幕区 + 去重）",
       /async generateSubtitleNote\(link, opts\)/.test(srcAll)
       && /cropBottom: 0\.24/.test(srcAll)
       && /if \(this\.settings\.localOcr !== false && await this\.localOcrReady\(\)\)/.test(srcAll)
@@ -877,7 +871,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && !/vns-btn-caret/.test(srcAll));
 
     /* 生成进度：阶段 / 进度条 / 已用时，以及「点了不重复跑」的闸门 */
-    ok("[行为·已覆盖] N12j 状态行有进度（阶段 + 进度条 + 已用时），且跑的时候按钮禁用",
+    ok("[契约·结构] N12j 状态行有进度（阶段 + 进度条 + 已用时），且跑的时候按钮禁用",
       /beginProgress\(title\) \{/.test(srcAll)
       && /updateProgress\(ev\) \{/.test(srcAll)
       && /endProgress\(text\) \{/.test(srcAll)

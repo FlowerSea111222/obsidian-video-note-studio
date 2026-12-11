@@ -1633,7 +1633,11 @@ select.vns-fav-filter {
   display: flex;
   align-items: center;
   gap: var(--vns-space-2);
-  margin: 0 0 var(--vns-space-2);
+  /* 上下留白靠行高（min-height）而不是 margin：收起时标题在整行里垂直居中，
+     不会贴着上方分隔线 */
+  box-sizing: border-box;
+  min-height: 40px;
+  margin: 0;
   padding: 0 14px;
   font-family: var(--font-interface);
   font-size: var(--vns-fs-small);
