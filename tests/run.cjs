@@ -19,7 +19,14 @@ const http = require("http");
 const ROOT = path.resolve(__dirname, "..");
 const SRC_PATH = path.join(ROOT, "src", "main.js");
 const ART_PATH = path.join(ROOT, "main.js");
-const src = fs.readFileSync(SRC_PATH, "utf8").replace(/\r\n/g, "\n"); // 源码：做函数抽取
+// 1.5.2：函数抽取也要覆盖 src/modules/*.js（模板常量与迁移函数已移出 main.js）
+const src = (() => {
+  const root = "src/main.js";
+  let mods = [];
+  try { mods = fs.readdirSync("src/modules").filter((f) => f.endsWith(".js")).sort().map((f) => "src/modules/" + f); } catch (e) { mods = []; }
+  return fs.readFileSync(root, "utf8").replace(/\r\n/g, "\n") + "\n" +
+    mods.map((f) => fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n")).join("\n");
+})();
 const artifact = fs.readFileSync(ART_PATH, "utf8"); // 产物：做分发检查
 const pySrc = fs.readFileSync(path.join(ROOT, "asr_bridge.py"), "utf8").replace(/\r\n/g, "\n"); // 桥接层源码
 // 全部源码拼一起：方法被抽到 src/asr.js 之类的文件后，「内容断言」不该因为搬家而失败
