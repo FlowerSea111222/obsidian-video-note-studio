@@ -1,6 +1,16 @@
-// Video Note Studio —— 离线单元测试（不启动 Obsidian）
+// Video Note Studio —— 离线契约测试（不启动 Obsidian）
 // 运行: node tests/run.cjs
-// 覆盖: 分发包独立性静态检查 / parseVtt 行为等价 / 时间戳解析 / 语音模型下载 / 搜索防抖 / 目录与分段
+//
+// 【断言分类】每条断言的标题都以标签开头，共六类：
+//   [契约·产物]  检查构建产物 main.js（是否单文件、是否含内嵌脚本…）
+//   [契约·发布]  manifest / package.json / versions.json / README 版本一致性
+//   [契约·桥接]  asr_bridge.py 的能力（--serve / --ocr / VAD…）
+//   [契约·样式]  styles.css 与 lint:ui 规则
+//   [契约·结构]  源码里必须存在的形状（函数名、调用点、设置项…）
+//   [行为·已覆盖] 这条检查的目标函数在 tests/behavior.cjs 里已用真调用覆盖，属于重复，可逐步删除
+//
+// 【新测试往哪写】新增「行为」测试请进 tests/behavior.cjs（真调函数断言结果），
+// 不要再往本文件加源码正则——正则只适合契约，不适合验证行为。
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -30,42 +40,42 @@ function ok(name, cond, extra) {
 /* ---------------- A. 分发包独立性 ---------------- */
 {
   const relative = artifact.match(/require\s*\(\s*["']\.{1,2}\//g) || [];
-  ok("A1 产物无相对路径 require（源码模块已被打进单文件）", relative.length === 0, `count=${relative.length}`);
+  ok("[契约·结构] A1 产物无相对路径 require（源码模块已被打进单文件）", relative.length === 0, `count=${relative.length}`);
   // 源码现在可以 require("./log.js") 这类同目录模块：build.mjs 会把它们 bundle 进产物。
   // 这里改为“相对 require 必须真的存在”，防止写错路径后只在加载时才炸。
   const relIds = [...new Set([...src.matchAll(/require\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g)].map((m) => m[1]))];
   const missingRel = relIds.filter((id) => !fs.existsSync(path.join(ROOT, "src", id)));
-  ok("A1b 源码里的相对 require 都能找到文件", missingRel.length === 0, missingRel.join(","));
+  ok("[契约·结构] A1b 源码里的相对 require 都能找到文件", missingRel.length === 0, missingRel.join(","));
 
   const allowed = new Set(["obsidian", "electron", "fs", "path", "os", "child_process", "zlib", "https", "http", "crypto", "url", "util", "stream"]);
   const idsOf = (text) => [...new Set([...text.matchAll(/require\s*\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]))];
   const badArt = idsOf(artifact).filter((id) => !allowed.has(id));
   const badSrc = idsOf(src).filter((id) => !allowed.has(id) && !id.startsWith("."));
-  ok("A2 产物只依赖 obsidian/electron 与内置模块", badArt.length === 0, badArt.join(","));
-  ok("A2b 源码的外部依赖同样在白名单内", badSrc.length === 0, badSrc.join(","));
+  ok("[契约·结构] A2 产物只依赖 obsidian/electron 与内置模块", badArt.length === 0, badArt.join(","));
+  ok("[契约·结构] A2b 源码的外部依赖同样在白名单内", badSrc.length === 0, badSrc.join(","));
 
   const b64 = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/);
   const py = b64 ? Buffer.from(b64[1], "base64").toString("utf8") : "";
-  ok("A3 内嵌 asr_bridge.py 可解码且是 python 脚本", /^#!.*python3/.test(py) && py.length > 8000, `len=${py.length}`);
-  ok("A3b 产物里保留了内嵌脚本内容", !!(b64 && artifact.includes(b64[1].slice(0, 60))));
+  ok("[契约·桥接] A3 内嵌 asr_bridge.py 可解码且是 python 脚本", /^#!.*python3/.test(py) && py.length > 8000, `len=${py.length}`);
+  ok("[契约·产物] A3b 产物里保留了内嵌脚本内容", !!(b64 && artifact.includes(b64[1].slice(0, 60))));
 
   const b64Art = artifact.match(/="?([A-Za-z0-9+/=]{60})/);
-  ok("A4 内联二维码库仍在产物中", artifact.indexOf("xMinYMin meet") >= 0 || !!b64Art);
+  ok("[契约·产物] A4 内联二维码库仍在产物中", artifact.indexOf("xMinYMin meet") >= 0 || !!b64Art);
   const removed = ["biliEmbedUrl", "hidePlayerMsg", "openNote", "loadFolderViaDom", "ensureFavBinary", "leaveDouyinFolder", "resolveLink", "localModelReady"];
   const stillDefined = removed.filter((n) => new RegExp(`^(function ${n}\\(|  (?:async )?${n}\\()`, "m").test(srcAll));
-  ok("A5 已删除的死代码不再定义", stillDefined.length === 0, stillDefined.join(","));
+  ok("[契约·结构] A5 已删除的死代码不再定义", stillDefined.length === 0, stillDefined.join(","));
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
-  ok("A6 manifest 版本号格式合法", /^\d+\.\d+\.\d+$/.test(manifest.version), manifest.version);
-  ok("A7 manifest 只声明入口文件", manifest.id === "video-note-studio" && manifest.isDesktopOnly === true);
+  ok("[契约·发布] A6 manifest 版本号格式合法", /^\d+\.\d+\.\d+$/.test(manifest.version), manifest.version);
+  ok("[契约·发布] A7 manifest 只声明入口文件", manifest.id === "video-note-studio" && manifest.isDesktopOnly === true);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  ok("A8 package.json 版本与 manifest 一致", pkg.version === manifest.version, pkg.version + " vs " + manifest.version);
+  ok("[契约·发布] A8 package.json 版本与 manifest 一致", pkg.version === manifest.version, pkg.version + " vs " + manifest.version);
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
   const logTop = /### (\d+\.\d+\.\d+)/.exec(readme);
-  ok("A8b README 更新日志顶部版本与 manifest 一致", !!logTop && logTop[1] === manifest.version, logTop ? logTop[1] : "none");
-  ok("A9 产物带构建横幅且体积在预期内（< 4 MB，含内嵌 PDF 阅读器）", artifact.startsWith("/* Video Note Studio") && artifact.length < 4 * 1024 * 1024, String(artifact.length));
-  ok("A10 产物仍是 CommonJS 导出插件类", /module\.exports\s*=/.test(artifact) && artifact.indexOf("registerObsidianProtocolHandler") >= 0);
+  ok("[契约·发布] A8b README 更新日志顶部版本与 manifest 一致", !!logTop && logTop[1] === manifest.version, logTop ? logTop[1] : "none");
+  ok("[契约·产物] A9 产物带构建横幅且体积在预期内（< 4 MB，含内嵌 PDF 阅读器）", artifact.startsWith("/* Video Note Studio") && artifact.length < 4 * 1024 * 1024, String(artifact.length));
+  ok("[契约·产物] A10 产物仍是 CommonJS 导出插件类", /module\.exports\s*=/.test(artifact) && artifact.indexOf("registerObsidianProtocolHandler") >= 0);
 }
 
 /* ---------------- 抽取工具 ---------------- */
@@ -135,9 +145,9 @@ for (const [k, v] of Object.entries(fixtures)) {
 }
 {
   const r = parseVttNew(fixtures.meta);
-  ok("B 时间戳 01:02:03.004 解析正确", Math.abs(r[0][0] - 3723.004) < 0.002, String(r[0][0]));
-  ok("B 实体解码 + 去重", r.length === 1 && r[0][1].indexOf("'引号'") === 0, JSON.stringify(r[0]));
-  ok("B 空输入返回空数组", parseVttNew("").length === 0);
+  ok("[契约·结构] B 时间戳 01:02:03.004 解析正确", Math.abs(r[0][0] - 3723.004) < 0.002, String(r[0][0]));
+  ok("[契约·结构] B 实体解码 + 去重", r.length === 1 && r[0][1].indexOf("'引号'") === 0, JSON.stringify(r[0]));
+  ok("[契约·结构] B 空输入返回空数组", parseVttNew("").length === 0);
 }
 
 /* ---------------- C. 时间戳文本解析 ---------------- */
@@ -145,15 +155,15 @@ const parserClass = new Function(`class Q {\n${["plainPoints", "tagFavPoints", "
 {
   const md = "- [00:35](obsidian://vns?u=https%3A%2F%2Fx&t=35) 第一条要点\n- [01:15](obsidian://vns?u=https%3A%2F%2Fx&t=75) 第二条要点";
   const plain = parserClass.plainPoints(md);
-  ok("C1 plainPoints 去掉时间戳链接只留文字", plain.indexOf("obsidian://") < 0 && plain.indexOf("第一条要点") >= 0 && plain.indexOf("00:35") < 0, plain.slice(0, 80));
+  ok("[行为·已覆盖] C1 plainPoints 去掉时间戳链接只留文字", plain.indexOf("obsidian://") < 0 && plain.indexOf("第一条要点") >= 0 && plain.indexOf("00:35") < 0, plain.slice(0, 80));
   const bare = parserClass.plainPoints("- 12:34 裸时间戳行\n- 普通一行");
-  ok("C2 plainPoints 处理裸时间戳", bare.indexOf("12:34") < 0 && bare.indexOf("普通一行") >= 0, bare);
+  ok("[行为·已覆盖] C2 plainPoints 处理裸时间戳", bare.indexOf("12:34") < 0 && bare.indexOf("普通一行") >= 0, bare);
   const tagged = parserClass.tagFavPoints("- [00:35] 第一条要点", "https://www.douyin.com/video/123");
-  ok("C3 tagFavPoints 生成可点链接", tagged.indexOf("obsidian://vns?") >= 0 && tagged.indexOf("t=35") >= 0, tagged.slice(0, 120));
+  ok("[契约·结构] C3 tagFavPoints 生成可点链接", tagged.indexOf("obsidian://vns?") >= 0 && tagged.indexOf("t=35") >= 0, tagged.slice(0, 120));
   const rows = parserClass.parseFavPoints("- [00:35] 甲\n- [01:15] 乙");
-  ok("C4 parseFavPoints 返回 [秒, 文本]", rows.length === 2 && rows[0][0] === 35 && rows[1][0] === 75 && rows[1][1] === "乙", JSON.stringify(rows));
-  ok("C5 tagFavPoints 保留无时间戳的行", parserClass.tagFavPoints("- 没有时间戳的行", "https://x").indexOf("没有时间戳的行") >= 0);
-  ok("C6 parseFavPoints 忽略非列表行", parserClass.parseFavPoints("普通段落\n- [00:10] 列表行").length === 1);
+  ok("[契约·结构] C4 parseFavPoints 返回 [秒, 文本]", rows.length === 2 && rows[0][0] === 35 && rows[1][0] === 75 && rows[1][1] === "乙", JSON.stringify(rows));
+  ok("[契约·结构] C5 tagFavPoints 保留无时间戳的行", parserClass.tagFavPoints("- 没有时间戳的行", "https://x").indexOf("没有时间戳的行") >= 0);
+  ok("[契约·结构] C6 parseFavPoints 忽略非列表行", parserClass.parseFavPoints("普通段落\n- [00:10] 列表行").length === 1);
 }
 
 /* ---------------- D. 语音模型下载 / 依赖安装 ---------------- */
@@ -202,32 +212,32 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vns-test-"));
   const savedHf = process.env.HF_HOME;
 
-  ok("D1 默认模型目录在 ~/.vns/models", t.modelRootDir() === path.join(os.homedir(), ".vns", "models"), t.modelRootDir());
+  ok("[契约·结构] D1 默认模型目录在 ~/.vns/models", t.modelRootDir() === path.join(os.homedir(), ".vns", "models"), t.modelRootDir());
   t.settings.modelDir = tmpRoot;
-  ok("D2 自定义模型目录生效", t.modelRootDir() === path.resolve(tmpRoot));
-  ok("D3 模型目录命名规则", t.localModelDir("large-v3") === path.join(tmpRoot, "faster-whisper-large-v3"));
-  ok("D4 未下载时目录未就绪且缓存也没有", t.localModelDirReady("medium") === false && t.hfCachedModel("medium") === false);
+  ok("[契约·结构] D2 自定义模型目录生效", t.modelRootDir() === path.resolve(tmpRoot));
+  ok("[契约·结构] D3 模型目录命名规则", t.localModelDir("large-v3") === path.join(tmpRoot, "faster-whisper-large-v3"));
+  ok("[契约·结构] D4 未下载时目录未就绪且缓存也没有", t.localModelDirReady("medium") === false && t.hfCachedModel("medium") === false);
 
   const dir = t.localModelDir("small");
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "model.bin"), Buffer.alloc(2 * 1024 * 1024, 1));
-  ok("D5 有 model.bin 时 ready=true", t.localModelDirReady("small") === true);
-  ok("D6 状态文案提示已启用", /已下载并启用/.test(t.modelStatusText("small")), t.modelStatusText("small"));
+  ok("[契约·结构] D5 有 model.bin 时 ready=true", t.localModelDirReady("small") === true);
+  ok("[契约·结构] D6 状态文案提示已启用", /已下载并启用/.test(t.modelStatusText("small")), t.modelStatusText("small"));
 
   const fakeHome = path.join(tmpRoot, "hfhome");
   const snap = path.join(fakeHome, "hub", "models--Systran--faster-whisper-medium", "snapshots", "abc");
   fs.mkdirSync(snap, { recursive: true });
   fs.writeFileSync(path.join(snap, "model.bin"), Buffer.alloc(2 * 1024 * 1024, 2));
   process.env.HF_HOME = fakeHome;
-  ok("D7 识别 HF 缓存里的模型", t.hfCachedModel("medium") === true);
-  ok("D8 缓存命中但本地目录未下时不标记目录就绪", t.localModelDirReady("medium") === false);
+  ok("[契约·结构] D7 识别 HF 缓存里的模型", t.hfCachedModel("medium") === true);
+  ok("[契约·结构] D8 缓存命中但本地目录未下时不标记目录就绪", t.localModelDirReady("medium") === false);
 
   requestUrlImpl = async () => ({ json: { siblings: [{ rfilename: "config.json" }, { rfilename: "model.bin" }, { rfilename: "sub/other.bin" }, { rfilename: "README.md" }] } });
   const files = await t.hfModelFiles("small");
-  ok("D9 模型清单只取顶层必需文件", JSON.stringify(files) === JSON.stringify(["config.json", "model.bin"]), JSON.stringify(files));
+  ok("[契约·结构] D9 模型清单只取顶层必需文件", JSON.stringify(files) === JSON.stringify(["config.json", "model.bin"]), JSON.stringify(files));
   requestUrlImpl = async () => { throw new Error("offline"); };
   const fallback = await t.hfModelFiles("small");
-  ok("D10 接口失败时用兜底清单", fallback.length >= 5 && fallback[0] === "config.json");
+  ok("[契约·结构] D10 接口失败时用兜底清单", fallback.length >= 5 && fallback[0] === "config.json");
 
   // 真实本地 HTTP：下载 + 续传 + 取消
   const httpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vns-http-"));
@@ -248,16 +258,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   const port = server.address().port;
   const dest = path.join(httpDir, "model.bin");
   const r1 = await t.downloadFileStream(`http://127.0.0.1:${port}/model.bin`, dest, {});
-  ok("D11 流式下载字节数正确", r1.bytes === big.length && fs.statSync(dest).size === big.length);
+  ok("[契约·结构] D11 流式下载字节数正确", r1.bytes === big.length && fs.statSync(dest).size === big.length);
   fs.truncateSync(dest, 300000);
   const r2 = await t.downloadFileStream(`http://127.0.0.1:${port}/model.bin`, dest, {});
-  ok("D12 断点续传补齐到完整大小", fs.statSync(dest).size === big.length && r2.bytes === big.length);
+  ok("[契约·结构] D12 断点续传补齐到完整大小", fs.statSync(dest).size === big.length && r2.bytes === big.length);
   let aborted = false;
   try {
     fs.writeFileSync(dest, Buffer.alloc(0));
     await t.downloadFileStream(`http://127.0.0.1:${port}/model.bin`, dest, { isCancelled: () => true });
   } catch (e) { aborted = /取消/.test(String(e.message)); }
-  ok("D13 取消后立即中止", aborted);
+  ok("[契约·结构] D13 取消后立即中止", aborted);
   server.close();
 
   t.settings.modelDir = path.join(tmpRoot, "m2");
@@ -269,7 +279,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   };
   t.hfModelFiles = async () => ["config.json", "model.bin", "tokenizer.json"];
   const prep = await t.prepareVoiceModel("medium", {});
-  ok("D14 prepareVoiceModel 落地并返回目录", prep.dir === t.localModelDir("medium") && t.localModelDirReady("medium"));
+  ok("[契约·结构] D14 prepareVoiceModel 落地并返回目录", prep.dir === t.localModelDir("medium") && t.localModelDirReady("medium"));
 
   runProcessLog.length = 0;
   t.pythonCandidates = () => ["python"];
@@ -277,8 +287,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   let mirrorOk = false;
   try { await t.installAsrDeps(false); } catch (e) { mirrorOk = true; }
   const depArgs = runProcessLog.length >= 2 ? runProcessLog[1][1].join(" ") : "";
-  ok("D15 依赖安装官方源失败后走镜像", depArgs.indexOf("tuna.tsinghua") >= 0, depArgs);
-  ok("D16 依赖包含 faster-whisper / opencc / yt-dlp", /faster-whisper/.test(depArgs) && /opencc/.test(depArgs) && /yt-dlp/.test(depArgs), depArgs);
+  ok("[契约·结构] D15 依赖安装官方源失败后走镜像", depArgs.indexOf("tuna.tsinghua") >= 0, depArgs);
+  ok("[契约·结构] D16 依赖包含 faster-whisper / opencc / yt-dlp", /faster-whisper/.test(depArgs) && /opencc/.test(depArgs) && /yt-dlp/.test(depArgs), depArgs);
 
   const pyDir = path.join(tmpRoot, "pyhome");
   fs.mkdirSync(path.join(pyDir, "Scripts"), { recursive: true });
@@ -286,11 +296,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   fs.writeFileSync(path.join(pyDir, "Scripts", "yt-dlp.exe"), "x");
   t.pythonCandidates = () => [path.join(pyDir, "python.exe")];
   t.settings.ytDlpPath = "yt-dlp";
-  ok("D17 yt-dlp 能从 Python Scripts 找到", t.ytDlpCmd() === path.normalize(path.join(pyDir, "Scripts", "yt-dlp.exe")), t.ytDlpCmd());
+  ok("[契约·结构] D17 yt-dlp 能从 Python Scripts 找到", t.ytDlpCmd() === path.normalize(path.join(pyDir, "Scripts", "yt-dlp.exe")), t.ytDlpCmd());
   const custom = path.join(tmpRoot, "my-ytdlp.exe");
   fs.writeFileSync(custom, "x");
   t.settings.ytDlpPath = custom;
-  ok("D18 自定义 yt-dlp 路径优先", t.ytDlpCmd() === custom);
+  ok("[契约·结构] D18 自定义 yt-dlp 路径优先", t.ytDlpCmd() === custom);
 
   if (savedHf === undefined) delete process.env.HF_HOME; else process.env.HF_HOME = savedHf;
 
@@ -300,26 +310,26 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     const j = src.indexOf("120);", i);
     const end = src.indexOf("};", j);
     const handler = src.slice(i, end + 2).replace(/this\./g, "self.");
-    ok("E1 搜索框改为防抖（120ms）", i > 0 && src.slice(i, end).indexOf("_searchTimer") >= 0 && src.slice(i, end).indexOf("setTimeout") >= 0);
+    ok("[契约·结构] E1 搜索框改为防抖（120ms）", i > 0 && src.slice(i, end).indexOf("_searchTimer") >= 0 && src.slice(i, end).indexOf("setTimeout") >= 0);
     const install = new Function("self", `return function () { ${handler} };`);
     const self = { searchEl: { value: "abc" }, gridEl: { isConnected: true }, query: "", renders: 0, renderGrid() { this.renders += 1; } };
     const fire = () => self.searchEl.oninput();
     install(self)();
     for (let k = 0; k < 10; k += 1) fire();
-    ok("E2 连打 10 次只重建一次网格", self.renders === 0, `before wait ${self.renders}`);
+    ok("[契约·结构] E2 连打 10 次只重建一次网格", self.renders === 0, `before wait ${self.renders}`);
     await new Promise((r) => setTimeout(r, 260));
-    ok("E3 防抖后只触发 1 次 renderGrid", self.renders === 1, String(self.renders));
-    ok("E4 查询值仍即时更新", self.query === "abc", self.query);
+    ok("[契约·结构] E3 防抖后只触发 1 次 renderGrid", self.renders === 1, String(self.renders));
+    ok("[契约·结构] E4 查询值仍即时更新", self.query === "abc", self.query);
   }
 
   /* ---------------- F. 目录与分段 ---------------- */
   const favDir = new Function(`class Q { ${sliceMethod("favCategoryDir")} }\nreturn new Q();`)();
-  ok("F1 分类名非法字符替换", favDir.favCategoryDir("科技/数码") === "科技-数码", favDir.favCategoryDir("科技/数码"));
-  ok("F2 空分类名回退未分类", favDir.favCategoryDir("   ") === "未分类");
+  ok("[契约·结构] F1 分类名非法字符替换", favDir.favCategoryDir("科技/数码") === "科技-数码", favDir.favCategoryDir("科技/数码"));
+  ok("[契约·结构] F2 空分类名回退未分类", favDir.favCategoryDir("   ") === "未分类");
   // splitSections 已移到 src/lib/text.js：直接 require 真模块，不再从源码里切函数
   const { splitSections: splitSectionsFn } = require(path.join(ROOT, "src", "lib", "text.js"));
   const secs = splitSectionsFn("## 概要\n内容A\n## 要点\n- [00:10] 甲");
-  ok("F3 splitSections 按二级标题切段", secs.get("概要").indexOf("内容A") >= 0 && secs.get("要点").indexOf("甲") >= 0);
+  ok("[行为·已覆盖] F3 splitSections 按二级标题切段", secs.get("概要").indexOf("内容A") >= 0 && secs.get("要点").indexOf("甲") >= 0);
 
   /* ---------------- G. 抖音分享链接识别 ---------------- */
   const linkFns = new Function(`${sliceFn("extractUrl")}\n${sliceFn("douyinIdOf")}\n${sliceFn("detectLink")}\nreturn { detectLink };`)();
@@ -332,54 +342,54 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ];
   for (const [u, id] of dyCases) {
     const l = linkFns.detectLink(u);
-    ok("G 分享链接识别为 douyin：" + u.slice(0, 46), l.kind === "douyin" && l.id === id && l.url === "https://www.douyin.com/video/" + id, l.kind + "/" + l.id);
+    ok("[契约·结构] G 分享链接识别为 douyin：" + u.slice(0, 46), l.kind === "douyin" && l.id === id && l.url === "https://www.douyin.com/video/" + id, l.kind + "/" + l.id);
   }
-  ok("G 短链仍走 short 分支（保持原行为）", linkFns.detectLink("v.douyin.com/iABCdefG/").kind === "short");
-  ok("G 无 id 的抖音主页仍按网页处理", linkFns.detectLink("https://www.douyin.com/user/MS4wLjABAAAAfake").kind === "web");
+  ok("[契约·结构] G 短链仍走 short 分支（保持原行为）", linkFns.detectLink("v.douyin.com/iABCdefG/").kind === "short");
+  ok("[契约·结构] G 无 id 的抖音主页仍按网页处理", linkFns.detectLink("https://www.douyin.com/user/MS4wLjABAAAAfake").kind === "web");
   const biliLink = linkFns.detectLink("https://www.bilibili.com/video/BV1xx411c7mD?p=2");
-  ok("G B站链接识别不受影响", biliLink.kind === "bilibili" && biliLink.page === 2, biliLink.kind + "/" + biliLink.page);
+  ok("[契约·结构] G B站链接识别不受影响", biliLink.kind === "bilibili" && biliLink.page === 2, biliLink.kind + "/" + biliLink.page);
 
   /* ---------------- H. 三类入口统一播放器 + 标题兜底 ---------------- */
-  ok("H1 B站 原生播放器默认开启", /biliNative: true,/.test(srcAll) && /setName\("B站使用原生播放器"\)/.test(srcAll));
-  ok("H2 老配置迁移到原生播放器", /biliNativeMigrated/.test(srcAll) && /this\.settings\.biliNative = true;/.test(srcAll));
+  ok("[契约·结构] H1 B站 原生播放器默认开启", /biliNative: true,/.test(srcAll) && /setName\("B站使用原生播放器"\)/.test(srcAll));
+  ok("[契约·结构] H2 老配置迁移到原生播放器", /biliNativeMigrated/.test(srcAll) && /this\.settings\.biliNative = true;/.test(srcAll));
   const biliBody = sliceMethod("loadBilibili");
-  ok("H3 B站 原生播放器带「B站原页」按钮", biliBody.indexOf("B站原页") >= 0 && biliBody.indexOf("switchToBiliEmbed") >= 0);
+  ok("[契约·结构] H3 B站 原生播放器带「B站原页」按钮", biliBody.indexOf("B站原页") >= 0 && biliBody.indexOf("switchToBiliEmbed") >= 0);
   const biliEmbedBody = sliceMethod("switchToBiliEmbed");
-  ok("H4 切回 B站内嵌会保留进度", biliEmbedBody.indexOf("currentTime()") >= 0 && biliEmbedBody.indexOf("mountIframe(embedFor(") >= 0);
-  ok("H5 抖音详情接口返回文案与作者", /desc: desc, author: author/.test(srcAll) && /const author = String\(\(\(d\.author \|\| \{\}\)\.nickname\)/.test(srcAll));
+  ok("[契约·结构] H4 切回 B站内嵌会保留进度", biliEmbedBody.indexOf("currentTime()") >= 0 && biliEmbedBody.indexOf("mountIframe(embedFor(") >= 0);
+  ok("[契约·结构] H5 抖音详情接口返回文案与作者", /desc: desc, author: author/.test(srcAll) && /const author = String\(\(\(d\.author \|\| \{\}\)\.nickname\)/.test(srcAll));
   const titleFn = new Function(`${sliceFn("douyinTitleFromDesc")}\nreturn douyinTitleFromDesc;`)();
-  ok("H6 从文案里挑标题（跳过链接行/去话题）", titleFn("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion") === "用 VS Code 加任意 Agent 做剪辑", titleFn("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion"));
-  ok("H7 文案全是链接/太短时返回空", titleFn("https://a.b/c\n短") === "");
-  ok("H8 标题兜底不再用 URL", /抖音视频 \$\{link\.id\}/.test(srcAll));
+  ok("[契约·结构] H6 从文案里挑标题（跳过链接行/去话题）", titleFn("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion") === "用 VS Code 加任意 Agent 做剪辑", titleFn("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion"));
+  ok("[契约·结构] H7 文案全是链接/太短时返回空", titleFn("https://a.b/c\n短") === "");
+  ok("[契约·结构] H8 标题兜底不再用 URL", /抖音视频 \$\{link\.id\}/.test(srcAll));
 
   /* ---------------- I. B站 直链 / 媒体代理 ---------------- */
-  ok("I1 DASH 用 j.data.dash（不是整个 data）", /dash = j\.data\.dash;/.test(srcAll));
-  ok("I2 画质列表从 data 层取", /dashMeta && dashMeta\.accept_quality/.test(srcAll));
+  ok("[契约·结构] I1 DASH 用 j.data.dash（不是整个 data）", /dash = j\.data\.dash;/.test(srcAll));
+  ok("[契约·结构] I2 画质列表从 data 层取", /dashMeta && dashMeta\.accept_quality/.test(srcAll));
   const proxyBody = sliceMethod("ensureMediaProxy");
-  ok("I3 媒体代理用 Node http/https 发上游（浏览器 fetch 不能设 Referer）",
+  ok("[契约·结构] I3 媒体代理用 Node http/https 发上游（浏览器 fetch 不能设 Referer）",
     /require\("https"\)/.test(proxyBody) && /mod\.request\(/.test(proxyBody) && proxyBody.indexOf("await fetch(") < 0);
-  ok("I4 媒体代理只放行 CDN 域名", /const allowed = /.test(proxyBody) && /host not allowed/.test(proxyBody));
-  ok("I5 媒体代理透传 Range", /req\.headers\.range/.test(proxyBody) && /content-range/i.test(proxyBody));
+  ok("[契约·结构] I4 媒体代理只放行 CDN 域名", /const allowed = /.test(proxyBody) && /host not allowed/.test(proxyBody));
+  ok("[契约·结构] I5 媒体代理透传 Range", /req\.headers\.range/.test(proxyBody) && /content-range/i.test(proxyBody));
   const loadBili = sliceMethod("loadBilibili");
-  ok("I6 B站 原生播放走代理地址", loadBili.indexOf("mediaProxyUrl(pick.videoUrl)") >= 0 && loadBili.indexOf("mediaProxyUrl(first.url)") >= 0);
-  ok("I7 音频轨也走代理", /aUrl = pick\.audioUrl \? await this\.plugin\.mediaProxyUrl/.test(loadBili));
+  ok("[契约·结构] I6 B站 原生播放走代理地址", loadBili.indexOf("mediaProxyUrl(pick.videoUrl)") >= 0 && loadBili.indexOf("mediaProxyUrl(first.url)") >= 0);
+  ok("[契约·结构] I7 音频轨也走代理", /aUrl = pick\.audioUrl \? await this\.plugin\.mediaProxyUrl/.test(loadBili));
 
   /* ---------------- J. 公众号阅读模式 ---------------- */
-  ok("J1 公众号/普通网页进入阅读模式", /toggleClass\("vns-reader", \["weixin", "web"\]\.includes\(link\.kind\)\)/.test(srcAll));
+  ok("[契约·结构] J1 公众号/普通网页进入阅读模式", /toggleClass\("vns-reader", \["weixin", "web"\]\.includes\(link\.kind\)\)/.test(srcAll));
   {
     const line = (src.match(/toggleClass\("vns-reader",[^;]*/) || [""])[0];
-    ok("J1b 网盘暂不走阅读模式（后续单独处理）", line.length > 0 && line.indexOf("netdisk") < 0 && line.indexOf('"web"') >= 0, line.slice(0, 80));
-    ok("J1c 抖音不走阅读模式（保留沉浸布局）", line.indexOf("douyin") < 0);
+    ok("[契约·结构] J1b 网盘暂不走阅读模式（后续单独处理）", line.length > 0 && line.indexOf("netdisk") < 0 && line.indexOf('"web"') >= 0, line.slice(0, 80));
+    ok("[契约·结构] J1c 抖音不走阅读模式（保留沉浸布局）", line.indexOf("douyin") < 0);
   }
   const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
-  ok("J2 阅读模式保留顶部输入栏，隐藏概要，底部按钮可用", !/\.vns-root\.vns-reader \.vns-toolbar \{ display: none; \}/.test(css) && /\.vns-root\.vns-reader \.vns-summary \{ display: none; \}/.test(css));
-  ok("J3 阅读模式让内容区撑满", /\.vns-root\.vns-reader \.vns-stage-wrap \{[\s\S]*?flex: 1 1 auto;/.test(css) && /\.vns-root\.vns-reader \.vns-stage\b[\s\S]*?height: 100%;/.test(css));
-  ok("J4 阅读模式保留打时间戳/生成笔记/生成 Canvas", (() => {
+  ok("[契约·结构] J2 阅读模式保留顶部输入栏，隐藏概要，底部按钮可用", !/\.vns-root\.vns-reader \.vns-toolbar \{ display: none; \}/.test(css) && /\.vns-root\.vns-reader \.vns-summary \{ display: none; \}/.test(css));
+  ok("[契约·结构] J3 阅读模式让内容区撑满", /\.vns-root\.vns-reader \.vns-stage-wrap \{[\s\S]*?flex: 1 1 auto;/.test(css) && /\.vns-root\.vns-reader \.vns-stage\b[\s\S]*?height: 100%;/.test(css));
+  ok("[契约·结构] J4 阅读模式保留打时间戳/生成笔记/生成 Canvas", (() => {
     const bar = /this\.actionBar = root\.createDiv\(\{ cls: "vns-actionbar" \}\);([\s\S]*?)this\.summaryPanel/.exec(src);
     return !!bar && bar[1].indexOf("打时间戳") >= 0 && bar[1].indexOf("生成笔记") >= 0 && bar[1].indexOf("生成 Canvas") >= 0;
   })());
 
-  ok("J5 三个按钮都在最左，垫片在最后", (() => {
+  ok("[契约·结构] J5 三个按钮都在最左，垫片在最后", (() => {
     const i = src.indexOf('actionBtn("生成 Canvas"');
     const j = src.indexOf('this.actionBar.createDiv({ cls: "vns-actionbar-spacer" })');
     const k = src.indexOf('actionBtn("打时间戳"');
@@ -388,42 +398,42 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
 
   /* ---------------- L. 本地音视频文件 ---------------- */
   const localUrl = sliceMethod("localMediaUrl");
-  ok("L1 磁盘文件走本机 http 服务（file:// 会被拦）", localUrl.indexOf("/local?p=") >= 0 && localUrl.indexOf("_localAllowed.add") >= 0);
+  ok("[契约·结构] L1 磁盘文件走本机 http 服务（file:// 会被拦）", localUrl.indexOf("/local?p=") >= 0 && localUrl.indexOf("_localAllowed.add") >= 0);
   const proxy = sliceMethod("ensureMediaProxy");
-  ok("L2 本地端点只服务本次打开过的路径", /path not opened/.test(proxy) && /_localAllowed.has\(key\)/.test(proxy));
-  ok("L3 本地文件支持 Range（拖动进度条）", /req\.headers\.range/.test(proxy) && /createReadStream\(localPath, \{ start, end \}\)/.test(proxy));
+  ok("[契约·结构] L2 本地端点只服务本次打开过的路径", /path not opened/.test(proxy) && /_localAllowed.has\(key\)/.test(proxy));
+  ok("[契约·结构] L3 本地文件支持 Range（拖动进度条）", /req\.headers\.range/.test(proxy) && /createReadStream\(localPath, \{ start, end \}\)/.test(proxy));
   const mime = new Function(`${sliceFn("mimeForPath")}\nreturn mimeForPath;`)();
-  ok("L4 按扩展名给 Content-Type", mime("a.MP4") === "video/mp4" && mime("x.flac") === "audio/flac" && mime("noext") === "application/octet-stream", mime("a.mp4"));
-  ok("L5 「本地」按钮先选来源（库内/磁盘）", /pickLocalVideo\(\(sel\) => this\.loadLocalPicked\(sel\)\)/.test(srcAll) && /class LocalChooserModal extends Modal/.test(srcAll));
-  ok("L6 地址栏粘绝对路径即可播放", /loadLocalPath\(raw, startAt\)/.test(srcAll) && /loadLocalPath\(link\.url, startAt\)/.test(srcAll));
-  ok("L7 系统文件对话框带音视频过滤器", /showOpenDialog\(\{[\s\S]*?mp4[\s\S]*?flac/.test(srcAll));
+  ok("[契约·结构] L4 按扩展名给 Content-Type", mime("a.MP4") === "video/mp4" && mime("x.flac") === "audio/flac" && mime("noext") === "application/octet-stream", mime("a.mp4"));
+  ok("[契约·结构] L5 「本地」按钮先选来源（库内/磁盘）", /pickLocalVideo\(\(sel\) => this\.loadLocalPicked\(sel\)\)/.test(srcAll) && /class LocalChooserModal extends Modal/.test(srcAll));
+  ok("[契约·结构] L6 地址栏粘绝对路径即可播放", /loadLocalPath\(raw, startAt\)/.test(srcAll) && /loadLocalPath\(link\.url, startAt\)/.test(srcAll));
+  ok("[契约·结构] L7 系统文件对话框带音视频过滤器", /showOpenDialog\(\{[\s\S]*?mp4[\s\S]*?flac/.test(srcAll));
 
   /* ---------------- M. 本地文档 / PDF / Markdown ---------------- */
-  ok("M1 选择器放宽到文档类型", /const LOCAL_OPEN_EXT = VIDEO_EXT\.concat\(DOC_EXT\)/.test(srcAll) && /LOCAL_OPEN_EXT\.includes\(\(f\.extension/.test(srcAll));
-  ok("M2 磁盘对话框有文档过滤器", /name: "文档", extensions: \["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"\]/.test(srcAll));
-  ok("M3 Markdown 用 MarkdownRenderer 渲染", /MarkdownRenderer\.render\(this\.app, text, body, abs, this\)/.test(srcAll) && /MarkdownRenderer,/.test(srcAll));
-  ok("M4 PDF 有专门的打开流程", /showLocalPdf/.test(srcAll) && /openWithSystem/.test(srcAll));
-  ok("M5 类型分发：md/txt 走文档，pdf 走查看器，epub 提示拆书", /DOC_TEXT_EXT\.includes\(ext\)\) return this\.showLocalDoc/.test(srcAll) && /ext === "pdf"\) return this\.showLocalPdf/.test(srcAll) && /书籍转章节笔记/.test(srcAll));
-  ok("M6 库内 md 直接交给 Obsidian 打开", /this\.app\.workspace\.getLeaf\(false\)\.openFile\(sel\)/.test(srcAll));
-  ok("M7 文档视图有样式", /\.vns-doc-body \{/.test(fs.readFileSync(path.join(ROOT, "styles.css"), "utf8")));
+  ok("[契约·结构] M1 选择器放宽到文档类型", /const LOCAL_OPEN_EXT = VIDEO_EXT\.concat\(DOC_EXT\)/.test(srcAll) && /LOCAL_OPEN_EXT\.includes\(\(f\.extension/.test(srcAll));
+  ok("[契约·结构] M2 磁盘对话框有文档过滤器", /name: "文档", extensions: \["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"\]/.test(srcAll));
+  ok("[契约·结构] M3 Markdown 用 MarkdownRenderer 渲染", /MarkdownRenderer\.render\(this\.app, text, body, abs, this\)/.test(srcAll) && /MarkdownRenderer,/.test(srcAll));
+  ok("[契约·结构] M4 PDF 有专门的打开流程", /showLocalPdf/.test(srcAll) && /openWithSystem/.test(srcAll));
+  ok("[契约·结构] M5 类型分发：md/txt 走文档，pdf 走查看器，epub 提示拆书", /DOC_TEXT_EXT\.includes\(ext\)\) return this\.showLocalDoc/.test(srcAll) && /ext === "pdf"\) return this\.showLocalPdf/.test(srcAll) && /书籍转章节笔记/.test(srcAll));
+  ok("[契约·结构] M6 库内 md 直接交给 Obsidian 打开", /this\.app\.workspace\.getLeaf\(false\)\.openFile\(sel\)/.test(srcAll));
+  ok("[契约·样式] M7 文档视图有样式", /\.vns-doc-body \{/.test(fs.readFileSync(path.join(ROOT, "styles.css"), "utf8")));
 
   /* ---------------- N. PDF / 文档打开方式 ---------------- */
-  ok("N1 PDF 给出两种打开方式（复制到库内 / 系统程序）", /importPdfToVault\(abs, title\)/.test(srcAll) && /openWithSystem\(abs\)/.test(srcAll));
-  ok("N2 复制到库内会打开 Obsidian 的 PDF 阅读器", /createBinary\(dest, fsMod\.readFileSync\(absPath\)\)/.test(srcAll) && /openFile\(f\)/.test(srcAll));
-  ok("N3 uniquePath 支持指定扩展名", /function uniquePath\(app, folder, base, ext = "md"\)/.test(srcAll) && /uniquePath\(this\.app, folder, base, "pdf"\)/.test(srcAll));
-  ok("N4 不再用 webview 直连 PDF（会触发下载，改走内嵌阅读器）", !/setAttribute\("plugins", ""\)/.test(srcAll) && !/\bpdfFallback\(/.test(srcAll));
+  ok("[契约·结构] N1 PDF 给出两种打开方式（复制到库内 / 系统程序）", /importPdfToVault\(abs, title\)/.test(srcAll) && /openWithSystem\(abs\)/.test(srcAll));
+  ok("[契约·结构] N2 复制到库内会打开 Obsidian 的 PDF 阅读器", /createBinary\(dest, fsMod\.readFileSync\(absPath\)\)/.test(srcAll) && /openFile\(f\)/.test(srcAll));
+  ok("[契约·结构] N3 uniquePath 支持指定扩展名", /function uniquePath\(app, folder, base, ext = "md"\)/.test(srcAll) && /uniquePath\(this\.app, folder, base, "pdf"\)/.test(srcAll));
+  ok("[契约·结构] N4 不再用 webview 直连 PDF（会触发下载，改走内嵌阅读器）", !/setAttribute\("plugins", ""\)/.test(srcAll) && !/\bpdfFallback\(/.test(srcAll));
 
   const cssText = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8");
-  ok("J6 公众号/网页阅读模式：三键靠右", /\.vns-root\.vns-reader:not\(\.vns-reader-doc\) \.vns-actionbar \.vns-actionbar-spacer \{ order: -1; \}/.test(cssText));
-  ok("J7 文档阅读器：三键靠左（不加 order）", /\.vns-root\.vns-reader-doc \.vns-doc-body \{/.test(cssText));
-  ok("J8 文档视图带 reader-doc 变体，切走后会清掉", /addClass\("vns-reader-doc"\)/.test(srcAll) && /removeClass\("vns-reader-doc"\)/.test(srcAll));
-  ok("J9 本地音视频仍走统一播放器（不进入阅读模式）", /async loadLocalPath[\s\S]{0,1200}?mountNativePlayer\(url, \{ startAt, title \}\)/.test(srcAll));
+  ok("[契约·样式] J6 公众号/网页阅读模式：三键靠右", /\.vns-root\.vns-reader:not\(\.vns-reader-doc\) \.vns-actionbar \.vns-actionbar-spacer \{ order: -1; \}/.test(cssText));
+  ok("[契约·样式] J7 文档阅读器：三键靠左（不加 order）", /\.vns-root\.vns-reader-doc \.vns-doc-body \{/.test(cssText));
+  ok("[契约·结构] J8 文档视图带 reader-doc 变体，切走后会清掉", /addClass\("vns-reader-doc"\)/.test(srcAll) && /removeClass\("vns-reader-doc"\)/.test(srcAll));
+  ok("[契约·结构] J9 本地音视频仍走统一播放器（不进入阅读模式）", /async loadLocalPath[\s\S]{0,1200}?mountNativePlayer\(url, \{ startAt, title \}\)/.test(srcAll));
 
   /* ---------------- P. PDF 阅读器（pdf.js，引擎外置） ---------------- */
-  ok("P1 源码里有 pdf.js 占位符与解包方法", /const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";/.test(srcAll) && /async ensurePdfjsFiles\(\)/.test(srcAll));
-  ok("P2 本机静态资源路由 /pdfjs/*", /\/pdfjs\\\//.test(srcAll) && /pdfRel\[1\]/.test(srcAll));
-  ok("P3 阅读器资源根带会话令牌、PDF 走 /local 流", /\/pdfjs\/" \+ this\._proxyToken \+ "\//.test(srcAll) && /"\/local\?p=" \+ encodeURIComponent\(p\) \+ "&t=" \+ this\._proxyToken/.test(srcAll));
-  ok("P4 内嵌阅读器失败时仍有复制/系统打开兜底", /pdfFallbackChoice/.test(srcAll) && /importPdfToVault/.test(srcAll) && /openWithSystem/.test(srcAll));
+  ok("[契约·结构] P1 源码里有 pdf.js 占位符与解包方法", /const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";/.test(srcAll) && /async ensurePdfjsFiles\(\)/.test(srcAll));
+  ok("[契约·结构] P2 本机静态资源路由 /pdfjs/*", /\/pdfjs\\\//.test(srcAll) && /pdfRel\[1\]/.test(srcAll));
+  ok("[契约·结构] P3 阅读器资源根带会话令牌、PDF 走 /local 流", /\/pdfjs\/" \+ this\._proxyToken \+ "\//.test(srcAll) && /"\/local\?p=" \+ encodeURIComponent\(p\) \+ "&t=" \+ this\._proxyToken/.test(srcAll));
+  ok("[契约·结构] P4 内嵌阅读器失败时仍有复制/系统打开兜底", /pdfFallbackChoice/.test(srcAll) && /importPdfToVault/.test(srcAll) && /openWithSystem/.test(srcAll));
   const bundleFile = path.join(ROOT, "pdfjs-bundle.b64");
   const bundleB64 = fs.existsSync(bundleFile) ? fs.readFileSync(bundleFile, "utf8").trim() : "";
   const packFile = path.join(ROOT, "pdfjs.pack");
@@ -436,7 +446,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       tarLen = tar.length;
       tarText = tar.toString("latin1");
     } catch (e) { tarLen = 0; }
-    ok("P5 引擎包可 gzip 解压且含 pdf.js 核心", tarLen > 1000000 && tarText.indexOf("pdf.min.mjs") >= 0, String(tarLen));
+    ok("[契约·结构] P5 引擎包可 gzip 解压且含 pdf.js 核心", tarLen > 1000000 && tarText.indexOf("pdf.min.mjs") >= 0, String(tarLen));
   }
   let pdfMinSha = "";
   try {
@@ -454,7 +464,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       off = start + Math.ceil(size / 512) * 512;
     }
   } catch (e) { pdfMinSha = ""; }
-  ok("P6 产物不再内联引擎，改为文件清单（含 pdf.min.mjs 的 SHA-256）", !artifact.includes(bundleB64.slice(0, 64))
+  ok("[契约·产物] P6 产物不再内联引擎，改为文件清单（含 pdf.min.mjs 的 SHA-256）", !artifact.includes(bundleB64.slice(0, 64))
     && artifact.length < 1200000
     && !!pdfMinSha
     && artifact.includes(pdfMinSha)
@@ -503,236 +513,236 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
         else mismatch += 1;
       }
     } catch (e) { missingName = "pack 解不开"; }
-    ok("P7 引擎清单与 pdfjs.pack 逐文件对得上", names.length > 150 && okCount === names.length && mismatch === 0,
+    ok("[契约·结构] P7 引擎清单与 pdfjs.pack 逐文件对得上", names.length > 150 && okCount === names.length && mismatch === 0,
       `清单 ${names.length}，匹配 ${okCount}，不符 ${mismatch}，缺 ${missingName}`);
-    ok("P7b 清单包含运行必需的核心文件", ["pdf.min.mjs", "pdf.worker.min.mjs", "pdf_viewer.css", "pdf_viewer.mjs"].every((n) => !!manifest[n])
+    ok("[契约·发布] P7b 清单包含运行必需的核心文件", ["pdf.min.mjs", "pdf.worker.min.mjs", "pdf_viewer.css", "pdf_viewer.mjs"].every((n) => !!manifest[n])
       && Object.keys(manifest).filter((n) => n.startsWith("cmaps/")).length > 50);
   }
 
   /* ---------------- Q. 内置 PDF 阅读器（插件内渲染） ---------------- */
-  ok("Q1 用动态 import 加载 pdf.js + Blob worker", /new Function\("u", "return import\(u\)"\)/.test(srcAll) && /URL\.createObjectURL\(new Blob/.test(srcAll));
-  ok("Q2 本机服务必须带会话令牌、校验 Host/Origin，且不再放 CARO *", !/Access-Control-Allow-Origin": "\*"/.test(srcAll)
+  ok("[契约·结构] Q1 用动态 import 加载 pdf.js + Blob worker", /new Function\("u", "return import\(u\)"\)/.test(srcAll) && /URL\.createObjectURL\(new Blob/.test(srcAll));
+  ok("[契约·结构] Q2 本机服务必须带会话令牌、校验 Host/Origin，且不再放 CARO *", !/Access-Control-Allow-Origin": "\*"/.test(srcAll)
     && /originBlocked/.test(srcAll)
     && /bad host/.test(srcAll)
     && /searchParams\.get\("t"\) !== TOKEN/.test(srcAll)
     && /\[0-9a-f\]\{48\}/.test(srcAll));
-  ok("Q2b pdf.js 解到插件目录并校验 SHA-256 后再 import", /this\.manifest\.dir/.test(srcAll) && /verifyPdfjsFile\("pdf\.min\.mjs"\)/.test(srcAll) && !/os\.tmpdir\(\), "vns-pdfjs/.test(srcAll));
-  ok("Q3 在插件 DOM 里渲染（不建 webview）", /vns-pdf-doc/.test(srcAll) && /pageEl\.createEl\("canvas"\)/.test(srcAll) && !/createDouyinWebview\(this\.stage, url, "web"\)/.test(srcAll));
-  ok("Q4 有翻页/缩放/文本层控件", /vns-pdf-page-no/.test(srcAll) && /vns-pdf-zoom/.test(srcAll) && /TextLayerBuilder/.test(srcAll));
-  ok("Q5 老配置一次性迁移到内置阅读器", /pdfEmbeddedMigrated/.test(srcAll));
-  ok("Q6 内置阅读器失败仍有复制/系统打开兜底", /pdfFallbackChoice\(abs, title, "内置阅读器打不开/.test(srcAll));
+  ok("[契约·发布] Q2b pdf.js 解到插件目录并校验 SHA-256 后再 import", /this\.manifest\.dir/.test(srcAll) && /verifyPdfjsFile\("pdf\.min\.mjs"\)/.test(srcAll) && !/os\.tmpdir\(\), "vns-pdfjs/.test(srcAll));
+  ok("[契约·结构] Q3 在插件 DOM 里渲染（不建 webview）", /vns-pdf-doc/.test(srcAll) && /pageEl\.createEl\("canvas"\)/.test(srcAll) && !/createDouyinWebview\(this\.stage, url, "web"\)/.test(srcAll));
+  ok("[契约·结构] Q4 有翻页/缩放/文本层控件", /vns-pdf-page-no/.test(srcAll) && /vns-pdf-zoom/.test(srcAll) && /TextLayerBuilder/.test(srcAll));
+  ok("[契约·结构] Q5 老配置一次性迁移到内置阅读器", /pdfEmbeddedMigrated/.test(srcAll));
+  ok("[契约·结构] Q6 内置阅读器失败仍有复制/系统打开兜底", /pdfFallbackChoice\(abs, title, "内置阅读器打不开/.test(srcAll));
 
   /* ---------------- R. 1.1 新增能力 ---------------- */
-  ok("R1 逐字稿跟随播放高亮", /followTranscript\(/.test(srcAll) && /dataset\.vnsStart/.test(srcAll)
+  ok("[契约·样式] R1 逐字稿跟随播放高亮", /followTranscript\(/.test(srcAll) && /dataset\.vnsStart/.test(srcAll)
     && /is-current/.test(srcAll) && /vns-ts-row\.is-current/.test(cssText));
-  ok("R2 播放进度与倍速记忆", /readProgress\(/.test(srcAll) && /async saveProgress\(/.test(srcAll)
+  ok("[契约·结构] R2 播放进度与倍速记忆", /readProgress\(/.test(srcAll) && /async saveProgress\(/.test(srcAll)
     && /restoreProgress\(/.test(srcAll) && /playRate/.test(srcAll) && /playProgress/.test(srcAll));
-  ok("R3 截帧入笔记", /async captureFrame\(/.test(srcAll) && /saveFrameImage\(/.test(srcAll)
+  ok("[契约·结构] R3 截帧入笔记", /async captureFrame\(/.test(srcAll) && /saveFrameImage\(/.test(srcAll)
     && /createBinary\(path, bytes\)/.test(srcAll) && /toDataURL\("image\/png"\)/.test(srcAll));
-  ok("R4 frontmatter 只留 title/source/author/tags", /const fm = \["---", `title: \$\{fmValue\(meta\.title\)\}`, `source: \$\{fmValue\(link\.url\)\}`\]/.test(srcAll)
+  ok("[契约·结构] R4 frontmatter 只留 title/source/author/tags", /const fm = \["---", `title: \$\{fmValue\(meta\.title\)\}`, `source: \$\{fmValue\(link\.url\)\}`\]/.test(srcAll)
     && !/has_transcript:/.test(srcAll) && !/note_status:/.test(srcAll) && !/platform: \$\{platform\}/.test(srcAll));
-  ok("R5 视频笔记索引页与 Anki 导出", /buildVideoNoteIndex\(/.test(srcAll) && /exportQuotesToAnki\(/.test(srcAll)
+  ok("[契约·结构] R5 视频笔记索引页与 Anki 导出", /buildVideoNoteIndex\(/.test(srcAll) && /exportQuotesToAnki\(/.test(srcAll)
     && /视频笔记索引\.md/.test(srcAll) && /Front,Back/.test(srcAll));
-  ok("R6 PDF 全文搜索与目录大纲", /getOutline\(\)/.test(srcAll) && /doSearch\(/.test(srcAll)
+  ok("[契约·样式] R6 PDF 全文搜索与目录大纲", /getOutline\(\)/.test(srcAll) && /doSearch\(/.test(srcAll)
     && /vns-pdf-side-row/.test(srcAll) && /vns-pdf-side \{/.test(cssText));
-  ok("R7 提示词模板与备用模型回退", /promptDeep/.test(srcAll) && /fallbackModel/.test(srcAll)
+  ok("[契约·结构] R7 提示词模板与备用模型回退", /promptDeep/.test(srcAll) && /fallbackModel/.test(srcAll)
     && /主模型失败，改用备用模型/.test(srcAll));
-  ok("R8 批量并发与平台节流", /async function mapLimit\(/.test(srcAll) && /makeHostThrottle/.test(srcAll)
+  ok("[契约·结构] R8 批量并发与平台节流", /async function mapLimit\(/.test(srcAll) && /makeHostThrottle/.test(srcAll)
     && /await hostThrottle\(url\)/.test(srcAll));
-  ok("R9 就当前视频提问（基于逐字稿）", /askAboutVideo\(/.test(srcAll) && /showAnswer\(/.test(srcAll)
+  ok("[契约·结构] R9 就当前视频提问（基于逐字稿）", /askAboutVideo\(/.test(srcAll) && /showAnswer\(/.test(srcAll)
     && /逐字稿：\\n/.test(srcAll));
-  ok("R10 pdf.js 引擎外置：清单 + 多来源获取", /PDFJS_FILES_SHA/.test(srcAll) && /acquirePdfjsTar/.test(srcAll)
+  ok("[契约·结构] R10 pdf.js 引擎外置：清单 + 多来源获取", /PDFJS_FILES_SHA/.test(srcAll) && /acquirePdfjsTar/.test(srcAll)
     && /pdfjs\.pack/.test(srcAll) && /registry\.npmmirror\.com/.test(srcAll) && /pdfPackUrl/.test(srcAll));
 
   /* ---------------- S. 网页抓取的登录态处理 ---------------- */
-  ok("S1 抓网页用真实浏览器 UA，不再自报 Obsidian", /const BROWSER_UA = "Mozilla\/5\.0[^"]*Chrome\/\d/.test(srcAll)
+  ok("[契约·结构] S1 抓网页用真实浏览器 UA，不再自报 Obsidian", /const BROWSER_UA = "Mozilla\/5\.0[^"]*Chrome\/\d/.test(srcAll)
     && !/Windows NT 10\.0; Win64; x64\) Obsidian"/.test(srcAll)
     && /"Accept-Language": "zh-CN/.test(srcAll));
-  ok("S2 请求会带上目标站点的 cookie", /async cookiesFor\(url\)/.test(srcAll)
+  ok("[契约·结构] S2 请求会带上目标站点的 cookie", /async cookiesFor\(url\)/.test(srcAll)
     && /fromPartition\(WEB_PARTITION\)/.test(srcAll)
     && /Cookie: cookie/.test(srcAll));
-  ok("S3 能识别登录墙 / 空壳页", /const LOGIN_WALL_RE = /.test(srcAll)
+  ok("[契约·结构] S3 能识别登录墙 / 空壳页", /const LOGIN_WALL_RE = /.test(srcAll)
     && /function looksLikeLoginWall\(html\)/.test(srcAll)
     && /登录后\(查看\|阅读/.test(srcAll)
     && /dense\.length < 240/.test(srcAll));
-  ok("S4 登录墙时退回带登录态的 webview 渲染", /async fetchHtmlViaWebview\(url/.test(srcAll)
+  ok("[契约·结构] S4 登录墙时退回带登录态的 webview 渲染", /async fetchHtmlViaWebview\(url/.test(srcAll)
     && /wv\.setAttribute\("partition", WEB_PARTITION\)/.test(srcAll)
     && /executeJavaScript\("document\.documentElement \? document\.documentElement\.outerHTML/.test(srcAll)
     && /looksLikeLoginWall\(html\)\) \{[\s\S]{0,200}fetchHtmlViaWebview/.test(srcAll));
-  ok("S5 抓不到正文时明确提示怎么登录，而不是生成空笔记", /meta\.walled = true/.test(srcAll)
+  ok("[契约·结构] S5 抓不到正文时明确提示怎么登录，而不是生成空笔记", /meta\.walled = true/.test(srcAll)
     && /这篇可能需要登录才能看全文/.test(srcAll));
-  ok("S6 webview 用完即移除（不泄漏）", /try \{ wv\.remove\(\); \} catch \(e\) \{ \/\* ignore \*\/ \}[\s\S]{0,120}try \{ box\.remove\(\); \}/.test(srcAll));
-  ok("S7 网页笔记只取正文：站点选择器 + 密度打分 + 剔除导航/推荐/评论", /const MAIN_SELECTORS = /.test(srcAll)
+  ok("[契约·结构] S6 webview 用完即移除（不泄漏）", /try \{ wv\.remove\(\); \} catch \(e\) \{ \/\* ignore \*\/ \}[\s\S]{0,120}try \{ box\.remove\(\); \}/.test(srcAll));
+  ok("[契约·结构] S7 网页笔记只取正文：站点选择器 + 密度打分 + 剔除导航/推荐/评论", /const MAIN_SELECTORS = /.test(srcAll)
     && /"#js_content"/.test(srcAll) && /const JUNK_SELECTOR = /.test(srcAll)
     && /function extractMainText\(html\)/.test(srcAll)
     && /clone\.querySelectorAll\(JUNK_SELECTOR\)/.test(srcAll)
     && /const main = extractMainText\(meta\.html\);/.test(srcAll));
   // 回归：buildNote 里曾经直接引用裸 article（那是 importLink 的局部变量），
   // 运行时抛 ReferenceError: article is not defined，导致所有链接生成笔记都失败。
-  ok("S8 笔记不再写「简介」小节", /const articleBody = String\(\(parts && parts\.article\) \|\| ""\);/.test(srcAll)
+  ok("[契约·结构] S8 笔记不再写「简介」小节", /const articleBody = String\(\(parts && parts\.article\) \|\| ""\);/.test(srcAll)
     && !/"## 简介"/.test(srcAll)
     && !/const hasArticleBody = !!article/.test(srcAll));
-  ok("S9 阅读视图默认只显示正文", /readerMode: "body"/.test(srcAll)
+  ok("[契约·结构] S9 阅读视图默认只显示正文", /readerMode: "body"/.test(srcAll)
     && /async mountReaderBody\(link\)/.test(srcAll)
     && /\(this\.plugin\.settings\.readerMode \|\| "body"\) === "body"/.test(srcAll)
     && /addOption\("body", "只显示正文/.test(srcAll));
-  ok("S10 正文 HTML 注入前会消毒", /function extractMainHtml\(html, baseUrl\)/.test(srcAll)
+  ok("[契约·结构] S10 正文 HTML 注入前会消毒", /function extractMainHtml\(html, baseUrl\)/.test(srcAll)
     && /name\.startsWith\("on"\)/.test(srcAll)
     && src.includes("(javascript|data)")
     && /absUrl\(src, baseUrl\)/.test(srcAll)
     && /script,style,noscript,iframe,object,embed,link,meta,form/.test(srcAll));
-  ok("S11 抽不到正文时回退原网页而不是留白", /没能只提取正文，已回退到原网页/.test(srcAll)
+  ok("[契约·结构] S11 抽不到正文时回退原网页而不是留白", /没能只提取正文，已回退到原网页/.test(srcAll)
     && /this\.mountWebview\(link, 0\)/.test(srcAll));
-  ok("S12 点笔记里的 source 在右侧分栏打开文章阅读视图", /async openArticleReader\(url, opts\)/.test(srcAll)
+  ok("[契约·结构] S12 点笔记里的 source 在右侧分栏打开文章阅读视图", /async openArticleReader\(url, opts\)/.test(srcAll)
     && /getLeaf\("split", "vertical"\)/.test(srcAll)
     && /view\.load\(url, 0, \{ reader: true \}\)/.test(srcAll)
     && /resolveArticleUrl\(raw\)/.test(srcAll)
     && /\["web", "weixin", "netdisk"\]\.includes\(hit\.kind\)/.test(srcAll));
-  ok("S13 所有笔记只保留 title/source/author/tags", /视频 \/ 文章笔记统一只保留 title \/ source \/ author \/ tags/.test(srcAll)
+  ok("[契约·结构] S13 所有笔记只保留 title/source/author/tags", /视频 \/ 文章笔记统一只保留 title \/ source \/ author \/ tags/.test(srcAll)
     && /fm\.push\("tags:"\)/.test(srcAll)
     && !/isArticleNote/.test(srcAll));
-  ok("S14 打开文章笔记时右侧自动打开阅读视图", /const article = video \? null : this\.resolveArticleUrl\(String\(raw\)\)/.test(srcAll)
+  ok("[契约·结构] S14 打开文章笔记时右侧自动打开阅读视图", /const article = video \? null : this\.resolveArticleUrl\(String\(raw\)\)/.test(srcAll)
     && /if \(article\) await this\.openArticleReader\(url, \{ silent: true \}\)/.test(srcAll)
     && /const silent = !!\(opts && opts\.silent\)/.test(srcAll)
     && /active: !silent/.test(srcAll));
-  ok("S15 视频 / 文章笔记模板两套分开", /promptDeepArticle: ""/.test(srcAll)
+  ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /promptDeepArticle: ""/.test(srcAll)
     && /"视频笔记提示词模板"/.test(srcAll)
     && /"文章笔记提示词模板"/.test(srcAll)
     && /const custom = isArticle \? this\.settings\.promptDeepArticle : this\.settings\.promptDeep;/.test(srcAll)
     && /await this\.summarize\(meta, bodyText, \{ article: isArticle, onProgress: report \}\)/.test(srcAll));
   /* ---------------- R11 抖音收藏选片：默认选中第一个收藏夹并自动加载 ---------------- */
-  ok("R11 选片界面默认选中第一个收藏夹", /maybeAutoPickFolder\(list\)/.test(srcAll)
+  ok("[契约·结构] R11 选片界面默认选中第一个收藏夹", /maybeAutoPickFolder\(list\)/.test(srcAll)
     && /if \(this\.picked\) return false;/.test(srcAll)
     && /this\.switchSource\(String\(first\.id\)\)/.test(srcAll));
   const picker = sliceMethod("maybeAutoPickFolder");
-  ok("R11 接口分支与 DOM 分支都走默认选中", (src.match(/maybeAutoPickFolder\(this\.folders\)/g) || []).length >= 2
+  ok("[契约·结构] R11 接口分支与 DOM 分支都走默认选中", (src.match(/maybeAutoPickFolder\(this\.folders\)/g) || []).length >= 2
     && picker.indexOf("switchSource") >= 0);
 
   /* ---------------- R12 抖音播放：只保留直链原生，移除浏览器裁切 --------------- */
-  ok("R12 抖音不再走内嵌 webview 播放/裁切",
+  ok("[契约·结构] R12 抖音不再走内嵌 webview 播放/裁切",
     !/mountWebviewZoomBar|applyWebviewZoom|setImmersive|switchToDouyinWebview|switchToDouyinNative/.test(srcAll));
-  ok("R12 抖音内嵌相关设置项已移除",
+  ok("[契约·结构] R12 抖音内嵌相关设置项已移除",
     !/douyinWebview|douyinNative|douyinImmersive|douyinAspectFit|douyinZoom/.test(srcAll));
   ok('R12 抖音链接直接走直链原生播放',
     /if \(link\.kind === "douyin"\) \{[\s\S]{0,400}?this\.loadDouyinNative\(link, startAt\);/.test(srcAll));
-  ok("R12 直链失败会重解析并给浏览器兜底",
+  ok("[契约·结构] R12 直链失败会重解析并给浏览器兜底",
     /_douyinReResolved/.test(srcAll) && /vns-empty-btn/.test(srcAll) && /在浏览器打开/.test(srcAll));
 
   /* ---------------- R13 模型 API Key：本机加密保存 ---------------- */
-  ok("R13 存在系统钥匙串加密工具",
+  ok("[契约·结构] R13 存在系统钥匙串加密工具",
     /const SECRET_PREFIX = "vns_enc_v1:"/.test(srcAll) && /function getSafeStorage\(\)/.test(srcAll) &&
     /function encryptSecret\(/.test(srcAll) && /function decryptSecret\(/.test(srcAll));
-  ok("R13 safeStorage 走 Electron，且拒绝无钥匙串时写明文",
+  ok("[契约·结构] R13 safeStorage 走 Electron，且拒绝无钥匙串时写明文",
     /require\("electron"\)/.test(srcAll) && /safeStorage/.test(srcAll) && /remote\.safeStorage/.test(srcAll) &&
     /拿不到系统钥匙串/.test(srcAll));
-  ok("R13 保存设置时对密钥字段加密（不落明文）",
+  ok("[契约·结构] R13 保存设置时对密钥字段加密（不落明文）",
     /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader"\]/.test(srcAll) &&
     /const enc = encryptSecret\(v\)/.test(srcAll) && /delete data\[f\]/.test(srcAll));
-  ok("R13 加载设置时解密，并把旧明文迁移成密文",
+  ok("[契约·结构] R13 加载设置时解密，并把旧明文迁移成密文",
     /decryptSecret\(v\)/.test(srcAll) && /migrated = true/.test(srcAll) && /if \(this\.secretStatus\.migrated\)/.test(srcAll));
-  ok("R13 API Key 不再用明文输入框渲染",
+  ok("[契约·结构] R13 API Key 不再用明文输入框渲染",
     !/text\("api", "API Key", "llmApiKey"/.test(srcAll) && /secretSetting\("api", "API Key", "llmApiKey"/.test(srcAll) &&
     /vns-secret-state/.test(srcAll));
-  ok("R13 自检会报告界面是否泄露密钥明文",
+  ok("[契约·结构] R13 自检会报告界面是否泄露密钥明文",
     /settingsHtmlHasSecret/.test(srcAll));
 
   /* ---------------- R14 设置页 UI（按设计规范） ---------------- */
-  ok("R14 设置页头部：仅标题 + 版本徽标（副标题已按用户要求删除）",
+  ok("[契约·发布] R14 设置页头部：仅标题 + 版本徽标（副标题已按用户要求删除）",
     /vns-set-head-row/.test(srcAll) && /vns-set-version/.test(srcAll) && !/vns-set-head-desc/.test(srcAll));
-  ok("R14 设置页无搜索框（按用户要求移除）",
+  ok("[契约·结构] R14 设置页无搜索框（按用户要求移除）",
     !/vns-set-search-icon/.test(srcAll) && !/applyFilter/.test(srcAll));
-  ok("R14 分区标题带 lucide 图标 + 数量徽标",
+  ok("[契约·结构] R14 分区标题带 lucide 图标 + 数量徽标",
     /vns-set-section-icon/.test(srcAll) && /setIcon\(ic, icon\)/.test(srcAll) && /vns-set-section-count/.test(srcAll) &&
     /paintBadges/.test(srcAll) && /for \(const \[id, title, icon\] of SECTIONS\)/.test(srcAll));
-  ok("R14 徽标轮询到数量稳定，不做一次性假设",
+  ok("[契约·结构] R14 徽标轮询到数量稳定，不做一次性假设",
     /_badgeTries < 15/.test(srcAll) && /sig !== _badgePrev/.test(srcAll));
 
   /* ---------------- R15 抖音直链：过滤占位片 + 转录失败重解析重试 ---------------- */
-  ok("R15 有统一的直链挑选器，过滤 CDN 占位片",
+  ok("[契约·结构] R15 有统一的直链挑选器，过滤 CDN 占位片",
     /const PICK_PLAY_SRC = /.test(srcAll) && /isRealPlayUrl/.test(srcAll) &&
     /douyin-pc-web\//.test(srcAll) && /\/uuu_/.test(srcAll));
-  ok("R15 四处 aweme 解析都走挑选器，不再直取 play_addr[0]",
+  ok("[契约·结构] R15 四处 aweme 解析都走挑选器，不再直取 play_addr[0]",
     !/const play = \(\(\(v\.play_addr/.test(srcAll) &&
     (src.match(/const playHi = \(\$\{PICK_PLAY_SRC\}\)\(v\);/g) || []).length >= 4);
-  ok("R15 转录失败会重新解析直链并换候选重试（统一在 localTranscript 里）",
+  ok("[契约·结构] R15 转录失败会重新解析直链并换候选重试（统一在 localTranscript 里）",
     /link\._vnsRetried/.test(srcAll) && /resolveDouyinPlay\(link\.id\)/.test(srcAll) && /\.slice\(0, 3\)/.test(srcAll));
-  ok("R15 播放器抓到的占位片不算播放地址",
+  ok("[契约·结构] R15 播放器抓到的占位片不算播放地址",
     /const urls = \(\(st && st\.mediaUrls\) \|\| \[\]\)\.filter\(ok\)/.test(srcAll) &&
     /const router = \(\(st && st\.routerPlay\) \|\| \[\]\)\.filter\(ok\)/.test(srcAll) &&
     /return ok\(src\) \? src : ""/.test(srcAll));
-  ok("R15 播放器路线没拿到真直链时用详情接口兜底",
+  ok("[契约·结构] R15 播放器路线没拿到真直链时用详情接口兜底",
     /isRealPlayUrl\(cap\.mediaUrl\) \? cap\.mediaUrl : ""/.test(srcAll) && /播放器只抓到占位片/.test(srcAll));
 
   /* ---------------- R16 打开笔记提速：直链缓存 + 预热 + 不阻塞渲染 ---------------- */
-  ok("R16 直链有 20 分钟缓存（内存 + 磁盘）",
+  ok("[契约·结构] R16 直链有 20 分钟缓存（内存 + 磁盘）",
     /const PLAY_CACHE_TTL = 20 \* 60 \* 1000/.test(srcAll)
     && /playCachePath\(\) \{ return "\.vns\/douyin-play-cache\.json"; \}/.test(srcAll)
     && /async putPlayCache\(id, data\)/.test(srcAll)
     && /async loadPlayCache\(\)/.test(srcAll));
-  ok("R16 缓存偏旧时先返回旧直链、后台刷新",
+  ok("[契约·结构] R16 缓存偏旧时先返回旧直链、后台刷新",
     /const PLAY_CACHE_SOFT = 5 \* 60 \* 1000/.test(srcAll)
     && /resolveDouyinPlay\(key, \{ force: true \}\)\.catch/.test(srcAll));
-  ok("R16 同一作品的并发解析合并成一个请求",
+  ok("[契约·结构] R16 同一作品的并发解析合并成一个请求",
     /_playInflight\.has\(key\)\) return this\._playInflight\.get\(key\)/.test(srcAll)
     && /_playInflight\.set\(key, task\)/.test(srcAll));
-  ok("R16 启动时预热取直链的隐藏 webview",
+  ok("[契约·结构] R16 启动时预热取直链的隐藏 webview",
     src.includes("// 预热「取直链」用的隐藏 webview")
     && /ensureHiddenWv\(\)\.catch\(\(\) => \{\}\); \}, 4000\);/.test(srcAll));
-  ok("R16 正文播放器命中缓存立刻出画面，不等网络",
+  ok("[契约·结构] R16 正文播放器命中缓存立刻出画面，不等网络",
     /hot = idm \? this\.playCached\(idm\) : null/.test(srcAll)
     && /video\.src = hot\.urls\[0\]/.test(srcAll)
     && /缓存直链，秒开/.test(srcAll));
-  ok("R16 file-open 防抖 400ms，先渲染笔记再开播放器",
+  ok("[契约·结构] R16 file-open 防抖 400ms，先渲染笔记再开播放器",
     /_autoOpenTimer = setTimeout\(\(\) => \{\n\s+if \(this\.app\.workspace\.getActiveFile\(\) !== file\) return;/.test(srcAll));
 
   /* ---------------- R17 播放器控制条自动隐藏 ---------------- */
-  ok("R17 原生播放器：光标静止 1.5s 收起控制条",
+  ok("[契约·结构] R17 原生播放器：光标静止 1.5s 收起控制条",
     /idleTimer = setTimeout\(\(\) => \{ if \(!overBar && !dragging\) hideUi\(\); \}, 1500\);/.test(srcAll));
-  ok("R17 原生播放器：光标移出播放区立刻收起（文档级命中测试）",
+  ok("[契约·结构] R17 原生播放器：光标移出播放区立刻收起（文档级命中测试）",
     /const hideUi = \(\) => \{ clearTimeout\(idleTimer\); wrap\.addClass\("vns-ui-idle"\); \};/.test(srcAll)
     && /if \(!inWrap\(ev\)\) \{/.test(srcAll)
     && /if \(!wrap\.classList\.contains\("vns-ui-idle"\)\) hideUi\(\);/.test(srcAll));
-  ok("R17b 右侧播放器控制条默认可见，只有 idle 才隐藏（不再依赖 hover/focus 才显形）",
+  ok("[契约·结构] R17b 右侧播放器控制条默认可见，只有 idle 才隐藏（不再依赖 hover/focus 才显形）",
     /\.vns-ctl \{[^}]*opacity: 1;/.test(css)
     && /\.vns-player\.vns-ui-idle \.vns-ctl \{ opacity: 0;/.test(css)
     && /wakeUi\(\); \/\/ 打开时先显示/.test(srcAll));
-  ok("R17 指针停在控制条上时不收起",
+  ok("[契约·结构] R17 指针停在控制条上时不收起",
     /bar\.addEventListener\("mouseenter", \(\) => \{ overBar = true;/.test(srcAll)
     && /bar\.addEventListener\("mouseleave", \(\) => \{ overBar = false; wakeUi\(\); \}\);/.test(srcAll));
-  ok("R17 webview 播放器控制条同样支持移出/静止收起",
+  ok("[契约·结构] R17 webview 播放器控制条同样支持移出/静止收起",
     /wireWebviewCtlAutoHide\(bar\);/.test(srcAll)
     && /this\._wvIdleTimer = setTimeout\(hide, 1500\);/.test(srcAll)
     && /stage\.addEventListener\("mouseleave", \(\) => \{ if \(this\._wvHide\) this\._wvHide\(\); \}\);/.test(srcAll));
-  ok("R17 隐藏是靠 CSS 类切换，不再用 :hover 强行常显",
+  ok("[契约·结构] R17 隐藏是靠 CSS 类切换，不再用 :hover 强行常显",
     /\.vns-stage\.vns-wv-idle \.vns-wv-ctl \{/.test(css)
     && !/\.vns-player:hover \.vns-ctl/.test(css)
     && /\.vns-player\.vns-ui-idle \.vns-ctl \{ opacity: 0;/.test(css));
 
   /* ---------------- R18 正文播放器：去掉原生控件，自绘进度条 ---------------- */
-  ok("R18 正文播放器不再用原生 controls",
+  ok("[契约·结构] R18 正文播放器不再用原生 controls",
     /const video = stage\.createEl\("video", \{ attr: \{ playsinline/.test(srcAll)
     && !/createEl\("video", \{ attr: \{ controls:/.test(srcAll)
     && /out\.nativeControls === false/.test(srcAll));
-  ok("R18 自绘进度条 + 播放/静音/全屏三个按钮",
+  ok("[契约·结构] R18 自绘进度条 + 播放/静音/全屏三个按钮",
     /\.vns-note-ctl/.test(srcAll) && /\.vns-note-prog-fill/.test(srcAll)
     && /createEl\("button", \{ cls: "vns-note-btn"/.test(srcAll));
-  ok("R18 正文控制条同样 1.5s / 移出自隐藏，悬停控制条不收",
+  ok("[契约·结构] R18 正文控制条同样 1.5s / 移出自隐藏，悬停控制条不收",
     /idleTimer = setTimeout\(\(\) => \{ if \(!overCtl && !dragging\) hideCtl\(\); \}, 1500\);/.test(srcAll)
     && /if \(!stage\.classList\.contains\("is-ctl-idle"\)\) hideCtl\(\);/.test(srcAll)
     && /ctl\.addEventListener\("mouseenter", \(\) => \{ overCtl = true;/.test(srcAll));
-  ok("R18 正文控制条隐藏态有 CSS，键盘 focus-within 仍显形",
+  ok("[契约·结构] R18 正文控制条隐藏态有 CSS，键盘 focus-within 仍显形",
     /\.vns-note-player \.vns-note-stage\.is-ctl-idle \.vns-note-ctl \{/.test(css)
     && /\.vns-note-player \.vns-note-ctl:focus-within \{ opacity: 1;/.test(css));
-  ok("R20 正文控制条用文档级命中测试唤醒，且打开时先显示",
+  ok("[契约·结构] R20 正文控制条用文档级命中测试唤醒，且打开时先显示",
     /const doc = stage\.ownerDocument \|\| document;/.test(srcAll)
     && /doc\.addEventListener\("mousemove", onDocMove, true\);/.test(srcAll)
     && /if \(!inStage\(ev\)\) \{/.test(srcAll)
     && !/stage\.addClass\("is-ctl-idle"\);\n\s+paint\(\);/.test(srcAll)
     && /wakeCtl\(\); \/\/ 打开笔记时先显示/.test(srcAll));
-  ok("R20 右侧播放器同样用文档级命中测试（只绑在容器上会漏事件）",
+  ok("[契约·结构] R20 右侧播放器同样用文档级命中测试（只绑在容器上会漏事件）",
     /const docUi = wrap\.ownerDocument \|\| document;/.test(srcAll)
     && /docUi\.addEventListener\("mousemove", onDocMoveUi, true\);/.test(srcAll));
-  ok("R19 视频被点中后拿焦点，不能让控制条常显（焦点只在控制条内部才显形）",
+  ok("[契约·结构] R19 视频被点中后拿焦点，不能让控制条常显（焦点只在控制条内部才显形）",
     !/\.vns-note-stage:focus-within \.vns-note-ctl/.test(css)
     && !/\.vns-player:focus-within \.vns-ctl/.test(css)
     && /\.vns-ctl:focus-within/.test(css));
@@ -741,21 +751,21 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   {
     const lib = new Function(`${sliceFn("extractUrl")}\n${sliceFn("netdiskSite")}\n${sliceFn("netdiskShare")}\n${sliceFn("douyinIdOf")}\n${sliceFn("detectLink")}\nreturn { detectLink };`)();
     const a = lib.detectLink("https://pan.baidu.com/s/{{SECRET_kpngg83i}}?pwd=5m3c");
-    ok("N1 百度分享链接识别为网盘，提取码留在链接里",
+    ok("[契约·结构] N1 百度分享链接识别为网盘，提取码留在链接里",
       a.kind === "netdisk" && a.pwd === "5m3c" && /[?&]pwd=5m3c$/.test(a.url), JSON.stringify(a));
     const b = lib.detectLink("通过百度网盘分享的文件：演示.mp4\n链接：https://pan.baidu.com/s/{{SECRET_kpngg83i}}\n提取码：5m3c");
-    ok("N2 分享文案里的提取码拼进 ?pwd=",
+    ok("[契约·结构] N2 分享文案里的提取码拼进 ?pwd=",
       b.kind === "netdisk" && b.pwd === "5m3c" && /[?&]pwd=5m3c$/.test(b.url), JSON.stringify(b));
     const c = lib.detectLink("pan.baidu.com/s/{{SECRET_kpngg83i}}#pwd=abcd");
-    ok("N3 没写协议头、提取码在 # 后面也能识别",
+    ok("[契约·结构] N3 没写协议头、提取码在 # 后面也能识别",
       c.kind === "netdisk" && c.pwd === "abcd" && c.url === "https://pan.baidu.com/s/{{SECRET_kpngg83i}}?pwd=abcd", JSON.stringify(c));
-    ok("N4 其他网盘仍归 netdisk", lib.detectLink("https://pan.quark.cn/s/abcdef12345678").kind === "netdisk");
-    ok("N5 网盘走内嵌浏览器，不再丢给正文阅读视图",
+    ok("[契约·结构] N4 其他网盘仍归 netdisk", lib.detectLink("https://pan.quark.cn/s/abcdef12345678").kind === "netdisk");
+    ok("[契约·结构] N5 网盘走内嵌浏览器，不再丢给正文阅读视图",
       /if \(link\.kind === "netdisk"\) \{\n\s+this\.urlInput\.value = link\.url;/.test(srcAll)
       && /this\.plugin\.isBaiduPlayUrl\(link\.url\)/.test(srcAll)
       && /this\.mountWebview\(link, startAt\);/.test(srcAll)
       && /if \(\["web", "weixin"\]\.includes\(link\.kind\)\) \{/.test(srcAll));
-    ok("N6 内嵌播放器也有倍速：改的是 guest 里 <video>.playbackRate",
+    ok("[契约·结构] N6 内嵌播放器也有倍速：改的是 guest 里 <video>.playbackRate",
       /this\.wvRateBtn = mk\(/.test(srcAll)
       && /if \(v\) v\.playbackRate = \$\{r\};/.test(srcAll)
       && /cycleWvRate\(\) \{/.test(srcAll));
@@ -778,15 +788,15 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ].join("\n");
     const out = rewrite(text, base, wrap);
     const lines = out.split("\n");
-    ok("N7a 分片相对地址按 m3u8 的地址补全并改写",
+    ok("[契约·结构] N7a 分片相对地址按 m3u8 的地址补全并改写",
       lines[3] === "/hls?u=" + encodeURIComponent("https://pan.baidu.com/api/seg1.ts"), lines[3]);
-    ok("N7b 绝对分片地址照样改写",
+    ok("[契约·结构] N7b 绝对分片地址照样改写",
       lines[4] === "/hls?u=" + encodeURIComponent("https://gzct06.baidupcs.com/video/x/2.ts"), lines[4]);
-    ok("N7c 标签行保留，URI=\"…\" 里的地址也改写",
+    ok("[契约·结构] N7c 标签行保留，URI=\"…\" 里的地址也改写",
       lines[2] === "#EXT-X-KEY:METHOD=AES-128,URI=\"/hls?u=" + encodeURIComponent("https://pan.baidu.com/api/key.bin") + "\""
       && lines[5].startsWith("#EXT-X-MEDIA:") && lines[5].includes("/hls?u=https%3A%2F%2Fyqall06"), lines[2] + " | " + lines[5]);
-    ok("N7d 注释和空行原样保留", lines[0] === "#EXTM3U" && lines[6] === "" && lines[7] === "#EXT-X-ENDLIST");
-    ok("N7e 播放列表走本机 /hls，且 hls.js 是懒加载的外部资源",
+    ok("[契约·结构] N7d 注释和空行原样保留", lines[0] === "#EXTM3U" && lines[6] === "" && lines[7] === "#EXT-X-ENDLIST");
+    ok("[契约·结构] N7e 播放列表走本机 /hls，且 hls.js 是懒加载的外部资源",
       /const hlsTarget = u\.searchParams\.get\("u"\)/.test(srcAll)
       && /rewriteHlsPlaylist\(body\.toString\("utf8"\), hlsTarget/.test(srcAll)
       && /async ensureHlsJs\(\)/.test(srcAll)
@@ -795,16 +805,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     const dl = new Function(`${sliceFn("extractUrl")}\n${sliceFn("netdiskSite")}\n${sliceFn("netdiskShare")}\n${sliceFn("douyinIdOf")}\n${sliceFn("detectLink")}\nreturn { detectLink };`)();
     const playUrl = "https://pan.baidu.com/play/video#/video?path=%2Fa%2Fb.mp4&t=0";
     const play = dl.detectLink(playUrl);
-    ok("N8 play/video 地址识别为网盘且保留 #/video?path=…",
+    ok("[契约·结构] N8 play/video 地址识别为网盘且保留 #/video?path=…",
       play.kind === "netdisk" && play.url === playUrl, JSON.stringify(play));
-    ok("N9 设置里有网盘开关和一句用法说明（合并到同一行小字）",
+    ok("[契约·结构] N9 设置里有网盘开关和一句用法说明（合并到同一行小字）",
       /netdiskNative: true/.test(srcAll)
       && /toggle\("play", "网盘视频用插件播放器直连", "netdiskNative",\n\s+"贴网盘分享链接/.test(srcAll)
       && /settings\.netdiskNative !== false/.test(srcAll)
       && /isBaiduPlayUrl\(link\.url\)\) \{ this\.tryNetdiskNative\(link, startAt, "play"\)/.test(srcAll)
       && /isBaiduShareUrl\(link\.url\)\) \{ this\.tryNetdiskNative\(link, startAt, "share"\)/.test(srcAll)
       && !/sub\("play", "网盘链接"/.test(srcAll));
-    ok("N10 分享链接自动化：只认本人分享 + 同名视频文件，否则退回内嵌浏览器",
+    ok("[契约·结构] N10 分享链接自动化：只认本人分享 + 同名视频文件，否则退回内嵌浏览器",
       /async resolveBaiduShareToHls\(shareUrl, hintName, timeoutMs\)/.test(srcAll)
       && /b\.indexOf\('取消分享'\) >= 0/.test(srcAll)
       && /String\(f\.server_filename\) === \$\{JSON\.stringify\(name\)\}/.test(srcAll)
@@ -816,11 +826,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   /* ---------------- N11. 转录结果质量闸门 ---------------- */
   {
     const bad = new Function(`${sliceFn("transcriptLooksBad")}\nreturn transcriptLooksBad;`)();
-    ok("N11a 只识别出一两个词的「ooo」对长视频判为坏结果", bad([[0, "ooo"]], 48) === true);
-    ok("N11b 正常转录不算坏", bad([[0, "这一集讲省考的申论结构"], [8, "先看评分标准再看范文"]], 48) === false);
-    ok("N11c 短视频的一两段是正常", bad([[0, "哦"]], 12) === false);
-    ok("N11d 空结果交给原有分支处理", bad([], 48) === false && bad(null, 48) === false);
-    ok("N11e 坏结果不进面板、笔记里写明原因",
+    ok("[契约·结构] N11a 只识别出一两个词的「ooo」对长视频判为坏结果", bad([[0, "ooo"]], 48) === true);
+    ok("[契约·结构] N11b 正常转录不算坏", bad([[0, "这一集讲省考的申论结构"], [8, "先看评分标准再看范文"]], 48) === false);
+    ok("[契约·结构] N11c 短视频的一两段是正常", bad([[0, "哦"]], 12) === false);
+    ok("[契约·结构] N11d 空结果交给原有分支处理", bad([], 48) === false && bad(null, 48) === false);
+    ok("[契约·结构] N11e 坏结果不进面板、笔记里写明原因",
       /if \(!transcript\.length \|\| bad\) \{/.test(srcAll)
       && /这篇只有文案：平台没有字幕，本地转录这次也没拿到可用内容/.test(srcAll)
       && /多半拿到的是占位片或广告音轨/.test(srcAll));
@@ -833,16 +843,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     const same = Buffer.alloc(64, 10);
     const diff = Buffer.alloc(64, 10);
     for (let i = 0; i < 32; i += 1) diff[i] = 250;
-    ok("N12a 同一画面的指纹距离为 0", dist(hash(same), hash(same)) === 0);
-    ok("N12b 画面变化时指纹距离明显变大", dist(hash(same), hash(diff)) > 20, String(dist(hash(same), hash(diff))));
-    ok("N12c 指纹长度不对时按「完全不同」处理", dist([], hash(same)) === 64 && dist(hash(same), null) === 64);
+    ok("[契约·结构] N12a 同一画面的指纹距离为 0", dist(hash(same), hash(same)) === 0);
+    ok("[契约·结构] N12b 画面变化时指纹距离明显变大", dist(hash(same), hash(diff)) > 20, String(dist(hash(same), hash(diff))));
+    ok("[契约·结构] N12c 指纹长度不对时按「完全不同」处理", dist([], hash(same)) === 64 && dist(hash(same), null) === 64);
 
     const clean = require(path.join(ROOT, "src", "lib", "text.js")).cleanSubtitleLine;
-    ok("N12d 字幕占位行被清掉", clean("-") === "" && clean("无字幕") === "" && clean("no subtitles") === "");
-    ok("N12e 中文之间被插的空格会被去掉", clean("文 件 与 链 接") === "文件与链接");
-    ok("N12f 正常字幕原样保留（英文空格不动）", clean(" 用 KV Cache 省显存 ") === "用 KV Cache 省显存");
+    ok("[契约·结构] N12d 字幕占位行被清掉", clean("-") === "" && clean("无字幕") === "" && clean("no subtitles") === "");
+    ok("[契约·结构] N12e 中文之间被插的空格会被去掉", clean("文 件 与 链 接") === "文件与链接");
+    ok("[契约·结构] N12f 正常字幕原样保留（英文空格不动）", clean(" 用 KV Cache 省显存 ") === "用 KV Cache 省显存");
 
-    ok("N12g 画面笔记：抽帧 + 视觉模型读页 + 画面小节 + 截图落库",
+    ok("[契约·结构] N12g 画面笔记：抽帧 + 视觉模型读页 + 画面小节 + 截图落库",
       /async generateVisualNote\(link, opts\)/.test(srcAll)
       && /async extractKeyFrames\(src, dur, opts\)/.test(srcAll)
       && /async describeFrame\(b64, t, idx, total\)/.test(srcAll)
@@ -850,14 +860,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /const frames = \(parts && parts\.frames\) \|\| \[\];/.test(srcAll)
       && /body\.push\("## 画面", ""\);/.test(srcAll)
       && /await this\.saveFrameImage\(link, rows\[i\]\.t/.test(srcAll));
-    ok("N12h 字幕转写：本地 OCR 优先，读不到才用视觉模型（底部字幕区 + 去重）",
+    ok("[行为·已覆盖] N12h 字幕转写：本地 OCR 优先，读不到才用视觉模型（底部字幕区 + 去重）",
       /async generateSubtitleNote\(link, opts\)/.test(srcAll)
       && /cropBottom: 0\.24/.test(srcAll)
       && /if \(this\.settings\.localOcr !== false && await this\.localOcrReady\(\)\)/.test(srcAll)
       && /rows = dedupeSubtitleRows\(await this\.ocrSubtitleFrames\(src, dur, frameOpts, report\)\)/.test(srcAll)
       && /brightMaskXor\(prevHash, g\) < 0\.3/.test(srcAll)
       && /savePanelData\(link, \{ title: meta\.title, overview: splitSummary\(summary\)\.overview, transcript, source: "字幕识别" \}\);/.test(srcAll));
-    ok("N12i 播放器上只剩一个「生成笔记」按钮（无下拉箭头），另外两条走命令面板",
+    ok("[契约·结构] N12i 播放器上只剩一个「生成笔记」按钮（无下拉箭头），另外两条走命令面板",
       /this\.noteBtn = actionBtn\("生成笔记", \(\) => this\.runGenerateNote\(\)/.test(srcAll)
       && /cmd\("visual-note"/.test(srcAll)
       && /cmd\("subtitle-note"/.test(srcAll)
@@ -867,30 +877,30 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && !/vns-btn-caret/.test(srcAll));
 
     /* 生成进度：阶段 / 进度条 / 已用时，以及「点了不重复跑」的闸门 */
-    ok("N12j 状态行有进度（阶段 + 进度条 + 已用时），且跑的时候按钮禁用",
+    ok("[行为·已覆盖] N12j 状态行有进度（阶段 + 进度条 + 已用时），且跑的时候按钮禁用",
       /beginProgress\(title\) \{/.test(srcAll)
       && /updateProgress\(ev\) \{/.test(srcAll)
       && /endProgress\(text\) \{/.test(srcAll)
       && /已用 \$\{fmtTime\(secs\)\}/.test(srcAll)
       && /if \(this\._genRunning\) return;/.test(srcAll)
       && /vns-prog-fill/.test(srcAll));
-    ok("N12k 三种生成共用同一个外壳（按钮禁用 + 进度 + 收尾还原）",
+    ok("[契约·结构] N12k 三种生成共用同一个外壳（按钮禁用 + 进度 + 收尾还原）",
       /async _runNoteJob\(title, run\) \{/.test(srcAll)
       && /runGenerateNote\(\)/.test(srcAll)
       && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress\)/.test(srcAll)
       && /this\.plugin\.generateVisualNote\(this\.link, \{ player: this, onProgress \}\)/.test(srcAll)
       && /this\.plugin\.generateSubtitleNote\(this\.link, \{ player: this, onProgress \}\)/.test(srcAll));
-    ok("N12l 进度接进 importLink 的各个阶段",
+    ok("[契约·结构] N12l 进度接进 importLink 的各个阶段",
       /report\(\{ stage: "解析链接" \}\)/.test(srcAll)
       && /report\(\{ stage: "读取页面信息" \}\)/.test(srcAll)
       && /report\(\{ stage: "找平台字幕" \}\)/.test(srcAll)
       && /report\(\{ stage: "本地转录（Whisper）" \}\)/.test(srcAll)
       && /report\(\{ stage: "写入笔记" \}\)/.test(srcAll)
       && /onProgress: report \}/.test(srcAll));
-    ok("N12m 有真实百分比的两处：分段提炼与逐字稿校对",
+    ok("[契约·结构] N12m 有真实百分比的两处：分段提炼与逐字稿校对",
       /report\(\{ stage: "分段提炼", done: doneChunks, total: chunks\.length \}\)/.test(srcAll)
       && /onProgress\(\{ stage: "校对逐字稿", done: doneBatches, total: batches\.length \}\)/.test(srcAll));
-    ok("N12n 一个按钮自动挑路：探音轨 → 平台字幕 → Whisper → 字幕/画面",
+    ok("[契约·结构] N12n 一个按钮自动挑路：探音轨 → 平台字幕 → Whisper → 字幕/画面",
       /async generateNoteAuto\(link, url, player, onProgress, extra\)/.test(srcAll)
       && /const mode = String\(this\.settings\.noteMode \|\| "auto"\);/.test(srcAll)
       && /if \(mode === "transcript"\) return this\.importLink\(url, Object\.assign\(\{\}, base, \{ noteSource: "转录（手动指定）" \}\)\);/.test(srcAll)
@@ -902,51 +912,51 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /async hasAudioStream\(src\)/.test(srcAll)
       && /async probeBurnedSubtitles\(src, dur\)/.test(srcAll)
       && /Array\.isArray\(opts\.transcript\) && opts\.transcript\.length/.test(srcAll));
-    ok("N12o 自动挑路时不再重复跑转录（importLink 接受现成 transcript）",
+    ok("[契约·结构] N12o 自动挑路时不再重复跑转录（importLink 接受现成 transcript）",
       /transcript = opts\.transcript;/.test(srcAll)
       && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress\)/.test(srcAll));
 
     /* 健壮性：外部进程超时 / 限流退避 / 缓存上限 / 凭据加密 */
-    ok("N13a yt-dlp 抓字幕有超时（不然网络卡住会永久挂起）",
+    ok("[契约·结构] N13a yt-dlp 抓字幕有超时（不然网络卡住会永久挂起）",
       /await runProcess\(this\.ytDlpCmd\(\), args, tmp, 90 \* 1000\);/.test(srcAll));
-    ok("N13b 模型接口 429/5xx 会等一会儿重试一次",
+    ok("[契约·结构] N13b 模型接口 429/5xx 会等一会儿重试一次",
       /if \(\/模型接口 \(429\|500\|502\|503\|504\)\\b\/\.test\(msg\)\) \{/.test(srcAll)
       && /await new Promise\(\(r\) => setTimeout\(r, wait\)\);/.test(srcAll));
-    ok("N13c 笔记请求默认超时 180s（6000 token 在慢模型上 120s 不够）",
+    ok("[契约·结构] N13c 笔记请求默认超时 180s（6000 token 在慢模型上 120s 不够）",
       /const timeoutMs = opts\.timeoutMs \|\| 180000;/.test(srcAll));
-    ok("N13d 面板缓存有上限（超 240 个按 mtime 删到 200）",
+    ok("[契约·结构] N13d 面板缓存有上限（超 240 个按 mtime 删到 200）",
       /async prunePanelCache\(\)/.test(srcAll)
       && /if \(jsons\.length <= 240\) return;/.test(srcAll)
       && /stats\.slice\(0, stats\.length - 200\)/.test(srcAll));
-    ok("N13e 抖音 Cookie 和 API Key 一样加密落盘",
+    ok("[契约·结构] N13e 抖音 Cookie 和 API Key 一样加密落盘",
       /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader"\];/.test(srcAll)
       && /const SECRET_DROP_IF_UNSAFE = new Set\(\["llmApiKey"\]\);/.test(srcAll)
       && /data\[f\] = v;\n\s+console\.debug\("\[vns\] 拿不到系统钥匙串，Cookie 以明文落盘"/.test(srcAll));
-    ok("N13f 抽帧步长会拉大以覆盖整段（长视频不再只抽到前几分钟）",
+    ok("[契约·结构] N13f 抽帧步长会拉大以覆盖整段（长视频不再只抽到前几分钟）",
       /const step = Math\.max\(wantStep, \(Number\(dur\) \|\| 0\) \/ maxFrames\);/.test(srcAll)
       && /const wantStep = Math\.max\(0\.6, Math\.min\(4, Number\(opts\.step\)/.test(srcAll)
       && /Math\.max\(10, Math\.min\(240, Math\.ceil\(dur \/ wantStep\)\)/.test(srcAll));
-    ok("N13g 转录失败分得清「没人声」和「下载坏了」，并带出实际听到的那句",
+    ok("[契约·结构] N13g 转录失败分得清「没人声」和「下载坏了」，并带出实际听到的那句",
       /这个视频基本没有人声/.test(srcAll) && /只听到「\$\{sample\}」/.test(srcAll)
       && !/多半拿到的是占位片或广告音轨`\);/.test(srcAll)
       && /const quiet = !!\(opts && opts\.quiet\);/.test(srcAll)
       && /\{ quiet: true \}/.test(srcAll));
-    ok("N13h 视觉模型失效会给出可操作的提示（而不是读到一半才失败）",
+    ok("[契约·结构] N13h 视觉模型失效会给出可操作的提示（而不是读到一半才失败）",
       /visionModelHint\(\) \{/.test(srcAll)
       && /不在这台网关的模型列表里/.test(srcAll)
       && /const vHint = this\.visionModelHint\(\);/.test(srcAll));
 
     /* P0：入口统一到自动挑路 + 先读面板缓存 + 标注实际走的路径 */
-    ok("N14a 贴链接 / 剪贴板 / vns:// 都走 importLinkAuto（和播放器同一套挑路）",
+    ok("[契约·结构] N14a 贴链接 / 剪贴板 / vns:// 都走 importLinkAuto（和播放器同一套挑路）",
       /async importLinkAuto\(rawUrl\)/.test(srcAll)
       && /new UrlModal\(this\.app, \(u\) => this\.importLinkAuto\(u\)\)/.test(srcAll)
       && /await this\.importLinkAuto\(text\.trim\(\)\)/.test(srcAll)
       && /params\.cmd === "import" && params\.u\) \{ await this\.importLinkAuto\(params\.u\)/.test(srcAll));
-    ok("N14b 自动挑路先读面板缓存（不再每次重跑 Whisper）",
+    ok("[契约·结构] N14b 自动挑路先读面板缓存（不再每次重跑 Whisper）",
       /const cached = await this\.loadPanelData\(link\)\.catch\(\(\) => null\);/.test(srcAll)
       && /report\(\{ stage: "复用上次的转录" \}\)/.test(srcAll)
       && /noteSource: "复用缓存"/.test(srcAll));
-    ok("N14c 每条路径都标注来源，面板上显示「来自X」",
+    ok("[契约·结构] N14c 每条路径都标注来源，面板上显示「来自X」",
       /noteSource: "平台字幕"/.test(srcAll) && /noteSource: "本地转录"/.test(srcAll)
       && /noteSource: "网页正文"/.test(srcAll) && /noteSource: "本地文件"/.test(srcAll)
       && /source: "字幕识别"/.test(srcAll) && /source: "画面识别"/.test(srcAll)
@@ -954,32 +964,32 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /text: `来自\$\{data\.source\}`/.test(srcAll));
 
     /* P2：本地 OCR 抄字幕（0 token） */
-    ok("N15a 字幕转写优先本地 OCR，且没装也能退回视觉模型",
+    ok("[契约·结构] N15a 字幕转写优先本地 OCR，且没装也能退回视觉模型",
       /async localOcrReady\(\)/.test(srcAll)
       && /import rapidocr_onnxruntime/.test(srcAll)
       && /async ocrSubtitleFrames\(src, dur, opts, onProgress\)/.test(srcAll)
       && /"--ocr", "--images"/.test(srcAll)
       && /if \(rows\.length < 3\) \{\n\s+const vHint = this\.visionModelHint\(\);/.test(srcAll));
-    ok("N15b 判「画面里有没有字幕」也用本地 OCR（省掉 2–3 次视觉调用）",
+    ok("[契约·结构] N15b 判「画面里有没有字幕」也用本地 OCR（省掉 2–3 次视觉调用）",
       /const rows = await this\.ocrSubtitleFrames\(src, total, frameOpts, null\);/.test(srcAll)
       && /if \(!this\.visualModelName\(\)\) return false;/.test(srcAll));
-    ok("N15c 设置页有本地 OCR 开关与安装按钮",
+    ok("[契约·结构] N15c 设置页有本地 OCR 开关与安装按钮",
       /localOcr: true/.test(srcAll)
       && /"字幕转写优先用本地 OCR", "localOcr"/.test(srcAll)
       && /async installOcrDeps\(\)/.test(srcAll)
       && /pip", "install", "--upgrade", "rapidocr-onnxruntime"/.test(srcAll));
-    ok("N15d 抽帧支持 pathsOnly（OCR 用，不转 base64、临时目录留给调用方删）",
+    ok("[契约·结构] N15d 抽帧支持 pathsOnly（OCR 用，不转 base64、临时目录留给调用方删）",
       /frames\.push\(opts\.pathsOnly \? \{ t, path: png \}/.test(srcAll)
       && /if \(!opts\.pathsOnly\) \{/.test(srcAll));
 
     /* P1：VAD 前置探测 / 可强制生成方式 / 收藏条单条兜底 */
-    ok("N16a 桥接层先用 VAD 判有没有人声，没人声就不加载识别模型",
+    ok("[契约·桥接] N16a 桥接层先用 VAD 判有没有人声，没人声就不加载识别模型",
       /from faster_whisper\.vad import get_speech_timestamps, VadOptions/.test(pySrc)
       && /"no_speech": True/.test(pySrc)
       && /speech_sec < max\(1\.0, total_sec \* 0\.03\)/.test(pySrc)
       && /if \(parsed\.no_speech\) \{/.test(srcAll)
       && /只测到 \$\{speech\.toFixed\(1\)\}s 人声/.test(srcAll));
-    ok("N16a2 桥接层支持本地 OCR 模式（--ocr / --images）与常驻模式（--serve）",
+    ok("[契约·桥接] N16a2 桥接层支持本地 OCR 模式（--ocr / --images）与常驻模式（--serve）",
       /def ocr_dir\(paths, lang="ch", engine=None\)/.test(pySrc)
       && /ap\.add_argument\("--ocr", action="store_true"/.test(pySrc)
       && /"--images", nargs="\*"/.test(pySrc)
@@ -987,48 +997,48 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /def serve\(\)/.test(pySrc)
       && /ap\.add_argument\("--serve", action="store_true"/.test(pySrc)
       && /def get_model\(name, want, cache=None\)/.test(pySrc));
-    ok("N16b 设置里可强制生成方式（自动 / 总是转录 / 总是读画面）",
+    ok("[契约·结构] N16b 设置里可强制生成方式（自动 / 总是转录 / 总是读画面）",
       /noteMode: "auto"/.test(srcAll)
       && /selectSetting\("note", "生成方式", "noteMode"/.test(srcAll)
       && /if \(mode === "visual" && isVideo\)/.test(srcAll));
-    ok("N16c 抖音收藏单条生成可兜底到画面笔记（批量不动）",
+    ok("[契约·结构] N16c 抖音收藏单条生成可兜底到画面笔记（批量不动）",
       /favSmartRoute: false/.test(srcAll)
       && /opts\.smart === true && this\.settings\.favSmartRoute === true/.test(srcAll)
       && /smart: true,   \/\/ 单条生成/.test(srcAll)
       && /"转录不到人声时改读画面"/.test(srcAll));
 
     /* 收尾优化：OCR 单进程（实测并行更慢）/ 空白帧跳过 / 进度独立存 / 缓存键 / 本地 OCR 复用 */
-    ok("N17a 本地 OCR 固定一次调用（实测拆多进程反而慢 58%）",
+    ok("[契约·结构] N17a 本地 OCR 固定一次调用（实测拆多进程反而慢 58%）",
       /const rows = await this\.runOcrBatch\(frames\.map\(\(f\) => f\.path\), report\);/.test(srcAll)
       && /实测：拆成多进程反而更慢/.test(srcAll)
       && !/const shards = Math\.max/.test(srcAll));
-    ok("N17b 纯色字幕帧直接跳过，不浪费 OCR",
+    ok("[契约·结构] N17b 纯色字幕帧直接跳过，不浪费 OCR",
       /if \(g\.length && hi - lo < 32\) \{/.test(srcAll));
-    ok("N17c 播放位置单独存 .vns/play-progress.json（不再每 5 秒重写 data.json）",
+    ok("[契约·结构] N17c 播放位置单独存 .vns/play-progress.json（不再每 5 秒重写 data.json）",
       /progressFilePath\(\) \{ return "\.vns\/play-progress\.json"; \}/.test(srcAll)
       && /async ensureProgressLoaded\(\)/.test(srcAll)
       && /this\._progressTimer = setTimeout\(\(\) => \{ this\.flushProgress\(\)/.test(srcAll)
       && /const all = this\._progress \|\| this\.settings\.playProgress \|\| \{\};/.test(srcAll)
       && !/all\[key\] = \{ t: Math\.floor\(t\)[\s\S]{0,200}await this\.saveSettings\(\)/.test(srcAll));
-    ok("N17d 摘要缓存键含深度笔记开关",
+    ok("[契约·结构] N17d 摘要缓存键含深度笔记开关",
       /const deep = settings\.deepNotes !== false \? 1 : 0;/.test(srcAll)
       && /cheapModel\(settings, ""\), custom, deep,/.test(srcAll));
-    ok("N17e 图片 / PDF OCR 先试本地 OCR，读不出才用视觉模型",
+    ok("[契约·结构] N17e 图片 / PDF OCR 先试本地 OCR，读不出才用视觉模型",
       /async ocrDataUrlLocal\(b64\)/.test(srcAll)
       && /let md = await this\.ocrDataUrlLocal\(b64\);/.test(srcAll)
       && /let text = await this\.plugin\.ocrDataUrlLocal\(b64\);/.test(srcAll));
-    ok("N17f 画面笔记只保留要落库那几张的 base64",
+    ok("[契约·结构] N17f 画面笔记只保留要落库那几张的 base64",
       /b64: picks\.has\(i\) \? fr\.b64 : ""/.test(srcAll)
       && /frames\[i\] = null;/.test(srcAll));
 
     /* 常驻 worker：模型只加载一次 */
-    ok("N18a 常驻 worker：转录与 OCR 都优先复用它，失败退回一次性进程",
+    ok("[契约·结构] N18a 常驻 worker：转录与 OCR 都优先复用它，失败退回一次性进程",
       /async ensureAsrWorker\(\)/.test(srcAll)
       && /async asrWorkerCall\(req, timeoutMs\)/.test(srcAll)
       && /const viaWorker = await this\.asrWorkerCall\(workerReq, 30 \* 60 \* 1000\);/.test(srcAll)
       && /const viaWorker = await this\.asrWorkerCall\(\{ cmd: "ocr", images: paths \}/.test(srcAll)
       && /async finishAsrPayload\(parsed, link, onProgress, quiet\)/.test(srcAll));
-    ok("N18b worker 生命周期：空闲 10 分钟收掉、卸载时收掉、超时重启",
+    ok("[契约·结构] N18b worker 生命周期：空闲 10 分钟收掉、卸载时收掉、超时重启",
       /touchAsrWorkerIdle\(\) \{/.test(srcAll)
       && /setTimeout\(\(\) => \{ this\.stopAsrWorker\(\); \}, 10 \* 60 \* 1000\)/.test(srcAll)
       && /try \{ this\.stopAsrWorker\(\); \} catch \(e\) \{ \/\* ignore \*\/ \}/.test(srcAll)
@@ -1040,30 +1050,38 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     const W = 320 * 62;
     const strip = (seed) => { const b = Buffer.alloc(W, 60); for (let i = 0; i < 400; i += 1) b[(i * 997 + seed * 7919) % W] = 255; return b; };
     const stripA = strip(1), stripB = Buffer.from(stripA), stripC = strip(2);
-    ok("O1a 字幕条：同一句（微小差异）→ 差异比例低", bx(stripA, stripB) < 0.05, String(bx(stripA, stripB)));
-    ok("O1b 字幕条：换了字幕 → 差异比例高", bx(stripA, stripC) > 0.5, String(bx(stripA, stripC)));
-    ok("O1c 字幕条：没有亮像素 / 长度不一致 → 当作「不同」", bx(Buffer.alloc(W, 0), Buffer.alloc(W, 0)) === 0 && bx(null, stripA) === 1 && bx(Buffer.alloc(10, 255), stripA) === 1);
+    ok("[契约·结构] O1a 字幕条：同一句（微小差异）→ 差异比例低", bx(stripA, stripB) < 0.05, String(bx(stripA, stripB)));
+    ok("[契约·结构] O1b 字幕条：换了字幕 → 差异比例高", bx(stripA, stripC) > 0.5, String(bx(stripA, stripC)));
+    ok("[契约·结构] O1c 字幕条：没有亮像素 / 长度不一致 → 当作「不同」", bx(Buffer.alloc(W, 0), Buffer.alloc(W, 0)) === 0 && bx(null, stripA) === 1 && bx(Buffer.alloc(10, 255), stripA) === 1);
 
     const pick = new Function(`function fmtTime(s){return "[" + s + "]";}\n${sliceFn("pickRelevantTranscript")}\nreturn pickRelevantTranscript;`)();
     const rows = [[0, "开场白"], [10, "讲一下缓存怎么命中"], [20, "缓存失效的几种情况"], [30, "别的 unrelated"], [40, "结尾"]];
     const picked = pick(rows, "缓存什么时候失效");
     // 关键词：缓存 / 失效（「什么」「时候」被滤掉）。只有第 20 行同时命中 2 个 → 命中；
     // 带前后各一行上下文 → 10/20/30。第 10 行只有「缓存」1 个词，不算命中，只作为上下文出现
-    ok("O6a 提问：命中 ≥2 个关键词的行才算相关，并带上下各一行；疑问词不算关键词",
+    ok("[契约·结构] O6a 提问：命中 ≥2 个关键词的行才算相关，并带上下各一行；疑问词不算关键词",
       ["[10]", "[20]", "[30]"].every((t) => picked.includes(t)) && !picked.includes("[0]") && !picked.includes("[40]"), picked);
-    ok("O6b 提问：一个词都不命中 → 返回空（调用方退回截断）", pick(rows, "xyzabc") === "");
-    ok("O6c 提问：只有单个 2 字词碰巧撞上不算相关", pick(rows, "别的呢") === "");
+    ok("[契约·结构] O6b 提问：一个词都不命中 → 返回空（调用方退回截断）", pick(rows, "xyzabc") === "");
+    ok("[契约·结构] O6c 提问：只有单个 2 字词碰巧撞上不算相关", pick(rows, "别的呢") === "");
 
     const mig = new Function(`${(src.match(/\/\/ 1\.2\.2 之前的内置模板[\s\S]*?const OLD_PROMPT_TAIL = [^\n]*\n/) || [""])[0]}${sliceFn("migratePromptTemplates")}\nreturn migratePromptTemplates;`)();
     const oldTpl = "请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：\n## 概要\n3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。\n## 章节\n3-8 行，每行 `- [mm:ss] 小标题 — 一句话说明这一段讲了什么`，时间必须取自材料里出现过的 [mm:ss]，不要编造。\n## 要点\n6-10 条，每条 1-2 句，写具体观点/步骤/数字/结论，禁止「介绍了…」这类空话；每条以 [mm:ss] 开头，时间只能取自材料。\n## 概念\n2-6 行，每行 `- **术语**：一句话解释`（材料里出现的工具、方法、专有名词）。\n## 金句\n1-4 行，每行 `> 原话`（值得原样保留的判断或结论，必须是材料里的原话）。";
     const s1 = { promptDeep: oldTpl, promptDeepArticle: "" };
-    ok("O8a 模板迁移：设置里存的是旧内置模板（已删行动清单）→ 清空改用新模板", mig(s1) === true && s1.promptDeep === "" && s1.promptMerged === true);
+    ok("[契约·结构] O8a 模板迁移：设置里存的是旧内置模板（已删行动清单）→ 清空改用新模板", mig(s1) === true && s1.promptDeep === "" && s1.promptMerged === true);
     const s2 = { promptDeep: oldTpl + "\n## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。" };
-    ok("O8b 模板迁移：带行动清单的旧内置模板同样被替换", mig(s2) === true && s2.promptDeep === "");
+    ok("[契约·结构] O8b 模板迁移：带行动清单的旧内置模板同样被替换", mig(s2) === true && s2.promptDeep === "");
     const s3 = { promptDeep: oldTpl.replace("3-5 句", "自定义的 7 句") };
-    ok("O8c 模板迁移：用户自己改过的模板原样保留", mig(s3) === false && /自定义的 7 句/.test(s3.promptDeep));
-    ok("O8d 新内置模板不再有章节 / 行动清单", !/## 章节|## 行动清单/.test((src.match(/const DEFAULT_PROMPT_DEEP_TS =[\s\S]*?;/) || [""])[0] + (src.match(/const DEFAULT_PROMPT_DEEP_ARTICLE =[\s\S]*?;/) || [""])[0]));
-    ok("O8e 笔记正文：行动清单小节不再写出", !/sec\.get\("行动清单"/.test(srcAll) && !/body\.push\("## 行动清单"/.test(srcAll));
+    ok("[契约·结构] O8c 模板迁移：用户自己改过的模板原样保留", mig(s3) === false && /自定义的 7 句/.test(s3.promptDeep));
+    ok("[契约·结构] O8d 新内置模板不再有章节 / 行动清单", !/## 章节|## 行动清单/.test((src.match(/const DEFAULT_PROMPT_DEEP_TS =[\s\S]*?;/) || [""])[0] + (src.match(/const DEFAULT_PROMPT_DEEP_ARTICLE =[\s\S]*?;/) || [""])[0]));
+    ok("[契约·结构] O8e 笔记正文：行动清单小节不再写出", !/sec\.get\("行动清单"/.test(srcAll) && !/body\.push\("## 行动清单"/.test(srcAll));
+  }
+
+
+  /* ---------------- 断言分类守卫 ---------------- */
+  {
+    const names = [...src.matchAll(/ok\("([^"]*)"/g)].map((m) => m[1]);
+    const untagged = names.filter((n) => !/^\[(契约|行为)[^\]]*\]/.test(n));
+    ok("[契约·结构] 所有断言都带分类标签（新加的测试请进 behavior.cjs）", untagged.length === 0, untagged.slice(0, 5).join(" / "));
   }
 
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }

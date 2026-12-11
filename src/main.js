@@ -8193,7 +8193,7 @@ display() {
       + "也可以贴网盘在线播放时地址栏的链接，存进笔记 source；关闭则一律用内嵌浏览器里的百度播放器。");
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放） ----------
-    sub("play", "PDF 与阅读器", "");    new Setting(sec("play")).setName("PDF 打开方式")
+    sub("play", "PDF 与阅读器", "这两项配一次就不用再动", { fold: true });    new Setting(sec("play")).setName("PDF 打开方式")
       .setDesc("")
       .addDropdown((d) => d
         .addOption("embedded", "内置阅读器（推荐）")
@@ -8214,7 +8214,7 @@ display() {
           s.pdfColor = v === "noicc" ? "noicc" : "auto";
           await this.plugin.saveSettings();
         }));
-    sub("play", "阅读器", "");
+    sub("play", "阅读器", "字号 / 宽度 / 网页阅读模式", { fold: true });
     text("play", "阅读器正文字号", "readerFontSize", "", "15");
     text("play", "阅读器正文宽度", "readerWidth", "", "760");
     new Setting(sec("play")).setName("网页阅读视图")
@@ -8226,7 +8226,8 @@ display() {
         .onChange(async (v) => { s.readerMode = v === "page" ? "page" : "body"; await this.plugin.saveSettings(); }));
 
     // ---------- ③ 转录与环境 ----------
-    const asrGroup = sub("asr", "环境体检", "");
+    // 体检面板是排障用的：默认收起，页面短一截；首次安装 / 转录报错时点开即可
+    const asrGroup = sub("asr", "环境体检与安装", "首次使用、或转录/下载报错时点开", { fold: true });
     // 体检面板内联回设置页：每行体检项可折叠展开，展开就地构建相关设置项
     const foldContent = {
       // yt-dlp 行：路径 + 优先字幕语言
@@ -8512,7 +8513,7 @@ display() {
       new Notice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
     };
     // 使用习惯统计：原来塞在「笔记与目录」分区，和目录/播放器混在一起，挪到这里
-    sub("help", "使用习惯统计", "习惯笔记存到哪里在「笔记 → 收件箱目录」的展开区里设置");
+    sub("help", "使用习惯统计", "习惯笔记存到哪里在「笔记 → 收件箱目录」的展开区里设置", { fold: true });
     toggle("help", "记录使用习惯", "habitEnabled", "");
     const habitModel = s.magpieEnabled
       ? `${s.magpieModel || "auto/deepseek-v4.1-flash"}（magpie 路由）`
