@@ -7050,7 +7050,9 @@ class DouyinFavGalleryModal extends Modal {
     if (!list.length) return;
     const head = this.failEl.createDiv({ cls: "vns-fav-fail-head" });
     head.createEl("span", { cls: "vns-fav-fail-title", text: `${list.length} 条没生成成功` });
-    const retryAll = head.createEl("button", { text: "重试失败项", cls: "mod-cta" });
+    const retryLight = head.createEl("button", { text: "全部换轻量重试", cls: "mod-cta" });
+    retryLight.onclick = () => this.retryFailed("light");
+    const retryAll = head.createEl("button", { text: "重试失败项" });
     retryAll.onclick = () => this.retryFailed();
     const dismiss = head.createEl("button", { text: "知道了" });
     dismiss.onclick = () => { this.failed = null; this.renderFailed(); };
@@ -7062,8 +7064,15 @@ class DouyinFavGalleryModal extends Modal {
   }
 
   /** 重试失败项：把失败 id 放回选中集，再跑一遍批量 */
-  async retryFailed() {
+  async retryFailed(forceMode) {
     if (this.busy || !this.failed || !this.failed.length) return;
+    // 降级重试：多数失败卡在「下载视频 / 转录」，换轻量模式（只取文案+封面）往往就过了
+    if (forceMode === "light" && this.mode !== "light") {
+      this.mode = "light";
+      try { this.plugin.settings.favMode = "light"; this.plugin.saveSettings(); } catch (e) { /* ignore */ }
+      if (this.filterSel) this.filterSel.value = "mode:light";
+      new Notice("已切到轻量模式：只取文案和封面，几秒就有结果", 5000);
+    }
     const ids = new Set(this.failed.map((f) => f.id).filter(Boolean));
     this.failed = null;
     if (!ids.size) { this.renderFailed(); return; }
