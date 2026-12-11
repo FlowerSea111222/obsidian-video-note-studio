@@ -6060,6 +6060,51 @@ class DouyinFavSyncModal extends Modal {
 
 /* ============================ 抖音收藏浏览（卡片墙选片） ============================ */
 
+/* 1.5.0：第一次用的人只需要三步——模型、登录、试一条。列表式向导，做完一步打个勾 */
+class VnsOnboardingModal extends Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+
+  onOpen() {
+    try { this.modalEl.addClass("vns-onb-modal"); } catch (e) { /* ignore */ }
+    this.render();
+  }
+
+  render() {
+    const c = this.contentEl;
+    c.empty();
+    const s = this.plugin.settings;
+    const hasModel = !!(String(s.llmEndpoint || "").trim() && String(s.llmModel || "").trim());
+    const hasLogin = this.plugin.hasDouyinLogin();
+    c.createEl("h2", { cls: "vns-help-title", text: "三步开始用" });
+    c.createDiv({ cls: "vns-mset-lead", text: "只用做一次。做完这页就可以关掉——以后从左侧书签图标或命令「抖音收藏：打开选片界面」进入。" });
+    const list = c.createDiv({ cls: "vns-onb-list" });
+    const row = (done, title, desc, btn, fn) => {
+      const r = list.createDiv({ cls: "vns-onb-row" + (done ? " is-done" : "") });
+      r.createDiv({ cls: "vns-onb-tick", text: done ? "✓" : "" });
+      const b = r.createDiv({ cls: "vns-onb-main" });
+      b.createDiv({ cls: "vns-onb-title", text: title });
+      b.createDiv({ cls: "vns-onb-desc", text: desc });
+      if (btn) {
+        const bt = b.createEl("button", { cls: "mod-cta vns-onb-btn", text: btn });
+        bt.onclick = async () => { try { await fn(); } finally { this.render(); } };
+      }
+    };
+    row(hasModel, "① 填好模型", hasModel ? `已配置：${s.llmModel}` : "随便填一个能用的地址+Key+模型名（DeepSeek / OpenAI / 本机都行）。填错会红字告诉你怎么改。", hasModel ? "改一下" : "去填模型", () => new VnsModelSetupModal(this.app, this.plugin).open());
+    row(hasLogin, "② 登录一次", hasLogin ? "已保存登录态，之后自动复用。" : "手机扫码，一次就行；过期了插件会提醒你重登。", hasLogin ? "重新登录" : "打开登录", () => this.plugin.openFavGallery && this.plugin.openFavGallery({ relogin: true }));
+    row(false, "③ 试生成一条", "进收藏页挑一条视频，点「生成」看笔记长什么样（15 秒到 2 分钟）。", "去挑一条", () => { this.close(); this.plugin.openFavGallery && this.plugin.openFavGallery(); });
+    const foot = c.createDiv({ cls: "vns-mset-actions" });
+    const close = foot.createEl("button", { text: "知道了" });
+    close.onclick = () => this.close();
+    const help = foot.createEl("button", { text: "遇到问题？" });
+    help.onclick = () => { this.close(); new VnsHelpModal(this.app, this.plugin).open(); };
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 /* 提示词模板：把「设置里那两个大文本框」搬到专门的面板里，带恢复内置 */
 class VnsTemplateModal extends Modal {
   constructor(app, plugin) {
@@ -6752,7 +6797,10 @@ class DouyinFavGalleryModal extends Modal {
       }
       if (!res || !res.ok) {
         const msg = (res && (res.err || res.status)) || "未知错误";
-        if (res && res.blocked) this.setStatus("抖音风控拦了一次，等 20 秒自动重试…");
+        if (res && res.blocked) {
+          this.plugin.notifyDouyinExpired("同步收藏被 403 拦截");
+          this.setStatus("抖音风控拦了一次，等 20 秒自动重试…（如果一直这样，多半是登录过期，点提示重新登录）");
+        }
         else this.setStatus(`读取${inFolder ? `「${this.sourceName}」` : ""}失败：${msg}（可点「连接抖音 / 登录」重新登录后刷新）`);
         if (res && res.blocked) {
           await new Promise((r) => setTimeout(r, 20000));
@@ -6763,6 +6811,9 @@ class DouyinFavGalleryModal extends Modal {
         }
         if (inFolder && !this.items.length) {
           this.setStatus(`没能读到「${this.sourceName}」里的视频：${msg}。为避免把别的收藏夹混进来，不再从页面抓取——点「加载更多」重试，或先点「连接抖音 / 登录」后回到这里刷新。`);
+        } else if (!inFolder && res && res.blocked) {
+          this.plugin.notifyDouyinExpired("收藏列表被 403 拦截");
+          this.setStatus("抓收藏被抖音挡回了：多半是登录过期。点右上「连接抖音 / 登录」重新扫码，成功后回到这里点「刷新列表」。");
         } else if (inFolder && this._cacheShown && this.items.length) {
           this.setStatus(`刷新「${this.sourceName}」失败：${msg}｜先显示上次的缓存（${Math.max(1, Math.round((Date.now() - (this.cachedAt || 0)) / 60000))} 分钟前），点「加载更多」重试`);
         }
@@ -9981,6 +10032,7 @@ class VideoNoteStudio extends Plugin {
     cmd("open-fav-hub", "我的收藏：打开选片界面（抖音 / B站）", () => this.openFavHub());
     cmd("open-fav-gallery", "抖音收藏：打开选片界面", () => this.openFavGallery());
     cmd("vns-help", "使用帮助 / 更多功能", () => this.openHelp());
+    cmd("vns-onboarding", "三步开始用（模型 / 登录 / 试一条）", () => new VnsOnboardingModal(this.app, this).open());
     cmd("vns-templates", "高级 · 编辑提示词模板（决定笔记长什么样）", () => new VnsTemplateModal(this.app, this).open());
     cmd("open-bili-fav", "B站收藏夹：打开选片界面", () => this.openBiliFav());
     cmd("upgrade-douyin-notes", "高级 · 抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
@@ -9996,7 +10048,11 @@ class VideoNoteStudio extends Plugin {
       // 全新安装：第一次打开弹一次欢迎页（老用户 loadSettings 已把 onboarded 置真）
       if (this.settings.onboarded === false) {
         setTimeout(() => {
+          // 1.5.0：欢迎页之后紧接着给三步向导（模型 / 登录 / 试一条），比长长的介绍页好使
           try { new VnsWelcomeModal(this.app, this).open(); } catch (e) { console.debug("[vns] 欢迎页失败", e); }
+          setTimeout(() => {
+            try { new VnsOnboardingModal(this.app, this).open(); } catch (e) { console.debug("[vns] 向导失败", e); }
+          }, 1200);
         }, 1800);
       }
       // 稍等启动稳定后预热收藏页：等用户真去点选片时，页面已经登录好了
@@ -13377,12 +13433,18 @@ class VideoNoteStudio extends Plugin {
 
 
   /** 打开「抖音收藏」卡片墙：自己挑片生成笔记 */
-  async openFavGallery() {
+  async openFavGallery(opts) {
     this.warmFavWebviews();
     if (this._galleryModal) { try { this._galleryModal.close(); } catch (e) { /* ignore */ } }
     const modal = new DouyinFavGalleryModal(this.app, this);
     this._galleryModal = modal;
     modal.open();
+    // 1.5.0：从「登录过期」提示点进来时，直接替用户把登录窗口开起来
+    if (opts && opts.relogin) {
+      setTimeout(() => {
+        try { modal.loginFromGallery && modal.loginFromGallery(); } catch (e) { /* ignore */ }
+      }, 400);
+    }
     return modal;
   }
 
@@ -14519,6 +14581,23 @@ class VideoNoteStudio extends Plugin {
 
   /** 抖音是否已登录（收藏夹 / 直链都靠这个 Cookie） */
   hasDouyinLogin() { return !!(String(this.settings.douyinCookieHeader || "").trim()); }
+
+  /** 1.5.0：抓抖音被 403/风控挡回时，主动告诉用户「登录大概率过期了」，而不是让人对着空列表猜 */
+  notifyDouyinExpired(reason) {
+    const now = Date.now();
+    if (now - (this._dyExpiredAt || 0) < 10 * 60 * 1000) return;
+    this._dyExpiredAt = now;
+    const who = this.hasDouyinLogin() ? "抖音登录可能过期了" : "还没登录抖音";
+    const why = reason ? `（${String(reason).slice(0, 60)}）` : "";
+    const n = new Notice(`${who}${why}：抓取被挡回。点这条提示重新登录，登录后不用重启。`, 15000);
+    try {
+      n.messageEl.style.cursor = "pointer";
+      n.messageEl.onclick = () => {
+        this.openFavGallery && this.openFavGallery({ relogin: true });
+        n.hide();
+      };
+    } catch (e) { /* Notice 结构变了也不影响主流程 */ }
+  }
 
   /**
    * 状态栏进度：text 为空就收起，点整条执行 onClick（默认打开播放器）。
