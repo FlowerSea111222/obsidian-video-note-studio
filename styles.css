@@ -2866,3 +2866,56 @@ select.vns-model-select option { text-align: center; }
 .vns-settings .vns-platform-fold .setting-item-description { text-wrap: pretty; }
 /* 数字输入框统一宽度：否则「每次同步条数」的单框和「翻页间隔」的两个并排框宽窄不一 */
 .vns-settings .vns-platform-fold .setting-item-control input[type="text"] { width: 120px; }
+
+/* ===== 1.4.0 上手与效率 ===== */
+
+/* 状态栏进度：平时隐藏，生成时出现 */
+.vns-statusbar { cursor: pointer; font-variant-numeric: tabular-nums; }
+
+/* 模型配置弹窗 */
+.vns-mset-modal { max-width: 560px; }
+.vns-mset-title { margin: 2px 0 6px; font-size: 1.15em; }
+.vns-mset-lead { color: var(--text-muted); font-size: 0.9em; line-height: 1.55; margin-bottom: 14px; }
+.vns-mset-list { display: grid; gap: 8px; margin-bottom: 12px; }
+.vns-mset-card {
+  border: 1px solid var(--background-modifier-border); border-radius: 8px;
+  padding: 9px 12px; cursor: pointer; transition: border-color 0.12s ease, background 0.12s ease;
+}
+.vns-mset-card:hover { border-color: var(--interactive-accent); }
+.vns-mset-card.is-on { border-color: var(--interactive-accent); background: var(--background-modifier-hover); }
+.vns-mset-card-head { display: flex; align-items: center; gap: 8px; }
+.vns-mset-card-name { font-weight: 600; }
+.vns-mset-card-tag { font-size: 0.72em; color: var(--text-on-accent); background: var(--interactive-accent); border-radius: 999px; padding: 1px 7px; }
+.vns-mset-card-model { color: var(--text-faint); font-size: 0.82em; margin-top: 2px; }
+.vns-mset-key { margin-bottom: 10px; }
+.vns-mset-key.is-hidden { display: none; }
+.vns-mset-key-label { font-size: 0.85em; color: var(--text-muted); margin-bottom: 4px; }
+.vns-mset-input { width: 100%; }
+.vns-mset-tip { font-size: 0.82em; color: var(--text-faint); margin-bottom: 8px; }
+.vns-mset-status { min-height: 1.4em; font-size: 0.86em; margin: 4px 0 10px; }
+.vns-mset-status.is-ok { color: var(--text-success); }
+.vns-mset-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* 预览弹窗 */
+.vns-preview-modal { max-width: 720px; }
+.vns-preview { display: grid; grid-template-columns: 260px 1fr; gap: 16px; }
+.vns-preview-shot { position: relative; background: var(--background-secondary); border-radius: 8px; overflow: hidden; min-height: 150px; }
+.vns-preview-shot img { width: 100%; display: block; }
+.vns-preview-title { margin: 2px 0 8px; font-size: 1.05em; line-height: 1.4; }
+.vns-preview-meta { color: var(--text-muted); font-size: 0.86em; margin-bottom: 6px; }
+.vns-preview-done { color: var(--text-success); font-size: 0.85em; margin-bottom: 10px; }
+.vns-preview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.vns-preview-tip { color: var(--text-faint); font-size: 0.8em; }
+
+/* 帮助弹窗 */
+.vns-help-modal { max-width: 620px; }
+.vns-help-title { margin: 2px 0 12px; font-size: 1.15em; }
+.vns-help-sec { margin-bottom: 14px; }
+.vns-help-sec-title { font-weight: 600; margin-bottom: 5px; }
+.vns-help-sec-line { color: var(--text-muted); font-size: 0.88em; line-height: 1.6; padding-left: 10px; text-indent: -10px; }
+.vns-help-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.vns-help-foot { color: var(--text-faint); font-size: 0.8em; margin-top: 10px; }
+
+/* 图标按钮强调态（未登录时「登录抖音」） */
+.vns-fav-icon-btn.is-accent { color: var(--interactive-accent); }
+.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }

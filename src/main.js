@@ -3210,7 +3210,8 @@ const DEFAULT_SETTINGS = {
   wvVolume: 1,
   douyinCookieHeader: "",
   douyinCookieAt: 0,
-  favFolder: "",   // 抖音收藏笔记的父目录；空 = 库根目录，收藏夹分类名直接作为一级目录
+  favFolder: "",
+  favFolderChosen: false,   // 首次进收藏页是否已经做过「笔记放哪」的选择   // 抖音收藏笔记的父目录；空 = 库根目录，收藏夹分类名直接作为一级目录
   biliFavFolder: "",   // B站收藏笔记目录；空 = <favFolder>/B站收藏/<夹名>/
   favGuessFolder: true,   // 「全部收藏」里选中的视频，尽量反查它属于哪个收藏夹
   favAttachFolder: "抖音收藏/附件",
@@ -5708,17 +5709,34 @@ class VideoPlayerView extends ItemView {
     this._genRunning = true;
     const btn = this.noteBtn;
     if (btn) btn.disabled = true;
+    const startedAt = Date.now();
+    const tot0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
     this.beginProgress(title);
+    this.plugin.setStatusBar(`${title}中…（可切到别的笔记，进度在底部状态栏）`, () => {
+      try { this.app.workspace.revealLeaf(this.leaf); } catch (e) { /* ignore */ }
+    });
     try {
-      const file = await run((ev) => this.updateProgress(ev));
-      if (file && file.path) this.notePath = file.path;
-      this.endProgress(file && file.path ? `已生成笔记：${file.path}` : "没有生成笔记（链接无效或内容为空）");
+      const file = await run((ev) => {
+        this.updateProgress(ev);
+        const stage = (ev && (ev.stage || ev.message)) || "处理中";
+        const pct = ev && ev.total ? ` ${Math.min(100, Math.round(((ev.done || 0) * 100) / ev.total))}%` : "";
+        this.plugin.setStatusBar(`${title}中 · ${stage}${pct}`);
+      });
+      if (file && file.path) {
+        this.notePath = file.path;
+        this.endProgress(`笔记生成好了：${file.path}`);
+        await this.plugin.stampNoteCost(file.path, startedAt, tot0);
+        new Notice(`笔记生成好了：${file.path}\n（本次用时写在笔记顶部）`, 7000);
+      } else {
+        this.endProgress("没能生成笔记：先确认链接能打开、抖音已登录，再试一次");
+      }
     } catch (e) {
       const msg = (e && e.message) || String(e);
-      this.endProgress(`${title}失败：${msg}`);
-      new Notice(`${title}失败：${msg}`, 10000);
+      this.endProgress(`${title}没成：${msg}`);
+      new Notice(`${title}没成：${msg}\n下一步：点底部状态栏回到播放器重试，或者把模式切成「轻量」再试一次。`, 12000);
     } finally {
       this._genRunning = false;
+      this.plugin.setStatusBar("");
       if (btn) btn.disabled = false;
     }
   }
@@ -6042,6 +6060,114 @@ class DouyinFavSyncModal extends Modal {
 
 /* ============================ 抖音收藏浏览（卡片墙选片） ============================ */
 
+/* 使用帮助：说人话的四个问题 + 「更多功能」抽屉 */
+class VnsHelpModal extends Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+
+  onOpen() {
+    try { this.modalEl.addClass("vns-help-modal"); } catch (e) { /* ignore */ }
+    const c = this.contentEl;
+    c.createEl("h2", { cls: "vns-help-title", text: "怎么用（1 分钟看完）" });
+    const sec = (title, lines) => {
+      const wrap = c.createDiv({ cls: "vns-help-sec" });
+      wrap.createDiv({ cls: "vns-help-sec-title", text: title });
+      for (const line of lines) wrap.createDiv({ cls: "vns-help-sec-line", text: line });
+    };
+    sec("① 生成一篇笔记", [
+      "打开抖音/B站 视频 → 右侧播放器点「生成笔记」，等 1～3 分钟，笔记会自己出现在「抖音收藏」或「视频笔记」目录。",
+      "在「我的收藏」里：点一张卡片是预览，点「生成笔记」就生成；双击卡片直接生成。",
+      "生成完，笔记顶部会写「本次生成：用时多久 · 花了多少 token」，不用猜。",
+    ]);
+    sec("② 登录一次，之后免登录", [
+      "抖音：点顶栏「登录抖音」→ 弹窗里扫码 → 停在首页即自动登录，窗口自己关掉。",
+      "B站：在设置里配对一次 Cookie；过期会提示重新登录。",
+    ]);
+    sec("③ 失败了看哪里", [
+      "底部状态栏显示进行到哪一步；弹窗会写清原因和下一步该点什么。",
+      "「没配模型」→ 自动弹出配置框，选一家、粘 Key，30 秒搞定。",
+      "「取不到直链」→ 确认这条视频能在抖音正常播放；连续失败就切「轻量」模式。",
+    ]);
+    const more = c.createDiv({ cls: "vns-help-more" });
+    more.createDiv({ cls: "vns-help-sec-title", text: "④ 更多功能" });
+    const grid = more.createDiv({ cls: "vns-help-actions" });
+    const act = (label, fn, primary) => {
+      const b = grid.createEl("button", { cls: primary ? "mod-cta" : "", text: label });
+      b.onclick = () => { this.close(); Promise.resolve().then(fn).catch((e) => new Notice(String((e && e.message) || e), 8000)); };
+    };
+    act("打开「我的收藏」", () => this.plugin.openFavHub(), true);
+    act("同步抖音收藏", () => this.plugin.openFavSync());
+    act("打开播放器", () => this.plugin.openPlayer());
+    act("下载中心", () => this.plugin.openDownloadCenter());
+    act("B站收藏夹", () => this.plugin.openBiliFav && this.plugin.openBiliFav());
+    c.createDiv({ cls: "vns-help-foot", text: "不常用的动作（诊断、Cookie、拆书、Anki 导出等）在命令面板里，名字以「高级 ·」开头。" });
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+/* 收藏卡片预览：看一眼封面和标题，再决定「播放」还是「生成笔记」 */
+class VnsFavPreviewModal extends Modal {
+  constructor(app, plugin, item, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.item = item || {};
+    this.opts = opts || {};
+  }
+
+  onOpen() {
+    try { this.modalEl.addClass("vns-preview-modal"); } catch (e) { /* ignore */ }
+    const c = this.contentEl;
+    const it = this.item;
+    const id = String(it.id || "");
+    const local = this.plugin.coverLocalPath(id);
+    const src = local ? this.app.vault.adapter.getResourcePath(local) : this.plugin.favCoverUrl(it);
+    const wrap = c.createDiv({ cls: "vns-preview" });
+    const shot = wrap.createDiv({ cls: "vns-preview-shot" });
+    if (src) {
+      const img = shot.createEl("img", { attr: { src: src, alt: "" } });
+      img.onerror = () => { const r = this.plugin.favCoverUrl(it); if (r && r !== src) img.src = r; };
+    } else shot.addClass("is-broken");
+    if (it.dur) shot.createSpan({ cls: "vns-fav-dur", text: fmtTime(it.dur) });
+
+    const side = wrap.createDiv({ cls: "vns-preview-side" });
+    side.createEl("h3", { cls: "vns-preview-title", text: this.plugin.favTitle(it) || id });
+    const meta = side.createDiv({ cls: "vns-preview-meta" });
+    meta.createSpan({ text: `@${it.author || "抖音"}` });
+    if (it.digg) meta.createSpan({ text: ` · 赞 ${this.plugin.favNum(it.digg)}` });
+    if (it.comment) meta.createSpan({ text: ` · 评 ${this.plugin.favNum(it.comment)}` });
+    if (it.type === "image") meta.createSpan({ text: " · 图文" });
+    if (this.opts.done) side.createDiv({ cls: "vns-preview-done", text: "这篇已经生成过笔记了" });
+
+    const actions = side.createDiv({ cls: "vns-preview-actions" });
+    const playBtn = actions.createEl("button", { text: "播放视频" });
+    playBtn.onclick = () => { this.close(); this.plugin.playVideoUrl(`https://www.douyin.com/video/${id}`); };
+    if (this.opts.done) {
+      const openBtn = actions.createEl("button", { cls: "mod-cta", text: "打开笔记" });
+      openBtn.onclick = () => { this.close(); if (this.opts.onOpenNote) this.opts.onOpenNote(this.opts.done); };
+    }
+    const genBtn = actions.createEl("button", { cls: this.opts.done ? "" : "mod-cta", text: this.opts.done ? "重新生成" : "生成笔记" });
+    genBtn.onclick = async () => {
+      genBtn.disabled = true;
+      genBtn.setText("已开始，进度看状态行…");
+      try {
+        if (this.opts.onGenerate) await this.opts.onGenerate();
+        new Notice("生成任务已开始：进度会显示在底部状态栏", 5000);
+        this.close();
+      } catch (e) {
+        genBtn.disabled = false;
+        genBtn.setText("生成笔记");
+        new Notice(`没能开始：${(e && e.message) || e}`, 8000);
+      }
+    };
+    side.createDiv({ cls: "vns-preview-tip", text: "双击卡片可以直接生成；勾选多张可以批量生成。" });
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 class DouyinFavGalleryModal extends Modal {
   constructor(app, plugin) {
     super(app);
@@ -6163,6 +6289,10 @@ class DouyinFavGalleryModal extends Modal {
     this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
     this.fillFolderSel();
     this.folderSel.onchange = () => this.switchSource(this.folderSel.value);
+    const helpBtn = tools.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "使用帮助" } });
+    setIcon(helpBtn, "help-circle");
+    helpBtn.title = "使用帮助 / 更多功能";
+    helpBtn.onclick = () => this.plugin.openHelp();
     this.genBtn = tools.createEl("button", { cls: "mod-cta", text: "生成笔记" });
     this.genBtn.onclick = () => {
       if (this.busy) { this.cancelled = true; return; }
@@ -6217,10 +6347,12 @@ class DouyinFavGalleryModal extends Modal {
       this.loadPage({ force: true });
     };
 
-    const connectBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "连接抖音或登录" } });
+    const logged = this.plugin.hasDouyinLogin();
+    const connectBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": logged ? "重新登录抖音" : "登录抖音" } });
     setIcon(connectBtn, "log-in");
-    connectBtn.title = "连接抖音 / 登录";
-    connectBtn.onclick = () => this.plugin.openFavSync();
+    connectBtn.title = logged ? "抖音已登录 · 点这里重新登录" : "点这里扫码登录抖音（一次就行）";
+    if (!logged) connectBtn.createSpan({ text: "登录抖音" });
+    connectBtn.onclick = () => this.loginFromGallery();
 
     this.gridEl = c.createDiv({ cls: "vns-fav-grid" });
 
@@ -6238,6 +6370,23 @@ class DouyinFavGalleryModal extends Modal {
 
     /* 隐藏的抖音页（仅用于出签取数，不可见） */
     this.wvBox = c.createDiv({ cls: "vns-fav-wvbox" });
+  }
+
+  /** 收藏页的「登录抖音」：拉起 cookie 探测，成功后自动重连并刷新列表 */
+  async loginFromGallery() {
+    this.setStatus("正在打开抖音登录窗口…扫码后会自动继续");
+    try {
+      const r = await this.plugin.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main");
+      if (r && r.ok) {
+        this.setStatus("登录成功，正在重新载入收藏…");
+        this.plugin._favSignerOk = true;
+        await this.connect();
+      } else {
+        this.setStatus("还没登录成功：在窗口里扫码并停在抖音首页，再点一次「登录抖音」");
+      }
+    } catch (e) {
+      this.setStatus(`登录没成：${(e && e.message) || e}`);
+    }
   }
 
   setStatus(text) { if (this.statusEl) this.statusEl.setText(text); }
@@ -6697,12 +6846,16 @@ class DouyinFavGalleryModal extends Modal {
         this.updateSelInfo();
       };
       check.onclick = (ev) => ev.stopPropagation();
-      const play = () => this.plugin.playVideoUrl(`https://www.douyin.com/video/${item.id}`);
+      const preview = () => new VnsFavPreviewModal(this.app, this.plugin, item, {
+        done: this.index[item.id],
+        onGenerate: async () => { this.generateOne(item, null); },
+        onOpenNote: (path) => this.app.workspace.openLinkText(path, "", false),
+      }).open();
       thumb.tabIndex = 0;
       thumb.setAttribute("role", "button");
       thumb.setAttribute("aria-label", `播放：${this.plugin.favTitle(item) || item.id}`);
-      thumb.onclick = play;
-      thumb.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); play(); } };
+      thumb.onclick = preview;
+      thumb.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); preview(); } };
       const localCover = this.plugin.coverLocalPath(item.id);
       const src = localCover ? this.app.vault.adapter.getResourcePath(localCover) : this.coverFor(item);
       if (src) {
@@ -6732,9 +6885,8 @@ class DouyinFavGalleryModal extends Modal {
       titleEl.tabIndex = 0;
       titleEl.setAttribute("role", "button");
       titleEl.setAttribute("aria-label", `播放：${titleText}`);
-      const playByTitle = () => this.plugin.playVideoUrl(`https://www.douyin.com/video/${item.id}`);
-      titleEl.onclick = playByTitle;
-      titleEl.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); playByTitle(); } };
+      titleEl.onclick = preview;
+      titleEl.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); preview(); } };
       const meta = body.createDiv({ cls: "vns-fav-meta-line" });
       meta.createSpan({ cls: "vns-fav-author", text: `@${item.author || "抖音"}` });
       if (item.digg) {
@@ -6748,6 +6900,8 @@ class DouyinFavGalleryModal extends Modal {
         st.createSpan({ text: this.plugin.favNum(item.comment) });
       }
 
+      // 双击卡片任意处 = 直接生成，不用先去勾选
+      card.ondblclick = () => { if (this.index[item.id]) return; this.generateOne(item, null); };
       const acts = body.createDiv({ cls: "vns-fav-card-actions" });
       const one = acts.createEl("button", { cls: "is-accent", text: done ? "打开笔记" : "生成" });
       if (done) one.onclick = () => this.app.workspace.openLinkText(done, "", false);
@@ -6784,11 +6938,17 @@ class DouyinFavGalleryModal extends Modal {
   /* ---------- 生成 ---------- */
   async generateOne(item, btn) {
     if (this.busy) return;
+    if ((this.plugin.settings.autoSummarize || this.plugin.settings.deepNotes) && !this.plugin.hasLlm()) {
+      if (!(await this.plugin.ensureModel())) return;
+    }
     this.busy = true;
+    const startedAt = Date.now();
+    const tot0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
     const label = btn ? btn.getText() : "";
     if (btn) { btn.setText("处理中…"); btn.disabled = true; }
     try {
       this.setStatus(`正在生成：${this.plugin.favTitle(item)}（${this.mode === "heavy" ? "下载视频 + 转录，可能要几分钟" : "轻量"}）`);
+      this.plugin.setStatusBar(`正在生成：${this.plugin.favTitle(item)}`);
       const path = await this.plugin.importFavItem(item, this.mode, {
         summarize: this.plugin.settings.autoSummarize,
         transcribe: this.mode === "heavy",
@@ -6798,13 +6958,16 @@ class DouyinFavGalleryModal extends Modal {
       this.index[item.id] = path;
       await this.plugin.saveFavIndex(this.index);
       this.selected.delete(item.id);
-      this.setStatus(`✅ 已生成：${path}`);
-      new Notice(`已生成笔记：${path}`, 5000);
+      await this.plugin.stampNoteCost(path, startedAt, tot0);
+      this.setStatus(`笔记生成好了：${path}`);
+      new Notice(`笔记生成好了：${path}\n（用时和 token 消耗写在笔记顶部）`, 6000);
     } catch (e) {
-      this.setStatus(`❌ 生成失败：${e.message}`);
-      new Notice(`生成失败：${e.message}`, 8000);
+      const msg = (e && e.message) || String(e);
+      this.setStatus(`这条没成：${msg}｜双击卡片可以重试，或换「轻量」模式`);
+      new Notice(`这条没成：${msg}\n下一步：双击卡片重试，或把模式切成「轻量」。`, 10000);
     } finally {
       this.busy = false;
+      this.plugin.setStatusBar("");
       if (btn) { btn.setText(label || "生成"); btn.disabled = false; }
       this.renderGrid();
     }
@@ -7461,6 +7624,12 @@ function renderEnvPanel(plugin, host, foldContent) {
           finally { b.disabled = false; }
         };
       };
+      if (row.id === "llm" && !row.ok) {
+        mkAct("配置模型", true, async () => {
+          const ok = await plugin.ensureModel();
+          if (ok) await rerender();
+        });
+      }
       if (row.id === "model" && !row.ok) {
         mkAct("下载模型", true, async () => {
           new VoiceModelSetupModal(plugin.app, plugin, { onDone: () => rerender() }).open();
@@ -7511,6 +7680,113 @@ function renderEnvPanel(plugin, host, foldContent) {
   return { rerender, statusEl };
 }
 
+/* 模型一条龙：没配过的人在这里选一家、粘一个 Key，测试通了就存 —— 不用翻设置页 */
+class VnsModelSetupModal extends Modal {
+  constructor(app, plugin, onDone) {
+    super(app);
+    this.plugin = plugin;
+    this.onDone = onDone || (() => {});
+    this.finished = false;
+  }
+
+  onOpen() {
+    this.modalEl.addClass("vns-mset-modal");
+    const s = this.plugin.settings;
+    const c = this.contentEl;
+    c.createEl("h2", { cls: "vns-mset-title", text: "配好模型，30 秒" });
+    c.createDiv({
+      cls: "vns-mset-lead",
+      text: "笔记里的摘要、要点、校对都要一个模型。选一家、粘一个 Key，点「测试并保存」——其它都不用动。",
+    });
+
+    const presets = [
+      { id: "deepseek", name: "DeepSeek", tag: "推荐", base: "https://api.deepseek.com/v1", model: "deepseek-chat", tip: "便宜、中文准。Key 在 platform.deepseek.com 免费领" },
+      { id: "openai", name: "OpenAI", tag: "", base: "https://api.openai.com/v1", model: "gpt-4o-mini", tip: "有 OpenAI 账号就选这个" },
+      { id: "magpie", name: "本机 magpie 网关", tag: "", base: "http://127.0.0.1:3425/v1", model: "auto/deepseek-v4.1-flash", tip: "本机已经跑着 magpie 才选，不需要 Key" },
+    ];
+    const cur = String(s.llmBaseUrl || "");
+    let picked = presets.find((p) => s.magpieEnabled && p.id === "magpie")
+      || presets.find((p) => p.id !== "magpie" && cur.startsWith(p.base))
+      || presets[0];
+
+    const tipEl = c.createDiv({ cls: "vns-mset-tip", text: "" });
+    const keyWrap = c.createDiv({ cls: "vns-mset-key" });
+    keyWrap.createDiv({ cls: "vns-mset-key-label", text: "API Key（只存本机，加密保存）" });
+    const keyInput = keyWrap.createEl("input", {
+      cls: "vns-mset-input", type: "password", placeholder: "粘贴 API Key，一般以 sk- 开头",
+    });
+
+    const list = c.createDiv({ cls: "vns-mset-list" });
+    const cards = new Map();
+    const pick = (p) => {
+      picked = p;
+      for (const [id, el] of cards) el.toggleClass("is-on", id === p.id);
+      keyWrap.toggleClass("is-hidden", p.id === "magpie");
+      tipEl.setText(p.tip);
+    };
+    for (const p of presets) {
+      const row = list.createDiv({ cls: "vns-mset-card" });
+      row.setAttribute("role", "button");
+      row.tabIndex = 0;
+      const head = row.createDiv({ cls: "vns-mset-card-head" });
+      head.createSpan({ cls: "vns-mset-card-name", text: p.name });
+      if (p.tag) head.createSpan({ cls: "vns-mset-card-tag", text: p.tag });
+      row.createDiv({ cls: "vns-mset-card-model", text: p.model });
+      row.onclick = () => pick(p);
+      row.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(p); } };
+      cards.set(p.id, row);
+    }
+
+    const status = c.createDiv({ cls: "vns-mset-status", text: "" });
+    const actions = c.createDiv({ cls: "vns-mset-actions" });
+    const testBtn = actions.createEl("button", { cls: "mod-cta", text: "测试并保存" });
+    const skipBtn = actions.createEl("button", { text: "稍后再说" });
+    skipBtn.onclick = () => this.close();
+
+    testBtn.onclick = async () => {
+      const key = String(keyInput.value || "").trim();
+      if (picked.id !== "magpie" && !key) {
+        status.setText("先把 API Key 粘进来（一般以 sk- 开头）");
+        keyInput.focus();
+        return;
+      }
+      testBtn.disabled = true;
+      skipBtn.disabled = true;
+      status.setText("正在测试…");
+      const backup = {
+        magpieEnabled: s.magpieEnabled, llmBaseUrl: s.llmBaseUrl,
+        llmModel: s.llmModel, llmApiKey: s.llmApiKey,
+      };
+      s.magpieEnabled = picked.id === "magpie";
+      s.llmBaseUrl = picked.base;
+      s.llmModel = picked.model;
+      if (key) s.llmApiKey = key;
+      try {
+        const reply = await chat(s, [{ role: "user", content: "只回复两个字：通了" }], { maxTokens: 16 });
+        await this.plugin.saveSettings();
+        status.setText(`通得：${String(reply || "").slice(0, 20)}`);
+        status.addClass("is-ok");
+        new Notice("模型已保存，现在可以直接生成笔记了", 6000);
+        this.finished = true;
+        this.close();
+        this.onDone(true);
+      } catch (e) {
+        Object.assign(s, backup);
+        status.setText(`没通：${String((e && e.message) || e).slice(0, 180)}`);
+        status.removeClass("is-ok");
+        testBtn.disabled = false;
+        skipBtn.disabled = false;
+      }
+    };
+    pick(picked);
+  }
+
+  onClose() {
+    this.contentEl.empty();
+    if (!this.finished) this.onDone(false);
+  }
+}
+
 class VnsWelcomeModal extends Modal {
   constructor(app, plugin) {
     super(app);
@@ -7543,7 +7819,13 @@ class VnsWelcomeModal extends Modal {
 
     const envBox = c.createDiv({ cls: "vns-welcome-env" });
     envBox.createDiv({ cls: "vns-welcome-env-title", text: "额外文件" });
-    const envLine = envBox.createDiv({ cls: "vns-welcome-env-line", text: "正在检查…" });
+    envBox.createDiv({
+      cls: "vns-welcome-env-line",
+      text: this.plugin.hasLlm()
+        ? "① 模型：已配置，可以直接生成笔记"
+        : "① 模型：还没配置 —— 点下面「配置模型（30 秒）」，选一家粘个 Key 就行",
+    });
+    const envLine = envBox.createDiv({ cls: "vns-welcome-env-line", text: "正在检查额外文件…" });
     this.plugin.collectEnvStatus().then((rows) => {
       const need = rows.filter((r) => !r.ok && !r.optional);
       const opt = rows.filter((r) => !r.ok && r.optional);
@@ -7556,6 +7838,10 @@ class VnsWelcomeModal extends Modal {
     }).catch(() => { envLine.setText("检查失败，可到设置 → 转录与环境 → 下载中心 里重试"); });
 
     const actions = c.createDiv({ cls: "vns-welcome-actions" });
+    if (!this.plugin.hasLlm()) {
+      const mBtn = actions.createEl("button", { cls: "mod-cta", text: "配置模型（30 秒）" });
+      mBtn.onclick = () => { this.close(); new VnsModelSetupModal(this.app, this.plugin).open(); };
+    }
     const env = actions.createEl("button", { cls: "mod-cta", text: "打开下载中心" });
     env.onclick = () => { this.close(); this.plugin.openSettingsTo("asr"); };
     const settingsBtn = actions.createEl("button", { text: "打开插件设置" });
@@ -9572,6 +9858,16 @@ class VideoNoteStudio extends Plugin {
     this.addRibbonIcon("play-circle", "打开视频播放器", () => this.openPlayer());    this.addSettingTab(new VnsSettingTab(this.app, this));
     this.addRibbonIcon("bookmark", "我的收藏：选片生成笔记（抖音 / B站）", () => { this.openFavHub(); });
 
+    // 状态栏：生成进度常驻（切走笔记也不丢），点一下回到播放器
+    this.statusBarEl = this.addStatusBarItem();
+    this.statusBarEl.addClass("vns-statusbar");
+    this.statusBarEl.style.display = "none";
+    this.statusBarEl.setAttribute("aria-label", "Video Note Studio 任务进度");
+    this.statusBarEl.addEventListener("click", () => {
+      if (this._sbClick) { try { this._sbClick(); return; } catch (e) { /* 落到下面打开播放器 */ } }
+      this.openPlayer();
+    });
+
     const cmd = (id, name, fn) => this.addCommand({ id, name, callback: () => { this.recordHabit(id); Promise.resolve(fn()).catch((e) => this.fail(e)); } });
 
     cmd("open-player", "打开视频播放器窗口", () => this.openPlayer());
@@ -9586,8 +9882,8 @@ class VideoNoteStudio extends Plugin {
       if (leaf && leaf.view instanceof VideoPlayerView) return leaf.view.captureFrame();
       new Notice("先打开视频播放器并加载一个视频", 5000);
     });
-    cmd("video-index", "生成视频笔记索引页", () => this.buildVideoNoteIndex());
-    cmd("export-anki", "把当前笔记的金句导出为 Anki CSV", () => this.exportQuotesToAnki());
+    cmd("video-index", "高级 · 生成视频笔记索引页", () => this.buildVideoNoteIndex());
+    cmd("export-anki", "高级 · 把当前笔记的金句导出为 Anki CSV", () => this.exportQuotesToAnki());
     cmd("ask-video", "就当前视频提问（基于逐字稿）", () => this.askAboutVideo());
     cmd("summarize-note", "用模型总结当前笔记", () => this.summarizeCurrentNote());
     cmd("translate-note", "把当前笔记翻译成中文", () => this.translateCurrentNote());
@@ -9604,16 +9900,17 @@ class VideoNoteStudio extends Plugin {
       if (!view || !view.link) { new Notice("先打开视频播放器并加载一个视频", 6000); return; }
       return view.runSubtitleNote();
     });
-    cmd("make-canvas", "把当前笔记拆成 Canvas 白板", () => this.canvasFromActiveNote());
-    cmd("distill-book", "拆书：书籍转章节笔记", () => this.distillBookPrompt());
-    cmd("enrich-clippings", "补全 Clippings 里的视频剪藏", () => this.enrichClippings());
-    cmd("write-habits", "AI 分析我的使用习惯（生成一篇笔记）", () => this.writeHabitNote());
+    cmd("make-canvas", "高级 · 把当前笔记拆成 Canvas 白板", () => this.canvasFromActiveNote());
+    cmd("distill-book", "高级 · 拆书：书籍转章节笔记", () => this.distillBookPrompt());
+    cmd("enrich-clippings", "高级 · 补全 Clippings 里的视频剪藏", () => this.enrichClippings());
+    cmd("write-habits", "高级 · AI 分析我的使用习惯（生成一篇笔记）", () => this.writeHabitNote());
     cmd("open-fav-hub", "我的收藏：打开选片界面（抖音 / B站）", () => this.openFavHub());
     cmd("open-fav-gallery", "抖音收藏：打开选片界面", () => this.openFavGallery());
+    cmd("vns-help", "使用帮助 / 更多功能", () => this.openHelp());
     cmd("open-bili-fav", "B站收藏夹：打开选片界面", () => this.openBiliFav());
-    cmd("upgrade-douyin-notes", "抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
+    cmd("upgrade-douyin-notes", "高级 · 抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
     cmd("sync-douyin-fav", "抖音：一键同步收藏（自动最近 N 条）", () => this.openFavSync());
-    cmd("douyin-cookie", "抖音：打开页面抓取 Cookie", async () => {
+    cmd("douyin-cookie", "高级 · 抖音：打开页面抓取 Cookie", async () => {
       const r = await this.probeDouyinCookies();
       new Notice(r && r.cookie ? `抖音 Cookie 已更新（${this.douyinCookieInfo()}）` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
     });
@@ -14129,6 +14426,84 @@ class VideoNoteStudio extends Plugin {
   /* ---------- 元数据 / 转录 ---------- */
   hasLlm() { return !!(this.settings.magpieEnabled || this.settings.llmApiKey); }
 
+  /** 收藏条目的远程封面地址（预览弹窗用；本地封面优先由调用方处理） */
+  favCoverUrl(item) {
+    const it = item || {};
+    const c = it.cover || it.coverUrl || (it.video && it.video.cover) || "";
+    return c ? String(c).replace(/^http:/, "https:") : "";
+  }
+
+  /** 收藏页里点「登录抖音」：走统一的 cookie 探测（扫码即完成） */
+  loginDouyinFromGallery(view) {
+    if (view && view.loginFromGallery) return view.loginFromGallery();
+    return this.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main");
+  }
+
+  /** 使用帮助 / 更多功能：一个面板收掉所有「不常用但有用」的动作 */
+  openHelp() { new VnsHelpModal(this.app, this).open(); }
+
+  /** 抖音是否已登录（收藏夹 / 直链都靠这个 Cookie） */
+  hasDouyinLogin() { return !!(String(this.settings.douyinCookieHeader || "").trim()); }
+
+  /**
+   * 状态栏进度：text 为空就收起，点整条执行 onClick（默认打开播放器）。
+   * 只在生成这类长任务里用，平时不占地方。
+   */
+  setStatusBar(text, onClick) {
+    const el = this.statusBarEl;
+    if (!el) return;
+    this._sbClick = typeof onClick === "function" ? onClick : null;
+    if (!text) { el.style.display = "none"; el.setText(""); return; }
+    el.style.display = "";
+    el.setText(text);
+  }
+
+  /**
+   * 没配模型时先把人领到配置框，配好继续原先的操作。
+   * 返回 true = 可用，false = 用户放弃了。
+   */
+  ensureModel() {
+    if (this.hasLlm()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      new VnsModelSetupModal(this.app, this, (ok) => resolve(!!ok)).open();
+    });
+  }
+
+  /**
+   * 生成结束后在笔记顶部写一行「本次生成：用时 … · 约 … token」。
+   * tokBefore 是任务开始前的 tokenUsage.total 快照，拿不到就只写用时。
+   */
+  async stampNoteCost(filePath, startedAt, tokBefore) {
+    try {
+      const secs = Math.max(0, Math.round((Date.now() - (startedAt || Date.now())) / 1000));
+      if (!filePath || secs < 3) return;
+      const af = this.app.vault.getAbstractFileByPath(normalizePath(filePath));
+      if (!(af instanceof TFile)) return;
+      const data = await this.app.vault.read(af);
+      if (data.includes("本次生成")) return;   // 重新生成时不重复写
+      let used = 0;
+      const tot = (this.settings.tokenUsage || {}).total || {};
+      if (tokBefore) {
+        const now = (Number(tot.input || 0) + Number(tot.output || 0));
+        const before = (Number(tokBefore.input || 0) + Number(tokBefore.output || 0));
+        used = Math.max(0, now - before);
+      }
+      const mins = Math.floor(secs / 60);
+      const dur = mins ? `${mins} 分 ${secs % 60} 秒` : `${secs} 秒`;
+      const tok = used > 0 ? ` · 约 ${used.toLocaleString()} token` : "";
+      const line = `> [!vns-summary]- 本次生成：用时 ${dur}${tok}`;
+      const lines = data.split("\n");
+      let h = lines.findIndex((l) => /^#\s/.test(l));
+      if (h < 0 && lines[0] === "---") {
+        const end = lines.findIndex((l, i) => i > 0 && /^---\s*$/.test(l));
+        h = end > 0 ? end : -1;
+      }
+      lines.splice(h >= 0 ? h + 1 : 0, 0, "", line);
+      await this.app.vault.modify(af, lines.join("\n").replace(/^\n+/, ""));
+    } catch (e) { console.debug("[vns] 写成本行失败", e && e.message); }
+  }
+
+
   /** 统一进度回调：没人接就静默，回调自己出错也不影响主流程 */
   progressReporter(opts) {
     const fn = opts && opts.onProgress;
@@ -15943,6 +16318,11 @@ class VideoNoteStudio extends Plugin {
    *   ④ 有声但没转出人声（纯 BGM）→ 看画面里是不是烧着字幕 → 字幕转写，否则画面笔记
    */
   async generateNoteAuto(link, url, player, onProgress, extra) {
+    // 没配模型时先把人领到配置框（选一家、粘 Key、测试），配好再继续
+    if ((this.settings.autoSummarize || this.settings.deepNotes) && !this.hasLlm()) {
+      const ok = await this.ensureModel();
+      if (!ok) throw new Error("还没配置模型：配好后再点一次「生成笔记」");
+    }
     const report = (ev) => { try { if (typeof onProgress === "function") onProgress(ev); } catch (e) { /* ignore */ } };
     const base = Object.assign({ player, onProgress: report }, extra || {});
     const isVideo = !!link && ["bilibili", "youtube", "douyin", "direct", "file"].includes(link.kind);

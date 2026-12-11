@@ -704,3 +704,29 @@ JS 挂载时 `wakeUi()`，1.5s 静止或光标移出加 idle。
 - 是否走批量由 `src/lib/frames.js` 的 `estimateFrameStrategy()` 估算：批量 ≈ 时长/20，逐帧 ≈ 帧数×0.33s，取小的那个。
 - 分界点大约在 **7 分钟**（60 帧上限下）。短视频批量赢 3 倍，长视频逐帧赢（60 分钟视频：批量约 180s vs 逐帧约 20s）。
 - `opts.batch === false` 可强制逐帧；`opts.batchForce === true` 可强制批量（调试用）。
+
+## 16. 1.4.0：把「第一次用会卡住」的地方补上
+
+改之前先自己走了一遍新手路径，卡点很集中：**没有模型就什么都干不了，但没有任何地方告诉人这一点**；生成时切走就不知道进度；收藏页点封面直接跳播放器、看不出「先看再决定」；登录按钮写的是 `连接抖音 / 登录` 这种含糊话。
+
+### 16.1 模型一条龙（`VnsModelSetupModal`）
+
+- 三家预设写死在弹窗里：DeepSeek（推荐，便宜准）/ OpenAI / 本机 magpie 网关（不填 Key）。
+- 「测试并保存」真的发一次 `chat()`，只让它回「通了」两个字；失败时把 `magpieEnabled / llmBaseUrl / llmModel / llmApiKey` 四个字段还原，不污染设置。
+- 调用点做了门禁：`generateNoteAuto` 开头、收藏页 `generateOne` 开头都先 `ensureModel()`，用户放弃就安静返回，不抛错。
+- `ensureModel()` 返回 Promise，弹窗关闭方式（成功 / 稍后再说 / 右上角叉）都会 resolve，不会挂住。
+
+### 16.2 状态栏与成本行
+
+- `addStatusBarItem()` 常驻但默认 `display:none`；`setStatusBar(text, onClick)` 统一入口，`""` 即收起；点击执行 `_sbClick`（播放器里是 `revealLeaf`）。
+- 成本行由 `stampNoteCost(filePath, startedAt, tokBefore)` 写：在第一个 `# ` 标题后插 `> [!vns-summary]- 本次生成：用时 … · 约 N token`；已经有「本次生成」就跳过（重新生成不叠加）。token 差值是任务前后 `tokenUsage.total` 的 input+output 增量。
+
+### 16.3 收藏页：先预览，再决定
+
+- 卡片封面/标题不再直接跳播放器，改成 `VnsFavPreviewModal`（封面 + 标题 + @作者 + 赞/评 + 播放 / 生成 / 打开笔记）。
+- 双击卡片任意处 = 直接生成（已生成过的跳过，避免误覆盖）。
+- 「生成笔记」按钮在预览里点完会提示「进度看底部状态栏」并关窗，不挡着人继续挑。
+
+### 16.4 命令面板减负
+
+不常用的 8 条（习惯分析、补剪藏、Canvas、拆书、Anki、补播放器、抓 Cookie、索引页）名字统一加「高级 ·」，排序后自然沉底；新增 `vns-help`「使用帮助 / 更多功能」+ 收藏页问号按钮。注意 `vns://` 深链走的是 `handleVnsProtocol` 直接调方法，不依赖命令名，所以改名字不会破坏链接。
