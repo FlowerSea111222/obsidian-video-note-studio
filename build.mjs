@@ -4,7 +4,7 @@
 // pdf.js 默认**外置**：产物只带一份「文件 → SHA-256」清单（约 16 KB），
 // 真正的引擎包另外产出 pdfjs.pack（base64 的 gzip tar），随 release 一起发。
 //   想回到「全部塞进 main.js」的老样子：VNS_EMBED_PDFJS=1 npm run build
-import { readFileSync, writeFileSync, statSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, statSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
@@ -12,11 +12,26 @@ import { createHash } from "node:crypto";
 import * as esbuild from "esbuild";
 
 const SRC = "src/main.js";
+const MOD_DIR = "src/modules";
 const OUT = "main.js";
 const BUNDLE_FILE = "pdfjs-bundle.b64";
 const PACK_OUT = "pdfjs.pack";
 const MARK = '"__PDFJS_BUNDLE_B64__"';
 const SHA_MARK = '"__PDFJS_FILES_SHA__"';
+/** 把 src/modules/*.js 按文件名排序拼到入口源码前，产物仍是单文件 */
+function concatModules(entry) {
+  try {
+    const names = readdirSync(MOD_DIR).filter((f) => f.endsWith(".js")).sort();
+    if (!names.length) return entry;
+    const parts = names.map((f) => readFileSync(join(MOD_DIR, f), "utf8"));
+    console.log("拼入模块：" + names.join(", "));
+    return parts.join("\n") + "\n" + entry;
+  } catch (e) {
+    if (e && e.code === "ENOENT") return entry;
+    throw e;
+  }
+}
+
 const BANNER = "/* Video Note Studio — 由 src/main.js 压缩生成，请勿直接编辑（源码见仓库 src/main.js） */";
 const EMBED = process.env.VNS_EMBED_PDFJS === "1";
 
@@ -56,7 +71,7 @@ for (const e of readTar(tar)) {
 const fileCount = Object.keys(files).length;
 if (!fileCount) { console.error("pdfjs 包解析不出任何文件"); process.exit(1); }
 
-let source = readFileSync(SRC, "utf8");
+let source = concatModules(readFileSync(SRC, "utf8"));
 if (source.indexOf(MARK) < 0) {
   console.error("src/main.js 里找不到 PDFJS 占位符 " + MARK);
   process.exit(1);

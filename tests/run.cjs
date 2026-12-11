@@ -23,7 +23,12 @@ const src = fs.readFileSync(SRC_PATH, "utf8").replace(/\r\n/g, "\n"); // 源码�
 const artifact = fs.readFileSync(ART_PATH, "utf8"); // 产物：做分发检查
 const pySrc = fs.readFileSync(path.join(ROOT, "asr_bridge.py"), "utf8").replace(/\r\n/g, "\n"); // 桥接层源码
 // 全部源码拼一起：方法被抽到 src/asr.js 之类的文件后，「内容断言」不该因为搬家而失败
-const SRC_FILES = ["src/main.js", "src/asr.js", "src/visual.js", "src/log.js", "src/lib/text.js"];
+// 1.5.2：源码拆到 src/modules/*.js 后，契约测试要按同样的顺序把它们一起读进来
+const MOD_FILES = (() => {
+  try { return require("node:fs").readdirSync("src/modules").filter((f) => f.endsWith(".js")).sort().map((f) => "src/modules/" + f); }
+  catch (e) { return []; }
+})();
+const SRC_FILES = MOD_FILES.concat(["src/main.js", "src/asr.js", "src/visual.js", "src/log.js", "src/lib/text.js"]);
 const srcAll = SRC_FILES
   .filter((f) => fs.existsSync(path.join(ROOT, f)))
   .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"))
@@ -669,10 +674,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /now - \(this\._dyExpiredAt \|\| 0\) < 10 \* 60 \* 1000/.test(src)
     && /openFavGallery\(\{ relogin: true \}\)/.test(src));
   ok("[契约·结构] R22 设置项有 schema 版本迁移（1 → 2）",
-    /const SETTINGS_SCHEMA = 2/.test(src)
-    && /function migrateSettingsSchema\(settings\)/.test(src)
-    && /this\.schemaMigrated = migrateSettingsSchema\(this\.settings\)/.test(src)
-    && /if \(from >= SETTINGS_SCHEMA\) return 0/.test(src));
+    /const SETTINGS_SCHEMA = 2/.test(srcAll)
+    && /function migrateSettingsSchema\(settings\)/.test(srcAll)
+    && /this\.schemaMigrated = migrateSettingsSchema\(this\.settings\)/.test(srcAll)
+    && /if \(from >= SETTINGS_SCHEMA\) return 0/.test(srcAll));
   ok("[契约·结构] R21 首次安装先欢迎页再三步向导",
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
