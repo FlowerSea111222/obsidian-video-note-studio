@@ -816,7 +816,7 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 
 **测试**：R23 十四条（含 HLS 工厂），`npm test` 283 + 33 + 7 + 15 全绿。
 
-## 21. 抖音笔记正文的首行标题（1.7.2）
+## 24. 抖音笔记正文的首行标题（1.7.2）
 
 抖音收藏走的是 `buildFavNote()`（`src/main.js`），和 `buildNote()` 是两条独立的拼装路径——所以改通用笔记不会影响它，排查时必须先确认「这篇是谁生成的」。
 
