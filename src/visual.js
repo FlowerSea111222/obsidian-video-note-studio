@@ -142,9 +142,11 @@ module.exports = function build(h) {
     // 字幕模式：裁掉画面上部 24%，保留下方大部分（字幕在这一带，留宽一点能容纳两行和不规则位置）。
     // 实测只留最底 24% 反而更慢、还多出噪声行，所以保持现在的裁法
     const crop = Math.max(0, Math.min(0.5, Number(opts.cropBottom) || 0));
+    // 宽度会拼进 ffmpeg 过滤器串，必须是 480~1920 的整数（与 412 行同规则）
+    const vfW = Math.max(480, Math.min(1920, parseInt(opts.width, 10) || 1280));
     const vf = crop > 0
-      ? `crop=iw:ih*${(1 - crop).toFixed(3)}:0:ih*${crop.toFixed(3)},scale=${opts.width || 1280}:-2`
-      : `scale=${opts.width || 1280}:-2`;
+      ? `crop=iw:ih*${(1 - crop).toFixed(3)}:0:ih*${crop.toFixed(3)},scale=${vfW}:-2`
+      : `scale=${vfW}:-2`;
     const tmpRoot = nodePath.join(nodeOs.tmpdir(), `vns-frames-${Date.now()}`);
     nodeFs.mkdirSync(tmpRoot, { recursive: true });
     const frames = [];

@@ -213,9 +213,6 @@ module.exports = function build(h) {
         + "——多半只有背景音乐，内容在画面里。请改用画面笔记 / 字幕转写");
     }
     console.debug(`[vns] 转录完成 ${segs.length} 段（${parsed.device || "?"} / ${parsed.model || "?"} / 低置信 ${parsed.lowconf || 0}）`);
-    this.settings.lastAsrDevice = parsed.device || "";
-    this.settings.lastAsrModel = parsed.model || "";
-    this.settings.lastAsrLowconf = Number(parsed.lowconf) || 0;
     if (this.settings.asrProofread !== false && this.hasLlm()) {
       try {
         const lowN = segs.filter((x) => x[2] === 1).length;
@@ -393,9 +390,6 @@ module.exports = function build(h) {
     for (const got of results) {
       for (const x of got) { out[idx[cursor]] = [x[0], x[1]]; cursor += 1; }
     }
-    this.settings.lastProofread = `${fixedCount}/${idx.length}`;
-    this.settings.lastProofreadAt = new Date().toISOString();
-    try { const p = this.saveSettings(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ }
     console.debug(`[vns] 校对完成：${fixedCount}/${idx.length} 段已处理`);
     return out;
   },

@@ -379,10 +379,7 @@ display() {
       .setDesc("留空 = 跟随上面的收藏笔记目录")
       .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
         .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
-    new Setting(sec("note")).setName("附件目录")
-      .setDesc("封面、配图、视频存放在这里（重量模式会下载视频文件）")
-      .addText((t) => t.setPlaceholder("抖音收藏/附件").setValue(s.favAttachFolder || "抖音收藏/附件")
-        .onChange(async (v) => { s.favAttachFolder = v.trim() || "抖音收藏/附件"; await this.plugin.saveSettings(); }));
+    // 「附件目录」已移除：封面走缓存目录（.vns/covers），生成笔记不再落附件
     new Setting(sec("note")).setName("缓存目录")
       .setDesc("收藏夹封面缓存放在这里；改了目录会重读索引")
       .addText((t) => t.setPlaceholder(".vns").setValue(s.favCacheDir || ".vns")

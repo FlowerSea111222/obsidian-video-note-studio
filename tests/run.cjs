@@ -12,6 +12,7 @@
 // 【新测试往哪写】新增「行为」测试请进 tests/behavior.cjs（真调函数断言结果），
 // 不要再往本文件加源码正则——正则只适合契约，不适合验证行为。
 const fs = require("fs");
+const readFileSync = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
 const os = require("os");
 const path = require("path");
 const http = require("http");
@@ -995,8 +996,51 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       /async importLinkAuto\(rawUrl\)/.test(srcAll)
       && /new UrlModal\(this\.app, \(u\) => this\.importLinkAuto\(u\)\)/.test(srcAll)
       && /await this\.importLinkAuto\(text\.trim\(\)\)/.test(srcAll)
-      && /params\.cmd === "import" && params\.u\) \{ await this\.importLinkAuto\(params\.u\)/.test(srcAll));
-    ok("[契约·结构] N14b 自动挑路先读面板缓存（不再每次重跑 Whisper）",
+      && /params\.cmd === "import" && params\.u\) \{\n\s+const safe = await this\.sanitizeProtocolUrl/.test(srcAll)
+      && /await this\.importLinkAuto\(safe\); return;/.test(srcAll));
+    /* ---------------- R23 逻辑漏洞审计后的加固（用 includes 断言，避免正则转义坑） ---------------- */
+  ok("R23 协议入口只放行 http(s) 与库内文件",
+    src.includes("async sanitizeProtocolUrl(raw)")
+    && src.includes('if (!/^[A-Za-z]:[\\\\/]|^\\\\\\\\|^\\//.test(u)) return \"\";')
+    && src.includes("!lowAbs.startsWith(lowRoot + nodePath.sep)) return \"\";"));
+  ok("R23 封面 id 白名单化、清理只删封面目录内文件",
+    src.includes('.replace(/[^0-9A-Za-z_-]/g, \"\").slice(0, 64)')
+    && src.includes('p.startsWith(base) && !p.includes(\"..\")'));
+  ok("R23 封面索引原子写 + 保存中置脏补写",
+    src.includes("if (this._coverIdxSaving) { this._coverIdxDirty = true; return; }")
+    && src.includes("await writeTextAtomic(ad, this.coverIndexPath()")
+    && src.includes("if (this._coverIdxDirty) { this._coverIdxDirty = false; this.saveCoverIndex(); }"));
+  ok("R23 自检导出设置页前给 API Key 打码",
+    src.includes('safeHtml = safeHtml.split(secret).join("***")')
+    && src.includes('type="password"[^>]*value=")[^"]*(")/gi'));
+  ok("R23 hls.js 工厂能取到类本体（UMD 直接挂 module.exports）",
+    src.includes('typeof __m === "function" ? __m : (__m.Hls || __m.default)'));
+  ok("R23 hls.js 加载前校验 SHA-256",
+    src.includes("const HLS_LIGHT_SHA = \"") && src.includes("if (hlsSha !== HLS_LIGHT_SHA) {"));
+  ok("R23 /local 放行集合有 64 条上限", src.includes("this._localAllowed.size > 64"));
+  ok("R23 yt-dlp 参数用 -- 分隔 URL", src.includes('extraArgs, \"--\", url]'));
+  ok("R23 抽帧宽度钳制在 480~1920",
+    readFileSync("src/visual.js", "utf8").includes("const vfW = Math.max(480, Math.min(1920, parseInt(opts.width, 10) || 1280));"));
+  ok("R23 失败清单弹窗改走插件串行队列",
+    readFileSync("src/modules/90-failures.js", "utf8").includes("await this.plugin.removeFavFailure(f)")
+    && readFileSync("src/modules/90-failures.js", "utf8").includes("await this.plugin.clearFavFailures()")
+    && src.includes("async clearFavFailures() {"));
+  ok("R23 自动翻译真的会跑（不再只是开关）",
+    src.includes("this.maybeAutoTranslateNote(file).catch(() => {})")
+    && src.includes("async maybeAutoTranslateNote(file) {"));
+  ok("R23 死设置已删（附件目录 / biliNativeQn）",
+    !readFileSync("src/modules/00-constants.js", "utf8").includes("favAttachFolder")
+    && !readFileSync("src/modules/00-constants.js", "utf8").includes("biliNativeQn"));
+  ok("R23 命令习惯标签补齐",
+    ["capture-frame", "video-index", "export-anki", "ask-video", "visual-note", "subtitle-note", "open-failures", "vns-help", "vns-onboarding", "vns-templates"]
+      .every((k) => readFileSync("src/modules/00-constants.js", "utf8").includes('\"' + k + '\":')));
+  ok("R23 老配置里的死设置键会被清掉（不只是新默认值里没有）",
+    src.includes("delete this.settings.favAttachFolder") && src.includes("delete this.settings.biliNativeQn"));
+  ok("R23 asr 不再写只读字段",
+    !readFileSync("src/asr.js", "utf8").includes("lastAsrDevice =")
+    && !readFileSync("src/asr.js", "utf8").includes("lastProofread ="));
+
+  ok("[契约·结构] N14b 自动挑路先读面板缓存（不再每次重跑 Whisper）",
       /const cached = await this\.loadPanelData\(link\)\.catch\(\(\) => null\);/.test(srcAll)
       && /report\(\{ stage: "复用上次的转录" \}\)/.test(srcAll)
       && /noteSource: "复用缓存"/.test(srcAll));

@@ -3188,6 +3188,10 @@ class VideoNoteStudio extends Plugin {
   async loadSettings() {
     const raw = await this.loadData();
     this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
+    // 1.7.1：删掉两个空开关（附件目录 / B站画质档位），老配置里的残留键也要清掉，
+    // 否则设置页看着没了、data.json 里还留着，诊断和导出一看就前后矛盾
+    delete this.settings.favAttachFolder;
+    delete this.settings.biliNativeQn;
     // 1.5.1：字段层面的迁移先跑，后面的逻辑才能假定类型正确（返回变更数，便于诊断）
     this.schemaMigrated = migrateSettingsSchema(this.settings);
     // 密钥字段：磁盘只存密文，内存里用明文；老版本留下的明文配置在下次保存时自动换成密文
@@ -3595,6 +3599,25 @@ class VideoNoteStudio extends Plugin {
     await view.load(url);
   }
 
+  /** 协议入口白名单：只放行 http(s) 与库内文件，防止外部页面借 obsidian:// 读本机任意路径 */
+  async sanitizeProtocolUrl(raw) {
+    const u = String(raw || "").trim();
+    if (!u) return "";
+    if (/^https?:\/\//i.test(u)) return u;
+    if (!/^[A-Za-z]:[\\/]|^\\\\|^\//.test(u)) return "";
+    const ad = this.app.vault.adapter;
+    if (!ad || typeof ad.getFullPath !== "function") return "";
+    let abs = "";
+    let root = "";
+    try { abs = nodePath.resolve(u); } catch (e) { return ""; }
+    try { root = nodePath.resolve(String(ad.getFullPath("") || "")); } catch (e) { return ""; }
+    if (!root) return "";
+    const lowAbs = abs.toLowerCase();
+    const lowRoot = root.toLowerCase().replace(/[\\/]+$/, "");
+    if (lowAbs !== lowRoot && !lowAbs.startsWith(lowRoot + nodePath.sep)) return "";
+    return nodePath.relative(root, abs).replace(/\\/g, "/");
+  }
+
   async handleVnsProtocol(params) {
     // 诊断/自检类命令会把本机信息写到磁盘，必须先在设置里打开「开发诊断模式」。
     // 否则任意 Markdown 链接或外部页面只要拼一个 vns:// 就能触发抓取与落盘。
@@ -3651,8 +3674,12 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "favsync") { this.openFavSync({ limit: parseInt(params.l || "0", 10) || undefined, mode: params.mode || undefined }); return; }
     if (params && params.cmd === "fav") { await this.runDouyinFavDiag(params); return; }
     if (params && params.cmd === "diag") { await this.runDouyinDiag(); return; }
-    if (params && params.cmd === "import" && params.u) { await this.importLinkAuto(params.u); return; }
-    const u = (params && params.u) || "";
+    if (params && params.cmd === "import" && params.u) {
+      const safe = await this.sanitizeProtocolUrl(params.u);
+      if (!safe) { new Notice("已拒绝：只能导入 http(s) 地址或库内文件", 6000); return; }
+      await this.importLinkAuto(safe); return;
+    }
+    const u = await this.sanitizeProtocolUrl((params && params.u) || "");
     const t = Math.max(0, parseInt((params && params.t) || "0", 10) || 0);
     if (!u) return;
     this.recordHabit("jump-timestamp");
@@ -5640,7 +5667,12 @@ class VideoNoteStudio extends Plugin {
             sec: s.dataset.sec,
             count: (s.querySelector(".vns-set-section-count") || {}).textContent || "",
           }));
-          fsx.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-settings.html"), settingsEl.innerHTML);
+          // 落盘前打码：设置页含 API Key 输入框，明文不能进临时文件
+          let safeHtml = settingsEl.innerHTML;
+          const secret = String((this.settings && this.settings.llmApiKey) || "");
+          if (secret.length >= 8) safeHtml = safeHtml.split(secret).join("***");
+          safeHtml = safeHtml.replace(/(<input[^>]*type="password"[^>]*value=")[^"]*(")/gi, "$1***$2");
+          fsx.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-settings.html"), safeHtml);
           writeTmpJson("vns-selftest.json", out);
         } catch (e2) { /* ignore */ }
       }, 900);
@@ -5661,13 +5693,20 @@ class VideoNoteStudio extends Plugin {
 
   /** 记一条失败（带快照，关窗口/重启都还在），同一来源同一 id 只留最新一条 */
   async recordFavFailure(entry) {
-    try {
-      const list = await this.readFavFailures();
-      const key = vnsFailKey(entry);
-      const next = list.filter((x) => vnsFailKey(x) !== key);
-      next.unshift({ ...entry, at: Date.now() });
-      return await this.writeFavFailures(next.slice(0, VNS_FAILS_LIMIT));
-    } catch (e) { vnsLog("记录失败清单出错", String((e && e.message) || e)); return false; }
+    // 批量生成是 2~3 条并发的，而落盘是「读-改-写」：不排队就会互相覆盖
+    // （实测 5 条并发只活下来 1 条），所以这里串成一条队列，永远只有前一次写完才开始下一次
+    const run = async () => {
+      try {
+        const list = await this.readFavFailures();
+        const key = vnsFailKey(entry);
+        const next = list.filter((x) => vnsFailKey(x) !== key);
+        next.unshift({ ...entry, at: Date.now() });
+        return await this.writeFavFailures(next.slice(0, VNS_FAILS_LIMIT));
+      } catch (e) { vnsLog("记录失败清单出错", String((e && e.message) || e)); return false; }
+    };
+    const prev = this._failQueue || Promise.resolve();
+    this._failQueue = prev.then(run, run).catch(() => false);
+    return this._failQueue;
   }
 
   async readFavFailures() {
@@ -5682,12 +5721,42 @@ class VideoNoteStudio extends Plugin {
     try {
       const adapter = this.app.vault.adapter;
       if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
-      await adapter.write(VNS_FAILS_PATH, JSON.stringify(Array.isArray(list) ? list : [], null, 1));
+      await writeTextAtomic(adapter, VNS_FAILS_PATH, JSON.stringify(Array.isArray(list) ? list : [], null, 1));
       return true;
     } catch (e) {
       vnsLog("写入失败清单出错", String((e && e.message) || e));
       return false;
     }
+  }
+
+  /** 失败清单写入口（弹窗用）：统一走 _failQueue，避免整份回写覆盖后台刚记下的失败 */
+  async removeFavFailure(entry) {
+    const key = vnsFailKey(entry || {});
+    const run = async () => {
+      const list = await this.readFavFailures();
+      return await this.writeFavFailures(list.filter((x) => vnsFailKey(x) !== key));
+    };
+    const prev = this._failQueue || Promise.resolve();
+    this._failQueue = prev.then(run, run).catch(() => false);
+    return this._failQueue;
+  }
+
+  async updateFavFailure(entry, patch) {
+    const key = vnsFailKey(entry || {});
+    const run = async () => {
+      const list = await this.readFavFailures();
+      return await this.writeFavFailures(list.map((x) => (vnsFailKey(x) === key ? { ...x, ...(patch || {}) } : x)));
+    };
+    const prev = this._failQueue || Promise.resolve();
+    this._failQueue = prev.then(run, run).catch(() => false);
+    return this._failQueue;
+  }
+
+  async clearFavFailures() {
+    const run = async () => await this.writeFavFailures([]);
+    const prev = this._failQueue || Promise.resolve();
+    this._failQueue = prev.then(run, run).catch(() => false);
+    return this._failQueue;
   }
 
   /** 打开失败清单（任务中心） */
@@ -5865,13 +5934,17 @@ class VideoNoteStudio extends Plugin {
   }
 
   async saveCoverIndex() {
-    if (this._coverIdxSaving) return;
+    // 保存中被再次请求时不能直接丢（会丢记录）：置脏标记，本轮结束再补一次
+    if (this._coverIdxSaving) { this._coverIdxDirty = true; return; }
     this._coverIdxSaving = true;
     try {
       const ad = this.app.vault.adapter;
       await this.ensureCacheDir(this.coverDirPath());
-      await ad.write(this.coverIndexPath(), JSON.stringify(this._coverIndex || { v: 1, map: {} }));
-    } catch (e) { /* ignore */ } finally { this._coverIdxSaving = false; }
+      await writeTextAtomic(ad, this.coverIndexPath(), JSON.stringify(this._coverIndex || { v: 1, map: {} }));
+    } catch (e) { /* ignore */ } finally {
+      this._coverIdxSaving = false;
+      if (this._coverIdxDirty) { this._coverIdxDirty = false; this.saveCoverIndex(); }
+    }
   }
 
   async ensureCacheDir(p) {
@@ -5912,7 +5985,8 @@ class VideoNoteStudio extends Plugin {
   }
 
   async downloadCover(item) {
-    const id = String((item && item.id) || "");
+    // id 来自远端 JSON，拼进路径前先白名单化：否则 "../../笔记" 能写到库内任意位置
+    const id = String((item && item.id) || "").replace(/[^0-9A-Za-z_-]/g, "").slice(0, 64);
     if (!id) return { ok: false, err: "no-id" };
     const urls = this.coverUrls(item);
     if (!urls.length) return { ok: false, err: "no-url" };
@@ -5999,9 +6073,14 @@ class VideoNoteStudio extends Plugin {
     keys.sort((a, b) => (Number(idx.map[a].at) || 0) - (Number(idx.map[b].at) || 0));
     const drop = keys.slice(0, keys.length - maxN);
     const ad = this.app.vault.adapter;
+    const base = this.coverDirPath() + "/";
     for (const k of drop) {
       const rec = idx.map[k];
-      try { if (rec && rec.p && (await ad.exists(rec.p))) await ad.remove(rec.p); } catch (e) { /* ignore */ }
+      const p = rec && rec.p ? String(rec.p) : "";
+      // 只删封面目录里的文件：索引可能被同步/手改，越界项只清索引、不动磁盘
+      if (p && p.startsWith(base) && !p.includes("..")) {
+        try { if (await ad.exists(p)) await ad.remove(p); } catch (e) { /* ignore */ }
+      }
       delete idx.map[k];
     }
     await this.saveCoverIndex();
@@ -7788,11 +7867,20 @@ class VideoNoteStudio extends Plugin {
         } catch (e) {
           throw new Error("缺少 hls.light.min.js（插件目录里没这个文件）");
         }
+        // 这个文件接下来会被 new Function 直接执行，先校验 SHA-256：被替换就拒绝加载
+        const HLS_LIGHT_SHA = "4a582e5e99d6a424c5f50b5e716d70dc256cd9b6c264cdba95c5ea2a4df9328a";
+        const hlsSha = require("crypto").createHash("sha256").update(code, "utf8").digest("hex");
+        if (hlsSha !== HLS_LIGHT_SHA) {
+          throw new Error("hls.light.min.js 校验不通过（文件可能被替换），已拒绝加载。请重装插件。");
+        }
         // 直接按 UMD 跑：库里会看 module/exports，赋值落在我们传进去的对象上。
         // 别用 Object.create(window) 做沙箱——Window 的 window 属性是只读的，赋值直接抛。
         const mod = { exports: {} };
+        // hls.light 的 UMD 把类直接挂在 module.exports 上（function），老写法只找 .Hls/.default，
+        // 结果拿到的是错的对象、isSupported 不存在，播放器一直报「内核不支持 HLS」——这里按三种形状依次取
         const factory = new Function("module", "exports",
-          `${code}\n;return (module.exports && (module.exports.Hls || module.exports.default)) || (typeof Hls !== "undefined" ? Hls : null);`);
+          `${code}\n;const __m = module.exports;`
+          + `return (__m && (typeof __m === "function" ? __m : (__m.Hls || __m.default))) || (typeof Hls !== "undefined" ? Hls : null);`);
         const Hls = factory(mod, mod.exports);
         try { delete window.Hls; } catch (e) { /* 清掉库顺手挂到全局的那份 */ }
         if (!Hls || typeof Hls.isSupported !== "function" || !Hls.isSupported()) {
@@ -8056,7 +8144,13 @@ class VideoNoteStudio extends Plugin {
     const st = fs.statSync(p);
     if (!st.isFile()) throw new Error("不是一个文件");
     this._localAllowed = this._localAllowed || new Set();
-    this._localAllowed.add(p.toLowerCase());
+    const lc = p.toLowerCase();
+    this._localAllowed.delete(lc);   // 先删再加 = 最近使用排到末尾
+    this._localAllowed.add(lc);
+    if (this._localAllowed.size > 64) {
+      const oldest = this._localAllowed.values().next().value;
+      if (oldest) this._localAllowed.delete(oldest);
+    }
     const port = await this.ensureMediaProxy();
     return "http://127.0.0.1:" + port + "/local?p=" + encodeURIComponent(p) + "&t=" + this._proxyToken;
   }
@@ -8362,7 +8456,7 @@ class VideoNoteStudio extends Plugin {
     const tmp = fs.mkdtempSync(pathApi.join(os.tmpdir(), "vns-meta-"));
     try {
       const args = ["--dump-single-json", "--skip-download", "--no-warnings", "--no-playlist",
-        ...extraArgs, url];
+        ...extraArgs, "--", url];
       const out = await runProcess(this.ytDlpCmd(), args, tmp, 90 * 1000);
       const line = String(out).trim().split(/\r?\n/).filter(Boolean).pop() || "{}";
       return JSON.parse(line);
@@ -9047,6 +9141,23 @@ class VideoNoteStudio extends Plugin {
   }
 
 
+  /** 生成笔记后按设置自动翻译：追加「## 中文翻译」一节（失败只记日志，不影响笔记） */
+  async maybeAutoTranslateNote(file) {
+    if (!this.settings.autoTranslate || !this.settings.llmApiKey || !file) return;
+    try {
+      const text = await this.app.vault.read(file);
+      if (!text || text.includes("## 中文翻译")) return;
+      const body = text.replace(/^---[\s\S]*?---/, "").trim();
+      if (body.length < 40) return;
+      const zh = await this.translate(body.slice(0, 20000));
+      if (!String(zh || "").trim()) return;
+      await this.app.vault.modify(file, text.replace(/\s*$/, "") + "\n\n## 中文翻译\n\n" + zh + "\n");
+      new Notice("已自动翻译为中文", 4000);
+    } catch (e) {
+      vnsLog("自动翻译失败", String((e && e.message) || e));
+    }
+  }
+
   async translate(text) {
     const chunks = String(text).match(/[\s\S]{1,4000}/g) || [];
     // 各块独立翻译，并发 3 块；mapLimit 保证结果仍按原文顺序拼接
@@ -9243,6 +9354,8 @@ class VideoNoteStudio extends Plugin {
     await ensureFolder(this.app, targetDir);
     const path = uniquePath(this.app, targetDir, slug(meta.title));
     const file = await this.app.vault.create(path, md);
+    // 设置里开了「自动翻译为中文」：笔记落盘后在后台补一份译文
+    this.maybeAutoTranslateNote(file).catch(() => {});
     this.rememberNote(url, path);
     // 概要 + 时间戳存到隐藏目录，供播放器下方面板读取
     await this.savePanelData(link, {

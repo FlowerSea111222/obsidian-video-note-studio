@@ -58,7 +58,7 @@ class VnsFailureCenterModal extends Modal {
       const clr = btns.createEl("button", { text: "清空" });
       clr.onclick = async () => {
         if (!confirm("清空全部失败记录？笔记本身不受影响。")) return;
-        await this.plugin.writeFavFailures([]);
+        await this.plugin.clearFavFailures();
         this.list = [];
         this.render();
       };
@@ -101,8 +101,8 @@ class VnsFailureCenterModal extends Modal {
       };
       const del = acts.createEl("button", { text: "移除" });
       del.onclick = async () => {
+        await this.plugin.removeFavFailure(f);
         this.list = this.list.filter((x) => vnsFailKey(x) !== vnsFailKey(f));
-        await this.plugin.writeFavFailures(this.list);
         this.render();
       };
     }
@@ -119,13 +119,13 @@ class VnsFailureCenterModal extends Modal {
         summarize: this.plugin.settings.autoSummarize,
         transcribe: (f.mode || "light") === "heavy",
       });
+      await this.plugin.removeFavFailure(f);
       this.list = this.list.filter((x) => vnsFailKey(x) !== vnsFailKey(f));
-      await this.plugin.writeFavFailures(this.list);
       new Notice(`已重新生成：${f.title || f.id}`, 5000);
     } catch (e) {
       const msg = (e && e.message) || String(e);
+      await this.plugin.updateFavFailure(f, { msg, at: Date.now() });
       this.list = this.list.map((x) => (vnsFailKey(x) === vnsFailKey(f) ? { ...x, msg, at: Date.now() } : x));
-      await this.plugin.writeFavFailures(this.list);
       new Notice(`还是失败：${msg}`, 8000);
     } finally {
       this.busy = false;
@@ -148,12 +148,13 @@ class VnsFailureCenterModal extends Modal {
           transcribe: (f.mode || "light") === "heavy",
         });
         ok += 1;
+        await this.plugin.removeFavFailure(f);
         this.list = this.list.filter((x) => vnsFailKey(x) !== vnsFailKey(f));
       } catch (e) {
         const msg = (e && e.message) || String(e);
+        await this.plugin.updateFavFailure(f, { msg, at: Date.now() });
         this.list = this.list.map((x) => (vnsFailKey(x) === vnsFailKey(f) ? { ...x, msg, at: Date.now() } : x));
       }
-      await this.plugin.writeFavFailures(this.list);
       this.render();
     }
     this.busy = false;

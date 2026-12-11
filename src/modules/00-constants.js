@@ -43,7 +43,6 @@ const DEFAULT_SETTINGS = {
   readerMode: "body",   // 网页/公众号阅读视图：body = 只显示正文（默认）；page = 显示原网页
   pdfColor: "auto",     // auto = 按文件做 ICC 色彩管理；noicc = 关闭 ICC（颜色更浓，适合「看起来发淡」的文件）
   autoOpenPlayerOnNote: true,
-  biliNativeQn: 80,
   pythonPath: "python",
   asrModel: "small",
   modelDir: "",
@@ -101,7 +100,6 @@ const DEFAULT_SETTINGS = {
   favFolderChosen: false,   // 首次进收藏页是否已经做过「笔记放哪」的选择   // 抖音收藏笔记的父目录；空 = 库根目录，收藏夹分类名直接作为一级目录
   biliFavFolder: "",   // B站收藏笔记目录；空 = <favFolder>/B站收藏/<夹名>/
   favGuessFolder: true,   // 「全部收藏」里选中的视频，尽量反查它属于哪个收藏夹
-  favAttachFolder: "抖音收藏/附件",
   favMode: "light",
   favLightTranscribe: true, // 轻模式也给抖音视频做本地转录（字幕轨没有，时间戳只能转录出来）
   favPrefetch: true,   // 打开收藏窗口后在后台预取最近用过的收藏夹第 1 页，下次点开秒出卡片
@@ -140,6 +138,16 @@ const HABIT_LABELS = {
   "player-load": "加载视频",
   timestamp: "播放器里打时间戳",
   "bili-fav-play": "播放 B站 收藏视频",
+  "capture-frame": "截一帧当封面",
+  "video-index": "生成视频索引",
+  "export-anki": "导出 Anki 卡片",
+  "ask-video": "就视频向模型提问",
+  "visual-note": "画面笔记（视觉模型看视频）",
+  "subtitle-note": "字幕转写生成笔记",
+  "open-failures": "失败清单",
+  "vns-help": "打开手册（更多功能）",
+  "vns-onboarding": "新手引导（体检+权限）",
+  "vns-templates": "新建笔记时选模板",
   "jump-timestamp": "点时间戳跳转",
 };
 

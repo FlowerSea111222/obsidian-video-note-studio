@@ -797,3 +797,21 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 - 新加的 CSS 用了不存在的 token `--vns-ink-dim`，`npm test` 里的 `lint:ui` 会直接 FAIL（它只认 `:root` 里声明过的 token）。要么用 `var(--text-muted)`，要么先声明 token。
 
 **测试**：R22 四项（`addRibbonIcon` 恰好 2 次、三组前缀数量、目录覆盖所有 `cmd("id"` 命令、面板点击路径）。`npm test` 268 + 33 + 7 + 15 全绿。
+
+## 逻辑漏洞审计（1.7.1）
+
+两个只读子代理分别审「重复/死代码」与「安全/异步」，我复核后一次性修掉。留档的是**判断依据**，不是结论：
+
+- **协议入口必须有白名单**：`handleVnsProtocol` 里 `cmd=import` 和裸 `u` 是外部可触发的入口（任何 Markdown 链接页面都能造 `obsidian://`）。修法不是给命令加 debugMode 门控（那会把正常功能锁死），而是在入口做 `sanitizeProtocolUrl()`：`http(s)` 直接放行，本机路径必须 `path.relative` 在库内，其余一律返回空。
+- **远端数据拼路径永远要白名单**：封面 id 来自接口 JSON，`normalizePath()` 只做分隔符归一，**不消 `..`**——`normalizePath(".vns/covers/../../x.md")` 仍然是 `.vns/covers/../../x.md`。凡是「远端字符串 + 路径」的组合，先 `replace(/[^0-9A-Za-z_-]/g, "")`。
+- **索引里的路径不可信**：`evictCovers` 按索引删文件，索引可以被同步/手改 → 删除前必须校验 `startsWith(coverDir + "/") && !includes("..")`，越界项只清索引不动磁盘。
+- **静默丢写比报错更坏**：`saveCoverIndex` 原来 `if (saving) return;`，并发时后一次直接丢。改成脏标记补写，并换 `writeTextAtomic`。
+- **弹窗写清单必须复用生产侧队列**：修复前弹窗是「读快照 → 改 → 整份写回」，会覆盖后台 `_failQueue` 刚记的新失败；现在弹窗调 `removeFavFailure/updateFavFailure/clearFavFailures`，全部进同一条队列。
+- **空开关是谎言**：「自动翻译为中文」原来只有 show/hide 联动、没有消费方；现在 `importLinkAuto` 落盘后调 `maybeAutoTranslateNote(file)`。同理删掉「附件目录」「B站画质档位」两个没人读的开关。
+- **`new Function` 执行插件目录里的 JS 必须校验哈希**：`hls.light.min.js` 与 pdf.js 不同，之前没校验；现在 SHA-256 不符直接拒绝加载（更新库时要同步改常量和测试）。
+- **ffmpeg 参数钳制**：`scale=${opts.width}:-2` 里的 `opts.width` 来自调用方，未钳制时可注入过滤器；统一 `Math.max(480, Math.min(1920, parseInt(...)))`。
+- **测试断言的坑**：契约测试里用正则断言含反斜杠/引号的源码片段极容易写错（本次 `Invalid regular expression flags` 就是这么来的）。改用 `src.includes('原文片段')`，必要时把 `readFileSync` 包成 `(p) => fs.readFileSync(path.join(ROOT, p), "utf8")`。
+
+- **「和审计无关」的 bug 也要查**：审计时顺手验 `ensureHlsJs()`，发现它一直抛「内核不支持 HLS」——`hls.light.min.js` 的 UMD 把类直接挂在 `module.exports`（typeof === "function"），老代码只查 `.Hls || .default`，于是把 `undefined` 当作库返回。改成 `typeof __m === "function" ? __m : (__m.Hls || __m.default)` 后 `isSupported` 才真正为 true。教训：**`new Function` 包 UMD 时，先打印 `typeof module.exports` 和 `Object.keys`，别猜**。
+
+**测试**：R23 十四条（含 HLS 工厂），`npm test` 283 + 33 + 7 + 15 全绿。
