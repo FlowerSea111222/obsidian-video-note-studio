@@ -6288,7 +6288,23 @@ class DouyinFavGalleryModal extends Modal {
     const tools = head.createDiv({ cls: "vns-fav-tools" });
     this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
     this.fillFolderSel();
-    this.folderSel.onchange = () => this.switchSource(this.folderSel.value);
+    // 恢复上次选的收藏夹（连点都不用点）
+    try {
+      const saved = this.plugin.settings.favFolder;
+      if (saved) {
+        const opt = Array.from(this.folderSel.options || []).find((x) => x.value === saved);
+        if (opt) { this.folderSel.value = saved; this.source = saved; this.sourceName = String(opt.textContent || saved).trim(); }
+      }
+    } catch (e) { /* ignore */ }
+    this.folderSel.onchange = () => {
+      // 记住上次选的收藏夹：下次打开直接回到同一个夹子，不用重挑
+      try {
+        this.plugin.settings.favFolder = this.folderSel.value || "";
+        this.plugin.settings.favFolderChosen = true;
+        this.plugin.saveSettings();
+      } catch (e) { /* ignore */ }
+      this.switchSource(this.folderSel.value);
+    };
     const helpBtn = tools.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "使用帮助" } });
     setIcon(helpBtn, "help-circle");
     helpBtn.title = "使用帮助 / 更多功能";
@@ -14491,7 +14507,7 @@ class VideoNoteStudio extends Plugin {
       const mins = Math.floor(secs / 60);
       const dur = mins ? `${mins} 分 ${secs % 60} 秒` : `${secs} 秒`;
       const tok = used > 0 ? ` · 约 ${used.toLocaleString()} token` : "";
-      const line = `> [!vns-summary]- 本次生成：用时 ${dur}${tok}`;
+      const line = `> [!vns-summary]- 本次生成：用时 ${dur}${tok}｜想重来：在播放器里再点一次「生成笔记」`;
       const lines = data.split("\n");
       let h = lines.findIndex((l) => /^#\s/.test(l));
       if (h < 0 && lines[0] === "---") {
