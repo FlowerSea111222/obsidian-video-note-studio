@@ -6060,6 +6060,50 @@ class DouyinFavSyncModal extends Modal {
 
 /* ============================ 抖音收藏浏览（卡片墙选片） ============================ */
 
+/* 提示词模板：把「设置里那两个大文本框」搬到专门的面板里，带恢复内置 */
+class VnsTemplateModal extends Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+
+  onOpen() {
+    try { this.modalEl.addClass("vns-tpl-modal"); } catch (e) { /* ignore */ }
+    const s = this.plugin.settings;
+    const c = this.contentEl;
+    c.createEl("h2", { cls: "vns-help-title", text: "笔记模板（提示词）" });
+    c.createDiv({ cls: "vns-mset-lead", text: "决定笔记长什么样：要哪几节、每节什么格式。留空就用内置模板；改坏了点「恢复内置」。" });
+    const box = c.createDiv({ cls: "vns-tpl-box" });
+    const mk = (key, label, def, ph) => {
+      box.createDiv({ cls: "vns-mset-key-label", text: label });
+      const t = box.createEl("textarea", { cls: "vns-tpl-area" });
+      t.value = String(s[key] || "");
+      t.placeholder = ph || ("留空 = 内置模板：\n" + def);
+      t.rows = 10;
+      const row = box.createDiv({ cls: "vns-mset-actions" });
+      const reset = row.createEl("button", { text: "恢复内置" });
+      reset.onclick = () => { t.value = ""; };
+      return t;
+    };
+    const ta = mk("promptDeep", "视频笔记模板", DEFAULT_PROMPT_DEEP_TS);
+    const tb = mk("promptDeepArticle", "文章 / 网页笔记模板", DEFAULT_PROMPT_DEEP_ARTICLE);
+
+    const actions = c.createDiv({ cls: "vns-mset-actions" });
+    const save = actions.createEl("button", { cls: "mod-cta", text: "保存" });
+    save.onclick = async () => {
+      s.promptDeep = String(ta.value || "").trim();
+      s.promptDeepArticle = String(tb.value || "").trim();
+      await this.plugin.saveSettings();
+      new Notice("模板已保存，下次生成笔记生效", 5000);
+      this.close();
+    };
+    const close = actions.createEl("button", { text: "取消" });
+    close.onclick = () => this.close();
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 /* 使用帮助：说人话的四个问题 + 「更多功能」抽屉 */
 class VnsHelpModal extends Modal {
   constructor(app, plugin) {
@@ -6081,17 +6125,21 @@ class VnsHelpModal extends Modal {
       "在「我的收藏」里：点一张卡片是预览，点「生成笔记」就生成；双击卡片直接生成。",
       "生成完，笔记顶部会写「本次生成：用时多久 · 花了多少 token」，不用猜。",
     ]);
-    sec("② 登录一次，之后免登录", [
+    sec("② 想让笔记换个样子", [
+      "点下面「编辑笔记模板」：要哪几节、每节什么格式都由你定，留空就用内置（概要 / 要点 / 概念 / 金句）。",
+      "改坏了点「恢复内置」再保存，不会丢东西。",
+    ]);
+    sec("③ 登录一次，之后免登录", [
       "抖音：点顶栏「登录抖音」→ 弹窗里扫码 → 停在首页即自动登录，窗口自己关掉。",
       "B站：在设置里配对一次 Cookie；过期会提示重新登录。",
     ]);
-    sec("③ 失败了看哪里", [
+    sec("④ 失败了看哪里", [
       "底部状态栏显示进行到哪一步；弹窗会写清原因和下一步该点什么。",
       "「没配模型」→ 自动弹出配置框，选一家、粘 Key，30 秒搞定。",
       "「取不到直链」→ 确认这条视频能在抖音正常播放；连续失败就切「轻量」模式。",
     ]);
     const more = c.createDiv({ cls: "vns-help-more" });
-    more.createDiv({ cls: "vns-help-sec-title", text: "④ 更多功能" });
+    more.createDiv({ cls: "vns-help-sec-title", text: "⑤ 更多功能" });
     const grid = more.createDiv({ cls: "vns-help-actions" });
     const act = (label, fn, primary) => {
       const b = grid.createEl("button", { cls: primary ? "mod-cta" : "", text: label });
@@ -6102,6 +6150,7 @@ class VnsHelpModal extends Modal {
     act("打开播放器", () => this.plugin.openPlayer());
     act("下载中心", () => this.plugin.openDownloadCenter());
     act("B站收藏夹", () => this.plugin.openBiliFav && this.plugin.openBiliFav());
+    act("编辑笔记模板", () => new VnsTemplateModal(this.app, this.plugin).open());
     c.createDiv({ cls: "vns-help-foot", text: "不常用的动作（诊断、Cookie、拆书、Anki 导出等）在命令面板里，名字以「高级 ·」开头。" });
   }
 
@@ -9932,6 +9981,7 @@ class VideoNoteStudio extends Plugin {
     cmd("open-fav-hub", "我的收藏：打开选片界面（抖音 / B站）", () => this.openFavHub());
     cmd("open-fav-gallery", "抖音收藏：打开选片界面", () => this.openFavGallery());
     cmd("vns-help", "使用帮助 / 更多功能", () => this.openHelp());
+    cmd("vns-templates", "高级 · 编辑提示词模板（决定笔记长什么样）", () => new VnsTemplateModal(this.app, this).open());
     cmd("open-bili-fav", "B站收藏夹：打开选片界面", () => this.openBiliFav());
     cmd("upgrade-douyin-notes", "高级 · 抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
     cmd("sync-douyin-fav", "抖音：一键同步收藏（自动最近 N 条）", () => this.openFavSync());

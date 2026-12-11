@@ -2919,3 +2919,8 @@ select.vns-model-select option { text-align: center; }
 /* 图标按钮强调态（未登录时「登录抖音」） */
 .vns-fav-icon-btn.is-accent { color: var(--interactive-accent); }
 .vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
+
+/* 模板编辑 */
+.vns-tpl-modal { max-width: 680px; }
+.vns-tpl-box { display: grid; gap: 6px; margin: 8px 0 12px; }
+.vns-tpl-area { width: 100%; font-family: var(--font-monospace); font-size: 0.82em; line-height: 1.55; resize: vertical; }
