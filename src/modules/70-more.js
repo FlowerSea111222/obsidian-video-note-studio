@@ -45,6 +45,7 @@ const VNS_MORE_GROUPS = [
       { label: "拆书：书籍转章节", cmd: "distill-book" },
       { label: "补全 Clippings 剪藏", cmd: "enrich-clippings" },
       { label: "给抖音笔记补播放器", cmd: "upgrade-douyin-notes" },
+      { label: "去掉抖音笔记里重复的标题", cmd: "strip-douyin-titles" },
     ],
   },
   {

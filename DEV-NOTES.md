@@ -815,3 +815,12 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 - **「和审计无关」的 bug 也要查**：审计时顺手验 `ensureHlsJs()`，发现它一直抛「内核不支持 HLS」——`hls.light.min.js` 的 UMD 把类直接挂在 `module.exports`（typeof === "function"），老代码只查 `.Hls || .default`，于是把 `undefined` 当作库返回。改成 `typeof __m === "function" ? __m : (__m.Hls || __m.default)` 后 `isSupported` 才真正为 true。教训：**`new Function` 包 UMD 时，先打印 `typeof module.exports` 和 `Object.keys`，别猜**。
 
 **测试**：R23 十四条（含 HLS 工厂），`npm test` 283 + 33 + 7 + 15 全绿。
+
+## 21. 抖音笔记正文的首行标题（1.7.2）
+
+抖音收藏走的是 `buildFavNote()`（`src/main.js`），和 `buildNote()` 是两条独立的拼装路径——所以改通用笔记不会影响它，排查时必须先确认「这篇是谁生成的」。
+
+- 首行 `# ${extra.title}` 是历史写法：当时想在阅读视图里给个标题。实际上 Obsidian 的文件名本身已是标题，属性区也有 `title`，这一行纯属重复；阅读视图里点标题左侧还会折叠整篇，观感像「笔记被收起来了」。
+- 修复只删这一行，不动 `## 章节 / ## 要点 / ## 文案 / 逐字稿 callout` 的顺序，也不碰图文帖的图片块。
+- 旧笔记清理放在插件方法 `stripNoteTitleDuplicates()`：只处理 frontmatter 有 `douyin_id` 的笔记，且只删「正文首个 H1 文本 === `fm.title` 或文件名」的那一行；`##` 开头的二级标题、内容不同的 H1 都不会被误删。
+- 教训：生成端和清理端要**用同一个判定口径**（标题相等），否则清理脚本很容易把用户自己写的标题删掉。

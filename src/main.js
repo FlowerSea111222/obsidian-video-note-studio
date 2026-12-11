@@ -2810,6 +2810,7 @@ class VideoNoteStudio extends Plugin {
     cmd("vns-templates", "高级 · 编辑提示词模板（决定笔记长什么样）", () => new VnsTemplateModal(this.app, this).open());
     cmd("open-bili-fav", "兼容 · B站收藏夹直开（旧入口）", () => this.openBiliFav());
     cmd("upgrade-douyin-notes", "高级 · 抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
+    cmd("strip-douyin-titles", "高级 · 抖音笔记：去掉正文里重复的标题", () => this.stripNoteTitleDuplicates());
     cmd("sync-douyin-fav", "兼容 · 抖音一键同步收藏（自动最近 N 条）", () => this.openFavSync());
     cmd("douyin-cookie", "高级 · 抖音：打开页面抓取 Cookie", async () => {
       const r = await this.probeDouyinCookies();
@@ -6971,6 +6972,33 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 下载远程二进制到 vault（已存在则跳过） */
+  /**
+   * 老版本生成的抖音笔记正文第一行是「# 标题」（与文件名重复，阅读视图点它会折叠整篇）。
+   * 这里把「正文开头那行 H1 恰好等于 frontmatter title 或文件名」的删掉，别的一概不动。
+   */
+  async stripNoteTitleDuplicates() {
+    const files = this.app.vault.getMarkdownFiles();
+    let changed = 0;
+    for (const f of files) {
+      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+      if (!fm || !fm.douyin_id) continue;
+      const text = await this.app.vault.read(f);
+      const m = text.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n([\s\S]*)$/);
+      if (!m) continue;
+      const rest = m[1];
+      const head = rest.match(/^\s*#\s+(.+?)\s*\r?\n(?:\s*\r?\n)?/);
+      if (!head) continue;
+      const title = String(fm.title || f.basename || "").trim();
+      const same = head[1].trim() === title || head[1].trim() === f.basename;
+      if (!same) continue;
+      const next = text.slice(0, text.length - rest.length) + rest.slice(head[0].length);
+      await this.app.vault.modify(f, next);
+      changed += 1;
+    }
+    new Notice(changed ? `已去掉 ${changed} 篇抖音笔记正文里的重复标题` : "没有需要处理的笔记（正文开头没有与标题重复的 H1）", 6000);
+    return changed;
+  }
+
   buildFavNote(item, extra) {
     const url = `https://www.douyin.com/video/${item.id}`;
     const fm = ["---",
@@ -6982,7 +7010,9 @@ class VideoNoteStudio extends Plugin {
     for (const t of this.favTags(item)) fm.push(`  - ${t}`);
     fm.push("---", "");
 
-    const body = [`# ${extra.title}`, ""];
+    // 正文不再写「# 标题」：文件名/属性里已经有标题，重复一行既冗余，
+    // 在阅读视图里点那行还会把整篇折起来（用户反馈不需要）。
+    const body = [];
     // 链接已放进属性区 source，正文不再重复；视频不再保存截图，图文帖保留原图
     if (item.type === "image" && item.imgs && item.imgs.length) {
       body.push(...item.imgs.slice(0, 9).map((u) => `![](${u})`), "");

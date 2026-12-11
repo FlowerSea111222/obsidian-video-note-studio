@@ -133,6 +133,7 @@ const HABIT_LABELS = {
   "open-fav-gallery": "抖音收藏选片",
   "open-bili-fav": "B站收藏选片",
   "upgrade-douyin-notes": "抖音笔记补播放器",
+  "strip-douyin-titles": "抖音笔记去重复标题",
   "sync-douyin-fav": "抖音一键同步收藏",
   "douyin-cookie": "抓抖音 Cookie",
   "player-load": "加载视频",

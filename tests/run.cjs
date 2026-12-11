@@ -719,6 +719,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /cmd\("open-failures", "(?:常用 · |任务 · )失败清单（可重试）"/.test(src));
 
   /* ---------------- R16 打开笔记提速：直链缓存 + 预热 + 不阻塞渲染 ---------------- */
+  /* ---------------- R24 抖音笔记正文不再重复标题 ---------------- */
+  ok("R24 抖音笔记正文不再写「# 标题」行",
+    !src.includes('const body = [`# ${extra.title}`, ""];')
+    && src.includes("正文不再写「# 标题」"));
+  ok("R24 老笔记有清理命令：只删与标题相同的开头 H1",
+    /async stripNoteTitleDuplicates\(\)/.test(src)
+    && /if \(!fm \|\| !fm\.douyin_id\) continue;/.test(src)
+    && /head\[1\]\.trim\(\) === title/.test(src)
+    && /cmd\("strip-douyin-titles"/.test(src));
+
   ok("[契约·结构] R16 直链有 20 分钟缓存（内存 + 磁盘）",
     /const PLAY_CACHE_TTL = 20 \* 60 \* 1000/.test(srcAll)
     && /playCachePath\(\) \{ return "\.vns\/douyin-play-cache\.json"; \}/.test(srcAll)
