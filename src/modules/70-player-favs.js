@@ -1,0 +1,3057 @@
+/* 播放器视图 + 收藏中心 + B 站收藏夹弹窗（纯搬迁） */
+
+class VideoPlayerView extends ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.link = null;
+    this.notePath = null;
+    this.videoEl = null;
+    this.iframeEl = null;
+    this.webviewEl = null;
+    this.webviewWarnEl = null;
+    this.lastKnownTime = 0;
+    this.timer = null;
+    this.onMessage = this.onMessage.bind(this);
+  }
+
+  getViewType() { return VIEW_TYPE_PLAYER; }
+  getDisplayText() { return this.link ? (this.link.title || this.link.url) : "Video Note Studio"; }
+  getIcon() { return "play-circle"; }
+
+  async onOpen() {
+    this.registerDomEvent(window, "message", this.onMessage);
+    this.render();
+    const pending = this.plugin.pendingUrl;
+    if (pending) { this.plugin.pendingUrl = null; await this.load(pending); }
+  }
+
+  async onClose() {
+    this.destroyPlayerChrome();
+    this.destroyWebviewControls();
+    this.hideQualityMenu();
+    if (this.webviewEl) { try { this.webviewEl.remove(); } catch (e) { /* ignore */ } this.webviewEl = null; }
+  }
+
+  onMessage(ev) {
+    try {
+      const data = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+      if (data && data.info && typeof data.info.currentTime === "number") {
+        this.lastKnownTime = data.info.currentTime;
+        this.updateClock();
+      }
+    } catch (e) { /* 非 JSON 消息忽略 */ }
+  }
+
+  render() {
+    const root = this.contentEl;
+    root.empty();
+    root.addClass("vns-root");
+
+    const toolbar = root.createDiv({ cls: "vns-toolbar" });
+    const btn = (parent, label, fn, cls, icon) => {
+      const b = vnsButton(parent, label, cls, icon);
+      b.addEventListener("click", fn);
+      return b;
+    };
+
+    // 来源：只放与输入有关的控件
+    const inputRow = toolbar.createDiv({ cls: "vns-input-row" });
+    this.urlInput = inputRow.createEl("input", {
+      cls: "vns-url", type: "text",
+      placeholder: "粘贴视频 / 网页链接，或选择本地文件…",
+    });
+    this.urlInput.addEventListener("keydown", (e) => { if (e.key === "Enter") this.load(this.urlInput.value); });
+    const sourceBtns = inputRow.createDiv({ cls: "vns-btn-group" });
+    btn(sourceBtns, "播放", () => this.load(this.urlInput.value), "is-accent", "play");
+    btn(sourceBtns, "本地", () => this.plugin.pickLocalVideo((sel) => this.loadLocalPicked(sel)), "", "folder-open");
+    // 清除：纯图标按钮，用原生 .clickable-icon（透明底 + 悬停高亮）
+    const clearBtn = sourceBtns.createEl("button", { cls: "clickable-icon" });
+    clearBtn.setAttribute("aria-label", "清除");
+    clearBtn.title = "清除当前视频";
+    setCtlIcon(clearBtn, "x");
+    clearBtn.addEventListener("click", () => this.clearAll());
+
+    // 播放器（紧贴输入区下方，尽量上移）——视频标题等信息改为贴在播放器下方，不再单独占一行
+    this.stageWrap = root.createDiv({ cls: "vns-stage-wrap" });
+    this.stage = this.stageWrap.createDiv({ cls: "vns-stage" });
+    this.showEmpty("粘贴链接或选择本地视频开始");
+
+    // ─── 播放器下方：操作按钮行 ───
+    this.actionBar = root.createDiv({ cls: "vns-actionbar" });
+    const actionBtn = (label, fn, cls, icon) => {
+      const b = vnsButton(this.actionBar, label, cls, icon);
+      b.addEventListener("click", fn);
+      return b;
+    };
+    actionBtn("打时间戳", () => this.captureTimestamp(), "is-accent", "timer");
+    // 生成笔记：转录 / 画面 / 字幕三种来源合成一个按钮，默认走「转录 + AI 笔记」；
+    // 另外两种在命令面板（画面笔记 / 字幕转写），没有音轨时这里也会提示
+    this.noteBtn = actionBtn("生成笔记", () => this.runGenerateNote(), "", "file-plus");
+    actionBtn("生成 Canvas", () => this.generateCanvas(), "", "layout-grid");
+    // 生成的按钮统一靠左：右侧留给属性/状态（垫一个把剩下的空间吃掉）
+    this.actionBar.createDiv({ cls: "vns-actionbar-spacer" });
+
+    // B站登录按钮仅在未登录时提示；已登录不显示。
+    // 放在操作条最右侧（原来绝对定位浮在概要面板右下角，会压住内容）
+    this.biliLoginBtn = vnsButton(this.actionBar, "B站登录", "", "log-in");
+    this.biliLoginBtn.title = "扫码登录后，播放器使用你的账号清晰度（具体画质取决于视频与账号权限）";
+    this.biliLoginBtn.addEventListener("click", () => this.openBiliLogin());
+    this._syncBiliLoginBtn();
+
+    // ─── 播放器下方空白区：显示当前视频笔记的「概要 / 要点」 ───
+    this.summaryPanel = root.createDiv({ cls: "vns-summary" });
+    this.summaryPanel.createDiv({ cls: "vns-summary-empty", text: "概要会显示在这里（生成笔记后自动载入）" });
+
+    // 状态行：工具类操作（提取、加载、生成）的结果在这里说清楚，
+    // 需要人注意的再另发 Notice。只在有内容时占高度。
+    this.statusEl = root.createDiv({ cls: "vns-player-status is-empty", attr: { role: "status", "aria-busy": "false" } });
+    // 底部时间状态栏已移除（用户不需要时间显示）
+  }
+
+  /** 舞台空状态（图标由 .vns-empty::before 画，这里只统一入口） */
+  showEmpty(text) {
+    if (!this.stage) return;
+    this.stage.empty();
+    this.stage.createDiv({ cls: "vns-empty", text });
+  }
+
+  /** 读取笔记并解析出「概要 / 要点」两段 */
+  async loadSummaryPanel() {
+    if (!this.summaryPanel) return;
+    this.summaryPanel.empty();
+    if (!this.link) {
+      this.summaryPanel.createDiv({ cls: "vns-summary-empty", text: "播放视频后，这里显示概要和时间戳" });
+      return;
+    }
+    let data = await this.plugin.loadPanelData(this.link);
+    let noteFile = null;
+    const path = this.notePath || this.plugin.lookupNote(this.link.url);
+    if (path) {
+      const f = this.app.vault.getAbstractFileByPath(normalizePath(path));
+      if (f instanceof TFile) noteFile = f;
+    }
+    // 兼容旧笔记：面板数据不存在时，从笔记里解析
+    if (!data && noteFile) {
+      const md = await this.app.vault.read(noteFile);
+      const pick = (name) => {
+        const re = new RegExp(`##\\s*${name}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`);
+        const m = md.match(re);
+        return m ? m[1].trim() : "";
+      };
+      const overview = pick("概要");
+      const rows = (text) => {
+        const out = [];
+        for (const line of String(text || "").split(/\r?\n/)) {
+          const m = line.match(/^\s*>?\s*[-*+]\s*\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*(.*)$/);
+          if (!m) continue;
+          const p = m[1].split(":").map((x) => parseInt(x, 10));
+          if (p.some((x) => !Number.isFinite(x))) continue;
+          const sec = p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+          const txt = m[2].replace(/^\([^)]*\)\s*/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*/g, "").trim();
+          if (txt) out.push([sec, txt]);
+        }
+        return out;
+      };
+      let transcript = rows(pick("时间戳"));
+      // 抖音收藏笔记：逐字稿写在 callout 里；没有逐字稿时用要点里的时间戳
+      if (!transcript.length) transcript = rows(md.split(/\r?\n/).filter((l) => /^\s*>/.test(l)).join("\n"));
+      if (!transcript.length) transcript = rows(pick("要点"));
+      // 只有旧笔记才有「## 章节」；新笔记的层级信息在「## 要点」里，而 要点 上面已经当时间戳读了，
+      // 再拿来当章节就会在面板里出现两遍同样的行
+      const outline = rows(pick("章节"));
+      if (overview || transcript.length || outline.length) data = { overview, outline, transcript };
+    }
+    // 旧面板数据里没有章节大纲：从笔记正文的「## 章节」补一份
+    // （新格式正文里的章节已去掉时间戳，解析结果为空，不影响显示）
+    if (data && !(data.outline || []).length && noteFile) {
+      try {
+        const md2 = await this.app.vault.read(noteFile);
+        const sec = md2.match(/##\s*章节\s*\n([\s\S]*?)(?=\n##\s|$)/);
+        const rows2 = sec ? this.plugin.parseFavPoints(sec[1]) : [];
+        if (rows2.length) data.outline = rows2;
+      } catch (e) {
+        console.debug("[vns] 章节回填失败", e && e.message);
+      }
+    }
+    if (!data || (!data.overview && !(data.outline || []).length && !(data.transcript || []).length)) {
+      this.summaryPanel.createDiv({
+        cls: "vns-summary-empty",
+        text: noteFile
+          ? "这篇笔记还没有概要和时间戳。要补上：重新点「生成笔记」（配好模型 API 才有概要，视频需要字幕或本地转录）"
+          : "还没有这篇视频的笔记。点上方「生成笔记」，完成后这里会出现概要和时间戳",
+      });
+      return;
+    }
+
+    if (data.overview) {
+      const head = this.summaryPanel.createDiv({ cls: "vns-summary-head" });
+      head.createSpan({ cls: "vns-summary-title", text: "概要" });
+      if (noteFile) {
+        const linkEl = head.createEl("button", { cls: "vns-summary-open", text: "打开笔记", attr: { type: "button" } });
+        linkEl.addEventListener("click", () => this.app.workspace.getLeaf("tab").openFile(noteFile));
+      }
+      // 这篇是怎么生成出来的：平台字幕 / 本地转录 / 复用缓存 / 画面识别 / 字幕识别
+      if (data.source) head.createSpan({ cls: "vns-summary-src", text: `来自${data.source}` });
+      this.summaryPanel.createDiv({ cls: "vns-summary-body" }).createEl("p", { text: data.overview });
+    }
+
+    const drawRows = (titleText, rowsIn, kind) => {
+      const rows2 = rowsIn || [];
+      if (!rows2.length) return;
+      this.summaryPanel.createDiv({ cls: "vns-summary-title vns-summary-title-gap", text: titleText });
+      const list = this.summaryPanel.createDiv({ cls: "vns-ts-list" });
+      if (kind) list.dataset.vnsKind = kind;
+      for (const [t, text2] of rows2) {
+        const row = list.createDiv({ cls: "vns-ts-row" });
+        row.dataset.vnsStart = String(t);   // 供播放时跟随高亮
+        const stamp = row.createEl("button", { cls: "vns-ts-time", text: fmtTime(t), attr: { type: "button" } });
+        stamp.setAttribute("aria-label", `跳到 ${fmtTime(t)} ${String(text2).slice(0, 40)}`);
+        row.setAttribute("role", "button");
+        row.tabIndex = 0;
+        row.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); stamp.click(); }
+        });
+        stamp.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          this.seek(t);
+          if (this.videoEl) this.videoEl.play().catch(() => {});
+        });
+        row.createSpan({ cls: "vns-ts-text", text: String(text2) });
+      }
+    };
+    // 带时间戳的内容统一放播放器下方：章节大纲 + 逐字稿，正文不再重复
+    this._tsRows = [];
+    if (this.summaryPanel) this.summaryPanel.querySelectorAll(".vns-ts-list").forEach((n) => n.remove());
+    this._tsHighlighted = null;   // 旧行已被移除，别持有游离节点
+    drawRows("章节", data.outline, "outline");
+    drawRows("时间戳", data.transcript, "transcript");
+  }
+
+  /** 播放到哪一句就把那一行点亮（逐字稿跟随），只在换行时动 DOM */
+  followTranscript(sec) {
+    if (!this.summaryPanel) return;
+    const lists = this.summaryPanel.querySelectorAll('.vns-ts-list[data-vns-kind="transcript"]');
+    if (!lists.length) return;
+    for (const list of lists) {
+      const rows = list.querySelectorAll(".vns-ts-row[data-vns-start]");
+      if (!rows.length) continue;
+      let idx = -1;
+      for (let i = 0; i < rows.length; i += 1) {
+        const start = Number(rows[i].dataset.vnsStart);
+        if (!isFinite(start)) continue;
+        if (start <= sec) idx = i; else break;
+      }
+      if (idx < 0) return;
+      if (this._tsHighlighted === rows[idx]) return;
+      if (this._tsHighlighted) this._tsHighlighted.removeClass("is-current");
+      rows[idx].addClass("is-current");
+      this._tsHighlighted = rows[idx];
+      // 只有滚出可视区才滚，避免用户手动翻看时被抢走
+      // .vns-ts-list 没有 overflow，真正的滚动容器是 .vns-summary
+      const box = this.summaryPanel;
+      const top = rows[idx].offsetTop;
+      const h = rows[idx].offsetHeight;
+      if (top < box.scrollTop || top + h > box.scrollTop + box.clientHeight) {
+        box.scrollTop = Math.max(0, top - box.clientHeight / 2 + h / 2);
+      }
+      return;
+    }
+  }
+
+  /** 同步 B站登录按钮显隐：已登录时完全隐藏，不打扰 */
+  _syncBiliLoginBtn() {
+    if (!this.biliLoginBtn) return;
+    const logged = !!(this.plugin.settings.biliCookies && Object.keys(this.plugin.settings.biliCookies).length);
+    this.biliLoginBtn.style.display = logged ? "none" : "";
+  }
+
+  /** 视频信息行已移除（用户要求直接删掉，不做展示），保留空方法兼容调用点 */
+  updateMeta(link) {
+    this._syncBiliLoginBtn();
+  }
+
+  openBiliLogin() {
+    new BiliLoginModal(this.app, this.plugin, async (loggedIn) => {
+      this._syncBiliLoginBtn();
+      if (loggedIn && this.link && this.link.kind === "bilibili") this.attach(this.link, this.currentTime());
+    }).open();
+  }
+
+  /** 播放器内的状态行：只在有话要说时占一行高度，有内容时对读屏播报。
+   *  媒体类状态（缓冲、加载中）走 aria-live=off，避免读屏反复打断。 */
+  setStatus(text) {
+    console.debug("[vns]", text);
+    if (!this.statusEl) {
+      if (!this.contentEl) return;
+      this.statusEl = this.contentEl.createDiv({
+        cls: "vns-player-status",
+        attr: { role: "status" },
+      });
+    }
+    const msg = String(text || "").trim();
+    this.statusEl.setText(msg);
+    this.statusEl.toggleClass("is-empty", !msg);
+    this.statusEl.setAttribute("aria-busy", msg ? "true" : "false");
+  }
+
+  clearAll() {
+    this.destroyPlayerChrome();
+    this.hideQualityMenu();
+    // 停掉正在播放的视频 / iframe
+    if (this.videoEl) {
+      try { this.videoEl.pause(); this.videoEl.removeAttribute("src"); this.videoEl.load(); } catch (e) { /* ignore */ }
+      this.videoEl = null;
+    }
+    if (this.audioEl) {
+      try { this.audioEl.pause(); this.audioEl.removeAttribute("src"); this.audioEl.load(); } catch (e) { /* ignore */ }
+      this.audioEl = null;
+    }
+    if (this.iframeEl) { this.iframeEl.src = "about:blank"; this.iframeEl = null; }
+    if (this.webviewEl) { try { this.webviewEl.remove(); } catch (e) { /* ignore */ } this.webviewEl = null; }
+    this.destroyWebviewControls();
+    if (this.stage) this.stage.removeClass("is-webview");
+    this.webviewWarnEl = null;
+
+    // 重置状态
+    this.link = null;
+    this.notePath = null;
+    this.lastKnownTime = 0;
+
+    // 清空 UI
+    if (this.urlInput) this.urlInput.value = "";
+    if (this.stage) this.showEmpty("粘贴链接或选择本地视频开始");
+    this.updateMeta(null);
+    this.updateClock();
+    this.setStatus("已清除");
+  }
+
+  async load(input, startAt, opts) {
+    const raw = String(input || "").trim();
+    if (!raw) return;
+    this._forceReader = !!(opts && opts.reader);
+    this.plugin.recordHabit("player-load");
+    let link = detectLink(raw);
+    // 抖音链接会被 detectLink 规范化成 https://www.douyin.com/video/<id>，这里不要用原始分享链接覆盖它
+    // 网盘链接同上：detectLink 已经把提取码拼进 ?pwd=，覆盖回原链接会丢提取码
+    if (link.kind !== "douyin" && link.kind !== "netdisk") link.url = link.kind === "file" ? raw : extractUrl(raw);
+    if (link.kind === "file") {
+      const f = this.app.vault.getAbstractFileByPath(normalizePath(raw));
+      if (f instanceof TFile) return this.loadFile(f, startAt);
+      // 不在库里：按磁盘绝对路径打开（file:// 与 app://local/ 会被 Obsidian 拦，统一走本机媒体服务）
+      if (/^[A-Za-z]:[\\/]/.test(raw) || /^file:\/\//i.test(raw)) return this.loadLocalPath(raw, startAt);
+      new Notice("找不到这个本地文件：可以点「本地」从磁盘选，或把完整路径粘到地址栏");
+      return;
+    }
+    if (link.kind === "short") {
+      this.setStatus("解析分享短链…");
+      try {
+        // 注意传抠出来的短链（link.url），不能传 raw：raw 可能是整段分享文案
+        link = await this.plugin.resolveShortLink(link.url);
+      } catch (e) {
+        new Notice(e.message, 8000);
+        this.showEmpty(e.message);
+        return;
+      }
+    }
+    await this.fillMeta(link);
+    this.attach(link, startAt);
+  }
+
+  /** 本地 Markdown / 纯文本：在播放器里按阅读模式渲染 */
+  async showLocalDoc(rawPath) {
+    const fsMod = nodeFs;
+    const abs = String(rawPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    let text = "";
+    try {
+      text = fsMod.readFileSync(abs, "utf8");
+    } catch (e) {
+      // 库里文件传进来的可能是 app:// 资源地址，改走 vault 读取
+      try {
+        const p = decodeURI(String(abs).replace(/^app:\/\/local\//i, ""));
+        const t = this.app.vault.getAbstractFileByPath(normalizePath(p));
+        if (t instanceof TFile) text = await this.app.vault.read(t);
+      } catch (e2) { /* ignore */ }
+    }
+    if (!text) { new Notice(`读不到这个文件：${abs}`, 8000); return; }
+    const title = abs.split(/[\\/]/).pop().replace(/^app:\/\/local\//i, "");
+    const ext = String(title).split(".").pop().toLowerCase();
+    this.link = { kind: "file", id: abs, url: abs, title };
+    this.contentEl.addClass("vns-reader");
+    this.contentEl.addClass("vns-reader-doc");
+    this.contentEl.style.setProperty("--vns-reader-font", (Number(this.plugin.settings.readerFontSize) || 15) + "px");
+    this.contentEl.style.setProperty("--vns-reader-width", (Number(this.plugin.settings.readerWidth) || 760) + "px");
+    this.urlInput.value = abs;
+    this.stage.empty();
+    const wrap = this.stage.createDiv({ cls: "vns-doc" });
+    const body = wrap.createDiv({ cls: "vns-doc-body" });
+    if (text.length > 400000) text = text.slice(0, 400000) + "\n\n…（文件较大，只显示前 40 万字符）";
+    if (ext === "md" || ext === "markdown") {
+      try { await MarkdownRenderer.render(this.app, text, body, abs, this); }
+      catch (e) { body.setText(text); }
+    } else {
+      body.addClass("is-plain");
+      body.setText(text);
+    }
+    this.loadSummaryPanel().catch(() => {});
+    this.setStatus("本地文档：" + title);
+  }
+
+  /** 本地 PDF：默认在插件自己的渲染进程里用 pdf.js 直接画（不走 webview） */
+  async showLocalPdf(absPath) {
+    const abs = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    const title = abs.split(/[\\/]/).pop() || "PDF";
+    this.link = { kind: "file", id: abs, url: abs, title };
+    this.contentEl.addClass("vns-reader");
+    this.contentEl.addClass("vns-reader-doc");
+    this.urlInput.value = abs;
+    this.stage.empty();
+
+    if (this.plugin.settings.pdfEmbedded === false) {
+      // 关掉内置阅读器：复制到库内，交给 Obsidian 自己的 PDF 阅读器
+      const hint = this.stage.createDiv({ cls: "vns-doc" });
+      const body = hint.createDiv({ cls: "vns-doc-body" });
+      body.createEl("h3", { text: title });
+      body.createEl("p", { text: "已复制到「本地文件」并用 Obsidian 自带的 PDF 阅读器打开（在主窗口标签页里，可批注/搜索）。" });
+      this.importPdfToVault(abs, title);
+      return;
+    }
+
+    const wrap = this.stage.createDiv({ cls: "vns-pdf-doc" });
+    // 第一次打开 PDF：说清楚「现在可以选中复制了」，不然用户不会去找
+    if (!this.plugin.settings.pdfSelHint) {
+      this.plugin.settings.pdfSelHint = true;
+      this.plugin.saveSettings().catch(() => {});
+      new Notice("PDF 可以直接拖选文字：选中后按 Ctrl+C，或点选区旁浮出的「复制」", 9000);
+    }
+    const bar = wrap.createDiv({ cls: "vns-pdf-bar" });    const mkBtn = (label, fn, tip, extraCls) => {
+      const b = bar.createEl("button", { cls: `vns-pdf-btn ${extraCls || ""}`.trim(), text: label });
+      if (tip) b.title = tip;
+      b.onclick = (ev) => { ev.preventDefault(); fn(); };
+      return b;
+    };
+    const prevBtn = mkBtn("‹", () => { if (state.doc) { state.page = clampPage(state.page - 1); draw(); } }, "上一页");
+    const pageNoEl = bar.createEl("input", { cls: "vns-pdf-page-no", attr: { type: "number", min: "1", value: "1" } });
+    const countEl = bar.createEl("span", { cls: "vns-pdf-count", text: "/ 1" });
+    const nextBtn = mkBtn("›", () => { if (state.doc) { state.page = clampPage(state.page + 1); draw(); } }, "下一页");
+    mkBtn("−", () => zoomBy(1 / 1.2), "缩小");
+    const zoomEl = bar.createEl("span", { cls: "vns-pdf-zoom", text: "100%" });
+    mkBtn("+", () => zoomBy(1.2), "放大");
+    mkBtn("适宽", () => { state.fit = "width"; draw(); }, "适合宽度");
+    mkBtn("整页", () => { state.fit = "page"; draw(); }, "整页显示");
+    const copyBtn = mkBtn("复制本页", () => copyPage(), "把本页文字复制到剪贴板", "is-copy");
+    const selCopyBtn = mkBtn("复制所选", () => copySelection(), "复制当前选中的文字（选中后也可以直接按 Ctrl+C）", "is-copy");
+    const ocrBtn = mkBtn("OCR 本页", () => ocrPage(), "扫描件没有文字层时，用视觉模型把这一页识别成文字并复制", "is-copy");
+    const copyAllBtn = mkBtn("复制全文", () => copyAll(), "把整份 PDF 的文字复制到剪贴板", "is-copy");
+    const searchBtn = mkBtn("搜索", () => runSearch(), "在当前 PDF 里全文搜索（扫描件需要先 OCR）");
+    const outlineBtn = mkBtn("目录", () => showOutline(), "显示 PDF 自带的目录大纲");
+    bar.createEl("span", { cls: "vns-pdf-title", text: title });
+    const scroll = wrap.createDiv({ cls: "vns-pdf-scroll" });
+    const pageEl = scroll.createDiv({ cls: "vns-pdf-page" });
+    // 搜索/目录结果都落在这个可折叠面板里
+    const sideEl = wrap.createDiv({ cls: "vns-pdf-side" });
+    sideEl.style.display = "none";
+
+    const state = { doc: null, page: 1, zoom: 1, fit: "width", busy: false, pdfjs: null, base: "", renderTask: null, drawToken: 0 };
+    // 挂到视图上：销毁/切换内容时要能取消还在跑的渲染任务
+    this._pdfState = state;
+    const clampPage = (n) => Math.min(Math.max(1, n), state.doc ? state.doc.numPages : 1);
+    const zoomBy = (f) => { state.zoom = Math.min(4, Math.max(0.3, state.zoom * f)); draw(); };
+
+    const pageText = async (p) => {
+      const page = await state.doc.getPage(p);
+      const tc = await page.getTextContent();
+      let out = "";
+      for (const it of tc.items || []) {
+        out += it.str || "";
+        if (it.hasEOL) out += "\n";
+      }
+      return out;
+    };
+    const jumpToPage = (p) => { if (state.doc) { state.page = clampPage(p); draw(); } };
+
+    /** 侧栏面板（搜索 / 目录共用） */
+    const sideHead = (titleText, onClose) => {
+      sideEl.empty();
+      sideEl.style.display = "block";
+      const head = sideEl.createDiv({ cls: "vns-pdf-side-head" });
+      head.createSpan({ text: titleText });
+      const close = head.createEl("button", { cls: "vns-pdf-btn", text: "关闭" });
+      close.onclick = onClose;
+      return sideEl;
+    };
+
+    /** 目录大纲：pdf.js 的 getOutline() 直接给树 */
+    const showOutline = async () => {
+      if (!state.doc) return;
+      let outline = null;
+      try { outline = await state.doc.getOutline(); } catch (e) { outline = null; }
+      const panel = sideHead("目录", () => { sideEl.style.display = "none"; });
+      if (!outline || !outline.length) {
+        panel.createDiv({ cls: "vns-pdf-side-empty", text: "这份 PDF 没有目录大纲" });
+        return;
+      }
+      const render = (items, depth) => {
+        for (const it of items) {
+          const row = panel.createEl("button", { cls: "vns-pdf-side-row", text: it.title || "(未命名)", attr: { type: "button" } });
+          row.style.paddingLeft = `${8 + depth * 12}px`;
+          row.onclick = async () => {
+            try {
+              const dest = typeof it.dest === "string" ? await state.doc.getDestination(it.dest) : it.dest;
+              if (!dest || !dest[0]) return;
+              const idx = await state.doc.getPageIndex(dest[0]);
+              jumpToPage(idx + 1);
+            } catch (e) {
+              new Notice("这个目录项指向的位置无法解析（PDF 内部链接损坏），请直接翻到对应页", 5000);
+              console.debug("[vns] outline dest", e && e.message);
+            }
+          };
+          if (it.items && it.items.length) render(it.items, depth + 1);
+        }
+      };
+      render(outline, 0);
+    };
+
+    /** 全文搜索：逐页取文字层匹配，结果点一下就跳页 */
+    const runSearch = async () => {
+      if (!state.doc) return;
+      new UrlModal(this.app, (kw) => { if (kw) doSearch(kw); }, "", "在 PDF 里搜索", "搜索").open();
+    };
+
+    const doSearch = async (kw) => {
+      // 取消令牌：连搜两次时，旧扫描完成后不得覆盖新结果
+      const searchToken = (this._pdfSearchToken = (this._pdfSearchToken || 0) + 1);
+      const panel = sideHead(`搜索「${kw}」`, () => { sideEl.style.display = "none"; });
+      panel.createDiv({ cls: "vns-pdf-side-empty", text: "正在扫描…" });
+      const hits = [];
+      const needle = kw.toLowerCase();
+      try {
+        // pageText 纯读文本、无副作用，各页彼此独立：并发 4 页取文本，
+        // 300 页 PDF 从 300 次串行往返降到约 75 轮
+        const pages = [];
+        for (let p = 1; p <= state.doc.numPages; p += 1) pages.push(p);
+        const texts = await mapLimit(pages, 4, (p) => pageText(p));
+        for (let i = 0; i < pages.length; i += 1) {
+          const raw = texts[i];          // 只取一遍：原文做预览，小写副本做匹配
+          const text = raw.toLowerCase();
+          if (text.indexOf(needle) < 0) continue;
+          // 摘出命中附近的一小段当预览
+          const at = text.indexOf(needle);
+          const from = Math.max(0, at - 30);
+          hits.push({ p: pages[i], preview: raw.slice(from, from + 90).replace(/\s+/g, " ") });
+        }
+      } catch (e) {
+        if (searchToken !== this._pdfSearchToken) return;   // 已被新搜索顶替
+        panel.empty();
+        const head = sideHead(`搜索「${kw}」`, () => { sideEl.style.display = "none"; });
+        head.createDiv({ cls: "vns-pdf-side-empty", text: "搜索出错：" + ((e && e.message) || e) });
+        return;
+      }
+      if (searchToken !== this._pdfSearchToken) return;   // 已被新搜索顶替
+      const head = sideHead(`搜索「${kw}」（${hits.length} 页）`, () => { sideEl.style.display = "none"; });
+      if (!hits.length) {
+        head.createDiv({ cls: "vns-pdf-side-empty", text: "没有匹配。扫描件需要先「OCR 本页」才有文字层。" });
+        return;
+      }
+      for (const h of hits) {
+        const row = head.createEl("button", { cls: "vns-pdf-side-row", attr: { type: "button" } });
+        row.createSpan({ cls: "vns-pdf-side-page", text: `P${h.p}` });
+        row.createSpan({ text: h.preview || "" });
+        row.onclick = () => jumpToPage(h.p);
+      }
+    };
+
+    const doCopy = async (text, what) => {      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+        else throw new Error("no clipboard api");
+        new Notice(`已复制${what}（${text.length} 字）`, 4000);
+      } catch (e) {
+        // 兜底：临时 textarea + execCommand
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.cssText = "position:fixed;left:-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand("copy");
+          ta.remove();
+          if (!ok) throw new Error("execCommand 失败");
+          new Notice(`已复制${what}（${text.length} 字）`, 4000);
+        } catch (e2) {
+          new Notice("复制失败：" + ((e2 && e2.message) || e2), 8000);
+        }
+      }
+    };
+    const copyPage = async () => {
+      if (!state.doc) return;
+      try {
+        copyBtn.disabled = true;
+        const text = (await pageText(state.page)).trim();
+        if (!text) { new Notice("这一页没有可复制的文字（可能是扫描图片）", 6000); return; }
+        await doCopy(text, `第 ${state.page} 页文字`);
+      } finally { copyBtn.disabled = false; }
+    };
+    const copyAll = async () => {
+      if (!state.doc) return;
+      if (copyAllBtn.disabled) return;
+      copyAllBtn.disabled = true;
+      copyAllBtn.setText("抽取中…");
+      try {
+        // 与搜索同理：并发 4 页取文本，mapLimit 保证按页码顺序拼接
+        const pages = [];
+        for (let p = 1; p <= state.doc.numPages; p += 1) pages.push(p);
+        const texts = await mapLimit(pages, 4, (p) => pageText(p));
+        let text = "";
+        for (const t of texts) text += t + "\n\n";
+        text = text.trim();
+        if (!text) { new Notice("这份 PDF 没有可复制的文字（可能是扫描图片）", 6000); return; }
+        await doCopy(text, `全文（${state.doc.numPages} 页）`);
+      } finally {
+        copyAllBtn.disabled = false;
+        copyAllBtn.setText("复制全文");
+      }
+    };
+    /** 扫描件兜底：把当前页画布交给 OCR，结果直接进剪贴板（本地 OCR 优先，0 token） */
+    const ocrPage = async () => {
+      try {
+        ocrBtn.disabled = true;
+        ocrBtn.setText("识别中…");
+        const canvas = pageEl.querySelector("canvas");
+        if (!canvas) throw new Error("这一页还没渲染好");
+        const dataUrl = canvas.toDataURL("image/png");
+        const b64 = String(dataUrl).split(",")[1] || "";
+        let text = await this.plugin.ocrDataUrlLocal(b64);
+        if (!text) {
+          if (!this.plugin.settings.visionModel) {
+            new Notice("这一页本地 OCR 没读出文字，可以先在设置里装本地字幕 OCR，或用视觉模型", 9000);
+            return;
+          }
+          const md = await chat(this.plugin.settings, [{
+            role: "user",
+            content: [
+              { type: "text", text: "把这张 PDF 页面里的文字完整提取出来，保留标题层级与段落顺序；如果有表格用 Markdown 表格。只输出内容，不要解释。" },
+              { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+            ],
+          }], { model: this.plugin.settings.visionModel, maxTokens: 4000, tag: "PDF OCR" });
+          text = String(md || "").trim();
+        }
+        if (!text) throw new Error("没有读出文字");
+        await doCopy(text, `第 ${state.page} 页 OCR 文字`);
+      } catch (e) {
+        new Notice("OCR 失败：" + ((e && e.message) || e), 10000);
+      } finally {
+        ocrBtn.disabled = false;
+        ocrBtn.setText("OCR 本页");
+      }
+    };
+
+    /* ---- 选中即复制：拖选文字后在选区旁浮出「复制 / 复制整页」气泡 ---- */
+    // 播放器可能在独立窗口（popout）里，那个窗口有自己的 document/window
+    const selDoc = (this.contentEl && this.contentEl.ownerDocument) || document;
+    const selWin = selDoc.defaultView || window;
+    const selBar = selDoc.createElement("div");
+    selBar.className = "vns-pdf-selbar";
+    selBar.style.display = "none";
+    const selInfo = selDoc.createElement("span");
+    selInfo.className = "vns-pdf-selinfo";
+    selBar.appendChild(selInfo);
+    const mkSelBtn = (label, title, fn) => {
+      const b = selDoc.createElement("button");
+      b.textContent = label;
+      b.title = title;
+      b.onmousedown = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+      b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(); };
+      selBar.appendChild(b);
+      return b;
+    };
+    mkSelBtn("复制", "复制选中的文字（也可直接按 Ctrl+C）", () => copySelection());
+    mkSelBtn("复制整页", "复制本页全部文字", () => copyPage());
+    selDoc.body.appendChild(selBar);
+    const hideSelBar = () => { selBar.style.display = "none"; };
+    const selectionInPage = () => {
+      const sel = selWin.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+      const text = String(sel.toString() || "");
+      if (!text.trim()) return null;
+      const anchor = sel.anchorNode;
+      const el = anchor && (anchor.nodeType === 3 ? anchor.parentElement : anchor);
+      if (!el || !el.closest || !el.closest(".vns-pdf-page")) return null;
+      return { sel, text };
+    };
+    const showSelBar = () => {
+      const hit = selectionInPage();
+      if (!hit) { hideSelBar(); return; }
+      let r = null;
+      try { r = hit.sel.getRangeAt(0).getBoundingClientRect(); } catch (e) { r = null; }
+      if (!r || (!r.width && !r.height)) { hideSelBar(); return; }
+      selInfo.textContent = `${hit.text.replace(/\s+/g, " ").trim().length} 字`;
+      selBar.style.display = "flex";
+      const bw = selBar.offsetWidth || 168;
+      const bh = selBar.offsetHeight || 30;
+      const vw = selWin.innerWidth || 1200;
+      const vh = selWin.innerHeight || 800;
+      const left = Math.min(Math.max(8, r.left + r.width / 2 - bw / 2), Math.max(8, vw - bw - 8));
+      // 0.9.42：优先放在选区「下方」。Obsidian 1.15 自带的选择工具栏永远贴在选区上方，
+      // 以前气泡也在上方 → 被完全盖住，看起来就像「选中了没有任何复制入口」。
+      const below = r.bottom + 8;
+      const above = r.top - bh - 8;
+      const top = below + bh <= vh - 8 ? below : (above >= 8 ? above : Math.min(vh - bh - 8, below));
+      selBar.style.left = Math.round(left) + "px";
+      selBar.style.top = Math.round(Math.max(8, top)) + "px";
+    };
+    const copySelection = async () => {
+      const hit = selectionInPage();
+      if (!hit) { new Notice("先在 PDF 上拖选一段文字，再复制", 4000); return; }
+      await doCopy(hit.text, "所选文字");
+      hideSelBar();
+    };
+    let selTimer = 0;
+    const onSelChange = () => {
+      clearTimeout(selTimer);
+      selTimer = setTimeout(() => { try { showSelBar(); } catch (e) { /* ignore */ } }, 120);
+    };
+    const onPageMouseUp = () => { setTimeout(() => { try { showSelBar(); } catch (e) { /* ignore */ } }, 10); };
+    const onDocMouseDown = (ev) => { if (!selBar.contains(ev.target)) hideSelBar(); };
+    const onKeyDown = (ev) => {
+      if (ev.key === "Escape") { hideSelBar(); return; }
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (!mod || String(ev.key || "").toLowerCase() !== "c") return;
+      // 选中了 PDF 文字就自己接管 Ctrl+C（Electron 的原生复制偶尔会被 Obsidian 的
+      // 编辑器命令抢走，导致「选中了却复制不出来」）
+      const hit = selectionInPage();
+      if (!hit) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      copySelection();
+    };
+    const onScrollHide = () => hideSelBar();
+    pageEl.addEventListener("mouseup", onPageMouseUp);
+    scroll.addEventListener("scroll", onScrollHide);
+    selDoc.addEventListener("mouseup", onPageMouseUp);
+    selDoc.addEventListener("mousedown", onDocMouseDown, true);
+    selDoc.addEventListener("selectionchange", onSelChange);
+    selDoc.addEventListener("keydown", onKeyDown, true);
+    if (this._pdfSelCleanup) { try { this._pdfSelCleanup(); } catch (e) { /* ignore */ } }
+    this._pdfSelCleanup = () => {
+      hideSelBar();
+      try { selBar.remove(); } catch (e) { /* ignore */ }
+      try { pageEl.removeEventListener("mouseup", onPageMouseUp); } catch (e) { /* ignore */ }
+      try { scroll.removeEventListener("scroll", onScrollHide); } catch (e) { /* ignore */ }
+      try { selDoc.removeEventListener("mouseup", onPageMouseUp); } catch (e) { /* ignore */ }
+      try { selDoc.removeEventListener("mousedown", onDocMouseDown, true); } catch (e) { /* ignore */ }
+      try { selDoc.removeEventListener("selectionchange", onSelChange); } catch (e) { /* ignore */ }
+      try { selDoc.removeEventListener("keydown", onKeyDown, true); } catch (e) { /* ignore */ }
+    };
+
+    const draw = async () => {
+      if (!state.doc) return;
+      // 取消上一次还没画完的渲染：连续缩放/翻页时不必等旧帧画完。
+      // （旧实现用 state.busy 直接 return，连按 + 时第 2、3 次会被丢弃，
+      //   画面停在第一次的缩放值上，看起来像"卡住后跳一下"。）
+      if (state.renderTask) {
+        try { state.renderTask.cancel(); } catch (e) { /* 已结束 */ }
+        state.renderTask = null;
+      }
+      const token = (state.drawToken = (state.drawToken || 0) + 1);
+      const alive = () => token === state.drawToken;   // 已被更新的请求顶替
+      state.busy = true;
+      try {
+        const page = await state.doc.getPage(state.page);
+        if (!alive()) return;
+        const vp1 = page.getViewport({ scale: 1 });
+        const availW = Math.max(200, scroll.clientWidth - 32);
+        const availH = Math.max(200, scroll.clientHeight - 32);
+        const baseScale = state.fit === "page"
+          ? Math.min(availW / vp1.width, availH / vp1.height)
+          : availW / vp1.width;
+        const scale = Math.max(0.2, baseScale * state.zoom);
+        const vp = page.getViewport({ scale });
+        pageEl.empty();
+        pageEl.style.width = Math.floor(vp.width) + "px";
+        pageEl.style.height = Math.floor(vp.height) + "px";
+        const ratio = window.devicePixelRatio || 1;
+        const canvas = pageEl.createEl("canvas");
+        canvas.width = Math.floor(vp.width * ratio);
+        canvas.height = Math.floor(vp.height * ratio);
+        canvas.style.width = Math.floor(vp.width) + "px";
+        canvas.style.height = Math.floor(vp.height) + "px";
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.scale(ratio, ratio);
+        const task = page.render({ canvasContext: ctx, viewport: vp, background: "#ffffff", intent: "display" });
+        state.renderTask = task;
+        await task.promise;
+        // 只清自己的引用：期间可能已被新请求接管，别把新任务弄丢
+        if (state.renderTask === task) state.renderTask = null;
+        if (!alive()) return;   // 渲染期间又来了新请求，旧帧直接丢弃
+        try {
+          const { TextLayerBuilder } = await this.plugin.loadPdfViewer(state.base);
+          const layer = new TextLayerBuilder({
+            pdfPage: page,
+            onAppend: (div) => {
+              div.style.setProperty("--scale-factor", String(scale));
+              div.style.width = Math.floor(vp.width) + "px";
+              div.style.height = Math.floor(vp.height) + "px";
+              pageEl.appendChild(div);
+            },
+          });
+          await layer.render({ viewport: vp });
+        } catch (e) { console.debug("[vns] PDF 文本层失败", e.message); }
+        // 文本层是不是真的生成了：扫描件没有文字层，那就只能看、选不出字
+        const spanCount = pageEl.querySelectorAll(".textLayer span").length;
+        if (!spanCount) {
+          pageEl.createDiv({
+            cls: "vns-pdf-notext",
+            text: "这一页是图片（没有文字层），拖选拿不到字 —— 可以点上方「OCR 本页」识别成文字",
+          });
+        }
+        // 诊断探针：尺寸/字号/文本层条数写进 .vns/pdf-probe.json，下次出问题可以直接看数据
+        try {
+          const first = pageEl.querySelector(".textLayer span");
+          this.plugin.writePdfProbe({
+            at: new Date().toISOString(),
+            file: title,
+            page: state.page,
+            scale: Number(scale.toFixed(3)),
+            dpr: ratio,
+            spans: spanCount,
+            fontHeight: first ? (first.style.getPropertyValue("--font-height") || "") : "",
+            fontSize: first ? (selWin.getComputedStyle ? selWin.getComputedStyle(first).fontSize : "") : "",
+            textLayerCss: !!selDoc.querySelector("style[data-vns-pdfviewer]"),
+          }).catch(() => {});
+        } catch (e) { /* 探针失败不影响阅读 */ }
+        zoomEl.setText(Math.round(scale * 100) + "%");
+        pageNoEl.value = String(state.page);
+        countEl.setText("/ " + state.doc.numPages);
+        prevBtn.disabled = state.page <= 1;
+        nextBtn.disabled = state.page >= state.doc.numPages;
+        this.setStatus("PDF：" + title);
+      } catch (e) {
+        // 被新请求顶替，或被 cancel() 打断，都不算错误
+        if (!alive()) return;
+        if (e && (e.name === "RenderingCancelledException" || /cancel/i.test(String(e.message || "")))) return;
+        this.setStatus("这页渲染失败：" + ((e && e.message) || e));
+      } finally {
+        // 只有最新那次请求才复位 busy，否则旧 draw 会把新 draw 的状态清掉
+        if (alive()) state.busy = false;
+      }
+    };
+    pageNoEl.onchange = () => { state.page = clampPage(Number(pageNoEl.value) || 1); draw(); };
+
+    if (this._pdfResize) window.removeEventListener("resize", this._pdfResize);
+    this._pdfResize = () => { if (state.fit !== "zoom") setTimeout(() => draw(), 200); };
+    window.addEventListener("resize", this._pdfResize);
+
+    try {
+      this.setStatus("正在加载 PDF：" + title);
+      state.base = await this.plugin.pdfAssetBase();
+      state.pdfjs = await this.plugin.loadPdfjs(state.base);
+      const pdfUrl = await this.plugin.localMediaUrl(abs);
+      state.doc = await state.pdfjs.getDocument({
+        url: pdfUrl,
+        cMapUrl: state.base + "cmaps/",
+        cMapPacked: true,
+        standardFontDataUrl: state.base + "standard_fonts/",
+        wasmUrl: state.base + "wasm/",
+        ...(this.plugin.settings.pdfColor === "noicc" ? {} : { iccUrl: state.base + "iccs/" }),
+        isEvalSupported: false,
+      }).promise;
+      countEl.setText("/ " + state.doc.numPages);
+      await draw();
+    } catch (e) {
+      this.pdfFallbackChoice(abs, title, "内置阅读器打不开：" + ((e && e.message) || e));
+    }
+  }
+
+  /** 内嵌阅读器不可用时的退路：复制到库内 或 系统程序打开 */
+  pdfFallbackChoice(abs, title, reason) {
+    this.stage.empty();
+    const wrap = this.stage.createDiv({ cls: "vns-doc" });
+    const body = wrap.createDiv({ cls: "vns-doc-body" });
+    body.createEl("h3", { text: title });
+    body.createEl("p", { text: (reason ? reason + "。" : "") + "PDF 可以这样打开：" });
+    const row = body.createDiv({ cls: "vns-doc-row" });
+    const b1 = row.createEl("button", { cls: "vns-btn mod-cta", text: "复制到库内并用 Obsidian 打开" });
+    b1.onclick = () => this.importPdfToVault(abs, title);
+    const b2 = row.createEl("button", { cls: "vns-btn", text: "用系统程序打开" });
+    b2.onclick = () => this.openWithSystem(abs);
+  }
+
+  /** 复制到库内再交给 Obsidian 的 PDF 阅读器 */
+  async importPdfToVault(absPath, title) {
+    const fsMod = nodeFs;
+    try {
+      const st = fsMod.statSync(absPath);
+      if (st.size > 80 * 1024 * 1024) { new Notice("文件超过 80 MB，建议用系统程序打开", 8000); return; }
+      const folder = "本地文件";
+      await ensureFolder(this.app, folder);
+      const base = String(title || "文档").replace(/\.pdf$/i, "");
+      const dest = uniquePath(this.app, folder, base, "pdf");
+      await this.app.vault.createBinary(dest, fsMod.readFileSync(absPath));
+      const f = this.app.vault.getAbstractFileByPath(dest);
+      new Notice("已复制到 " + dest + "，正在打开…", 5000);
+      if (f instanceof TFile) this.app.workspace.getLeaf(false).openFile(f);
+      this.setStatus("已复制并打开：" + dest);
+    } catch (e) {
+      new Notice("复制失败：" + ((e && e.message) || e), 9000);
+    }
+  }
+
+  /** 交给系统默认程序（只读打开，不复制） */
+  openWithSystem(absPath) {
+    try {
+      const electron = require("electron");
+      if (electron.shell && electron.shell.openPath) {
+        electron.shell.openPath(absPath);
+        this.setStatus("已交给系统程序打开");
+      } else {
+        new Notice("拿不到系统打开能力，请手动打开：" + absPath, 9000);
+      }
+    } catch (e) {
+      new Notice("打不开：" + ((e && e.message) || e), 8000);
+    }
+  }
+
+  /** 打开磁盘上的文件（不在 vault 里）：音视频播放，文档/PDF 用阅读视图 */
+  async loadLocalPath(rawPath, startAt) {
+    const abs = String(rawPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    if (!abs) { new Notice("没有路径"); return; }
+    const ext = abs.split(".").pop().toLowerCase();
+    if (DOC_TEXT_EXT.includes(ext)) return this.showLocalDoc(abs);
+    if (ext === "pdf") return this.showLocalPdf(abs);
+    if (ext === "epub") {
+      new Notice("EPUB 用命令「拆书：书籍转章节笔记」导入（会按章节拆成笔记）", 9000);
+      return;
+    }
+    if (DOC_EXT.includes(ext)) {
+      new Notice("这个格式暂不支持直接打开（doc/docx/rtf）：先另存为 md 或 pdf 再试", 9000);
+      return;
+    }
+    this.setStatus("准备本地文件…");
+    try {
+      const url = await this.plugin.localMediaUrl(abs);
+      const title = abs.split(/[\\/]/).pop();
+      this.urlInput.value = abs;
+      this.mountNativePlayer(url, { startAt, title });
+      this.loadSummaryPanel().catch(() => {});
+      this.setStatus("本地文件：" + title);
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      this.setStatus("打不开：" + msg);
+      new Notice(`打不开这个文件：${msg}`, 9000);
+      this.showEmpty("文件不可读：" + msg);
+    }
+  }
+
+  /** 「本地」按钮的回调：库内 TFile 或磁盘路径，按扩展名分发 */
+  loadLocalPicked(sel, startAt) {
+    if (!sel) return;
+    const ext = String(sel.isExternal ? sel.path : (sel.extension || "")).split(".").pop().toLowerCase();
+    if (ext === "md" || ext === "markdown") {
+      // 库内 md 直接交给 Obsidian 打开；磁盘 md 在播放器里渲染
+      if (!sel.isExternal && sel instanceof TFile) { this.app.workspace.getLeaf(false).openFile(sel); return; }
+      return this.showLocalDoc(sel.path);
+    }
+    if (sel.isExternal) return this.loadLocalPath(sel.path, startAt);
+    if (sel instanceof TFile) {
+      if (DOC_EXT.includes(ext) && !VIDEO_EXT.includes(ext)) return this.showLocalDoc(this.app.vault.getResourcePath(sel));
+      return this.loadFile(sel, startAt);
+    }
+  }
+
+  loadFile(file, startAt) {
+    const link = { kind: "file", id: file.path, url: file.path, title: file.basename, file };
+    this.attach(link, startAt);
+  }
+
+  async fillMeta(link) {
+    try {
+      const meta = await this.plugin.fetchMeta(link);
+      Object.assign(link, meta);
+    } catch (e) { /* 元数据拿不到不影响播放 */ }
+  }
+
+  /**
+   * 网盘在线播放地址 → 插件自绘播放器：
+   * 隐藏 webview 跑一次播放页拿到 m3u8 → 经本机 /hls 代理 → hls.js 喂给 <video>。
+   * 成功的话倍速/进度/时间戳/转写和本地文件完全一样；失败退回内嵌浏览器。
+   */
+  async tryNetdiskNative(link, startAt, kind) {
+    this.setStatus("解析网盘播放流…");
+    const mode = kind || "play";
+    this.showStageHint(mode === "share"
+      ? "网盘分享链接：先看是不是你自己的分享，再在你网盘里找到这个文件取播放地址…"
+      : "网盘播放页：正在取播放地址（要跑一次百度页面）…");
+    const token = (this._netdiskToken = (this._netdiskToken || 0) + 1);
+    try {
+      let minted = null;
+      let title = "";
+      if (mode === "share") {
+        // 只有本人的分享才能在自己网盘里定位到原文件；不是就返回 null，退回内嵌浏览器
+        const hit = await this.plugin.resolveBaiduShareToHls(link.url, link.name);
+        if (token !== this._netdiskToken || this.link !== link) return;
+        if (!hit) throw new Error("这条分享不是你自己的（或找不到同名文件），只能在内嵌浏览器里看");
+        minted = { url: hit.playlistUrl, text: hit.text };
+        title = hit.name;
+      } else {
+        if (!this.plugin.baiduPlayPath(link.url)) throw new Error("这个网盘地址里没有文件路径（#/video?path=…）");
+        minted = await this.plugin.mintBaiduHls(link.url);
+        if (token !== this._netdiskToken || this.link !== link) return;
+      }
+      if (!minted || !minted.text) throw new Error("没取到播放地址（这个账号可能没有该文件的播放权限）");
+      const src = await this.plugin.publishHls(minted.url, minted.text);
+      // 标题用文件名：fetchMeta 对网盘只能给个占位名（页面是 JS 壳）
+      if (!title) title = this.plugin.baiduPlayPath(link.url).split("/").pop() || "";
+      if (!title) title = link.title || "网盘视频";
+      link.mediaUrl = minted.url;
+      link.title = title;
+      this.updateMeta(link);
+      this.mountNativePlayer(src, { startAt, title, hls: true });
+      this.setStatus(mode === "share" ? "网盘直连播放（分享链接）" : "网盘直连播放");
+      this.loadSummaryPanel().catch(() => {});
+    } catch (e) {
+      if (token !== this._netdiskToken || this.link !== link) return;
+      // 不是本人分享这种「正常回落」不用报错打扰，直接进内嵌浏览器
+      if (mode !== "share") new Notice(`网盘直连播放失败：${(e && e.message) || e}`, 9000);
+      this.mountWebview(link, startAt);
+    }
+  }
+
+  /** 播放器占据舞台时的单行提示（原生播放器没有 webview 那行 hint） */
+  showStageHint(text) {
+    if (!this.stage) return;
+    this.webviewWarnEl = this.stage.createDiv({ cls: "vns-webview-hint", text });
+  }
+
+  attach(link, startAt) {
+    this.link = link;
+    this.notePath = null;
+    this.lastKnownTime = 0;
+    this._netdiskToken = (this._netdiskToken || 0) + 1;   // 作废上一次还没回来的网盘取流
+    this.destroyHls();
+    if (this.timer) clearInterval(this.timer);
+    this.destroyPlayerChrome();
+    this.resetStageAspect();
+    this.stage.empty();
+    this.stage.removeClass("is-webview");
+    // 阅读模式：公众号 / 普通网页 —— 整块工作区只放原文，只保留底部三个按钮
+    // （对应 styles.css 的 .vns-reader；抖音有沉浸模式、网盘后续单独处理）
+    this.contentEl.toggleClass("vns-reader", ["weixin", "web"].includes(link.kind));
+    this.contentEl.removeClass("vns-reader-doc");
+    // 阅读模式底部按钮要避开 Obsidian 自己的状态栏（它盖在内容最底部）
+    try {
+      const sbEl = document.querySelector(".status-bar");
+      const sbH = sbEl ? Math.round(sbEl.getBoundingClientRect().height) : 0;
+      this.contentEl.style.setProperty("--vns-statusbar", (sbH > 0 ? sbH : 0) + "px");
+    } catch (e) { /* ignore */ }
+
+
+
+    this.webviewEl = null;
+    this.webviewWarnEl = null;
+    this.videoEl = null;
+    this.audioEl = null;
+    this.iframeEl = null;
+    this.setStatus("加载中…");
+    this.updateMeta(link);
+    this.hideQualityMenu();
+
+    if (link.kind === "file") {
+      const f = link.file || this.app.vault.getAbstractFileByPath(normalizePath(link.url));
+      if (f instanceof TFile) {
+        this.urlInput.value = f.path;
+        this.mountNativePlayer(this.app.vault.getResourcePath(f), { startAt, title: link.title });
+        this.loadSummaryPanel().catch(() => {});
+        return;
+      }
+      // 磁盘上的文件（不在 vault 里）：交给本机媒体服务
+      if (/^[A-Za-z]:[\\/]/.test(String(link.url || ""))) { this.loadLocalPath(link.url, startAt); return; }
+      this.showEmpty("文件不可读");
+      this.setStatus("文件不可读");
+      return;
+    }
+
+    if (link.kind === "douyin") {
+      this.urlInput.value = link.url;
+      // 抖音一律走直链原生播放：内嵌浏览器裁切 / 沉浸那套已移除
+      this.loadDouyinNative(link, startAt);
+      return;
+    }
+
+    // 网盘分享页是 JS 渲染的文件列表，没有「正文」可读：抓 HTML 只会得到空壳，
+    // 所以不走阅读视图，直接进内嵌浏览器（链接里已带 ?pwd=，页面会自己解锁）
+    if (link.kind === "netdisk") {
+      this.urlInput.value = link.url;
+      // 网盘自己的「在线播放」地址（/play/video#/video?path=…）：能换成 HLS 就进插件播放器，
+      // 拿不到再退回内嵌浏览器。分享链接没有权限直接取流，仍然走内嵌浏览器。
+      if (this.plugin.settings.netdiskNative !== false) {
+        if (this.plugin.isBaiduPlayUrl(link.url)) { this.tryNetdiskNative(link, startAt, "play"); return; }
+        if (this.plugin.isBaiduShareUrl(link.url)) { this.tryNetdiskNative(link, startAt, "share"); return; }
+      }
+      this.mountWebview(link, startAt);
+      this.loadSummaryPanel().catch(() => {});
+      return;
+    }
+
+    if (["web", "weixin"].includes(link.kind)) {
+      this.urlInput.value = link.url;
+      // 默认只显示正文；想要原网页就在设置里切回「原网页」
+      // 从笔记里点 source 进来时强制正文（opts.reader），不受设置影响
+      if (this._forceReader || (this.plugin.settings.readerMode || "body") === "body") {
+        this._forceReader = false;
+        this.mountReaderBody(link);
+        this.loadSummaryPanel().catch(() => {});
+        return;
+      }
+      if (this.plugin.settings.webviewPages !== false) {
+        this.mountWebview(link, startAt);
+        this.loadSummaryPanel().catch(() => {});
+        return;
+      }
+    }
+
+    if (link.kind === "bilibili" && this.plugin.settings.biliNative) {
+      this.urlInput.value = link.url;
+      this.loadBilibili(link, startAt);
+      return;
+    }
+
+    if (link.kind === "direct") {
+      this.urlInput.value = link.url;
+      this.mountNativePlayer(link.url, { startAt, title: link.title });
+      this.loadSummaryPanel().catch(() => {});
+      return;
+    }
+
+    const src = embedFor(link, startAt);
+    this.urlInput.value = link.url;
+    if (!src) {
+      this.showEmpty(`${link.kind} 类型的链接无法内嵌播放，可「生成笔记」后跳浏览器观看`);
+      this.setStatus("不支持内嵌播放");
+      return;
+    }
+    this.mountIframe(src);
+    this.setStatus("就绪");
+    this.loadSummaryPanel().catch(() => {});
+  }
+
+  /** 抖音：直链原生播放（0.9.9）；解析失败或用户点「抖音原页」时回退内嵌原页 */
+  async loadDouyinNative(link, startAt) {
+    const raw = String((link && link.url) || "");
+    const m = raw.match(/(?:video|note)\/(\d{6,})/);
+    const id = m ? m[1] : (raw.match(/(\d{6,})/) || [])[1];
+    this.douyinUrls = null;
+    this.douyinUrlIdx = 0;
+    this._douyinReResolved = false;
+    if (!id) {
+      new Notice("抖音链接里没有作品 id，无法解析直链", 6000);
+      this.setStatus("链接里没有作品 id");
+      return;
+    }
+    this.setStatus("获取抖音直链…");
+    let r = {};
+    try { r = await this.plugin.resolveDouyinPlay(id); } catch (e) { r = { err: String((e && e.message) || e) }; }
+    const urls = ((r && r.urls) || []).filter(Boolean);
+    this.douyinUrls = urls.slice(0, 6);
+    this.douyinUrlIdx = 0;
+    if (!this.douyinUrls.length) {
+      console.debug("[vns] 抖音直链解析失败", r && r.err);
+      this.setStatus("抖音直链取不到");
+      new Notice(`抖音直链取不到${(r && r.err) ? `（${r.err}）` : ""}，可到浏览器里看`, 8000);
+      this.showEmpty("抖音直链没取到：先在抖音里登录一次再试，或直接到浏览器打开这条视频。");
+      const openBtn = this.stage.createEl("button", { cls: "vns-empty-btn", text: "在浏览器打开" });
+      openBtn.addEventListener("click", () => { try { window.open(link.url); } catch (e) { /* ignore */ } });
+      return;
+    }
+    this.mountNativePlayer(this.douyinUrls[0], {
+      startAt,
+      title: link.title,
+      poster: (r && r.cover) || "",
+    });
+    this.loadSummaryPanel().catch(() => {});
+    this.setStatus("直链播放");
+  }
+
+  /** 抖音直链失效：换下一条；全部用完返回 false */
+  retryDouyinUrl() {
+    if (!(this.douyinUrls && this.douyinUrls.length)) return false;
+    if (this.douyinUrlIdx + 1 >= this.douyinUrls.length) return false;
+    this.douyinUrlIdx += 1;
+    const at = this.currentTime() || 0;
+    const base = this._nativeOpts || {};
+    this.mountNativePlayer(this.douyinUrls[this.douyinUrlIdx], {
+      startAt: at > 1 ? at : undefined,
+      title: this.link && this.link.title,
+      poster: base.poster || "",
+      extraButtons: base.extraButtons || [],
+    });
+    return true;
+  }
+
+  /** 当前音量（原生播放器；webview 模式返回 1 不影响） */
+  volumeNow() {
+    return this.videoEl ? this.videoEl.volume : 1;
+  }
+
+  /** 创建自绘竖向音量条（纯 div，外观完全可控，不受原生控件样式干扰）
+   *  返回 { root, setValue, getValue }；onInput(pct0to100) 在拖动时回调 */
+  makeVolTrack(container, onInput) {
+    const root = container.createDiv({ cls: "vns-vtrack" });
+    root.createDiv({ cls: "vns-vtrack-rail" });
+    const fill = root.createDiv({ cls: "vns-vtrack-fill" });
+    const knob = root.createDiv({ cls: "vns-vtrack-knob" });
+    let pct = 100;
+    const H = 56;
+    // 自绘滑块按 slider 角色补齐键盘 / 读屏语义；指针事件同时覆盖鼠标、触屏和触控笔
+    root.setAttribute("role", "slider");
+    root.setAttribute("tabindex", "0");
+    root.setAttribute("aria-label", "音量");
+    root.setAttribute("aria-valuemin", "0");
+    root.setAttribute("aria-valuemax", "100");
+    root.setAttribute("aria-valuenow", "100");
+    root.setAttribute("aria-valuetext", "100%");
+    const setValue = (v) => {
+      pct = Math.min(100, Math.max(0, Number(v) || 0));
+      fill.style.height = `${pct}%`;
+      knob.style.bottom = `${pct}%`;
+      root.setAttribute("aria-valuenow", String(Math.round(pct)));
+      root.setAttribute("aria-valuetext", `${Math.round(pct)}%`);
+      if (container && container.dataset) container.dataset.volNum = String(Math.round(pct));
+    };
+    let dragging = false;
+    const fromRatio = (ratio) => {
+      setValue(Math.min(1, Math.max(0, Number(ratio) || 0)) * 100);
+      if (onInput) onInput(Math.round(pct));
+    };
+    const fromY = (clientY) => {
+      const rect = root.getBoundingClientRect();
+      fromRatio((rect.bottom - clientY) / H);
+    };
+    root.addEventListener("keydown", (ev) => {
+      const dir = ev.key === "ArrowUp" || ev.key === "ArrowRight" ? 1 : ev.key === "ArrowDown" || ev.key === "ArrowLeft" ? -1 : 0;
+      if (dir) { ev.preventDefault(); fromRatio((pct + dir * 5) / 100); return; }
+      if (ev.key === "Home") { ev.preventDefault(); fromRatio(1); }
+      else if (ev.key === "End") { ev.preventDefault(); fromRatio(0); }
+    });
+    root.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      ev.preventDefault(); ev.stopPropagation();
+      try { root.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      dragging = true;
+      fromY(ev.clientY);
+    });
+    root.addEventListener("pointermove", (ev) => { if (dragging) fromY(ev.clientY); });
+    const endDrag = () => { dragging = false; };
+    root.addEventListener("pointerup", endDrag);
+    root.addEventListener("pointercancel", endDrag);
+    root.addEventListener("lostpointercapture", endDrag);
+    root.addEventListener("click", (ev) => ev.stopPropagation());
+    setValue(100);
+    return { root, setValue, getValue: () => pct };
+  }
+
+  /** 同步自绘竖轨 + 浮层数字 */
+  syncVolTrack(track, v) {
+    if (track && typeof track.setValue === "function") track.setValue((Number(v) || 0) * 100);
+  }
+
+  /** B站：直链原生播放，失败自动回退 iframe */
+  async loadBilibili(link, startAt) {
+    try {
+      const stream = await this.plugin.resolveBiliStream(link);
+      this.biliStream = stream;
+      this.setStatus("已解析直链，正在加载…");
+      const extraButtons = [{
+        label: "B站原页",
+        title: "切到 B站内嵌播放器（可看弹幕、评论）",
+        fn: () => this.switchToBiliEmbed(),
+      }];
+      if (stream.mode === "dash") {
+        const pick = this.plugin.pickDashStream(stream, stream.current);
+        if (!pick.videoUrl) throw new Error("DASH 没有可用视频流");
+        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
+        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
+        this.mountNativePlayer(vUrl, {
+          startAt,
+          title: link.title,
+          audioSrc: aUrl,
+          qualities: stream.qualities,
+          currentQn: pick.qn,
+          extraButtons,
+        });
+      } else {
+        const first = stream.durl[0];
+        if (!first || !first.url) throw new Error("没有可用播放地址");
+        const dUrl = await this.plugin.mediaProxyUrl(first.url);
+        this.mountNativePlayer(dUrl, {
+          startAt,
+          title: link.title,
+          qualities: stream.qualities,
+          currentQn: stream.current,
+          extraButtons,
+        });
+      }
+      this.setStatus("就绪");
+    } catch (e) {
+      try {
+        nodeFs.writeFileSync(
+          nodePath.join(nodeOs.tmpdir(), "vns-bili-fail.json"),
+          JSON.stringify({
+            at: new Date().toISOString(),
+            version: this.plugin.manifest.version,
+            bvid: link.id,
+            page: link.page || 1,
+            err: String((e && e.message) || e),
+            refererOk: !!this.plugin._biliRefererOk,
+            hasCookie: !!this.plugin.biliCookieHeader(),
+            cid: link.cid || "",
+          }, null, 2),
+        );
+      } catch (e2) { /* ignore */ }
+      console.debug("[vns] B站 直链失败，回退 iframe", e.message);
+      this.setStatus("直链失败，已回退内嵌播放器");
+      if (!this.plugin._biliRefererOk) {
+        new Notice(`B站 直链失败（Referer 注入未生效，这是 Electron 权限问题）：${e.message}`, 10000);
+      } else {
+        new Notice(`B站 直链解析失败，已回退内嵌播放器：${e.message}`, 8000);
+      }
+      this.biliStream = null;
+      this.mountIframe(embedFor(link, startAt));
+    }
+  }
+
+  /** 原生直链 → B站 内嵌播放器（保留进度） */
+  switchToBiliEmbed() {
+    if (!this.link) return;
+    const t = this.currentTime() || 0;
+    this.biliStream = null;
+    this.mountIframe(embedFor(this.link, t));
+    this.setStatus("B站原页（内嵌）");
+    this.loadSummaryPanel().catch(() => {});
+  }
+
+  /** 切换 B站 画质 */
+  async switchBiliQuality(qn) {
+    if (!this.link || this.link.kind !== "bilibili") return;
+    this.hideQualityMenu();
+    const current = this.videoEl ? this.videoEl.currentTime : this.lastKnownTime;
+    const wasPlaying = this.videoEl ? !this.videoEl.paused : false;
+    try {
+      const stream = await this.plugin.resolveBiliStream(this.link, qn);
+      this.biliStream = stream;
+      if (stream.mode === "dash") {
+        const pick = this.plugin.pickDashStream(stream, qn);
+        if (!pick.videoUrl) throw new Error(`${biliQualityLabel(qn)} 没有可用流`);
+        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
+        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
+        this.mountNativePlayer(vUrl, {
+          startAt: current,
+          title: this.link.title,
+          audioSrc: aUrl,
+          qualities: stream.qualities,
+          currentQn: pick.qn,
+          autoplay: wasPlaying,
+        });
+      } else {
+        this.mountNativePlayer(stream.durl[0].url, {
+          startAt: current,
+          title: this.link.title,
+          qualities: stream.qualities,
+          currentQn: stream.current,
+          autoplay: wasPlaying,
+        });
+      }
+      this.setStatus(`已切换到 ${biliQualityLabel(qn)}`);
+    } catch (e) {
+      new Notice(`切换画质失败：${e.message}`, 6000);
+    }
+  }
+
+  /** 内嵌 webview 播放：抖音、以及 iframe 常被 X-Frame-Options / 反嵌脚本挡住的普通网页 */
+  mountWebview(link, startAt) {
+    const url = link.url;
+    link.url = url;
+    this.stage.addClass("is-webview");
+    const hint = link.kind === "netdisk"
+      ? `${netdiskSite(url)}分享页加载中（链接里带提取码时会自动解锁；点视频文件即可播放，需要登录就在页面里登录一次）…`
+      : "网页加载中（内嵌浏览器，可播放被 iframe 拦截的视频）…";
+    this.webviewWarnEl = this.stage.createDiv({ cls: "vns-webview-hint", text: hint });
+    this.webviewEl = this.plugin.createDouyinWebview(this.stage, url, link.kind);
+    this.webviewEl.addEventListener("did-fail-load", (ev) => {
+      if (ev && (ev.errorCode === -3 || ev.errorCode === 0)) return;
+      if (this.webviewWarnEl) this.webviewWarnEl.setText(`页面加载失败：${ev && ev.errorDescription}`);
+    });
+    this.webviewEl.addEventListener("dom-ready", () => {
+      this.applySavedVolume();
+      this.installWebviewKeys();
+      setTimeout(() => this.installWebviewKeys(), 1200);
+      setTimeout(() => this.applySavedVolume(), 2500);
+      this.onWebviewReady(link, startAt);
+      if (link.kind === "netdisk") this.installNetdiskAssist(link);
+      // 页面每次加载/跳转都会新建 <video>，倍速要重新补一次
+      const savedRate = Number(this.plugin.settings.playRate) || 1;
+      if (Math.abs(savedRate - 1) > 0.01) setTimeout(() => this.applyWvRate(savedRate), 2200);
+    });
+    this.webviewEl.addEventListener("did-finish-load", () => {
+      this.installWebviewKeys();
+      if (link.kind === "netdisk") this.installNetdiskAssist(link);
+    });
+    this.mountWebviewControls();
+    this.startTick(1000);
+    this.updateClock();
+  }
+
+  /**
+   * 网盘分享页小修补（目前针对百度）：
+   *  1) 页面点视频/文件是 window.open 新窗口，Electron webview 里会被拦掉 —— 改成当前页跳转，
+   *     这样预览播放器能留在 webview 里，后面的 <video> 轮询才拿得到地址。
+   *  2) 万一还停在「请输入提取码」，替用户把 pwd 填上并提交（URL 带 ?pwd= 时百度通常自己会做）。
+   *  3) 顺手把分享名读回来当标题，免得标题栏只有一串分享码。
+   */
+  installNetdiskAssist(link) {
+    if (!this.webviewEl || !/pan\.baidu\.com/i.test(link.url)) return;
+    const code = JSON.stringify(link.pwd || "");
+    const js = `(() => {
+      if (!window.__vnsNetdisk) {
+        window.__vnsNetdisk = 1;
+        const rawOpen = window.open;
+        window.open = function (u) {
+          if (typeof u === 'string' && u) { location.href = u; return null; }
+          return rawOpen ? rawOpen.apply(window, arguments) : null;
+        };
+        document.addEventListener('click', (e) => {
+          const a = e.target && e.target.closest ? e.target.closest('a[target=_blank]') : null;
+          if (a && a.href) { e.preventDefault(); location.href = a.href; }
+        }, true);
+      }
+      const pwd = ${code};
+      const inp = document.querySelector('#accessCode, input[type=password]');
+      if (inp && pwd && !inp.value) {
+        inp.value = pwd;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        const btn = document.querySelector('#submitBtn, .g-submit, input[type=submit]');
+        if (btn) btn.click();
+      }
+      const el = document.querySelector('.share-name, .filename');
+      return JSON.stringify({
+        name: el ? (el.textContent || '').trim().slice(0, 80) : '',
+        pwdBox: !!document.querySelector('#accessCode, input[type=password]'),
+        // 只认真有画面的 <video>：百度所有者视图里那个空壳 <video> 不能算「找到播放器」
+        video: Array.from(document.querySelectorAll('video')).some((x) => x.videoWidth > 0),
+      });
+    })()`;
+    const tick = async () => {
+      if (!this.webviewEl || this.link !== link) return;
+      const raw = await this.webviewExec(js);
+      if (!raw) return;
+      try {
+        const st = JSON.parse(raw);
+        const placeholder = `${netdiskSite(link.url)}分享`;
+        if (st.name && this.link && (!this.link.title || this.link.title === placeholder)) {
+          this.link.title = st.name;
+          this.updateMeta(this.link);
+        }
+        if (this.webviewWarnEl && st.video) this.webviewWarnEl.setText("找到播放器：可以直接打时间戳 / 生成笔记");
+      } catch (e) { /* 页面还没渲染好 */ }
+    };
+    [0, 800, 2000, 4000].forEach((d) => setTimeout(tick, d));
+  }
+
+  /** 统一定时器入口：重复挂载时先清掉旧的，避免多个 interval 同时 tick */
+  startTick(ms) {
+    if (this.timer) { try { clearInterval(this.timer); } catch (e) { /* ignore */ } }
+    this.timer = setInterval(() => this.tick(), ms);
+  }
+
+  resetStageAspect() {
+    this.stageAspect = 0;
+    if (!this.stage) return;
+    this.stage.style.width = "";
+    this.stage.style.height = "";
+  }
+
+  async onWebviewReady(link, startAt) {
+    const wv = this.webviewEl;
+    if (!wv) return;
+    this.setStatus("内嵌页面已就绪，正在找播放器…");
+    try {
+      await wv.executeJavaScript(
+        "(() => { const v = document.querySelector('video'); if (v) { v.muted = false; v.play().catch(() => {}); } return 1; })()", true);
+    } catch (e) { /* 页面可能还没渲染完，轮询里会再试 */ }
+    if (startAt > 2) this.webviewSeek(startAt);
+
+    const started = Date.now();
+    const poll = async () => {
+      if (!this.webviewEl || this.webviewEl !== wv || !this.link) return;
+      const st = await this.plugin.readDouyinState(wv);
+      const media = this.plugin.pickDouyinMedia(st);
+      if (media) {
+        this.link.mediaUrl = media;
+        if (st.dur) this.link.duration = st.dur;
+        if (this.webviewWarnEl) {
+          this.webviewWarnEl.setText(`已连通播放器${st.dur ? `（${fmtTime(st.dur)}）` : ""}：可直接打时间戳 / 生成笔记`);
+        }
+        this.setStatus("就绪");
+        if (link.kind === "douyin") this.plugin.harvestDouyinCookies(wv).catch(() => {});
+        return;
+      }
+      if (Date.now() - started < 25000) {
+        if (this.webviewWarnEl && /加载中/.test(this.webviewWarnEl.textContent || "")) {
+          this.webviewWarnEl.setText("页面已加载，等待播放器就绪…（点一下画面里的播放键会更快）");
+        }
+        setTimeout(poll, 900);
+      } else {
+        if (link.kind === "douyin") this.plugin.harvestDouyinCookies(wv).catch(() => {});
+        if (!(st && st.hasVideo)) this.setStatus("没找到可播放的画面");
+        if (this.webviewWarnEl) {
+          this.webviewWarnEl.setText(link.kind === "netdisk"
+            ? "没拿到能播的流：百度对未登录只给 90 秒试看，登录成分享者本人时又只给「管理视图」。要看完整版先「保存到网盘」，再从网盘打开或下载到本地播放"
+            : (st && st.hasVideo
+              ? "有播放器但还没拿到地址：点一下画面里的播放键试试"
+              : "页面已加载（没找到 <video>）：视频可能需要登录或点播放"));
+        }
+      }
+    };
+    setTimeout(poll, 700);
+  }
+
+  /** 在 webview 里执行一段 JS（失败静默返回 null） */
+  /**
+   * 阅读视图「只显示正文」：抓页面 → 抽正文 → 清洗后直接渲染。
+   * 抽不出来（登录墙 / 纯 JS 壳）就退回原网页 webview，不让用户对着空白。
+   */
+  async mountReaderBody(link) {
+    this.contentEl.addClass("vns-reader");
+    this.contentEl.removeClass("vns-reader-doc");
+    const wrap = this.stage.createDiv({ cls: "vns-reader-body" });
+    // 关键：把第三方 HTML 关进 Shadow DOM。
+    // Obsidian 自己的主题规则进不到影子树里（这才是深色主题下文字发白的根源），
+    // 反过来站点的样式也污染不到 Obsidian。CSS 变量仍然会继承进来。
+    const shadow = (typeof wrap.attachShadow === "function") ? wrap.attachShadow({ mode: "open" }) : wrap;
+    const tipEl = document.createElement("div");
+    tipEl.className = "vns-doc-tip";
+    tipEl.textContent = "正在提取正文…";
+    const styleEl = document.createElement("style");
+    styleEl.textContent = READER_SHADOW_CSS;
+    // 用 Obsidian 自己阅读区的**实际计算色**做基准。
+    // 深色主题下 --text-normal 未必等于正文观感色（部分主题单独覆写了 markdown 区），
+    // 直接取 computedStyle 最稳。
+    try {
+      const probe = document.querySelector(".markdown-preview-view, .markdown-reading-view, .markdown-source-view, .cm-content")
+        || document.body;
+      const cs = getComputedStyle(probe);
+      const extra = [];
+      // 文字色与背景色必须取自同一个元素（Obsidian 阅读区）：
+      // 以前背景取 document.body（在 Obsidian 里常是 transparent/错误色），
+      // 字色取阅读区 → 字色与背景来源脱节，会出现黑字白底 / 浅字白底等对比度问题。
+      if (cs && cs.color) extra.push(`.vns-doc-host { color: ${cs.color} !important; }`);
+      const probeBg = cs ? cs.backgroundColor : "";
+      if (probeBg && probeBg !== "rgba(0, 0, 0, 0)" && probeBg !== "transparent") {
+        extra.push(`.vns-doc-host { background: ${probeBg}; }`);
+      }
+      extra.push(".vns-doc-host * { color: inherit !important; -webkit-text-fill-color: currentColor !important; opacity: 1 !important; }");
+      extra.push(".vns-doc-host a { color: var(--link-color) !important; -webkit-text-fill-color: var(--link-color) !important; }");
+      extra.push(".vns-doc-host th, .vns-doc-host td { color: inherit !important; }");
+      styleEl.textContent = READER_SHADOW_CSS + "\n" + extra.join("\n");
+    } catch (e) { /* 取不到就用主题变量兜底 */ }
+    const setTip = (t) => { try { tipEl.textContent = t; } catch (e) { /* ignore */ } };
+    try { shadow.replaceChildren(styleEl, tipEl); } catch (e) { try { wrap.setText(tipEl.textContent); } catch (e2) { /* ignore */ } }
+
+    this.setStatus("正在提取正文…");
+    const token = (this._readerToken = (this._readerToken || 0) + 1);
+    const alive = () => token === this._readerToken;
+    try {
+      let html = "";
+      try { html = await this.plugin.requestHtml(link.url); } catch (e) { html = ""; }
+      if (!alive()) return;
+      let clean = extractMainHtml(html, link.url);
+      let textLen = htmlToText(clean).replace(/\s+/g, "").length;
+      if (textLen < 200) {
+        const t0 = Date.now();
+        const tick = setInterval(() => {
+          if (!alive()) { clearInterval(tick); return; }
+          setTip(`用浏览器渲染中…（${Math.round((Date.now() - t0) / 1000)}s）`);
+        }, 1000);
+        setTip("用浏览器渲染中…（0s）");
+        this.setStatus("用浏览器渲染中…");
+        try {
+          const viaWv = await this.plugin.fetchHtmlViaWebview(link.url, 8000);
+          const clean2 = extractMainHtml(viaWv, link.url);
+          const len2 = htmlToText(clean2).replace(/\s+/g, "").length;
+          if (len2 > textLen) { clean = clean2; textLen = len2; }
+        } finally { clearInterval(tick); }
+      }
+      if (!alive()) return;
+      if (!clean) throw new Error("没提取到正文（可能需要登录）");
+      const host = document.createElement("article");
+      host.className = "vns-doc-host";
+      host.innerHTML = clean;
+      try { shadow.replaceChildren(styleEl, host); } catch (e) { wrap.innerHTML = clean; }
+      // 链接走系统浏览器
+      const links = (shadow.querySelectorAll ? shadow : wrap).querySelectorAll("a[href]");
+      links.forEach((a) => {
+        a.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          const h = a.getAttribute("href");
+          if (!h) return;
+          try {
+            const el = require("electron");
+            if (el && el.shell && typeof el.shell.openExternal === "function") { el.shell.openExternal(h); return; }
+          } catch (e) { /* 退到 window.open */ }
+          try { window.open(h, "_blank"); } catch (e) { /* ignore */ }
+        });
+      });
+      this.setStatus(textLen >= 200 ? `正文 ${textLen} 字` : `正文较短（${textLen} 字），可能被登录墙截断`);
+    } catch (e) {
+      if (!alive()) return;
+      try { this.stage.empty(); } catch (e2) { /* ignore */ }
+      new Notice("没能只提取正文，已回退到原网页：" + ((e && e.message) || e), 8000);
+      this.mountWebview(link, 0);
+    }
+  }
+
+  async webviewExec(code) {    const wv = this.webviewEl;
+    if (!wv || typeof wv.executeJavaScript !== "function") return null;
+    try { return await wv.executeJavaScript(code, true); } catch (e) { return null; }
+  }
+
+  /** 页面里可能有好几个 video（信息流/广告），取面积最大的那个 */
+  webviewPickVideo() {
+    return "const vids = Array.from(document.querySelectorAll('video')).filter((x) => x.videoWidth > 0 && x.videoHeight > 0).sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight)); const v = vids[0] || document.querySelector('video');";
+  }
+
+  /**
+   * 把快捷键装进 webview 自己的页面里。
+   * 关键：焦点一旦落进 guest 页面，宿主的 keydown 收不到任何按键，
+   * 所以必须由页面内部监听（空格/←→/↑↓/M），宿主侧只作兜底。
+   */
+  installWebviewKeys() {
+    const js = `(() => {
+      if (window.__vnsKeyInstalled) return 'already';
+      window.__vnsKeyInstalled = true;
+      const pick = () => { ${this.webviewPickVideo()} return v || null; };
+      const onKey = (e) => {
+        const t = e.target;
+        const tag = t && t.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+        const k = e.key;
+        try {
+          if (k === ' ' || k === 'k' || k === 'K') {
+            const v = pick(); if (!v) return;
+            e.preventDefault(); e.stopPropagation();
+            if (v.paused) { v.muted = false; v.play().catch(() => {}); }
+            else { v.pause(); setTimeout(() => { try { if (v && !v.paused) v.pause(); } catch (err) {} }, 350); }
+            return;
+          }
+          if (k === 'ArrowLeft' || k === 'ArrowRight') {
+            const v = pick(); if (!v) return;
+            e.preventDefault(); e.stopPropagation();
+            const d = (v.duration && isFinite(v.duration)) ? v.duration : 1e9;
+            const to = (v.currentTime || 0) + (k === 'ArrowRight' ? 5 : -5);
+            v.currentTime = Math.max(0, Math.min(d, to));
+            return;
+          }
+          if (k === 'ArrowUp' || k === 'ArrowDown') {
+            const v = pick(); if (!v) return;
+            e.preventDefault(); e.stopPropagation();
+            const base = v.muted ? 0 : (v.volume || 0);
+            const nv = Math.min(1, Math.max(0, Math.round((base + (k === 'ArrowUp' ? 0.05 : -0.05)) * 100) / 100));
+            v.volume = nv;
+            if (nv > 0) v.muted = false;
+            window.__vnsUserVol = nv;
+            return;
+          }
+          if (k === 'm' || k === 'M') {
+            const v = pick(); if (!v) return;
+            e.preventDefault(); e.stopPropagation();
+            v.muted = !v.muted;
+          }
+        } catch (err) {}
+      };
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('keydown', onKey, true);
+      return 'ok';
+    })()`;
+    this.webviewExec(js).catch(() => {});
+  }
+
+  webviewSeek(sec) {
+    const s = Math.max(0, sec || 0);
+    this.lastKnownTime = s;
+    this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) { v.muted = false; v.currentTime = ${s}; v.play().catch(() => {}); } return 1; })()`);
+  }
+
+  /** 抖音/网页 webview 播放时的常驻控制条：播放暂停 / ±5 秒 / 静音 / 音量 */
+  mountWebviewControls() {
+    this.destroyWebviewControls();
+    if (!this.stage) return;
+    const bar = this.stage.createDiv({ cls: "vns-wv-ctl" });
+    this.wvCtl = bar;
+    this.wireWebviewCtlAutoHide(bar);
+    const mk = (label, title, fn) => {
+      const b = bar.createEl("button", { cls: "vns-ctl-btn", text: label });
+      if (title) b.title = title;
+      b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(); });
+      return b;
+    };
+    this.wvBackBtn = mk("−5s", "后退 5 秒（←）", () => this.webviewSeek(Math.max(0, (this.lastKnownTime || 0) - 5)));
+    this.wvPlayBtn = mk("", "播放 / 暂停（空格）", () => this.webviewTogglePlay());
+    setCtlIcon(this.wvPlayBtn, "pause");
+    this.wvFwdBtn = mk("+5s", "前进 5 秒（→）", () => this.webviewSeek((this.lastKnownTime || 0) + 5));
+    const volWrap = bar.createDiv({ cls: "vns-wv-vol" });
+    this.wvMuteBtn = mk("", "静音（M）", () => this.webviewToggleMute());
+    setCtlIcon(this.wvMuteBtn, "volume-2");
+    this.wvVolSlider = this.makeVolTrack(volWrap, (pct) => this.webviewSetVolume(pct / 100));
+    this.wvVolLabel = null;   // 数字显示在浮层内，不再需要旁边横排标签
+    // 倍速：百度/抖音页面的播放器只认 guest 里的 playbackRate，按钮改了它就等于换了统一播放器的倍速
+    const savedRate = Number(this.plugin.settings.playRate) || 1;
+    this.wvRate = savedRate;
+    this.wvRateBtn = mk(savedRate.toFixed(savedRate % 1 === 0 ? 1 : 2) + "x", "播放速度", () => this.cycleWvRate());
+    this.wvStateTimer = setInterval(() => this.syncWebviewState(), 800);
+    this.bindWebviewKeys();
+  }
+
+  /** 键盘：空格 播放/暂停，← → ±5 秒，↑ ↓ 调音量，M 静音 */
+  bindWebviewKeys() {
+    if (this._wvKeyBound) return;
+    this._wvKeyBound = true;
+    const onKey = (ev) => this.handleWvKey(ev);
+    if (this.containerEl) this.registerDomEvent(this.containerEl, "keydown", onKey);
+    if (this.scope && typeof this.scope.register === "function") {
+      const keys = [" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "m"];
+      for (const k of keys) {
+        try { this.scope.register([], k, (ev) => { const hit = this.handleWvKey(ev); return hit ? false : true; }); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
+  handleWvKey(ev) {
+    if (!ev || !this.webviewEl) return false;
+    const t = ev.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return false;
+    const cur = (this.wvVolSlider && this.wvVolSlider.getValue()) || 100;
+    switch (ev.key) {
+      case " ":
+      case "k":
+        ev.preventDefault(); this.webviewTogglePlay(); return true;
+      case "ArrowLeft":
+        ev.preventDefault(); this.webviewSeek(Math.max(0, (this.lastKnownTime || 0) - 5)); return true;
+      case "ArrowRight":
+        ev.preventDefault(); this.webviewSeek((this.lastKnownTime || 0) + 5); return true;
+      case "ArrowUp":
+        ev.preventDefault(); this.webviewSetVolume((cur + 5) / 100); return true;
+      case "ArrowDown":
+        ev.preventDefault(); this.webviewSetVolume((cur - 5) / 100); return true;
+      case "m":
+      case "M":
+        ev.preventDefault(); this.webviewToggleMute(); return true;
+      default: return false;
+    }
+  }
+
+  /** webview 控制条自动隐藏：光标移出播放区、或静止 1.5s 就淡出（CSS: .vns-wv-idle） */
+  wireWebviewCtlAutoHide(bar) {
+    const stage = this.stage;
+    if (!stage || !bar) return;
+    const hide = () => {
+      clearTimeout(this._wvIdleTimer);
+      this._wvIdleTimer = null;
+      if (!this._wvBarHover) stage.addClass("vns-wv-idle");
+    };
+    const wake = () => {
+      stage.removeClass("vns-wv-idle");
+      clearTimeout(this._wvIdleTimer);
+      this._wvIdleTimer = setTimeout(hide, 1500);
+    };
+    this._wvWake = wake;
+    this._wvHide = hide;
+    bar.addEventListener("mouseenter", () => { this._wvBarHover = true; stage.removeClass("vns-wv-idle"); clearTimeout(this._wvIdleTimer); });
+    bar.addEventListener("mouseleave", () => { this._wvBarHover = false; wake(); });
+    // stage 是常驻的，只绑一次监听，靠 _wvWake/_wvHide 指向当前这条控制条
+    if (!this._wvCtlWired) {
+      this._wvCtlWired = true;
+      stage.addEventListener("mousemove", () => { if (this._wvWake) this._wvWake(); });
+      stage.addEventListener("mouseleave", () => { if (this._wvHide) this._wvHide(); });
+    }
+    wake();
+  }
+
+  destroyWebviewControls() {
+    if (this.wvStateTimer) { clearInterval(this.wvStateTimer); this.wvStateTimer = null; }
+    if (this._wvIdleTimer) { clearTimeout(this._wvIdleTimer); this._wvIdleTimer = null; }
+    this._wvWake = null;
+    this._wvHide = null;
+    this._wvBarHover = false;
+    if (this.stage) this.stage.removeClass("vns-wv-idle");
+    if (this.wvCtl) { try { this.wvCtl.remove(); } catch (e) { /* ignore */ } this.wvCtl = null; }
+    this.wvPlayBtn = null;
+    this.wvMuteBtn = null;
+    this.wvVolSlider = null;
+    this.wvVolLabel = null;
+  }
+
+  async syncWebviewState() {
+    if (!this.webviewEl || !this.wvPlayBtn) return;
+    this._wvTick = (this._wvTick || 0) + 1;
+    // 页面重载/SPA 重渲染后快捷键会丢，定期补装（每 5 次轮询）
+    if (this._wvTick % 5 === 1) this.installWebviewKeys();
+    const raw = await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (!v) return ''; return JSON.stringify({ p: v.paused, m: v.muted, vol: v.volume, t: v.currentTime, d: v.duration, uv: (typeof window.__vnsUserVol === 'number' ? window.__vnsUserVol : -1) }); })()`);
+    if (!raw) return;
+    let st = null;
+    try { st = JSON.parse(raw); } catch (e) { return; }
+    if (!st) return;
+    if (this.wvPlayBtn) setCtlIcon(this.wvPlayBtn, st.p ? "pause" : "play");
+    if (this.wvMuteBtn) setCtlIcon(this.wvMuteBtn, (st.m || !st.vol) ? "volume-x" : "volume-2");
+    const vol = Number(st.vol);
+    if (this.wvVolSlider && !this.wvVolSlider.root.matches(":active")) {
+      this.wvVolSlider.setValue((Number.isFinite(vol) ? vol : 0) * 100);
+    }
+    // 用户是在页面里用 ↑↓ 调的音量：同步回设置，下次自动套用
+    if (typeof st.uv === "number" && st.uv >= 0 && Math.abs(Number(this.plugin.settings.wvVolume) - st.uv) > 0.02) {
+      this.plugin.settings.wvVolume = st.uv;
+      clearTimeout(this._wvVolSaveT);
+      this._wvVolSaveT = setTimeout(() => { this.plugin.saveSettings().catch(() => {}); }, 900);
+    }
+    // 换了个视频（时间归零）时把用户设定过的音量补回去
+    if (typeof st.t === "number" && typeof this._wvLastT === "number" && st.t < 0.8 && this._wvLastT > 3) {
+      this.applySavedVolume();
+    }
+    if (typeof st.t === "number" && st.t >= 0) { this.lastKnownTime = st.t; this._wvLastT = st.t; }
+  }
+
+  async webviewTogglePlay() {
+    const r = await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (!v) return 'novideo'; if (!v.paused) { v.pause(); return 'paused'; } v.muted = false; v.play().catch(() => {}); return 'played'; })()`);
+    if (r === "paused") {
+      // 有些页面会在暂停后自己续播，再补一次
+      setTimeout(() => this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v && !v.paused) v.pause(); return 1; })()`), 400);
+    }
+    setTimeout(() => this.syncWebviewState(), 200);
+  }
+
+  async webviewToggleMute() {
+    await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) { v.muted = !v.muted; if (!v.muted && v.volume === 0) v.volume = 0.8; } return 1; })()`);
+    setTimeout(() => this.syncWebviewState(), 150);
+  }
+
+  /** 把用户上次设定的音量补到当前视频上（音量为 0 视为静音） */
+  async applySavedVolume() {
+    const want = Math.min(1, Math.max(0, Number(this.plugin.settings.wvVolume)));
+    await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) { v.volume = ${Number.isFinite(want) ? want : 1}; if (v.volume > 0) v.muted = false; } return 1; })()`);
+  }
+
+  async webviewSetVolume(vol) {
+    const v = Math.min(1, Math.max(0, Number(vol) || 0));
+    await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) { v.volume = ${v}; v.muted = ${v <= 0 ? "true" : "false"}; } return 1; })()`);
+    this.plugin.settings.wvVolume = v;
+    this.syncVolTrack(this.wvVolSlider, v);
+    if (this.wvVolLabel) this.wvVolLabel.setText(`${Math.round(v * 100)}%`);
+    clearTimeout(this._wvVolSaveT);
+    this._wvVolSaveT = setTimeout(() => { try { this.plugin.saveSettings(); } catch (e) { /* ignore */ } }, 800);
+    setTimeout(() => this.syncWebviewState(), 120);
+  }
+
+  /**
+   * 倍速：内嵌页面里的播放器（百度 HLS / 抖音 MSE）都认 <video>.playbackRate，
+   * 直接改 guest 里那个元素就行，不用把流搬进插件自己的播放器。
+   */
+  applyWvRate(next) {
+    const r = Math.min(4, Math.max(0.25, Number(next) || 1));
+    this.wvRate = r;
+    if (this.wvRateBtn) this.wvRateBtn.setText(`${r.toFixed(r % 1 === 0 ? 1 : 2)}x`);
+    this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) v.playbackRate = ${r}; return 1; })()`);
+    // 百度网盘这类页面会把 playbackRate 钉死在 1（自己的 ratechange 立刻重置，反打也压不住），
+    // 所以回读一次：没生效就把按钮改回实际值并说明，别让按钮骗人
+    clearTimeout(this._wvRateCheck);
+    this._wvRateCheck = setTimeout(async () => {
+      const raw = await this.webviewExec(`(() => { ${this.webviewPickVideo()} return v ? String(v.playbackRate) : ''; })()`);
+      const real = Number(raw);
+      if (!Number.isFinite(real) || Math.abs(real - r) < 0.01) return;
+      this.wvRate = real;
+      if (this.wvRateBtn) this.wvRateBtn.setText(`${real.toFixed(real % 1 === 0 ? 1 : 2)}x`);
+      this.plugin.settings.playRate = real;
+      new Notice("这个页面的播放器锁死了倍速，改不动（百度网盘就是这样）");
+    }, 700);
+  }
+
+  cycleWvRate() {
+    const rates = [1, 1.25, 1.5, 2, 0.75];
+    const cur = Number(this.wvRate) || 1;
+    const idx = rates.findIndex((r) => Math.abs(r - cur) < 0.01);
+    this.applyWvRate(rates[(idx + 1) % rates.length]);
+    this.plugin.settings.playRate = this.wvRate;
+    try { this.plugin.saveSettings(); } catch (e) { /* ignore */ }
+  }
+
+  mountIframe(src) {
+    if (!src) return;
+    this.iframeEl = this.stage.createEl("iframe", {
+      attr: { src, allow: "autoplay; fullscreen; picture-in-picture", allowfullscreen: "true", referrerpolicy: "no-referrer" },
+    });
+    this.startTick(500);
+    this.updateClock();
+  }
+
+  /** 原生播放器：视频 + 可选独立音轨（DASH）+ 自绘控制条 */
+  /** 网盘 HLS：hls.js 接管 <video>（切播放源/关播放器时记得 destroy，否则分片请求不会停） */
+  async attachHls(src) {
+    try {
+      const Hls = await this.plugin.ensureHlsJs();
+      if (!this.videoEl) return;
+      this.destroyHls();
+      const hls = new Hls({ enableWorker: false, maxBufferLength: 30, backBufferLength: 60 });
+      this.hls = hls;
+      hls.on(Hls.Events.ERROR, (ev, data) => {
+        if (!data || !data.fatal) return;
+        console.debug("[vns] HLS 致命错误", data.type, data.details);
+        this.destroyHls();
+        if (this.playerMsg) { this.playerMsg.removeClass("is-hidden"); this.playerMsg.setText("网盘播放中断：地址过期，重新打开这个链接会重新取流"); }
+        this.setStatus("网盘播放中断（地址过期）");
+      });
+      hls.loadSource(src);
+      hls.attachMedia(this.videoEl);
+    } catch (e) {
+      // 只是退路：内核自己就能放 HLS 的时候不该打扰用户
+      console.debug("[vns] hls.js 不可用：", (e && e.message) || e);
+      this.setStatus("网盘直连播放（本机内核）");
+    }
+  }
+
+  destroyHls() {
+    if (this.hls) { try { this.hls.destroy(); } catch (e) { /* ignore */ } this.hls = null; }
+  }
+
+  mountNativePlayer(videoSrc, opts) {
+    opts = opts || {};
+    this.destroyPlayerChrome();
+    // 重挂（换直链/换画质）时清掉上一份播放器 DOM，避免叠层
+    if (this.stage) this.stage.empty();
+
+    const wrap = this.stage.createDiv({ cls: "vns-player" });
+
+    this.videoEl = wrap.createEl("video", { cls: "vns-video", attr: { playsinline: "true", preload: "metadata" } });
+    // 走本机代理的跨域资源要带 crossorigin，否则 drawImage 后 canvas 被污染、截帧必失败。
+    // 不能无条件加：直连 CDN 时若对方不给 ACAO，加了这个视频本身就加载不出来。
+    if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/i.test(String(videoSrc))) this.videoEl.crossOrigin = "anonymous";
+    this.videoEl.src = videoSrc;
+    // 记下当前播放地址：画面笔记要用它当 ffmpeg 的输入（本地文件/本机代理/HLS 都能读）
+    if (this.link) this.link.playSrc = videoSrc;
+    // 网盘直连：新版内核（Chromium 120+）自带 HLS，直接能把 m3u8 喂给 <video>；
+    // 老内核报了错再退到 hls.js（MSE），避免重复解码
+    if (opts.hls) {
+      this._hlsFallbackTried = false;
+      this.videoEl.addEventListener("error", () => {
+        if (this._hlsFallbackTried) return;
+        this._hlsFallbackTried = true;
+        try { this.videoEl.removeAttribute("src"); this.videoEl.load(); } catch (e) { /* ignore */ }
+        this.attachHls(videoSrc);
+      }, { once: true });
+    }
+    if (opts.poster) this.videoEl.setAttribute("poster", opts.poster);
+    this._nativeOpts = opts;
+    if (opts.title) this.videoEl.title = opts.title;
+
+    // DASH 音轨单独播放，与视频同步
+    if (opts.audioSrc) {
+      this.audioEl = wrap.createEl("audio", { cls: "vns-audio", attr: { preload: "auto" } });
+      this.audioEl.src = opts.audioSrc;
+    }
+
+    // 中央加载/重试提示
+    this.playerMsg = wrap.createDiv({ cls: "vns-player-msg is-hidden" });
+
+    // ---- 控制条 ----
+    const bar = wrap.createDiv({ cls: "vns-ctl" });
+
+    // 进度条
+    const progRow = bar.createDiv({ cls: "vns-ctl-progress" });
+    this.progFill = progRow.createDiv({ cls: "vns-ctl-progress-fill" });
+    this.progBuf = progRow.createDiv({ cls: "vns-ctl-progress-buffer" });
+    this.progTrack = progRow;
+
+    // 按钮行
+    const row = bar.createDiv({ cls: "vns-ctl-row" });
+    const mkBtn = (parent, cls, label, title, fn) => {
+      const b = parent.createEl("button", { cls: `vns-ctl-btn ${cls || ""}`, text: label });
+      if (title) b.title = title;
+      b.addEventListener("click", (ev) => { ev.preventDefault(); fn(); });
+      return b;
+    };
+
+    this.playBtn = mkBtn(row, "vns-ctl-play", "", "播放 / 暂停", () => this.togglePlay());
+    setCtlIcon(this.playBtn, "play");
+    this.ctlTime = row.createSpan({ cls: "vns-ctl-time", text: "0:00 / 0:00" });
+    row.createDiv({ cls: "vns-ctl-spacer" });
+
+    // 倍速
+    this.rateBtn = mkBtn(row, "vns-ctl-rate", "1.0x", "播放速度", () => this.cycleRate());
+    // 截帧入笔记（图表/公式/画面靠文字记不下来）
+    this.frameBtn = mkBtn(row, "vns-ctl-frame", "", "截取当前帧写入笔记", () => this.captureFrame());
+    setCtlIcon(this.frameBtn, "camera");
+    // 画质
+    if (opts.qualities && opts.qualities.length) {
+      this.qualityBtn = mkBtn(row, "vns-ctl-quality", biliQualityLabel(opts.currentQn) || "画质", "切换画质", () => this.showQualityMenu(opts.qualities, opts.currentQn));
+    }
+    // 附加按钮（如抖音「原页」）
+    if (opts.extraButtons && opts.extraButtons.length) {
+      for (const eb of opts.extraButtons) {
+        if (!eb || !eb.label || typeof eb.fn !== "function") continue;
+        mkBtn(row, "vns-ctl-extra", eb.label, eb.title || "", eb.fn);
+      }
+    }
+    // 音量
+    const volWrap = row.createDiv({ cls: "vns-ctl-vol" });
+    this.muteBtn = mkBtn(volWrap, "vns-ctl-mute", "", "静音", () => this.toggleMute());
+    setCtlIcon(this.muteBtn, "volume-2");
+    this.volSlider = this.makeVolTrack(volWrap, (pct) => this.setVolume(pct / 100));
+    this.syncVolTrack(this.volSlider, 1);
+    // 全屏
+    this.fsBtn = mkBtn(row, "vns-ctl-fs", "", "全屏", () => this.toggleFullscreen(wrap));
+    setCtlIcon(this.fsBtn, "maximize");
+
+    // ---- 交互 ----
+    this.videoEl.addEventListener("loadedmetadata", () => {
+      if (opts.startAt > 0) this.seek(opts.startAt);
+      else this.restoreProgress();
+      if (this.plugin.settings.playRate && Math.abs(this.plugin.settings.playRate - 1) > 0.01) {
+        this.applyRate(this.plugin.settings.playRate);
+      }
+      this.updateClock();
+      this.setStatus("就绪");
+    });
+    this.videoEl.addEventListener("error", () => {
+      if (this.link && this.link.kind === "douyin" && this.douyinUrls) {
+        if (this.retryDouyinUrl()) { this.setStatus("换一条直链重试…"); return; }
+        if (!this._douyinReResolved) {
+          this._douyinReResolved = true;
+          new Notice("抖音直链失效，正在重新解析…", 4000);
+          this.setStatus("直链失效，重新解析…");
+          this.loadDouyinNative(this.link, this.lastKnownTime || 0);
+          return;
+        }
+        new Notice("抖音直链还是取不到：稍后再试，或直接到浏览器观看", 6000);
+        this.setStatus("直链失效");
+      }
+      if (this.link && this.link.kind === "bilibili") {
+        try {
+          nodeFs.writeFileSync(
+            nodePath.join(nodeOs.tmpdir(), "vns-bili-media.json"),
+            JSON.stringify({
+              at: new Date().toISOString(),
+              version: this.plugin.manifest.version,
+              srcHost: (() => { try { return new URL(this.videoEl && this.videoEl.src || videoSrc).hostname; } catch (e) { return ""; } })(),
+              refererOk: !!this.plugin._biliRefererOk,
+              refererWhere: this.plugin._biliRefererWhere || "",
+              mode: (this.biliStream && (this.biliStream.mode || "dash")) || "",
+              code: this.videoEl && this.videoEl.error ? this.videoEl.error.code : 0,
+            }, null, 2),
+          );
+        } catch (e2) { /* ignore */ }
+      }
+      this.showPlayerMsg("视频加载失败（直链可能已过期），点此重试", () => {
+        if (this.link && this.link.kind === "bilibili") this.loadBilibili(this.link, this.currentTime());
+        else this.mountNativePlayer(videoSrc, opts);
+      });
+      this.setStatus("加载失败");
+      if (this.link && this.link.kind === "bilibili" && this.biliStream) {
+        // 直链过期 → 回退 iframe
+        new Notice("B站 直链已过期，已回退内嵌播放器", 6000);
+        this.mountIframe(embedFor(this.link, this.currentTime()));
+      }
+    });
+    this.videoEl.addEventListener("play", () => { setCtlIcon(this.playBtn, "pause"); this.setStatus("播放中"); this.syncAudio(); this.popCtlBtn(this.playBtn); });
+    this.videoEl.addEventListener("pause", () => { setCtlIcon(this.playBtn, "play"); this.setStatus("已暂停"); this.syncAudio(); this.popCtlBtn(this.playBtn); });
+    this.videoEl.addEventListener("durationchange", () => this.updateClock());
+    this.videoEl.addEventListener("timeupdate", () => this.renderProgress());
+    this.videoEl.addEventListener("progress", () => this.renderProgress());
+    this.videoEl.addEventListener("click", () => this.togglePlay());
+    this.videoEl.addEventListener("dblclick", () => this.toggleFullscreen(wrap));
+
+    // 进度条点击/拖拽
+    let dragging = false;
+    const seekFromEvent = (ev) => {
+      const rect = this.progTrack.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+      if (isFinite(this.videoEl.duration)) this.seek(ratio * this.videoEl.duration);
+    };
+    this.progTrack.addEventListener("mousedown", (ev) => { dragging = true; seekFromEvent(ev); });
+    window.addEventListener("mousemove", (ev) => { if (dragging) seekFromEvent(ev); });
+    window.addEventListener("mouseup", () => { dragging = false; });
+    // 键盘可达：进度条本质是 slider，Tab 能聚焦，左右键 ±5s、Home/End 跳首尾
+    this.progTrack.tabIndex = 0;
+    this.progTrack.setAttribute("role", "slider");
+    this.progTrack.setAttribute("aria-label", "播放进度");
+    this.progTrack.setAttribute("aria-valuemin", "0");
+    this.progTrack.addEventListener("keydown", (ev) => {
+      const d = ev.key === "ArrowRight" ? 5 : ev.key === "ArrowLeft" ? -5 : 0;
+      if (d) { ev.preventDefault(); this.seek(Math.max(0, this.currentTime() + d)); return; }
+      if (ev.key === "Home") { ev.preventDefault(); this.seek(0); }
+      if (ev.key === "End" && isFinite(this.videoEl.duration)) { ev.preventDefault(); this.seek(this.videoEl.duration - 0.5); }
+    });
+
+    // 控制条自动隐藏：光标静止 1.5s 或移出播放区就收起（CSS: .vns-ui-idle）
+    // 指针停在控制条上时不收——否则想点按钮得先晃一下鼠标。
+    let idleTimer = null;
+    let overBar = false;
+    const hideUi = () => { clearTimeout(idleTimer); wrap.addClass("vns-ui-idle"); };
+    const wakeUi = () => {
+      wrap.removeClass("vns-ui-idle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { if (!overBar && !dragging) hideUi(); }, 1500);
+    };
+    const docUi = wrap.ownerDocument || document;
+    const inWrap = (ev) => {
+      const r = wrap.getBoundingClientRect();
+      if (!r.width || !r.height) return true; // 容器还没布局时不要判成「在外面」
+      return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+    };
+    const onDocMoveUi = (ev) => {
+      if (!wrap.isConnected) { docUi.removeEventListener("mousemove", onDocMoveUi, true); return; }
+      if (!inWrap(ev)) {
+        if (!wrap.classList.contains("vns-ui-idle")) hideUi();
+        return;
+      }
+      if (bar.contains(ev.target)) return;
+      wakeUi();
+    };
+    docUi.addEventListener("mousemove", onDocMoveUi, true);
+    wrap.addEventListener("mousedown", wakeUi);
+    bar.addEventListener("mouseenter", () => { overBar = true; wrap.removeClass("vns-ui-idle"); clearTimeout(idleTimer); });
+    bar.addEventListener("mouseleave", () => { overBar = false; wakeUi(); });
+    this.videoEl.addEventListener("play", wakeUi);
+    this.videoEl.addEventListener("pause", wakeUi);
+    this.videoEl.addEventListener("ended", wakeUi);
+    this.videoEl.addEventListener("seeking", wakeUi);
+    wakeUi(); // 打开时先显示，静止 1.5s 后自己收
+
+    // 键盘快捷键（仅当焦点在播放器内）
+    this.videoEl.tabIndex = 0;
+    this.videoEl.addEventListener("keydown", (ev) => {
+      if (ev.key === " ") { ev.preventDefault(); this.togglePlay(); }
+      else if (ev.key === "ArrowRight") { ev.preventDefault(); this.seek(this.currentTime() + 5); }
+      else if (ev.key === "ArrowLeft") { ev.preventDefault(); this.seek(this.currentTime() - 5); }
+      else if (ev.key === "ArrowUp") { ev.preventDefault(); this.setVolume(this.volumeNow() + 0.05); }
+      else if (ev.key === "ArrowDown") { ev.preventDefault(); this.setVolume(this.volumeNow() - 0.05); }
+      else if (ev.key === "m" || ev.key === "M") { ev.preventDefault(); this.toggleMute(); }
+      else if (ev.key === "k" || ev.key === "K") { ev.preventDefault(); this.togglePlay(); }
+      else if (ev.key === "f") { this.toggleFullscreen(wrap); }
+    });
+
+    const v0 = (this.link && this.link.kind === "douyin" && typeof this.plugin.settings.wvVolume === "number")
+      ? this.plugin.settings.wvVolume : 1;
+    this.volSlider.value = String(Math.round(v0 * 100));
+    this.setVolume(v0);
+    if (opts.autoplay) { this.videoEl.play().catch(() => {}); }
+    this.timer = setInterval(() => this.tick(), 500);
+    this.renderProgress();
+    this.updateClock();
+  }
+
+  destroyPlayerChrome() {
+    // PDF 还在渲染就切走/关掉：取消任务，否则会继续往已移除的 canvas 上画
+    if (this._pdfState) {
+      try { if (this._pdfState.renderTask) this._pdfState.renderTask.cancel(); } catch (e) { /* 已结束 */ }
+      this._pdfState.renderTask = null;
+      this._pdfState.drawToken = (this._pdfState.drawToken || 0) + 1;   // 让在途 draw 自行退出
+      this._pdfState = null;
+    }
+    if (this._pdfResize) { try { window.removeEventListener("resize", this._pdfResize); } catch (e) {} this._pdfResize = null; }
+    if (this._pdfSelCleanup) { try { this._pdfSelCleanup(); } catch (e) {} this._pdfSelCleanup = null; }
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    if (this.videoEl) { try { this.videoEl.pause(); } catch (e) { /* ignore */ } }
+    if (this.audioEl) { try { this.audioEl.pause(); } catch (e) { /* ignore */ } }
+    if (this.qualityMenu) { this.qualityMenu.remove(); this.qualityMenu = null; }
+    if (this._progTimer) { clearInterval(this._progTimer); this._progTimer = 0; }
+    this._prog = null;
+  }
+
+  showPlayerMsg(text, onClick) {
+    if (!this.playerMsg) return;
+    this.playerMsg.setText(text);
+    this.playerMsg.removeClass("is-hidden");
+    // 提示条本身是按钮：Enter / 空格触发同一个动作，鼠标点哪里都算
+    this.playerMsg.setAttribute("role", "button");
+    this.playerMsg.tabIndex = 0;
+    this.playerMsg.setAttribute("aria-label", text);
+    this.playerMsg.onclick = () => { this.playerMsg.addClass("is-hidden"); if (onClick) onClick(); };
+    this.playerMsg.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); this.playerMsg.click(); }
+    };
+  }
+
+  togglePlay() {
+    if (this.webviewEl) { this.webviewTogglePlay(); return; }
+    if (!this.videoEl) return;
+    const willPlay = this.videoEl.paused;
+    if (willPlay) this.videoEl.play().catch((e) => this.showPlayerMsg(`播放失败：${e.message}`));
+    else this.videoEl.pause();
+    this.pulsePlayIcon(willPlay);
+  }
+
+  /** 中央播放/暂停脉冲反馈图标（600ms 自动消失） */
+  pulsePlayIcon(willPlay) {
+    if (!this.stage) return;
+    const el = this.stage.createDiv({ cls: "vns-pulse-icon" });
+    setCtlIcon(el, willPlay ? "play" : "pause");
+    setTimeout(() => { try { el.remove(); } catch (e) { /* ignore */ } }, 650);
+  }
+
+  /** 控制条按钮点击弹跳反馈 */
+  popCtlBtn(btn) {
+    if (!btn || !btn.addClass) return;
+    btn.addClass("is-pop");
+    setTimeout(() => { try { btn.removeClass("is-pop"); } catch (e) { /* ignore */ } }, 280);
+  }
+
+  syncAudio() {
+    if (!this.audioEl || !this.videoEl) return;
+    if (Math.abs((this.audioEl.currentTime || 0) - (this.videoEl.currentTime || 0)) > 0.3) {
+      this.audioEl.currentTime = this.videoEl.currentTime || 0;
+    }
+    if (this.videoEl.paused) this.audioEl.pause();
+    else this.audioEl.play().catch(() => {});
+  }
+
+  toggleMute() {
+    if (!this.videoEl) return;
+    const muted = !this.videoEl.muted;
+    this.videoEl.muted = muted;
+    if (this.audioEl) this.audioEl.muted = muted;
+    setCtlIcon(this.muteBtn, muted ? "volume-x" : "volume-2");
+  }
+
+  setVolume(v) {
+    const vol = Math.min(1, Math.max(0, v));
+    if (this.videoEl) this.videoEl.volume = vol;
+    if (this.audioEl) this.audioEl.volume = vol;
+    this.syncVolTrack(this.volSlider, vol);
+    if (this.muteBtn && this.videoEl) setCtlIcon(this.muteBtn, this.videoEl.muted ? "volume-x" : "volume-2");
+    if (this.link && this.link.kind === "douyin") {
+      this.plugin.settings.wvVolume = vol;
+      clearTimeout(this._volSaveT);
+      this._volSaveT = setTimeout(() => this.plugin.saveSettings().catch(() => {}), 800);
+    }
+  }
+
+  applyRate(next) {
+    if (this.videoEl) this.videoEl.playbackRate = next;
+    if (this.audioEl) this.audioEl.playbackRate = next;
+    if (this.rateBtn) this.rateBtn.setText(`${next.toFixed(next % 1 === 0 ? 1 : 2)}x`);
+  }
+
+  cycleRate() {
+    const rates = [1, 1.25, 1.5, 2, 0.75];
+    const cur = this.videoEl ? this.videoEl.playbackRate : 1;
+    const idx = rates.findIndex((r) => Math.abs(r - cur) < 0.01);
+    const next = rates[(idx + 1) % rates.length];
+    this.applyRate(next);
+    // 倍速是跨视频的偏好，记住它
+    this.plugin.settings.playRate = next;
+    this.plugin.saveSettings().catch(() => {});
+  }
+
+  /** 上次看到哪：同一个视频重开时提示续播（不自动跳，避免误以为卡住） */
+  restoreProgress() {
+    const rec = this.plugin.readProgress(this.link);
+    if (!rec || !(rec.t > 5)) return;
+    const dur = this.videoEl.duration;
+    if (isFinite(dur) && rec.t > dur - 8) return;   // 已经看到结尾就别再跳
+    this.seek(rec.t);
+    new Notice(`从上次位置继续：${fmtTime(rec.t)}`, 3500);
+  }
+
+  /** 每 5 秒记一次播放位置，避免 timeupdate 把磁盘写爆 */
+  saveProgressThrottled() {
+    const now = Date.now();
+    if (this._lastProgressAt && now - this._lastProgressAt < 5000) return;
+    this._lastProgressAt = now;
+    if (!this.videoEl || this.videoEl.paused) return;
+    this.plugin.saveProgress(this.link, this.videoEl.currentTime, this.videoEl.duration);
+  }
+
+  toggleFullscreen(el) {
+    const target = el || this.stage;
+    if (document.fullscreenElement) document.exitFullscreen();
+    else target.requestFullscreen && target.requestFullscreen();
+  }
+
+  showQualityMenu(qualities, currentQn) {
+    this.hideQualityMenu();
+    const menu = createDiv({ cls: "vns-quality-menu menu" });
+    for (const q of qualities) {
+      const item = menu.createDiv({
+        cls: `vns-quality-item menu-item ${q.qn === currentQn ? "is-current" : ""} ${q.available === false ? "is-locked" : ""}`,
+        text: q.available === false ? `${q.label} （需登录/会员）` : q.label,
+      });
+      item.addEventListener("click", () => {
+        if (q.available === false) { new Notice(`「${q.label}」需要登录对应账号或更高权限`, 5000); return; }
+        this.switchBiliQuality(q.qn);
+      });
+      menu.appendChild(item);
+    }
+    this.qualityMenu = menu;
+    document.body.appendChild(menu);
+    const rect = this.qualityBtn.getBoundingClientRect();
+    const mw = menu.offsetWidth;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const left = Math.max(8, Math.min(rect.left, vw - mw - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${Math.max(8, rect.top - menu.offsetHeight - 8)}px`;
+  }
+
+  hideQualityMenu() {
+    if (this.qualityMenu) { this.qualityMenu.remove(); this.qualityMenu = null; }
+  }
+
+  /* ---------- 生成进度：状态行里显示「阶段 + 进度条 + 已用时」 ---------- */
+  beginProgress(title) {
+    this._prog = { title: title || "生成笔记", stage: "准备中", done: 0, total: 0, start: Date.now() };
+    if (!this._progTimer) this._progTimer = setInterval(() => this.paintProgress(), 500);
+    // 秒表每半秒变一次：别让读屏跟着念，结束后恢复
+    if (this.statusEl) this.statusEl.setAttribute("aria-live", "off");
+    this.paintProgress();
+  }
+
+  updateProgress(ev) {
+    if (!ev) return;
+    if (!this._prog) this.beginProgress("生成笔记");
+    if (ev.stage) this._prog.stage = ev.stage;
+    if (typeof ev.done === "number") this._prog.done = ev.done;
+    if (typeof ev.total === "number") this._prog.total = ev.total;
+    this.paintProgress();
+  }
+
+  paintProgress() {
+    if (!this._prog || !this.statusEl) return;
+    const p = this._prog;
+    if (!this._progText || !this._progText.isConnected) {
+      this.statusEl.empty();
+      this._progText = this.statusEl.createSpan({ cls: "vns-prog-text" });
+      this._progBar = this.statusEl.createDiv({ cls: "vns-prog" });
+      this._progFill = this._progBar.createDiv({ cls: "vns-prog-fill" });
+    }
+    const secs = Math.floor((Date.now() - p.start) / 1000);
+    const parts = [p.title, p.stage];
+    if (p.total > 0) parts.push(`${Math.min(p.done, p.total)}/${p.total}`);
+    parts.push(`已用 ${fmtTime(secs)}`);
+    this._progText.setText(parts.join(" · "));
+    this.statusEl.removeClass("is-empty");
+    this.statusEl.setAttribute("aria-busy", "true");
+    if (p.total > 0) {
+      const pct = Math.max(0, Math.min(100, (p.done / p.total) * 100));
+      this._progBar.removeClass("is-indeterminate");
+      this._progFill.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
+      this._progBar.setAttribute("role", "progressbar");
+      this._progBar.setAttribute("aria-valuemin", "0");
+      this._progBar.setAttribute("aria-valuemax", "100");
+      this._progBar.setAttribute("aria-valuenow", String(Math.round(pct)));
+    } else {
+      this._progBar.addClass("is-indeterminate");
+      this._progFill.style.transform = "";
+      this._progBar.setAttribute("role", "progressbar");
+      this._progBar.removeAttribute("aria-valuenow");
+    }
+  }
+
+  endProgress(text) {
+    if (this._progTimer) { clearInterval(this._progTimer); this._progTimer = 0; }
+    this._prog = null;
+    this._progText = null; this._progBar = null; this._progFill = null;
+    if (this.statusEl) {
+      this.statusEl.empty();
+      this.statusEl.removeAttribute("aria-live");
+      this.statusEl.setAttribute("aria-busy", "false");
+    }
+    this.setStatus(text || "");
+  }
+
+  renderProgress() {
+    if (!this.videoEl || !this.progFill) return;
+    const dur = this.videoEl.duration || this.link && this.link.duration || 0;
+    const cur = this.videoEl.currentTime || 0;
+    const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+    this.progFill.style.width = `${pct}%`;
+    if (this.progTrack) {
+      this.progTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
+      this.progTrack.setAttribute("aria-valuetext", `${fmtTime(cur)} / ${fmtTime(dur)}`);
+    }
+    try {
+      if (this.videoEl.buffered && this.videoEl.buffered.length) {
+        const bufEnd = this.videoEl.buffered.end(this.videoEl.buffered.length - 1);
+        this.progBuf.style.width = dur > 0 ? `${Math.min(100, (bufEnd / dur) * 100)}%` : "0%";
+      }
+    } catch (e) { /* ignore */ }
+    if (this.ctlTime) {
+      this.ctlTime.setText(`${fmtTime(cur)} / ${dur && !isNaN(dur) ? fmtTime(dur) : "0:00"}`);
+    }
+  }
+
+  seek(sec) {
+    const s = Math.max(0, sec || 0);
+    if (!this.link) return;
+    this.lastKnownTime = s;
+    if (this.videoEl) {
+      try {
+        this.videoEl.currentTime = s;
+        if (this.audioEl) this.audioEl.currentTime = s;
+        this.videoEl.play().catch(() => {});
+      } catch (e) { /* ignore */ }
+      this.updateClock();
+      this.renderProgress();
+      return;
+    }
+    if (this.iframeEl) {
+      if (this.link.kind === "youtube") {
+        this.iframeEl.contentWindow.postMessage(
+          JSON.stringify({ event: "command", func: "seekTo", args: [s, true] }), "*");
+      } else if (this.link.kind === "bilibili") {
+        this.iframeEl.src = embedFor(this.link, s);
+      }
+      return;
+    }
+    if (this.webviewEl) this.webviewSeek(s);
+  }
+
+  tick() {
+    if (this.videoEl) {
+      this.lastKnownTime = this.videoEl.currentTime || 0;
+      if (this.audioEl && !this.videoEl.paused) this.syncAudio();
+      this.followTranscript(this.lastKnownTime);
+      this.saveProgressThrottled();
+    } else if (this.iframeEl && this.link && this.link.kind === "youtube") {
+      try {
+        this.iframeEl.contentWindow.postMessage(
+          JSON.stringify({ event: "command", func: "getCurrentTime", args: [] }), "*");
+      } catch (e) { /* 跨域忽略 */ }
+    } else if (this.webviewEl) {
+      this.webviewExec("(() => { const vids = Array.from(document.querySelectorAll('video')).filter((x) => x.videoWidth > 0 && x.videoHeight > 0).sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight)); const v = vids[0] || document.querySelector('video'); return v ? JSON.stringify({ t: v.currentTime, w: v.videoWidth, h: v.videoHeight }) : ''; })()")
+        .then((raw) => {
+          let st = null;
+          try { st = raw ? JSON.parse(raw) : null; } catch (e) { /* 兼容旧返回 */ }
+          if (st && typeof st === "object") {
+            if (typeof st.t === "number" && st.t >= 0) this.lastKnownTime = st.t;
+          } else if (typeof raw === "number" && raw >= 0) {
+            this.lastKnownTime = raw;
+          }
+        })
+        .catch(() => {});
+    } else if (this.iframeEl) {
+      this.lastKnownTime += 0.5;
+    }
+    this.updateClock();
+  }
+
+  updateClock() {
+    // 底部状态栏已移除；此方法保留为空，兼容内部调用点
+  }
+
+  currentTime() {
+    if (this.videoEl) return this.videoEl.currentTime || 0;
+    return this.lastKnownTime || 0;
+  }
+
+  /** 播放器时长（webview / iframe 场景也可用） */
+  currentDuration() {
+    if (this.videoEl && isFinite(this.videoEl.duration)) return this.videoEl.duration || 0;
+    return (this.link && this.link.duration) || 0;
+  }
+
+  async captureTimestamp() {
+    if (!this.link) { new Notice("先加载一个视频"); return; }
+    const t = await this.plugin.askTime(this.currentTime(), this.currentDuration());
+    if (t === null) return;
+    const url = tsLink(this.link, t, "inapp");
+    const line = `- [${fmtTime(t)}](${url}) `;
+    await this.plugin.insertIntoActiveNote(line, this.link);
+    this.plugin.recordHabit("timestamp");
+    new Notice(`已插入时间戳 ${fmtTime(t)}`);
+  }
+
+  /**
+   * 三种「生成笔记」共用的外壳：按钮禁用（顺手修掉连点两次跑两遍的旧 bug）+ 状态行进度。
+   * run 收到 onProgress，把阶段推给状态行。
+   */
+  async _runNoteJob(title, run) {
+    if (this._genRunning) return;
+    this._genRunning = true;
+    const btn = this.noteBtn;
+    if (btn) btn.disabled = true;
+    const startedAt = Date.now();
+    const tot0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
+    this.beginProgress(title);
+    this.plugin.setStatusBar(`${title}中…（可切到别的笔记，进度在底部状态栏）`, () => {
+      try { this.app.workspace.revealLeaf(this.leaf); } catch (e) { /* ignore */ }
+    });
+    try {
+      const file = await run((ev) => {
+        this.updateProgress(ev);
+        const stage = (ev && (ev.stage || ev.message)) || "处理中";
+        const pct = ev && ev.total ? ` ${Math.min(100, Math.round(((ev.done || 0) * 100) / ev.total))}%` : "";
+        this.plugin.setStatusBar(`${title}中 · ${stage}${pct}`);
+      });
+      if (file && file.path) {
+        this.notePath = file.path;
+        this.endProgress(`笔记生成好了：${file.path}`);
+        await this.plugin.stampNoteCost(file.path, startedAt, tot0);
+        new Notice(`笔记生成好了：${file.path}\n（本次用时写在笔记顶部）`, 7000);
+      } else {
+        this.endProgress("没能生成笔记：先确认链接能打开、抖音已登录，再试一次");
+      }
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      this.endProgress(`${title}没成：${msg}`);
+      new Notice(`${title}没成：${msg}\n下一步：点底部状态栏回到播放器重试，或者把模式切成「轻量」再试一次。`, 12000);
+    } finally {
+      this._genRunning = false;
+      this.plugin.setStatusBar("");
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /** 转录 / AI 笔记（默认那条路） */
+  async runGenerateNote() {
+    const url = this.link ? this.link.url : this.urlInput && this.urlInput.value;
+    if (!url || !String(url).trim()) { new Notice("先加载一个视频，或粘贴一个链接", 5000); return; }
+    return this._runNoteJob("生成笔记", (onProgress) =>
+      this.plugin.generateNoteAuto(this.link, url, this, onProgress));
+  }
+
+  /** 画面笔记：没有音轨 / 转录失败的视频，用关键帧 + 视觉模型生成 */
+  async runVisualNote() {
+    if (!this.link) { new Notice("先加载一个视频", 5000); return; }
+    return this._runNoteJob("画面笔记", (onProgress) =>
+      this.plugin.generateVisualNote(this.link, { player: this, onProgress }));
+  }
+
+  /** 字幕转写：画面里烧着字幕的视频，逐帧抄字幕 → 伪逐字稿 → 笔记 */
+  async runSubtitleNote() {
+    if (!this.link) { new Notice("先加载一个视频", 5000); return; }
+    return this._runNoteJob("字幕转写", (onProgress) =>
+      this.plugin.generateSubtitleNote(this.link, { player: this, onProgress }));
+  }
+
+  /** 截当前帧存成库内图片，带时间戳写进绑定笔记（图表/公式/画面很难用文字记） */
+  async captureFrame() {
+    if (!this.link) { new Notice("先加载一个视频"); return; }
+    if (!this.videoEl || !this.videoEl.videoWidth) { new Notice("只有原生播放器里的视频能截帧（B站原页/嵌入页不行）", 6000); return; }
+    const t = this.currentTime();
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = this.videoEl.videoWidth;
+      canvas.height = this.videoEl.videoHeight;
+      canvas.getContext("2d").drawImage(this.videoEl, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/png");
+      const path = await this.plugin.saveFrameImage(this.link, t, dataUrl);
+      const url = tsLink(this.link, t, "inapp");
+      const line = `![[${path}]]\n- [${fmtTime(t)}](${url}) 截图`;
+      await this.plugin.insertIntoActiveNote(line, this.link);
+      this.plugin.recordHabit("frame");
+      new Notice(`已插入截图 ${fmtTime(t)} → ${path}`, 5000);
+    } catch (e) {
+      new Notice(`截帧失败：${(e && e.message) || e}`, 8000);
+    }
+  }
+
+  async generateCanvas() {
+    const raw = this.link ? this.link.url : String(this.urlInput.value || "").trim();
+    if (!raw) { new Notice("先加载视频或粘贴链接"); return; }
+    this.setStatus("生成 Canvas…");
+    try {
+      const boundPath = this.notePath || (this.link && this.plugin.lookupNote(this.link.url));
+      let file = boundPath ? this.app.vault.getAbstractFileByPath(normalizePath(boundPath)) : null;
+      if (!(file instanceof TFile)) file = await this.plugin.importLink(raw, { player: this });
+      if (!(file instanceof TFile)) throw new Error("没有可用于拆解的笔记");
+      const markdown = await this.app.vault.read(file);
+      const canvasPath = await this.plugin.makeCanvas(file.basename, markdown, this.plugin.settings.canvasFolder);
+      await this.plugin.linkCanvasInNote(file, canvasPath);
+      const canvasFile = this.app.vault.getAbstractFileByPath(normalizePath(canvasPath));
+      if (canvasFile instanceof TFile) await this.app.workspace.getLeaf("tab").openFile(canvasFile);
+      this.setStatus("Canvas 已生成");
+    } catch (e) {
+      this.setStatus("Canvas 生成失败");
+      this.plugin.fail(e);
+    }
+  }
+
+}
+
+class FavHubModal extends Modal {
+  constructor(app, plugin, platform) {
+    super(app);
+    this.plugin = plugin;
+    this.platform = platform || "douyin";
+  }
+
+  onOpen() {
+    try { this.titleEl.setText("我的收藏"); } catch (e) { /* ignore */ }
+    const c = this.contentEl;
+    c.empty();
+    c.addClass("vns-fav-hub");
+    c.createEl("p", { cls: "vns-fav-hub-desc", text: "挑一个平台，选片播放 / 生成笔记。" });
+    const tabs = c.createDiv({ cls: "vns-fav-hub-tabs" });
+    const mkTab = (id, label, desc) => {
+      const btn = tabs.createEl("button", { cls: "vns-fav-hub-tab" });
+      setIcon(btn, id === "bili" ? "tv" : "music");
+      btn.createSpan({ text: label });
+      btn.title = desc;
+      btn.onclick = () => this.switchTo(id);
+    };
+    mkTab("douyin", "抖音收藏", "抖音收藏夹：选片播放 / 生成笔记");
+    mkTab("bili", "B站收藏", "B站收藏夹：选片播放 / 生成笔记");
+    c.createDiv({ cls: "vns-fav-hub-tip", text: "选一个平台进入对应收藏夹；两个平台的选片互不影响" });
+  }
+
+  switchTo(platform) {
+    this.plugin._favHubPlatform = platform;
+    try { this.close(); } catch (e) { /* ignore */ }
+    if (platform === "bili") this.plugin.openBiliFav();
+    else this.plugin.openFavGallery();
+  }
+}
+
+class BiliFavModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.opts = opts || {};
+    this.folders = [];
+    this.items = [];
+    this.byId = new Map();
+    this.selected = new Set();
+    this.done = {};
+    this.query = "";
+    this.sortBy = "default";
+    this.folderId = String(this.opts.folderId || "");
+    this.folderTitle = "";
+    this.pageNo = 1;
+    this.hasMore = false;
+    this.total = 0;
+    this.busy = false;
+    this.token = 0;
+  }
+
+  async onOpen() {
+    this.modalEl.addClass("vns-bili-modal");
+    this.contentEl.addClass("vns-fav-view");
+    this.contentEl.addClass("vns-bili-content");
+
+    const head = this.contentEl.createDiv({ cls: "vns-fav-head" });
+    const headTitle = head.createDiv({ cls: "vns-fav-head-title" });
+    headTitle.createEl("h3", { text: "B站收藏" });
+    this.countEl = headTitle.createSpan({ cls: "vns-fav-count", text: "载入中…" });
+    // 平台切换放在标题旁（次要导航），不跟右侧的「收藏夹 / 生成笔记」抢位置
+    const hubBtn = headTitle.createEl("button", { cls: "clickable-icon vns-fav-switch" });
+    setIcon(hubBtn, "arrow-right-left");
+    hubBtn.createSpan({ text: "抖音收藏" });
+    hubBtn.title = "切换到抖音收藏";
+    hubBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("douyin"); };
+    const tools = head.createDiv({ cls: "vns-fav-tools" });
+    this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
+    this.folderSel.onchange = () => {
+      this.folderId = String(this.folderSel.value || "");
+      this.selected.clear();
+      this.token += 1;
+      this.busy = false;
+      this.loadPage(1, { reset: true });
+    };
+    this.genBtn = tools.createEl("button", { text: "生成笔记", cls: "mod-cta" });
+    this.genBtn.onclick = () => {
+      if (this.busyGen) { this.cancelled = true; return; }
+      this.generateSelected();
+    };
+
+    const bar = this.contentEl.createDiv({ cls: "vns-fav-bar" });
+    this.searchEl = bar.createEl("input", {
+      cls: "vns-fav-search",
+      attr: { type: "search", placeholder: "搜索标题 / UP 主…" },
+    });
+    let searchTimer = 0;
+    this.searchEl.oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { this.query = String(this.searchEl.value || "").trim().toLowerCase(); this.renderGrid(); }, 120);
+    };
+    this.sortSel = bar.createEl("select", { cls: "dropdown" });
+    for (const [v, label] of [["default", "按收藏时间"], ["dur", "按时长"], ["play", "按播放量"], ["title", "按标题"]]) {
+      this.sortSel.createEl("option", { text: label, attr: { value: v } });
+    }
+    this.sortSel.onchange = () => { this.sortBy = String(this.sortSel.value || "default"); this.renderGrid(); };
+
+    this.reloadBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新收藏夹列表" } });
+    setIcon(this.reloadBtn, "refresh-cw");
+    this.reloadBtn.title = "刷新收藏夹列表";
+    this.reloadBtn.onclick = () => { this.loadFolders(true); };
+    this.loginBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "B站登录" } });
+    setIcon(this.loginBtn, "log-in");
+    this.loginBtn.title = "B站登录（设置 → 播放与阅读）";
+    this.loginBtn.onclick = () => {
+      try { this.close(); } catch (e) { /* ignore */ }
+      this.plugin.openSettingsTo("play");
+    };
+
+    this.gridEl = this.contentEl.createDiv({ cls: "vns-fav-grid vns-bili-grid" });
+
+    const foot = this.contentEl.createDiv({ cls: "vns-fav-foot" });
+    this.statusEl = foot.createSpan({ cls: "vns-fav-status", text: "…", attr: { role: "status", "aria-live": "polite" } });
+    this.moreBtn = foot.createEl("button", { text: "加载更多" });
+    this.moreBtn.onclick = () => { if (this.hasMore && !this.busy) this.loadPage(this.pageNo + 1, {}); };
+    this.selAllBtn = foot.createEl("button", { text: "全选" });
+    this.selAllBtn.onclick = () => {
+      for (const it of this.visibleItems()) if (!it.invalid) this.selected.add(it.bvid || it.aid);
+      this.renderGrid();
+    };
+    this.clearSelBtn = foot.createEl("button", { text: "清空" });
+    this.failEl = foot.createDiv({ cls: "vns-fav-fail is-empty", attr: { role: "status", "aria-live": "polite" } });
+    this.clearSelBtn.onclick = () => { this.selected.clear(); this.renderGrid(); };
+
+    try { this.done = await this.plugin.biliFavIndex(); } catch (e) { this.done = {}; }
+    await this.loadFolders(false);
+  }
+
+  onClose() { this.cancelled = true; this.contentEl.empty(); }
+
+  setStatus(text) { if (this.statusEl) this.statusEl.textContent = String(text || ""); }
+
+  currentFolder() { return this.folders.find((f) => f.id === this.folderId) || null; }
+
+  async loadFolders(force) {
+    this.setStatus("正在读取收藏夹列表…");
+    this.token += 1;
+    this.busy = false;
+    this.gridEl.empty();
+    this.folderSel.empty();
+    try {
+      const list = await this.plugin.biliFavFolders(!!force);
+      this.folders = Array.isArray(list) ? list : [];
+      if (!this.folders.length) {
+        this.setStatus("这个账号还没有收藏夹");
+        this.folderSel.createEl("option", { text: "（没有收藏夹）", attr: { value: "" } });
+        return;
+      }
+      for (const f of this.folders) {
+        this.folderSel.createEl("option", { text: `${f.title}（${f.count}）`, attr: { value: f.id } });
+      }
+      const known = this.folders.some((f) => f.id === this.folderId);
+      if (!known) {
+        // 优先停在「默认收藏夹」，否则第一个
+        const def = this.folders.find((f) => /默认收藏夹/.test(f.title));
+        this.folderId = (def || this.folders[0]).id;
+      }
+      this.folderSel.value = this.folderId;
+      this.selected.clear();
+      await this.loadPage(1, { reset: true });
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      this.setStatus(msg);
+      this.gridEl.empty();
+      const box = this.gridEl.createDiv({ cls: "vns-fav-empty" });
+      box.createDiv({ text: msg });
+      const btn = box.createEl("button", { text: "打开设置去登录 B站" });
+      btn.onclick = () => { try { this.close(); } catch (e2) { /* ignore */ } this.plugin.openSettingsTo("play"); };
+    }
+  }
+
+  async loadPage(pn, opts) {
+    opts = opts || {};
+    if (!this.folderId) return;
+    if (this.busy) return;
+    const tok = ++this.token;
+    this.busy = true;
+    this.setStatus(opts.reset ? "正在读取收藏夹…" : "正在加载更多…");
+    try {
+      const res = await this.plugin.biliFavPage(this.folderId, pn, 20);
+      if (tok !== this.token) return;   // 换了收藏夹，晚到的结果丢弃
+      this.folderTitle = res.folderTitle || ((this.currentFolder() || {}).title || "");
+      this.total = res.total || 0;
+      this.hasMore = !!res.hasMore;
+      this.pageNo = pn;
+      if (opts.reset) {
+        this.items = [];
+        this.byId = new Map();
+      }
+      for (const it of res.items) {
+        const key = it.bvid || it.aid;
+        if (!key || this.byId.has(key)) continue;
+        this.byId.set(key, it);
+        this.items.push(it);
+      }
+      this.countEl.textContent = `${this.items.length}${this.total ? "/" + this.total : ""} 条 · ${this.folderTitle}`;
+      this.renderGrid();
+      const more = this.hasMore ? "还有更多" : "已到底";
+      this.setStatus(`已载入 ${this.items.length} 条（${more}）`);
+    } catch (e) {
+      if (tok !== this.token) return;
+      this.setStatus("读取失败：" + ((e && e.message) || e));
+      if (!this.items.length) {
+        this.gridEl.empty();
+        this.gridEl.createDiv({ cls: "vns-fav-empty", text: (e && e.message) || String(e) });
+      }
+    } finally {
+      if (tok === this.token) {
+        this.busy = false;
+        if (this.moreBtn) this.moreBtn.disabled = !this.hasMore;
+      }
+    }
+  }
+
+  visibleItems() {
+    let list = this.items.slice();
+    if (this.query) {
+      list = list.filter((it) => `${it.title || ""} ${it.up || ""}`.toLowerCase().includes(this.query));
+    }
+    if (this.sortBy === "dur") list.sort((a, b) => (b.dur || 0) - (a.dur || 0));
+    if (this.sortBy === "play") list.sort((a, b) => (b.play || 0) - (a.play || 0));
+    if (this.sortBy === "title") list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "zh"));
+    return list;
+  }
+
+  renderGrid() {
+    if (!this.gridEl) return;
+    const list = this.visibleItems();
+    this.gridEl.empty();
+    if (!list.length) {
+      this.gridEl.createDiv({ cls: "vns-fav-empty", text: this.items.length ? "没有符合筛选条件的收藏——清空搜索词，或把排序切回「按收藏时间」" : "这个收藏夹是空的" });
+    }
+    for (const item of list) {
+      const key = item.bvid || item.aid;
+      const doneRec = item.bvid ? this.done[item.bvid] : null;
+      const card = this.gridEl.createDiv({ cls: "vns-fav-card" });
+      if (key) card.dataset.vnsKey = String(key);
+      if (this.selected.has(key)) card.addClass("is-selected");
+      if (doneRec) card.addClass("is-done");
+      if (item.invalid) card.addClass("is-invalid");
+
+      const thumb = card.createDiv({ cls: "vns-fav-thumb" });
+      if (item.cover) {
+        const img = thumb.createEl("img");
+        img.src = item.cover;
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        img.alt = "";
+        img.onerror = () => { thumb.addClass("is-broken"); };
+      }
+      if (item.dur) thumb.createDiv({ cls: "vns-fav-dur", text: fmtTime(item.dur) });
+      if (item.invalid) thumb.createDiv({ cls: "vns-fav-tagtype", text: "失效" });
+      else if (item.audio) thumb.createDiv({ cls: "vns-fav-tagtype", text: "音频" });
+      else if (item.page > 1) thumb.createDiv({ cls: "vns-fav-tagtype", text: `${item.page}P` });
+      if (doneRec) thumb.createDiv({ cls: "vns-fav-donetag", text: "已生成" });
+      const check = thumb.createEl("input", { cls: "vns-fav-check", attr: { type: "checkbox" } });
+      check.checked = this.selected.has(key);
+      check.title = "选中这条（可批量生成笔记）";
+      check.onclick = (ev) => {
+        ev.stopPropagation();
+        if (check.checked) this.selected.add(key); else this.selected.delete(key);
+        card.toggleClass("is-selected", check.checked);
+        this.updateSelInfo();
+      };
+      thumb.onclick = (ev) => {
+        if (ev.target === check) return;
+        if (item.invalid) { new Notice("这条收藏在 B站 已经失效了", 4000); return; }
+        this.playItem(item);
+      };
+
+      const body = card.createDiv({ cls: "vns-fav-body" });
+      const titleEl = body.createDiv({ cls: "vns-fav-title", text: item.title });
+      titleEl.title = item.title;
+      titleEl.tabIndex = 0;
+      titleEl.setAttribute("role", "button");
+      titleEl.setAttribute("aria-label", `播放：${item.title}`);
+      const playByTitle = () => {
+        if (item.invalid) { new Notice("这条收藏在 B站 已经失效了", 4000); return; }
+        this.playItem(item);
+      };
+      titleEl.onclick = playByTitle;
+      titleEl.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); playByTitle(); } };
+      const meta = body.createDiv({ cls: "vns-fav-meta-line" });
+      meta.createSpan({ cls: "vns-fav-author", text: item.up || "未知 UP 主" });
+      if (item.playText || item.play) {
+        meta.createSpan({ cls: "vns-fav-stat", text: `${item.playText || item.play} 播放` });
+      }
+      const actions = body.createDiv({ cls: "vns-fav-card-actions" });
+      const playBtn = actions.createEl("button", { text: "播放", cls: "is-accent" });
+      playBtn.disabled = !!item.invalid;
+      playBtn.onclick = () => this.playItem(item);
+      if (doneRec) {
+        const openBtn = actions.createEl("button", { text: "打开笔记", cls: "is-ghost" });
+        openBtn.onclick = () => { this.app.workspace.openLinkText(doneRec.p, "", false); };
+      } else {
+        const noteBtn = actions.createEl("button", { text: "生成笔记", cls: "is-ghost" });
+        noteBtn.onclick = () => this.makeNote(item, noteBtn);
+      }
+    }
+    this.updateSelInfo();
+  }
+
+  updateSelInfo() {
+    if (!this.genBtn) return;
+    if (this.busyGen) {
+      // 生成中：按钮变成「停止」，随时能中断这批任务
+      this.genBtn.textContent = "停止生成";
+      this.genBtn.disabled = false;
+      return;
+    }
+    const n = this.selected.size;
+    this.genBtn.textContent = n ? `生成笔记（${n}）` : "生成笔记";
+    this.genBtn.disabled = !n;
+  }
+
+  async playItem(item) {
+    if (!item || !item.url) { new Notice("这条没有可播放的链接", 4000); return; }
+    try {
+      this.plugin.recordHabit && this.plugin.recordHabit("bili-fav-play");
+      await this.plugin.playVideoUrl(item.url);
+    } catch (e) {
+      new Notice("播放失败：" + ((e && e.message) || e), 6000);
+    }
+  }
+
+  /** 单条生成成功后只更新那一张卡，不整墙重建（几百条收藏时重建会重载全部封面并丢失滚动位置） */
+  refreshCardDone(key) {
+    if (!this.gridEl || !key) return;
+    const card = this.gridEl.querySelector(`.vns-fav-card[data-vns-key="${String(key).replace(/"/g, "")}"]`);
+    if (!card) { this.renderGrid(); return; }
+    card.addClass("is-done");
+    card.removeClass("is-selected");
+    if (!card.querySelector(".vns-fav-donetag")) {
+      const body = card.querySelector(".vns-fav-body") || card;
+      body.createDiv({ cls: "vns-fav-donetag", text: "已生成" });
+    }
+  }
+
+  async makeNote(item, btn) {
+    if (!item || item.invalid) return;
+    const label = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "生成中…"; }
+    this.setStatus(`正在生成笔记：${String(item.title || "").slice(0, 24)}…`);
+    try {
+      const file = await this.plugin.biliFavNote(item, this.folderTitle || (this.currentFolder() || {}).title || "未分类");
+      if (file && item.bvid) {
+        this.done[item.bvid] = { p: file.path, at: Date.now() };
+        this.selected.delete(item.bvid);
+        this.selected.delete(item.aid);
+        new Notice(`已生成笔记：${file.path}`, 5000);
+        this.refreshCardDone(item.bvid);
+        this.updateSelInfo();
+        this.setStatus(`已生成：${file.path}`);
+      } else {
+        this.setStatus("生成完成，但没有拿到笔记路径");
+      }
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      new Notice("生成失败：" + msg, 8000);
+      this.setStatus("生成失败：" + msg);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label || "生成笔记"; }
+    }
+  }
+
+  async generateSelected() {
+    const keys = [...this.selected];
+    if (!keys.length) return;
+    const list = keys.map((k) => this.byId.get(k)).filter((it) => it && !it.invalid);
+    if (!list.length) { new Notice("选中的都是失效条目", 4000); return; }
+    if (this.busyGen) return;
+    this.busyGen = true;
+    this.cancelled = false;
+    // 按钮此刻要变成「停止生成」并保持可点，否则中途取消形同虚设
+    this.updateSelInfo();
+    // 生成期间锁住卡片上的按钮与复选框，否则同一个条目能被点两次并发跑
+    const unlock = this.lockGrid(true);
+    let ok = 0;
+    const failed = [];
+    try {
+      let started = 0;
+      // 同抖音批量：有常驻 worker 时 GPU 是串行的，可以多开一条；否则维持 2 免得爆显存
+      const conc = (this.plugin._asrWorker && !this.plugin._asrWorker.dead) ? 3 : 2;
+      if (this.plugin._asrWorker) this.plugin.touchAsrWorkerIdle();
+      await mapLimit(list, conc, async (item) => {
+        if (this.cancelled) return;
+        started += 1;
+        this.setStatus(`批量生成 ${started}/${list.length}：${String(item.title || "").slice(0, 20)}…`);
+        try {
+          const file = await this.plugin.biliFavNote(item, this.folderTitle || "未分类");
+          // selected 的键既可能是 bvid 也可能是 aid，两个都清，否则计数虚高
+          const doneKey = item.bvid || item.aid;
+          if (file && doneKey) {
+            this.done[doneKey] = { p: file.path, at: Date.now() };
+            this.selected.delete(item.bvid);
+            this.selected.delete(item.aid);
+            ok += 1;
+          }
+        } catch (e) {
+          const msg = (e && e.message) || String(e);
+          console.debug("[vns] B站收藏批量生成失败", msg);
+          failed.push({ item, msg });
+        }
+      });
+      if (this.cancelled) this.setStatus(`已停止：已完成 ${ok} / ${list.length}`);
+      this.failed = failed.length ? failed : null;
+      this.renderFailed();
+      this.renderGrid();
+      const tail = this.cancelled ? "（已手动停止）" : "";
+      this.setStatus(`批量完成${tail}：成功 ${ok} / ${list.length}${failed.length ? `，失败 ${failed.length}` : ""}`);
+      if (!failed.length && ok) new Notice(`B站收藏：成功生成 ${ok} / ${list.length} 条笔记`, 6000);
+    } finally {
+      this.busyGen = false;
+      this.cancelled = false;
+      unlock();
+      this.updateSelInfo();   // 内部会按 selected.size 决定 disabled，不再重复写
+    }
+  }
+
+  /** 批量生成的失败清单：每条列出标题与原因，可一键重试（失败项并回选中集再跑一遍） */
+  renderFailed() {
+    if (!this.failEl) return;
+    const list = Array.isArray(this.failed) ? this.failed : [];
+    this.failEl.empty();
+    this.failEl.toggleClass("is-empty", !list.length);
+    if (!list.length) return;
+    const head = this.failEl.createDiv({ cls: "vns-fav-fail-head" });
+    head.createEl("span", { cls: "vns-fav-fail-title", text: `${list.length} 条没生成成功` });
+    const retryAll = head.createEl("button", { cls: "mod-cta", text: "重试失败项" });
+    retryAll.onclick = () => this.retryFailed();
+    const dismiss = head.createEl("button", { text: "知道了" });
+    dismiss.onclick = () => { this.failed = null; this.renderFailed(); };
+    for (const f of list) {
+      const row = this.failEl.createDiv({ cls: "vns-fav-fail-row" });
+      row.createSpan({ cls: "vns-fav-fail-name", text: (f.item && (f.item.title || f.item.bvid)) || "" });
+      row.createSpan({ cls: "vns-fav-fail-msg", text: f.msg || "" });
+    }
+  }
+
+  async retryFailed() {
+    if (this.busyGen) return;
+    const list = Array.isArray(this.failed) ? this.failed : [];
+    const keys = new Set();
+    for (const f of list) {
+      const it = f.item || null;
+      const k = it && (it.bvid || it.aid);
+      if (k && this.byId.has(k)) keys.add(k);
+    }
+    this.failed = null;
+    this.selected = new Set(keys);
+    this.renderFailed();
+    if (!keys.size) { this.renderGrid(); return; }
+    this.renderGrid();
+    await this.generateSelected();
+  }
+
+  /**
+   * 批量生成期间禁用卡片上的交互控件。
+   * 不保存/恢复旧 disabled 状态：恢复时列表多半已被重建（renderGrid），新卡片默认可点即可。
+   * 真正需要保持禁用态的（如失效条目）由 renderGrid 自己负责。
+   */
+  lockGrid(lock) {
+    if (!this.gridEl) return () => {};
+    const els = this.gridEl.querySelectorAll("button, input, select");
+    if (lock) {
+      els.forEach((el) => { el.disabled = true; });
+      return () => {
+        const cur = this.gridEl && this.gridEl.isConnected ? this.gridEl.querySelectorAll("button, input, select") : [];
+        cur.forEach((el) => { el.disabled = false; });
+      };
+    }
+    return () => {};
+  }
+}

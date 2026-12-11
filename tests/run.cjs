@@ -315,7 +315,9 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   /* ---------------- E. 搜索防抖 ---------------- */
   {
     // 1.6.1：改成花括号配平取整段 handler——收藏页搬进 src/modules 后，原来靠 "120);" 定位的区间会错位
-    const i = src.indexOf("this.searchEl.oninput = () => {");
+    // 1.6.1：锚点收紧到「收藏页类内部」的那一个 oninput，避免撞上注释/文案里的同名片段
+    const clsAt = src.indexOf("class DouyinFavGalleryModal");
+    const i = clsAt >= 0 ? src.indexOf("this.searchEl.oninput = () => {", clsAt) : -1;
     const hStart = src.indexOf("{", i);
     let d = 0;
     let k = hStart;
