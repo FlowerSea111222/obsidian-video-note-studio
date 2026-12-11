@@ -19,6 +19,7 @@ const VNS_MORE_GROUPS = [
     items: [
       { label: "同步抖音收藏", cmd: "sync-douyin-fav", hint: "自动取最近 N 条收藏" },
       { label: "抖音收藏直开（旧入口）", cmd: "open-fav-gallery" },
+      { label: "任务控制台（看批量进度/失败）", cmd: "open-console", hint: "右侧常驻面板" },
       { label: "B站收藏夹直开（旧入口）", cmd: "open-bili-fav" },
       { label: "抓取抖音 Cookie", cmd: "douyin-cookie" },
     ],

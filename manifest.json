@@ -1,7 +1,7 @@
 {
   "id": "video-note-studio",
   "name": "Video Note Studio",
-  "version": "1.7.4",
+  "version": "1.7.5",
   "minAppVersion": "1.5.0",
   "description": "把视频和网页变成能检索的笔记：B站 / 抖音 / 公众号 / 百度网盘 / 网页链接与本地视频共用同一个原生播放器，支持时间戳、字幕或本地 Whisper 转录、AI 深度笔记、Canvas 拆解与拆书；抖音与 B站收藏可按收藏夹选片批量生成；内置 PDF 阅读器可选中复制，扫描件可 OCR。",
   "author": "13793",

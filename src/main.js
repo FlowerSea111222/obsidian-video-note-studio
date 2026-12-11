@@ -2737,6 +2737,7 @@ class VideoNoteStudio extends Plugin {
     this.pendingUrl = null;
 
     this.registerView(VIEW_TYPE_PLAYER, (leaf) => new VideoPlayerView(leaf, this));
+    this.registerView("vns-console", (leaf) => new VnsConsoleView(leaf, this));
     this.registerMarkdownCodeBlockProcessor("vns-player", (source, el) => {
       this.renderNotePlayer(String(source || "").trim(), el);
     });
@@ -2804,6 +2805,7 @@ class VideoNoteStudio extends Plugin {
     cmd("write-habits", "高级 · AI 分析我的使用习惯（生成一篇笔记）", () => this.writeHabitNote());
     cmd("open-fav-hub", "常用 · 我的收藏（选片生成笔记）", () => this.openFavHub());
     cmd("open-fav-gallery", "兼容 · 抖音收藏直开（旧入口）", () => this.openFavGallery());
+    cmd("open-console", "任务 · 打开控制台（批量进度/失败/日志）", () => this.openConsole());
     cmd("open-failures", "常用 · 失败清单（可重试）", () => this.openFailures());
     cmd("vns-help", "常用 · 使用帮助 / 更多功能", () => this.openHelp());
     cmd("vns-onboarding", "常用 · 三步开始用（模型 / 登录 / 试一条）", () => new VnsOnboardingModal(this.app, this).open());
@@ -6325,6 +6327,164 @@ class VideoNoteStudio extends Plugin {
 
 
   /** 打开「抖音收藏」卡片墙：自己挑片生成笔记 */
+  /* ---------------- 任务控制台：队列/进度/失败/日志 ---------------- */
+
+  /** 当前任务状态；没有任务时返回 { idle: true } */
+  jobState() {
+    return this._job || { idle: true };
+  }
+
+  /** 开一个任务。list 传收藏条目数组（可以是快照），names 传标题列表 */
+  jobStart(opts) {
+    const o = opts || {};
+    const list = Array.isArray(o.list) ? o.list : [];
+    this._job = {
+      id: "job-" + Date.now(),
+      kind: o.kind || "批量生成",
+      total: o.total != null ? Number(o.total) : list.length,
+      done: 0,
+      failed: 0,
+      tokens: 0,
+      running: true,
+      startedAt: Date.now(),
+      endedAt: 0,
+      cancelled: false,
+      mode: o.mode || "",
+      items: list.map((it, i) => ({
+        id: String((it && it.id) || ""),
+        title: (o.names && o.names[i]) || (it && (it.title || it.desc)) || "",
+        state: "queued",
+        stage: "",
+        msg: "",
+        path: "",
+        item: it,
+      })),
+      log: [],
+    };
+    this.jobLog(`${this._job.kind}开始，共 ${this._job.total} 条`);
+    this.refreshConsole();
+    try {
+      this.setStatusBar(`${this._job.kind}：0/${this._job.total} · 点这里看进度`, () => this.openConsole());
+    } catch (e) { /* 状态栏可能还没建好 */ }
+    return this._job;
+  }
+
+  jobUpdate(id, patch) {
+    const j = this._job;
+    if (!j || !patch) return;
+    const row = j.items.find((x) => x.id === String(id));
+    if (row) {
+      const before = row.state;
+      Object.assign(row, patch);
+      if (patch.state === "done" && before !== "done") j.done += 1;
+      if (patch.state === "error" && before !== "error") j.failed += 1;
+    }
+    this.refreshConsole();
+  }
+
+  jobLog(text) {
+    const j = this._job;
+    if (!j) return;
+    const t = new Date();
+    const hh = String(t.getHours()).padStart(2, "0");
+    const mm = String(t.getMinutes()).padStart(2, "0");
+    const ss = String(t.getSeconds()).padStart(2, "0");
+    j.log.push(`[${hh}:${mm}:${ss}] ${text}`);
+    if (j.log.length > 300) j.log.splice(0, j.log.length - 300);
+    this.refreshConsole();
+  }
+
+  jobEnd(extra) {
+    const j = this._job;
+    if (!j) return;
+    j.running = false;
+    j.endedAt = Date.now();
+    if (extra && typeof extra.tokens === "number") j.tokens = extra.tokens;
+    this.jobLog(`结束：成功 ${j.done} 篇${j.failed ? `，失败 ${j.failed} 篇` : ""}`);
+    this.refreshConsole();
+    try {
+      this.setStatusBar(`${j.kind}：完成 ${j.done}${j.failed ? `/失败 ${j.failed}` : ""} · 点这里看详情`, () => this.openConsole());
+    } catch (e) { /* ignore */ }
+  }
+
+  cancelJob() {
+    const j = this._job;
+    if (!j) return;
+    j.cancelled = true;
+    if (this._galleryModal) this._galleryModal.cancelled = true;
+    this.jobLog("收到停止请求");
+  }
+
+  clearJob() {
+    this._job = null;
+    this.refreshConsole();
+  }
+
+  refreshConsole() {
+    const set = this._consoleViews;
+    if (!set) return;
+    for (const v of Array.from(set)) {
+      try { if (v && v.render) v.render(); } catch (e) { /* 视图可能已关闭 */ }
+    }
+  }
+
+  /** 打开右侧常驻控制台（已开则聚焦） */
+  async openConsole() {
+    let leaf = this.app.workspace.getLeavesOfType("vns-console")[0];
+    if (!leaf) {
+      leaf = this.app.workspace.getRightLeaf(false);
+      if (leaf) await leaf.setViewState({ type: "vns-console", active: true });
+    }
+    if (leaf) this.app.workspace.revealLeaf(leaf);
+    return leaf;
+  }
+
+  closeConsole() {
+    const leaf = this.app.workspace.getLeavesOfType("vns-console")[0];
+    if (leaf) leaf.detach();
+  }
+
+  /** 控制台的「重试失败的 N 条」：用快照重跑 */
+  async consoleRetryFailed() {
+    const j = this._job;
+    if (!j || j.running) return;
+    const rows = j.items.filter((x) => x.state === "error" && x.item);
+    if (!rows.length) return;
+    j.running = true;
+    j.cancelled = false;
+    j.failed = 0;
+    j.endedAt = 0;
+    for (const r of rows) { r.state = "queued"; r.stage = ""; r.msg = ""; }
+    this.jobLog(`重试失败的 ${rows.length} 条`);
+    for (const r of rows) {
+      if (j.cancelled) break;
+      this.jobUpdate(r.id, { state: "running", stage: "重新生成" });
+      try {
+        const path = await this.importFavItem(r.item, j.mode || "light", { summarize: this.settings.autoSummarize });
+        if (path) {
+          this.jobUpdate(r.id, { state: "done", stage: "完成", path });
+          if (this._galleryModal && this._galleryModal.index) {
+            this._galleryModal.index[r.id] = path;
+            try { await this.saveFavIndex(this._galleryModal.index); } catch (e) { /* ignore */ }
+          }
+        } else {
+          this.jobUpdate(r.id, { state: "error", stage: "", msg: "没有生成笔记（没有文案或抓取失败）" });
+        }
+      } catch (e) {
+        this.jobUpdate(r.id, { state: "error", stage: "", msg: (e && e.message) || String(e) });
+      }
+    }
+    this.jobEnd();
+  }
+
+  /** 最近生成的抖音收藏笔记（按收藏索引里的改动时间倒序） */
+  recentFavNotes(n) {
+    const idx = (this._galleryModal && this._galleryModal.index) || {};
+    const rows = Object.keys(idx).map((id) => ({ id, path: idx[id] })).filter((x) => x.path);
+    rows.sort((a, b) => (b.path > a.path ? 1 : -1));
+    return rows.slice(0, n || 6).map((x) => ({ path: x.path, name: x.path.split("/").pop().replace(/\.md$/, "") }));
+  }
+
   async openFavGallery(opts) {
     this.warmFavWebviews();
     if (this._galleryModal) { try { this._galleryModal.close(); } catch (e) { /* ignore */ } }

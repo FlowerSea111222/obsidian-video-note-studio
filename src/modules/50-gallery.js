@@ -842,6 +842,17 @@ class DouyinFavGalleryModal extends Modal {
     let ok = 0;
     let fail = 0;
     const failed = [];
+    // 任务控制台：把这一批登记进去，右侧面板会实时显示队列/进度/失败
+    const jobList = ids.map((id) => this.byId.get(id)).filter(Boolean);
+    const tok0 = (this.plugin.settings.tokenUsage || {}).total || {};
+    this.plugin.openConsole().catch(() => {});
+    this.plugin.jobStart({
+      kind: "抖音收藏 · 批量生成",
+      total: jobList.length,
+      list: jobList,
+      names: jobList.map((it) => this.plugin.favTitle(it)),
+      mode: this.mode,
+    });
     try {
       let started = 0;
       let dirty = false;
@@ -854,6 +865,7 @@ class DouyinFavGalleryModal extends Modal {
         if (!item) return;
         started += 1;
         this.setStatus(`批量生成 ${started}/${ids.length}：${this.plugin.favTitle(item)}`);
+        this.plugin.jobUpdate(item.id, { state: "running", stage: this.mode === "heavy" ? "下载/转录/生成" : "抓文案/生成" });
         try {
           const path = await this.plugin.importFavItem(item, this.mode, {
             summarize: this.plugin.settings.autoSummarize,
@@ -864,11 +876,13 @@ class DouyinFavGalleryModal extends Modal {
           this.selected.delete(item.id);
           dirty = true;
           ok += 1;
+          this.plugin.jobUpdate(item.id, { state: "done", stage: "完成", path });
         } catch (e) {
           fail += 1;
           const msg = (e && e.message) || String(e);
           failed.push({ id: item.id, title: this.plugin.favTitle(item), msg });
           console.debug("[vns] 批量生成失败", item.id, msg);
+          this.plugin.jobUpdate(item.id, { state: "error", stage: "", msg });
           this.plugin.recordFavFailure({
             source: "批量生成", id: item.id, title: this.plugin.favTitle(item), msg,
             mode: this.mode, item: vnsSnapshotFavItem(item),
@@ -881,6 +895,9 @@ class DouyinFavGalleryModal extends Modal {
     } finally {
       this.busy = false;
     }
+    const tok1 = (this.plugin.settings.tokenUsage || {}).total || {};
+    const used = Math.max(0, (Number(tok1.input || 0) + Number(tok1.output || 0)) - (Number(tok0.input || 0) + Number(tok0.output || 0)));
+    this.plugin.jobEnd({ tokens: used });
     const tail = this.cancelled ? "（已手动停止）" : "";
     this.setStatus(`批量完成${tail}：成功 ${ok} 篇${fail ? `，失败 ${fail} 篇（见下方清单）` : ""}`);
     this.failed = fail ? failed : null;

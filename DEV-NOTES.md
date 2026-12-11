@@ -850,3 +850,22 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 - 老笔记里已经写在顶部的不会自动搬（当前库里 0 篇带这条）；需要统一搬的话可以照 `stripNoteTitleDuplicates` 再写一个命令。
 - 实测（CDP 调插件方法）：临时笔记写入后 `lastTwo = ["- 第二条", "> [!vns-summary]- 本次生成：用时 5 秒…"]`，frontmatter 后第一行直接是 `## 要点`。
 - 测试 R26 两条守行为（不许再出现 `lines.splice(h + 1 …)` 的插法）。
+
+## 27. 任务控制台（1.7.5）
+
+右侧常驻面板（`ViewType = "vns-console"`），解决「批量跑十几分钟，只有一行状态字、失败原因看不到」的问题。
+
+**结构**
+- `src/modules/75-console.js`：`VnsConsoleView extends ItemView`，只负责渲染；`onOpen` 把自己登记进 `plugin._consoleViews`，`onClose` 注销。
+- `src/main.js` 插件侧状态机：`jobStart({kind,total,list,names,mode})` / `jobUpdate(id,{state,stage,msg,path})` / `jobLog(text)` / `jobEnd({tokens})` / `cancelJob()` / `clearJob()` / `refreshConsole()`；`jobState()` 无任务时返回 `{ idle: true }`。
+- 渲染内容：标题 + 「打开选片界面」；四个数（进度/失败/用时/token）；进度条；停止/重试失败 N 条/清空；队列（每条：标题 + 状态 + 阶段 + 失败原因 + 打开笔记）；最后 60 行日志；最近生成的 6 篇（取收藏索引）。
+- 接进 `generateSelected`：批次开始时 `openConsole()` + `jobStart`，每条 `jobUpdate`（running → done/error），收尾 `jobEnd({tokens})`（token 差值来自 `settings.tokenUsage.total`）。
+- 状态栏联动：`jobStart` 时写 `0/12 · 点这里看进度`，点击 `openConsole()`；`jobEnd` 后写完成摘要。
+- 失败重试：`consoleRetryFailed()` 用快照（`item`）重跑 `importFavItem`，仅处理 `state === "error"` 的行。
+
+**踩坑**
+- 模块拼装顺序是文件名排序：`75-console.js` 排在 `70-*` 之后、`80-*` 之前；`class extends ItemView` 依赖 `00a-imports.js` 先加载，别把新模块命名成 `01-*`。
+- 视图里**不要**直接读 `this.plugin._galleryModal.index` 当唯一来源——模态关掉后索引还在插件里，所以 `recentFavNotes()` 做了空值兜底。
+- `refreshConsole()` 逐个 `try/catch`：面板被拖走/关掉时 `render` 会抛，不能让主流程中断。
+
+**实测**：`plugin.openConsole()` 后右侧出现「任务控制台」；`jobStart` 假数据 3 条 → 面板显示 `0/3`、进度条、三条排队；`jobUpdate` 置一条 running 一条 error 后，面板出现「进行中」「失败 + 原因」与「重试失败的 1 条」按钮；`clearJob()` 回到空态。测试 R27 六条。

@@ -746,6 +746,28 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /放在正文最底部/.test(src));
   ok("R26 追加前会去掉尾部空行，避免越积越多",
     /while \(lines\.length && String\(lines\[lines\.length - 1\]\)\.trim\(\) === ""\) lines\.pop\(\);/.test(src));
+
+  /* ---------------- R27 任务控制台（右侧常驻面板） ---------------- */
+  ok("R27 控制台是右侧 ItemView，注册为 vns-console",
+    /class VnsConsoleView extends ItemView/.test(src)
+    && /this\.registerView\("vns-console", \(leaf\) => new VnsConsoleView\(leaf, this\)\);/.test(src)
+    && /getViewType\(\) \{ return "vns-console"; \}/.test(src));
+  ok("R27 控制台有任务状态机：开始/更新/日志/结束/停止/清空",
+    /jobStart\(opts\) \{/.test(src) && /jobUpdate\(id, patch\) \{/.test(src)
+    && /jobLog\(text\) \{/.test(src) && /jobEnd\(extra\) \{/.test(src)
+    && /cancelJob\(\) \{/.test(src) && /clearJob\(\) \{/.test(src));
+  ok("R27 批量生成把每条接到控制台（含失败原因与完成路径）",
+    /this\.plugin\.jobStart\(\{/.test(src)
+    && /this\.plugin\.jobUpdate\(item\.id, \{ state: "done", stage: "完成", path \}\);/.test(src)
+    && /this\.plugin\.jobUpdate\(item\.id, \{ state: "error", stage: "", msg \}\);/.test(src)
+    && /this\.plugin\.jobEnd\(\{ tokens: used \}\);/.test(src));
+  ok("R27 控制台能重试失败条目、能跳转最近笔记",
+    /async consoleRetryFailed\(\) \{/.test(src)
+    && /recentFavNotes\(n\) \{/.test(src));
+  ok("R27 命令与「全部功能」面板都有入口",
+    /cmd\("open-console"/.test(src) && /cmd: "open-console"/.test(srcAll));
+  ok("R27 控制台样式走主题变量，不写死颜色",
+    /\.vns-console-bar-fill \{[^}]*var\(--interactive-accent\)/.test(css));
   ok("R25 指定父目录时仍挂在父目录下",
     /const dir = parent \? normalizePath\(`\$\{parent\}\/\$\{name\}`\) : name;/.test(src));
 
