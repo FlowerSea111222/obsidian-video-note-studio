@@ -2611,6 +2611,25 @@ const OLD_PROMPT_DEEP_TS =
 const OLD_PROMPT_DEEP_ARTICLE = "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n";
 const OLD_PROMPT_TAIL = "\n## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";
 
+/**
+ * 设置项 schema 版本：以后改字段语义（重命名/合并/改类型）都走这里，不再靠散落的 if。
+ * 1 → 2：补齐新字段默认值；把历史上可能存成 undefined/null 的字符串字段收敛成空串。
+ */
+const SETTINGS_SCHEMA = 2;
+function migrateSettingsSchema(settings) {
+  const from = Number(settings && settings.schemaVersion) || 1;
+  if (from >= SETTINGS_SCHEMA) return 0;
+  const changed = [];
+  for (const k of Object.keys(DEFAULT_SETTINGS)) {
+    if (settings[k] === undefined) { settings[k] = DEFAULT_SETTINGS[k]; changed.push(k); }
+  }
+  for (const k of ["favFolder", "promptDeep", "promptDeepArticle", "llmEndpoint", "llmModel"]) {
+    if (settings[k] === undefined || settings[k] === null) { settings[k] = ""; changed.push(k); }
+  }
+  settings.schemaVersion = SETTINGS_SCHEMA;
+  return changed.length;
+}
+
 /** 1.2.2 模板迁移：设置里存的还是旧内置模板（原样，或只删过行动清单）就清空、改用新模板；自己改过的原样保留 */
 function migratePromptTemplates(settings) {
   if (settings.promptMerged === true) return false;
@@ -10414,6 +10433,8 @@ class VideoNoteStudio extends Plugin {
   async loadSettings() {
     const raw = await this.loadData();
     this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
+    // 1.5.1：字段层面的迁移先跑，后面的逻辑才能假定类型正确（返回变更数，便于诊断）
+    this.schemaMigrated = migrateSettingsSchema(this.settings);
     // 密钥字段：磁盘只存密文，内存里用明文；老版本留下的明文配置在下次保存时自动换成密文
     this.secretStatus = { available: !!getSafeStorage(), migrated: false, failed: false };
     for (const f of SECRET_FIELDS) {

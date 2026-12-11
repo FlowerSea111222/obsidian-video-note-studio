@@ -740,3 +740,7 @@ JS 挂载时 `wakeUi()`，1.5s 静止或光标移出加 idle。
 ## 18. 1.5.0：补「出问题」和「第一次用」两段体验
 
 登录过期提醒：插件级 `notifyDouyinExpired(reason)`，10 分钟去重，Notice 可点 → `openFavGallery({ relogin: true })` → 400ms 后自动 `loginFromGallery()`；状态行同时给动作文案。三步向导：`VnsOnboardingModal` 用打勾行（模型 `llmEndpoint && llmModel`、登录 `hasDouyinLogin()`、试生成跳收藏页），首次安装在欢迎页 1.2s 后弹，老用户 `onboarded` 已真不受影响。
+
+## 19. 1.5.1：设置项 schema 化（C 组工程化第一步）
+
+`migrateSettingsSchema(settings)`：`SETTINGS_SCHEMA = 2`，在 `loadSettings()` 里紧跟 `Object.assign(DEFAULT_SETTINGS, raw)` 之后执行，返回变更数存到 `this.schemaMigrated` 便于诊断。v2 规则：补齐 `DEFAULT_SETTINGS` 里缺失的键；把 `favFolder/promptDeep/promptDeepArticle/llmEndpoint/llmModel` 的 undefined/null 收敛成空串（旧代码里混用两者会导致 `.trim()` 抛错）。迁移函数是纯函数、不碰磁盘，落盘仍由既有 `saveSettings` 负责，所以失败也不会损坏配置。

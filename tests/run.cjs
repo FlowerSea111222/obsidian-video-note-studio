@@ -668,6 +668,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /notifyDouyinExpired\(reason\)/.test(src)
     && /now - \(this\._dyExpiredAt \|\| 0\) < 10 \* 60 \* 1000/.test(src)
     && /openFavGallery\(\{ relogin: true \}\)/.test(src));
+  ok("[契约·结构] R22 设置项有 schema 版本迁移（1 → 2）",
+    /const SETTINGS_SCHEMA = 2/.test(src)
+    && /function migrateSettingsSchema\(settings\)/.test(src)
+    && /this\.schemaMigrated = migrateSettingsSchema\(this\.settings\)/.test(src)
+    && /if \(from >= SETTINGS_SCHEMA\) return 0/.test(src));
   ok("[契约·结构] R21 首次安装先欢迎页再三步向导",
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
