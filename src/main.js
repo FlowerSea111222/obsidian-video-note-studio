@@ -7584,14 +7584,11 @@ class VideoNoteStudio extends Plugin {
       const dur = mins ? `${mins} 分 ${secs % 60} 秒` : `${secs} 秒`;
       const tok = used > 0 ? ` · 约 ${used.toLocaleString()} token` : "";
       const line = `> [!vns-summary]- 本次生成：用时 ${dur}${tok}｜想重来：在播放器里再点一次「生成笔记」`;
+      // 放在正文最底部：顶部只留模板产出，成本信息当脚注看（用户 2026-12-12 要求）
       const lines = data.split("\n");
-      let h = lines.findIndex((l) => /^#\s/.test(l));
-      if (h < 0 && lines[0] === "---") {
-        const end = lines.findIndex((l, i) => i > 0 && /^---\s*$/.test(l));
-        h = end > 0 ? end : -1;
-      }
-      lines.splice(h >= 0 ? h + 1 : 0, 0, "", line);
-      await this.app.vault.modify(af, lines.join("\n").replace(/^\n+/, ""));
+      while (lines.length && String(lines[lines.length - 1]).trim() === "") lines.pop();
+      lines.push("", line, "");
+      await this.app.vault.modify(af, lines.join("\n"));
     } catch (e) { console.debug("[vns] 写成本行失败", e && e.message); }
   }
 

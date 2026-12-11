@@ -841,3 +841,12 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 - B站收藏仍走自己的 `biliFavRootDir()`，不受影响。
 - 实测（CDP 调插件自己的方法）：`长视频→长视频`、`默认收藏夹→Clippings`、`未分类→Clippings`、空→`Clippings`、`全部收藏→Clippings`、父目录下 `抖音收藏/长视频` 与 `抖音收藏/Clippings`。
 - 测试 R25 三条守行为（含「不许再出现旧的 `${parent}/${cat}` 拼法」）。
+
+## 26. 成本行放正文末尾（1.7.4）
+
+`stampNoteCost()`（`src/main.js`）以前把 `> [!vns-summary]- 本次生成：用时 … · 约 N token` 插在**第一个 `# 标题` 之后**（没有 H1 就插在 frontmatter 之后），所以正文顶部会先出现一条折叠 callout。1.7.4 起改为**追加到正文最底部**（追加前先 `pop` 掉尾部空行），顶部只留模板产出。
+
+- 仍是「已含『本次生成』就跳过」，不重复写；`secs < 3` 的极短生成不写。
+- 老笔记里已经写在顶部的不会自动搬（当前库里 0 篇带这条）；需要统一搬的话可以照 `stripNoteTitleDuplicates` 再写一个命令。
+- 实测（CDP 调插件方法）：临时笔记写入后 `lastTwo = ["- 第二条", "> [!vns-summary]- 本次生成：用时 5 秒…"]`，frontmatter 后第一行直接是 `## 要点`。
+- 测试 R26 两条守行为（不许再出现 `lines.splice(h + 1 …)` 的插法）。

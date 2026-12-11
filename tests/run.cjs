@@ -738,6 +738,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /\/\^\(未分类\|默认收藏夹\|全部收藏\|默认\|收藏夹\|全部\)\$\//.test(src)
     && /this\.settings\.inboxFolder \|\| "Clippings"/.test(src)
     && /if \(isDefault\) \{/.test(src));
+
+  /* ---------------- R26 成本脚注放在正文最底部 ---------------- */
+  ok("R26 「本次生成」不再插在标题后，而是追加到正文末尾",
+    !/lines\.splice\(h >= 0 \? h \+ 1 : 0, 0, "", line\);/.test(src)
+    && /lines\.push\("", line, ""\);/.test(src)
+    && /放在正文最底部/.test(src));
+  ok("R26 追加前会去掉尾部空行，避免越积越多",
+    /while \(lines\.length && String\(lines\[lines\.length - 1\]\)\.trim\(\) === ""\) lines\.pop\(\);/.test(src));
   ok("R25 指定父目录时仍挂在父目录下",
     /const dir = parent \? normalizePath\(`\$\{parent\}\/\$\{name\}`\) : name;/.test(src));
 
