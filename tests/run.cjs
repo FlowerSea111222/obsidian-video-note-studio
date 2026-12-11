@@ -697,7 +697,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] R21 首次安装先欢迎页再三步向导",
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
-    && /cmd\("vns-onboarding", "三步开始用/.test(src));
+    && /cmd\("vns-onboarding", "(?:常用 · )?三步开始用/.test(src));
   ok("[契约·结构] R15 播放器路线没拿到真直链时用详情接口兜底",
     /isRealPlayUrl\(cap\.mediaUrl\) \? cap\.mediaUrl : ""/.test(srcAll) && /播放器只抓到占位片/.test(srcAll));
 
@@ -715,7 +715,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R21 快照只保留重试需要的字段",
     /function vnsSnapshotFavItem\(item\)/.test(src) && /kind: pick\(item\.kind\)/.test(src));
   ok("R21 命令面板可打开失败清单",
-    /cmd\("open-failures", "任务 · 失败清单（可重试）"/.test(src));
+    /cmd\("open-failures", "(?:常用 · |任务 · )失败清单（可重试）"/.test(src));
 
   /* ---------------- R16 打开笔记提速：直链缓存 + 预热 + 不阻塞渲染 ---------------- */
   ok("[契约·结构] R16 直链有 20 分钟缓存（内存 + 磁盘）",
@@ -1120,6 +1120,25 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] O8e 笔记正文：行动清单小节不再写出", !/sec\.get\("行动清单"/.test(srcAll) && !/body\.push\("## 行动清单"/.test(srcAll));
   }
 
+
+  /* ---------------- R22 入口收敛：2 个侧栏图标 + 分组命令 + 全部功能面板 ---------------- */
+  {
+    const moreSrc = fs.readFileSync("src/modules/70-more.js", "utf8");
+    ok("[契约·结构] R22 侧栏只剩两个图标（我的收藏 / 播放器）",
+      (src.match(/this\.addRibbonIcon\(/g) || []).length === 2);
+    ok("[契约·结构] R22 命令按「常用 · / 高级 · / 兼容 ·」分组",
+      (src.match(/常用 ·/g) || []).length >= 8
+      && (src.match(/兼容 ·/g) || []).length >= 3
+      && (src.match(/高级 ·/g) || []).length >= 12);
+    const cmdIds = [...src.matchAll(/cmd\("([a-z0-9-]+)"/g)].map((m) => m[1]);
+    const grouped = new Set([...moreSrc.matchAll(/cmd: "([a-z0-9-]+)"/g)].map((m) => m[1]));
+    const missing = cmdIds.filter((id) => !grouped.has(id));
+    ok("[契约·结构] R22「全部功能」面板覆盖所有命令（漏掉的就成孤儿入口）",
+      cmdIds.length >= 25 && missing.length === 0, missing.join(","));
+    ok("[契约·结构] R22 帮助弹窗用分组目录渲染，点击直接执行命令",
+      /for \(const group of VNS_MORE_GROUPS\)/.test(src)
+      && /executeCommandById\("video-note-studio:" \+ it\.cmd\)/.test(src));
+  }
 
   /* ---------------- 断言分类守卫 ---------------- */
   {

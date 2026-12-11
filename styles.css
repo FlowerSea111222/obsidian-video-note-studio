@@ -2964,3 +2964,15 @@ select.vns-model-select option { text-align: center; }
   word-break: break-word; line-height: 1.5;
 }
 .vns-failure-acts { display: flex; gap: var(--size-4-1); flex: none; }
+
+/* =====================================================================
+   22) 「全部功能」目录（入口收敛：2 个侧栏图标 + 一个分组面板）
+   ===================================================================== */
+.vns-help-modal .vns-more-group { margin: 10px 0 14px; }
+.vns-help-modal .vns-more-group-title {
+  font-size: 12px; font-weight: 600; letter-spacing: .02em;
+  color: var(--text-muted);
+  margin: 4px 0 6px;
+}
+.vns-help-modal .vns-more-group .vns-help-actions { gap: 6px; }
+.vns-help-modal .vns-help-foot { margin-top: 10px; }

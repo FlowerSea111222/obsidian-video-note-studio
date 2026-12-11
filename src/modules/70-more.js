@@ -1,0 +1,60 @@
+/**
+ * 「全部功能」目录（入口收敛）：
+ * 侧栏只留两个图标（我的收藏 / 播放器），其余动作不再各占一个入口，
+ * 统一收进 帮助 / 更多功能 里的分组面板，命令面板按「常用 · / 高级 · / 兼容 ·」分组。
+ * 这里的 cmd 是命令 id（不带插件前缀），点击时用 app.commands.executeCommandById 执行。
+ */
+const VNS_MORE_GROUPS = [
+  {
+    title: "生成笔记",
+    items: [
+      { label: "贴链接生成", cmd: "import-link", primary: true, hint: "粘贴抖音 / B站 链接，直接生成笔记" },
+      { label: "从剪贴板生成", cmd: "import-clipboard" },
+      { label: "我的收藏（选片）", cmd: "open-fav-hub", primary: true, hint: "按收藏夹挑视频，自己选要生成哪些" },
+      { label: "打开播放器", cmd: "open-player" },
+    ],
+  },
+  {
+    title: "收藏与同步",
+    items: [
+      { label: "同步抖音收藏", cmd: "sync-douyin-fav", hint: "自动取最近 N 条收藏" },
+      { label: "抖音收藏直开（旧入口）", cmd: "open-fav-gallery" },
+      { label: "B站收藏夹直开（旧入口）", cmd: "open-bili-fav" },
+      { label: "抓取抖音 Cookie", cmd: "douyin-cookie" },
+    ],
+  },
+  {
+    title: "分析当前笔记",
+    items: [
+      { label: "打时间戳", cmd: "add-timestamp" },
+      { label: "截取当前帧", cmd: "capture-frame" },
+      { label: "就当前视频提问", cmd: "ask-video" },
+      { label: "用模型总结", cmd: "summarize-note" },
+      { label: "翻译成中文", cmd: "translate-note" },
+      { label: "图片 OCR 转笔记", cmd: "ocr-image" },
+      { label: "用画面生成（无音轨）", cmd: "visual-note" },
+      { label: "字幕转写生成（烧字幕）", cmd: "subtitle-note" },
+    ],
+  },
+  {
+    title: "整理与转换",
+    items: [
+      { label: "生成视频笔记索引页", cmd: "video-index" },
+      { label: "金句导出 Anki CSV", cmd: "export-anki" },
+      { label: "拆成 Canvas 白板", cmd: "make-canvas" },
+      { label: "拆书：书籍转章节", cmd: "distill-book" },
+      { label: "补全 Clippings 剪藏", cmd: "enrich-clippings" },
+      { label: "给抖音笔记补播放器", cmd: "upgrade-douyin-notes" },
+    ],
+  },
+  {
+    title: "维护与设置",
+    items: [
+      { label: "失败清单（可重试）", cmd: "open-failures", primary: true },
+      { label: "三步开始用", cmd: "vns-onboarding" },
+      { label: "编辑笔记模板", cmd: "vns-templates" },
+      { label: "AI 分析我的使用习惯", cmd: "write-habits" },
+      { label: "使用帮助 / 更多功能", cmd: "vns-help" },
+    ],
+  },
+];

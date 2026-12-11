@@ -2576,19 +2576,24 @@ class VnsHelpModal extends Modal {
       "「取不到直链」→ 确认这条视频能在抖音正常播放；连续失败就切「轻量」模式。",
     ]);
     const more = c.createDiv({ cls: "vns-help-more" });
-    more.createDiv({ cls: "vns-help-sec-title", text: "⑤ 更多功能" });
-    const grid = more.createDiv({ cls: "vns-help-actions" });
-    const act = (label, fn, primary) => {
-      const b = grid.createEl("button", { cls: primary ? "mod-cta" : "", text: label });
-      b.onclick = () => { this.close(); Promise.resolve().then(fn).catch((e) => new Notice(String((e && e.message) || e), 8000)); };
-    };
-    act("打开「我的收藏」", () => this.plugin.openFavHub(), true);
-    act("同步抖音收藏", () => this.plugin.openFavSync());
-    act("打开播放器", () => this.plugin.openPlayer());
-    act("下载中心", () => this.plugin.openDownloadCenter());
-    act("B站收藏夹", () => this.plugin.openBiliFav && this.plugin.openBiliFav());
-    act("编辑笔记模板", () => new VnsTemplateModal(this.app, this.plugin).open());
-    c.createDiv({ cls: "vns-help-foot", text: "不常用的动作（诊断、Cookie、拆书、Anki 导出等）在命令面板里，名字以「高级 ·」开头。" });
+    more.createDiv({ cls: "vns-help-sec-title", text: "⑤ 全部功能（按用途分组，点一下就执行）" });
+    for (const group of VNS_MORE_GROUPS) {
+      const box = more.createDiv({ cls: "vns-more-group" });
+      box.createDiv({ cls: "vns-more-group-title", text: group.title });
+      const grid = box.createDiv({ cls: "vns-help-actions" });
+      for (const it of group.items) {
+        const b = grid.createEl("button", { cls: it.primary ? "mod-cta" : "", text: it.label });
+        if (it.hint) b.setAttribute("title", it.hint);
+        b.onclick = () => {
+          this.close();
+          setTimeout(() => {
+            try { this.app.commands.executeCommandById("video-note-studio:" + it.cmd); }
+            catch (e) { new Notice(String((e && e.message) || e), 6000); }
+          }, 60);
+        };
+      }
+    }
+    c.createDiv({ cls: "vns-help-foot", text: "命令面板（Ctrl/⌘+P）里也能找到全部动作：常用以「常用 ·」开头，少数旧入口以「兼容 ·」开头。" });
   }
 
   onClose() { this.contentEl.empty(); }
@@ -2749,7 +2754,7 @@ class VideoNoteStudio extends Plugin {
       }, 400);
     }));
     this.addRibbonIcon("play-circle", "打开视频播放器", () => this.openPlayer());    this.addSettingTab(new VnsSettingTab(this.app, this));
-    this.addRibbonIcon("bookmark", "我的收藏：选片生成笔记（抖音 / B站）", () => { this.openFavHub(); });
+    this.addRibbonIcon("bookmark", "我的收藏（选片生成笔记）", () => { this.openFavHub(); });
 
     // 状态栏：生成进度常驻（切走笔记也不丢），点一下回到播放器
     this.statusBarEl = this.addStatusBarItem();
@@ -2763,31 +2768,31 @@ class VideoNoteStudio extends Plugin {
 
     const cmd = (id, name, fn) => this.addCommand({ id, name, callback: () => { this.recordHabit(id); Promise.resolve(fn()).catch((e) => this.fail(e)); } });
 
-    cmd("open-player", "打开视频播放器窗口", () => this.openPlayer());
-    cmd("import-link", "贴链接生成笔记", () => this.importLinkPrompt());
-    cmd("import-clipboard", "从剪贴板链接生成笔记", async () => {
+    cmd("open-player", "常用 · 打开视频播放器", () => this.openPlayer());
+    cmd("import-link", "常用 · 贴链接生成笔记", () => this.importLinkPrompt());
+    cmd("import-clipboard", "常用 · 从剪贴板生成笔记", async () => {
       const text = await navigator.clipboard.readText();
       await this.importLinkAuto(text.trim());
     });
-    cmd("add-timestamp", "给当前笔记打时间戳", () => this.timestampToNote());
-    cmd("capture-frame", "截取当前帧写入笔记", () => {
+    cmd("add-timestamp", "常用 · 给当前笔记打时间戳", () => this.timestampToNote());
+    cmd("capture-frame", "常用 · 截取当前帧写入笔记", () => {
       const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
       if (leaf && leaf.view instanceof VideoPlayerView) return leaf.view.captureFrame();
       new Notice("先打开视频播放器并加载一个视频", 5000);
     });
     cmd("video-index", "高级 · 生成视频笔记索引页", () => this.buildVideoNoteIndex());
     cmd("export-anki", "高级 · 把当前笔记的金句导出为 Anki CSV", () => this.exportQuotesToAnki());
-    cmd("ask-video", "就当前视频提问（基于逐字稿）", () => this.askAboutVideo());
-    cmd("summarize-note", "用模型总结当前笔记", () => this.summarizeCurrentNote());
-    cmd("translate-note", "把当前笔记翻译成中文", () => this.translateCurrentNote());
-    cmd("ocr-image", "图片 OCR 转笔记", () => this.ocrPrompt());
-    cmd("visual-note", "用画面生成笔记（无音轨视频）", () => {
+    cmd("ask-video", "高级 · 就当前视频提问（基于逐字稿）", () => this.askAboutVideo());
+    cmd("summarize-note", "高级 · 用模型总结当前笔记", () => this.summarizeCurrentNote());
+    cmd("translate-note", "高级 · 把当前笔记翻译成中文", () => this.translateCurrentNote());
+    cmd("ocr-image", "高级 · 图片 OCR 转笔记", () => this.ocrPrompt());
+    cmd("visual-note", "高级 · 用画面生成笔记（无音轨视频）", () => {
       const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
       const view = leaf && leaf.view;
       if (!view || !view.link) { new Notice("先打开视频播放器并加载一个视频", 6000); return; }
       return view.runVisualNote();
     });
-    cmd("subtitle-note", "字幕转写生成笔记（画面烧字幕的视频）", () => {
+    cmd("subtitle-note", "高级 · 字幕转写生成笔记（画面烧字幕的视频）", () => {
       const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
       const view = leaf && leaf.view;
       if (!view || !view.link) { new Notice("先打开视频播放器并加载一个视频", 6000); return; }
@@ -2797,15 +2802,15 @@ class VideoNoteStudio extends Plugin {
     cmd("distill-book", "高级 · 拆书：书籍转章节笔记", () => this.distillBookPrompt());
     cmd("enrich-clippings", "高级 · 补全 Clippings 里的视频剪藏", () => this.enrichClippings());
     cmd("write-habits", "高级 · AI 分析我的使用习惯（生成一篇笔记）", () => this.writeHabitNote());
-    cmd("open-fav-hub", "我的收藏：打开选片界面（抖音 / B站）", () => this.openFavHub());
-    cmd("open-fav-gallery", "抖音收藏：打开选片界面", () => this.openFavGallery());
-    cmd("open-failures", "任务 · 失败清单（可重试）", () => this.openFailures());
-    cmd("vns-help", "使用帮助 / 更多功能", () => this.openHelp());
-    cmd("vns-onboarding", "三步开始用（模型 / 登录 / 试一条）", () => new VnsOnboardingModal(this.app, this).open());
+    cmd("open-fav-hub", "常用 · 我的收藏（选片生成笔记）", () => this.openFavHub());
+    cmd("open-fav-gallery", "兼容 · 抖音收藏直开（旧入口）", () => this.openFavGallery());
+    cmd("open-failures", "常用 · 失败清单（可重试）", () => this.openFailures());
+    cmd("vns-help", "常用 · 使用帮助 / 更多功能", () => this.openHelp());
+    cmd("vns-onboarding", "常用 · 三步开始用（模型 / 登录 / 试一条）", () => new VnsOnboardingModal(this.app, this).open());
     cmd("vns-templates", "高级 · 编辑提示词模板（决定笔记长什么样）", () => new VnsTemplateModal(this.app, this).open());
-    cmd("open-bili-fav", "B站收藏夹：打开选片界面", () => this.openBiliFav());
+    cmd("open-bili-fav", "兼容 · B站收藏夹直开（旧入口）", () => this.openBiliFav());
     cmd("upgrade-douyin-notes", "高级 · 抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
-    cmd("sync-douyin-fav", "抖音：一键同步收藏（自动最近 N 条）", () => this.openFavSync());
+    cmd("sync-douyin-fav", "兼容 · 抖音一键同步收藏（自动最近 N 条）", () => this.openFavSync());
     cmd("douyin-cookie", "高级 · 抖音：打开页面抓取 Cookie", async () => {
       const r = await this.probeDouyinCookies();
       new Notice(r && r.cookie ? `抖音 Cookie 已更新（${this.douyinCookieInfo()}）` : "没抓到 Cookie，试试在窗口里登录一次", 8000);

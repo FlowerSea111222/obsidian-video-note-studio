@@ -782,3 +782,18 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 
 **顺带修的**：`writeFavFailures()` 里调了并不存在的 `this.ensureVnsDir()`，异常被空 catch 吞掉，
 失败清单永远为空；现在自己 `adapter.exists(".vns") → mkdir`，写失败进 `vnsLog`。
+
+## 23. 入口收敛（1.7.0）：两个图标 + 一个分组面板
+
+**目标**：侧栏只留「我的收藏」「播放器」，其余 25 条命令不再靠图标曝光，改由一个目录承载；命令面板按前缀分组，避免 27 条平铺。
+
+**实现**
+- `src/modules/70-more.js`：`VNS_MORE_GROUPS` 五组（生成笔记 / 收藏与同步 / 分析当前笔记 / 整理与转换 / 维护与设置），每项 `{ label, cmd, primary?, hint? }`，`cmd` 是命令 id（不带插件前缀）。
+- `main.js` 的 `VnsHelpModal` 第 ⑤ 节改为遍历 `VNS_MORE_GROUPS` 渲染按钮，点击 → `this.app.commands.executeCommandById("video-note-studio:" + it.cmd)`；这样**功能加进来却忘了放进目录**这种「孤儿入口」会被 R22 契约测试拦住。
+- 命令重命名：`常用 ·` 8 条（播放器、贴链接、剪贴板、收藏、失败清单、帮助、三步开始、时间戳、截帧）、`高级 ·` 15 条、`兼容 ·` 3 条（抖音/B站直开、一键同步）。命令 id 全部保持不变，老快捷键与 URI 协议不受影响。
+
+**坑**
+- 契约测试里 `(src.match(/兼容 ·/g) || []).length === 3` 会失败：帮助弹窗底部的说明文字也含「兼容 ·」，实际是 4 处。断言数量时要数**命令注册行**，别数全文（改成 `>= 3` 并靠覆盖测试兜底）。
+- 新加的 CSS 用了不存在的 token `--vns-ink-dim`，`npm test` 里的 `lint:ui` 会直接 FAIL（它只认 `:root` 里声明过的 token）。要么用 `var(--text-muted)`，要么先声明 token。
+
+**测试**：R22 四项（`addRibbonIcon` 恰好 2 次、三组前缀数量、目录覆盖所有 `cmd("id"` 命令、面板点击路径）。`npm test` 268 + 33 + 7 + 15 全绿。
