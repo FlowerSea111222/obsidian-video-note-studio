@@ -147,6 +147,10 @@ class DouyinFavGalleryModal extends Modal {
       this.generateSelected();
     };
 
+    // P0：平台健康横幅（Cookie 过期 / 转录环境缺失时直接给「去修复」）
+    this.healthEl = c.createDiv({ cls: "vns-health vns-fav-health" });
+    this.renderHealth();
+
     // 功能条：搜索 | 筛选 | 排序 | 模式 | 刷新 | 登录
     const bar = c.createDiv({ cls: "vns-fav-bar" });
     this.searchEl = bar.createEl("input", { cls: "vns-fav-search", type: "search", placeholder: "搜索文案 / 作者…" });
@@ -878,8 +882,24 @@ class DouyinFavGalleryModal extends Modal {
           ok += 1;
           this.plugin.jobUpdate(item.id, { state: "done", stage: "完成", path });
         } catch (e) {
-          fail += 1;
           const msg = (e && e.message) || String(e);
+          // P0 自动降级：抓不到视频 / 登录态问题时，这条改用轻量模式再试一次（每条只降级一次）
+          let hit = null;
+          try { hit = this.plugin.health ? this.plugin.health.noteFailure(msg) : null; } catch (e2) { hit = null; }
+          if (hit && hit.degrade && !item.__vnsDegraded) {
+            item.__vnsDegraded = true;
+            try {
+              this.setStatus(`降级重试：${this.plugin.favTitle(item)}`);
+              const path2 = await this.plugin.importFavItem(item, "light", { summarize: this.plugin.settings.autoSummarize });
+              this.index[item.id] = path2;
+              this.selected.delete(item.id);
+              dirty = true;
+              ok += 1;
+              this.plugin.jobUpdate(item.id, { state: "done", stage: "降级为轻量完成", path: path2 });
+              return;
+            } catch (e3) { /* 降级也失败，继续按原来的失败记录 */ }
+          }
+          fail += 1;
           failed.push({ id: item.id, title: this.plugin.favTitle(item), msg });
           console.debug("[vns] 批量生成失败", item.id, msg);
           this.plugin.jobUpdate(item.id, { state: "error", stage: "", msg });
@@ -903,7 +923,27 @@ class DouyinFavGalleryModal extends Modal {
     this.failed = fail ? failed : null;
     if (!fail && ok) new Notice(`抖音收藏：生成 ${ok} 篇笔记`, 6000);
     this.renderFailed();
+    this.renderHealth();
     this.renderGrid();
+  }
+
+  /** 平台健康横幅：有问题才出现，每条带「去修复」 */
+  renderHealth() {
+    if (!this.healthEl) return;
+    this.healthEl.empty();
+    let rows = [];
+    try { rows = this.plugin.health ? this.plugin.health.rows() : []; } catch (e) { rows = []; }
+    this.healthEl.toggleClass("is-empty", !rows.length);
+    for (const r of rows) {
+      const row = this.healthEl.createDiv({ cls: "vns-health-row" });
+      row.createSpan({ cls: "vns-health-dot" });
+      row.createSpan({ cls: "vns-health-label", text: r.label });
+      row.createSpan({ cls: "vns-health-title", text: r.title });
+      row.createSpan({ cls: "vns-health-time", text: PlatformHealth.ago(r.at) });
+      if (r.fix) row.createSpan({ cls: "vns-health-fix-text", text: r.fix });
+      const btn = row.createEl("button", { cls: "vns-health-btn", text: "去修复" });
+      btn.onclick = () => this.plugin.repairHealth(r.where);
+    }
   }
 
   /** 批量失败明细：留在窗口里（不再只是一条 12 秒就消失的提示），可整体重试 */

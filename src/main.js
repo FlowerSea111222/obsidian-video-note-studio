@@ -2719,6 +2719,8 @@ class VideoNoteStudio extends Plugin {
     this.ensureProgressLoaded().catch(() => {});
     this.noteIndex = new Map();
     this.pendingUrl = null;
+    // 平台健康（Cookie 过期 / 抓不到直链 / 转录环境缺失）：只做提示与降级判断，不改配置
+    this.health = new PlatformHealth(this.app);
 
     this.registerView(VIEW_TYPE_PLAYER, (leaf) => new VideoPlayerView(leaf, this));
     this.registerView("vns-console", (leaf) => new VnsConsoleView(leaf, this));
@@ -5680,6 +5682,8 @@ class VideoNoteStudio extends Plugin {
 
   /** 记一条失败（带快照，关窗口/重启都还在），同一来源同一 id 只留最新一条 */
   async recordFavFailure(entry) {
+    // P0：顺手做平台健康判定（认得出是哪类问题才提示，10 分钟内同一条只提示一次）
+    try { if (this.health) this.health.noteFailure((entry && (entry.msg || entry.reason)) || ""); } catch (e) { /* ignore */ }
     // 批量生成是 2~3 条并发的，而落盘是「读-改-写」：不排队就会互相覆盖
     // （实测 5 条并发只活下来 1 条），所以这里串成一条队列，永远只有前一次写完才开始下一次
     const run = async () => {
@@ -6125,6 +6129,16 @@ class VideoNoteStudio extends Plugin {
   openFavSync(opts) { new DouyinFavSyncModal(this.app, this, opts || {}).open(); }
 
   /** 打开插件设置并定位到某个分区（设置页「反馈」里的邮箱/登录跳转都用它） */
+  /** P0：从告警点一下就到能修的地方 */
+  repairHealth(where) {
+    const w = String(where || "");
+    try {
+      if (w === "gallery") { this.closeConsole(); this.openFavGallery(); return; }
+      if (w.startsWith("settings:")) { this.openSettingsTo(w.slice(9)); return; }
+      this.openSettingsTo("note");
+    } catch (e) { /* ignore */ }
+  }
+
   openSettingsTo(sec) {
     const id = sec || "note";
     try {

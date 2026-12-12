@@ -1359,3 +1359,26 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
 })().catch((e) => { console.error("异常：", e && e.stack ? e.stack : e); process.exit(2); });
+  /* ---------------- R36 平台健康（P0） ---------------- */
+  ok("R36 失败原因能归到平台/问题类型",
+    /function classifyFailure\(text\)/.test(src)
+    && /return \{ platform: "douyin", code: "login", degrade: true \}/.test(src)
+    && /return \{ platform: "asr", code: "missing", degrade: false \}/.test(src));
+  ok("R36 健康状态不进 settings，只存 localStorage",
+    /const VNS_HEALTH_KEY = "vns-platform-health"/.test(src)
+    && /this\.app\.loadLocalStorage\(VNS_HEALTH_KEY\)/.test(src)
+    && /this\.app\.saveLocalStorage\(VNS_HEALTH_KEY/.test(src));
+  ok("R36 同一问题 10 分钟内只提示一次",
+    /const VNS_HEALTH_TTL = 10 \* 60 \* 1000/.test(src)
+    && /prev\.code === code && now - Number\(prev\.at \|\| 0\) < VNS_HEALTH_TTL/.test(src));
+  ok("R36 控制台与选片界面都会显示健康条",
+    /vns-console-health/.test(src) && /vns-fav-health/.test(src) && /renderHealth\(\)/.test(src));
+  ok("R36 抓不到视频时自动降级为轻量重试一次",
+    /hit && hit\.degrade && !item\.__vnsDegraded/.test(src)
+    && /降级重试：/.test(src)
+    && /降级为轻量完成/.test(src));
+  ok("R36 每个问题都有「去修复」的落点",
+    /repairHealth\(where\)/.test(src)
+    && /w === "gallery"/.test(src)
+    && /w\.startsWith\("settings:"\)/.test(src));
+

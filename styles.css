@@ -3007,3 +3007,29 @@ select.vns-model-select option { text-align: center; }
 .vns-console-recent-row { font-size: var(--font-ui-smaller); line-height: 1.6; }
 .vns-console-empty { color: var(--text-muted); padding: 10px 0; }
 .vns-console-hint { font-size: var(--font-ui-smaller); margin-top: 4px; }
+
+/* ---------------- 22. 平台健康提示（P0） ---------------- */
+.vns-health { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.vns-health.is-empty { display: none; }
+.vns-health-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; border-radius: 6px;
+  background: var(--background-secondary); border-left: 3px solid var(--text-warning);
+  font-size: var(--font-ui-smaller);
+}
+.vns-health-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--text-warning);
+}
+.vns-health-label { font-weight: 600; }
+.vns-health-title { color: var(--text-normal); }
+.vns-health-time { color: var(--text-faint); font-size: 10px; }
+.vns-health-fix-text { color: var(--text-muted); }
+.vns-health-btn {
+  margin-left: auto; padding: 1px 8px; border-radius: 4px; cursor: pointer;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--interactive-normal); color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+}
+.vns-health-btn:hover { background: var(--interactive-hover); }
+.vns-console-health { margin-bottom: 6px; }

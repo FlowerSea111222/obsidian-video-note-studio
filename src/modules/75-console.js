@@ -42,6 +42,27 @@ class VnsConsoleView extends ItemView {
     const openBtn = head.createEl("button", { cls: "vns-console-btn", text: "打开选片界面" });
     openBtn.onclick = () => { try { this.plugin.closeConsole(); this.plugin.openFavGallery(); } catch (e) { /* ignore */ } };
 
+    // P0：平台健康（有问题的平台排在最上面，带「去修复」）
+    let healthRows = [];
+    try { healthRows = this.plugin.health ? this.plugin.health.rows() : []; } catch (e) { healthRows = []; }
+    if (healthRows.length) {
+      const box = root.createDiv({ cls: "vns-health vns-console-health" });
+      for (const r of healthRows) {
+        const row = box.createDiv({ cls: "vns-health-row" });
+        row.createSpan({ cls: "vns-health-dot" });
+        row.createSpan({ cls: "vns-health-label", text: r.label });
+        row.createSpan({ cls: "vns-health-title", text: r.title });
+        row.createSpan({ cls: "vns-health-time", text: PlatformHealth.ago(r.at) });
+        const btn = row.createEl("button", { cls: "vns-console-btn", text: "去修复" });
+        btn.onclick = () => this.plugin.repairHealth(r.where);
+      }
+      const clear = box.createEl("button", { cls: "vns-console-btn", text: "已修好，清掉提示" });
+      clear.onclick = () => {
+        try { for (const r of healthRows) this.plugin.health.clear(r.platform); } catch (e) { /* ignore */ }
+        this.render();
+      };
+    }
+
     if (!job || job.idle) {
       const empty = root.createDiv({ cls: "vns-console-empty" });
       empty.createDiv({ text: "现在没有任务在跑。" });
