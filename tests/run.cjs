@@ -912,7 +912,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       play.kind === "netdisk" && play.url === playUrl, JSON.stringify(play));
     ok("[契约·结构] N9 设置里有网盘开关和一句用法说明（合并到同一行小字）",
       /netdiskNative: true/.test(srcAll)
-      && /toggle\("play", "网盘视频用插件播放器直连", "netdiskNative",\n\s+"贴网盘分享链接/.test(srcAll)
+      && /toggle\("play", "网盘视频用插件播放器直连", "netdiskNative",\n\s+"自己的分享可完整播放/.test(srcAll)
       && /settings\.netdiskNative !== false/.test(srcAll)
       && /isBaiduPlayUrl\(link\.url\)\) \{ this\.tryNetdiskNative\(link, startAt, "play"\)/.test(srcAll)
       && /isBaiduShareUrl\(link\.url\)\) \{ this\.tryNetdiskNative\(link, startAt, "share"\)/.test(srcAll)
