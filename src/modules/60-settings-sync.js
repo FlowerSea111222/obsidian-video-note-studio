@@ -410,6 +410,17 @@ display() {
       if (fallbackRow) hideWhen(fallbackRow, () => !!s.deepNotes);
     };
     toggle("note", "深度笔记", "deepNotes", "", syncNoteModels);
+    selectSetting("note", "笔记长度", "noteLen",
+      "只改输出上限，默认「标准」就是以前的行为（6000 token）；「简短」约 800 字，省钱也够用",
+      [["short", "简短（约 800 字）"], ["standard", "标准（默认）"], ["deep", "深度（更多细节）"]]);
+    new Setting(sec("note")).setName("笔记温度")
+      .setDesc("默认 0.25 就是以前的行为。调高更发散、更口语；调低更贴材料、更保守（0–1，步长 0.05）")
+      .addSlider((sl) => {
+        sl.setLimits(0, 1, 0.05)
+          .setValue(Number.isFinite(Number(s.noteTemp)) ? Number(s.noteTemp) : 0.25)
+          .setDynamicTooltip()
+          .onChange(async (v) => { s.noteTemp = Math.round(v * 100) / 100; await this.plugin.saveSettings(); });
+      });
     noteModelRow = modelSetting("note", "深度笔记模型", "noteModel", "");
     fallbackRow = modelSetting("note", "备用模型", "fallbackModel", "");
     syncNoteModels();

@@ -81,6 +81,16 @@ class Setting {
     const d = { addOption() { return d; }, setValue() { return d; }, onChange(fn) { d.onChange = fn; return d; }, addOptions() { return d; } };
     this.dropdowns.push(d); cb(d); return this;
   }
+  addSlider(cb) {
+    const t = {
+      setLimits() { return t; }, setValue(v) { t.value = v; return t; },
+      setDynamicTooltip() { return t; }, onChange(fn) { t.onChange = fn; return t; },
+    };
+    this.sliders = this.sliders || [];
+    this.sliders.push(t);
+    cb(t);
+    return this;
+  }
   addTextArea(cb) { const t = { setPlaceholder() { return t; }, setValue() { return t; }, onChange(fn) { t.onChange = fn; return t; }, inputEl: makeEl("textarea") }; this.textAreas.push(t); cb(t); return this; }
   addExtraButton(cb) { const b = { setIcon() { return b; }, setTooltip() { return b; }, onClick() { return b; } }; cb(b); return this; }
 }

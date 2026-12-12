@@ -1281,6 +1281,22 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       src.includes("/ inpNow) * 100"));
   }
 
+  /* ---------------- R31 1.8.2：长度三档 / 温度可调 / 缺小节补一次 ---------------- */
+  {
+    ok("R31 长度与温度的默认值就是老行为（standard / 0.25）",
+      src.includes('noteLen: "standard"') && src.includes("noteTemp: 0.25")
+      && src.includes('const map = { short: 2500, standard: 6000, deep: 9000 };'));
+    ok("R31 生成时用设置里的上限和温度，不再写死 6000/0.25",
+      src.includes("maxTokens: noteMaxTokens(this.settings)")
+      && src.includes("temperature: noteTemperature(this.settings)"));
+    ok("R31 缺小节只补一次，且按 ## 计数（不绑死小节名）",
+      src.includes("countSec(out) < 3") && src.includes("上一版缺少必要的小节")
+      && src.includes('/^##[ \\t]+\\S/gm'));
+    ok("R31 设置页有长度下拉与温度滑杆",
+      src.includes('"笔记长度"') && src.includes('"笔记温度"')
+      && src.includes("setLimits(0, 1, 0.05)"));
+  }
+
   /* ---------------- 断言分类守卫 ---------------- */
   {
     const names = [...src.matchAll(/ok\("([^"]*)"/g)].map((m) => m[1]);

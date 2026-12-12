@@ -271,3 +271,23 @@ it("抽帧策略：短视频选批量，长视频选逐帧（成本模型不同�
 
 console.log(`\n${pass} passed / ${fails.length} failed  （行为测试）`);
 if (fails.length) { console.log("失败项:\n" + fails.join("\n")); process.exit(1); }
+
+/* ---------------- 1.8.2 笔记长度 / 温度 ---------------- */
+it("noteMaxTokens：默认 6000，三档映射正确，非法值回默认", () => {
+  const f = has("noteMaxTokens");
+  assert.strictEqual(f({}), 6000);
+  assert.strictEqual(f({ noteLen: "short" }), 2500);
+  assert.strictEqual(f({ noteLen: "standard" }), 6000);
+  assert.strictEqual(f({ noteLen: "deep" }), 9000);
+  assert.strictEqual(f({ noteLen: "垃圾值" }), 6000);
+  assert.strictEqual(f(null), 6000);
+});
+
+it("noteTemperature：默认 0.25，越界钳到 0/1", () => {
+  const f = has("noteTemperature");
+  assert.strictEqual(f({}), 0.25);
+  assert.strictEqual(f({ noteTemp: 0.7 }), 0.7);
+  assert.strictEqual(f({ noteTemp: 2 }), 1);
+  assert.strictEqual(f({ noteTemp: -1 }), 0);
+  assert.strictEqual(f({ noteTemp: "abc" }), 0.25);
+});

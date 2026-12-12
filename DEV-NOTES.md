@@ -914,3 +914,17 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 - 测试 R30 两条守住这个行格式与取数来源。
 
 **如果确实要前缀缓存**：得换到原生支持前缀缓存的通道——Anthropic 需要在 system/content 上显式写 `cache_control`，DeepSeek 直连按 64 token 块自动缓存；本机 magpie 的 opencode-go 聚合目前只做精确匹配（`opendesign/*` 两个模型余额耗尽，无法验证其是否支持 `cache_control`）。
+
+## 30. 1.8.2：长度三档、温度滑杆、缺小节补一次
+
+三处改动都刻意做成「默认不动」，因为用户第一个问题就是「会不会影响质量」。
+
+**长度**：`noteMaxTokens(settings)`（`src/modules/11-utils-small.js`）把 `noteLen` 映射成 `max_tokens` —— short 2500 / standard 6000 / deep 9000，非法值回 6000。`summarizeDeep` 里原来是写死的 `maxTokens: 6000`，现在读设置。**默认 standard = 6000，与 1.8.1 逐字节等价。**
+
+**温度**：`noteTemperature(settings)` 读 `noteTemp`，`Math.max(0, Math.min(1, t))` 钳制，非法值回 0.25。设置页用 `addSlider().setLimits(0, 1, 0.05).setDynamicTooltip()`，`onChange` 时 `Math.round(v*100)/100` 再存，避免浮点尾数写进 data.json。
+
+**缺小节补一次**：判据不是「小节名齐不齐」（模板可自定义，绑死名字会误判），而是 `countSec(out) < 3`，`countSec` 用 `/^##[ \t]+\S/gm` 数小节。少于 3 节才补一次，且只在重试版小节更多时才采用。理由：有自定义模板的用户如果小节少但合法，不会白烧一次请求。
+
+**设置页渲染测试的坑**：`tests/settings-render.cjs` 里的假 `Setting` 类只实现了 addToggle/addDropdown/addTextArea，新增 `addSlider` 后直接抛 `addSlider is not a function`。给桩补上 `addSlider`（返回 `setLimits/setValue/setDynamicTooltip/onChange` 的链式对象）后恢复。以后在设置页用新的 Obsidian API（addButton/addExtraButton/addColorPicker…）要同步补桩。
+
+**测试**：R31 四条（默认值、读设置、补一次判据、设置页控件）+ 行为测试 2 条（三档映射与钳制的实际调用）；`npm test` 308 + 35 + 7 + 15 全绿。

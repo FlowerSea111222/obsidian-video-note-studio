@@ -9325,10 +9325,18 @@ class VideoNoteStudio extends Plugin {
     const ask = String(custom || "").trim() || defaultAsk;
 
     report({ stage: chunks.length > 2 ? "写成笔记" : "AI 生成笔记", done: 0, total: 0 });
-    const out = await chat(this.settings, [
+    const runOnce = (extra) => chat(this.settings, [
       { role: "system", content: sys },
-      { role: "user", content: `标题：${meta.title}\n来源：${meta.author || "未知"}\n\n材料：\n${material}\n\n${ask}` },
-    ], { model, maxTokens: 6000, temperature: 0.25, tag: "笔记" });
+      { role: "user", content: `标题：${meta.title}\n来源：${meta.author || "未知"}\n\n材料：\n${material}\n\n${ask}${extra || ""}` },
+    ], { model, maxTokens: noteMaxTokens(this.settings), temperature: noteTemperature(this.settings), tag: "笔记" });
+    // 章节数按 "## " 数：模板可自定义，不写死小节名；少于 3 节多半是被截断或提前收尾
+    const countSec = (t) => (String(t || "").match(/^##[ \t]+\S/gm) || []).length;
+    let out = await runOnce();
+    // 只在「明显没写完」时补一次；成功路径不多花一个 token
+    if (countSec(out) < 3) {
+      const retried = await runOnce("\n\n（上一版缺少必要的小节：请严格按模板逐节输出，每个 ## 小节都要写到，不要合并或省略）");
+      if (countSec(retried) > countSec(out)) out = retried;
+    }
     // 推理型模型可能把额度花在思考上导致正文为空，这时抛错让 summarize 回退简版
     if (!String(out || "").trim()) throw new Error("深度笔记返回为空（模型额度可能被推理占满）");
     return out;
@@ -10181,6 +10189,7 @@ module.exports.__internals = {
   parseVtt,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
+  noteMaxTokens, noteTemperature,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲
