@@ -1281,6 +1281,27 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       src.includes("/ inpNow) * 100"));
   }
 
+  /* ---------------- R34 按结构选段（1.8.5） ---------------- */
+  ok("R34 有结构识别与块打分（标题 / 时间戳 / 结论 / 口水话）",
+    /function materialBlocks\(text\)/.test(src)
+    && /function scoreMaterialBlock\(b\)/.test(src)
+    && /if \(b\.kind === "head"\) sc \+= 6/.test(src)
+    && /点赞\|关注\|订阅\|转发\|三连\|小黄车\|评论区\|弹幕/.test(src));
+  ok("R34 结构选段按分数挑、按原序输出并插省略标记",
+    /function pickStructuredBlocks\(blocks, budget\)/.test(src)
+    && /for \(const b of uniq\) \{/.test(src)
+    && /［已省略约 " \+ gap \+ " 字］/.test(src));
+  ok("R34 无结构材料退回 uniform；头尾各保 15%",
+    /function pickUniformBlocks\(mid, midBudget\)/.test(src)
+    && /const headLen = Math\.floor\(max \* 0\.15\)/.test(src)
+    && /strategy: \(blocks\.length >= 4 && structural\) \? "structure" : "uniform"/.test(src));
+  ok("R34 头尾保真段里的连续重复口播会折叠",
+    /function collapseRepeats\(segment\)/.test(src)
+    && /const head = collapseRepeats\(s\.slice\(0, headLen\)\)/.test(src));
+  ok("R34 生成日志写明用了哪种选段",
+    /结构选段（保留 \$\{cut\.kept\}\/\$\{cut\.total\} 块）/.test(src)
+    && /无结构，头尾保真 \+ 中段抽样/.test(src));
+
   /* ---------------- R33 设置页分层：高级总开关 + 低频折叠 ---------------- */
   ok("R33 设置页有「显示高级选项」总开关（localStorage 记忆，不写进 settings）",
     /const ADV_KEY = "vns-settings-advanced"/.test(src)

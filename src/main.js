@@ -9279,7 +9279,10 @@ class VideoNoteStudio extends Plugin {
     const bodyRaw = String(text || "");
     const cut = budgetMaterial(bodyRaw, this.materialBudget());
     const body = cut.text;
-    if (cut.trimmed) console.info(`[vns] 材料超出预算（${bodyRaw.length} 字），已裁剪约 ${cut.omitted} 字，先保留头尾、中段抽样`);
+    if (cut.trimmed) {
+      const how = cut.strategy === "structure" ? `结构选段（保留 ${cut.kept}/${cut.total} 块）` : "无结构，头尾保真 + 中段抽样";
+      console.info(`[vns] 材料超出预算（${bodyRaw.length} 字），已裁剪约 ${cut.omitted} 字：${how}`);
+    }
     const withTs = !!opts.withTimestamps;
     // 文章笔记用自己那套模板，和视频笔记分开
     const isArticle = !!opts.article;
@@ -10199,7 +10202,7 @@ module.exports.__internals = {
   parseVtt,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
-  noteMaxTokens, noteTemperature, budgetMaterial,
+  noteMaxTokens, noteTemperature, budgetMaterial, materialBlocks, scoreMaterialBlock, collapseRepeats,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

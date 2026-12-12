@@ -313,6 +313,65 @@ it("budgetMaterial：超预算时保头保尾、中段抽样并写省略标记",
   assert.ok(r.omitted > 1000, `省略字数太少：${r.omitted}`);
 });
 
+/* ---------------- 1.8.5 按结构选段 ---------------- */
+function structuredFixture() {
+  const out = [];
+  const filler = (i) => `第${i}段：这是一段没有信息量的口播内容，把话说圆，重复来重复去，听上去像在说点什么其实什么也没说。`;
+  for (let i = 0; i < 300; i++) {
+    out.push(filler(i));
+    if (i % 30 === 0) out.push(`## 小节 ${i / 30 + 1}：关键结论`);
+    if (i % 25 === 0) out.push(`【02:${String(i % 60).padStart(2, "0")}】所以这里的关键是提高转化率，数据显示能到 37%。`);
+    if (i % 41 === 0) out.push("点赞关注不迷路，转发给需要的朋友。");
+  }
+  // 同一条口水段落重复 10 次：去重要求只保留一次
+  for (let k = 0; k < 10; k++) out.push("重复段：如果你觉得有用，记得一键三连支持一下。");
+  return out.join("\n\n");
+}
+
+it("选段：有标题/时间戳时走 structure，标题与时间戳块被保留", () => {
+  const f = has("budgetMaterial");
+  const t = structuredFixture();
+  const r = f(t, 8000);
+  assert.strictEqual(r.strategy, "structure", `策略不是 structure：${r.strategy}`);
+  assert.ok(/## 小节 1/.test(r.text), "标题块丢了");
+  assert.ok(/\[02:00\]|【02:00】/.test(r.text) || /02:0\d/.test(r.text), "时间戳块丢了");
+  assert.ok(r.text.includes("［已省略约"), "缺省略标记");
+  assert.ok(r.text.length <= 8000 + 300, `输出过长：${r.text.length}`);
+  assert.ok(r.kept > 0 && r.kept < r.total, `保留块数不合理：${r.kept}/${r.total}`);
+});
+
+it("选段：保留块按原文顺序出现（缺口处插省略标记）", () => {
+  const f = has("budgetMaterial");
+  const t = structuredFixture();
+  const r = f(t, 8000);
+  const iHead = r.text.indexOf("## 小节 1");
+  const iLate = r.text.indexOf("## 小节 10");
+  assert.ok(iHead >= 0 && iLate >= 0, "两处标题都要在");
+  assert.ok(iHead < iLate, "顺序被打乱了");
+});
+
+it("选段：重复的口水段落只留一次", () => {
+  const f = has("budgetMaterial");
+  const t = structuredFixture();
+  const r = f(t, 12000);
+  const n = (r.text.match(/一键三连支持一下/g) || []).length;
+  assert.ok(n <= 1, `重复段出现了 ${n} 次`);
+});
+
+it("选段：纯长文没有结构时退回 uniform，短材料完全不裁", () => {
+  const f = has("budgetMaterial");
+  const plain = Array.from({ length: 300 }, (_, i) => `第${i}段：${"普通内容。".repeat(15)}`).join("\n\n");
+  assert.strictEqual(f(plain, 8000).strategy, "uniform");
+  assert.strictEqual(f("短材料".repeat(10), 8000).strategy, "none");
+});
+
+it("materialBlocks：标题行单独成块，正文按空行切段", () => {
+  const mb = has("materialBlocks");
+  const blocks = mb("## 标题\n\n正文一\n\n正文二\n\n- 列表项");
+  assert.strictEqual(blocks[0].kind, "head");
+  assert.ok(blocks.length >= 3, `块数太少：${blocks.length}`);
+});
+
 it("budgetMaterial：非法预算回落到 26000，超小预算抬到 4000", () => {
   const f = has("budgetMaterial");
   const big = "x".repeat(30000);
