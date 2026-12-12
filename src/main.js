@@ -7718,16 +7718,22 @@ class VideoNoteStudio extends Plugin {
       const data = await this.app.vault.read(af);
       if (data.includes("本次生成")) return;   // 重新生成时不重复写
       let used = 0;
+      let hitPct = -1;
       const tot = (this.settings.tokenUsage || {}).total || {};
       if (tokBefore) {
         const now = (Number(tot.input || 0) + Number(tot.output || 0));
         const before = (Number(tokBefore.input || 0) + Number(tokBefore.output || 0));
         used = Math.max(0, now - before);
+        const inpNow = Number(tot.input || 0) - Number(tokBefore.input || 0);
+        const cachedNow = Number(tot.cached || 0) - Number(tokBefore.cached || 0);
+        if (inpNow > 0) hitPct = Math.round((Math.max(0, cachedNow) / inpNow) * 100);
       }
       const mins = Math.floor(secs / 60);
       const dur = mins ? `${mins} 分 ${secs % 60} 秒` : `${secs} 秒`;
       const tok = used > 0 ? ` · 约 ${used.toLocaleString()} token` : "";
-      const line = `> [!vns-summary]- 本次生成：用时 ${dur}${tok}｜想重来：在播放器里再点一次「生成笔记」`;
+      // 缓存命中率写进成本行（1.8.1）：用户能直接看到「提示词缓存有没有生效」
+      const cache = hitPct >= 0 ? ` · 缓存命中 ${hitPct}%` : "";
+      const line = `> [!vns-summary]- 本次生成：用时 ${dur}${tok}${cache}｜想重来：在播放器里再点一次「生成笔记」`;
       // 放在正文最底部：顶部只留模板产出，成本信息当脚注看（用户 2026-12-12 要求）
       const lines = data.split("\n");
       while (lines.length && String(lines[lines.length - 1]).trim() === "") lines.pop();

@@ -1273,6 +1273,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && h(data["system-book"]) === "1dea95016996eb7f");
   }
 
+  /* ---------------- R30 成本行带提示词缓存命中率 ---------------- */
+  {
+    ok("[契约·结构] R30 成本行写缓存命中率（用户能自查缓存是否生效）",
+      src.includes("缓存命中 ${hitPct}%") && src.includes("cachedNow"));
+    ok("[契约·结构] R30 缓存命中率来自实测的 cached token（不是猜的）",
+      src.includes("/ inpNow) * 100"));
+  }
+
   /* ---------------- 断言分类守卫 ---------------- */
   {
     const names = [...src.matchAll(/ok\("([^"]*)"/g)].map((m) => m[1]);

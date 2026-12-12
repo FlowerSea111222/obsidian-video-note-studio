@@ -208,9 +208,16 @@ MIT
 
 ## 更新日志
 
+### 1.8.1
+
+- **能看见提示词缓存有没有命中了**：每篇笔记底部的成本行现在会写 `缓存命中 N%`（来自接口返回的 `cached_tokens` 与本次输入 token 的比值，不是估算）。
+- 顺手查清了「Magpie 面板里 Obsidian 缓存经常不命中」的原因，并写进文档：**它是整份请求的精确匹配缓存**——同一份请求第二次打过去能命中（实测 `prompt 1589 / cached 1536`），结尾只改一个字就回到 0。而笔记每篇材料都不一样，所以结构化地不可能命中，跟提示词长短、写法无关。
+- 试过把提示词拆成「共享大前缀 + 任务段」（1839 字前缀，约 1150 token），实测命中率仍然是 0，反而每次多花 1000 多 token，**已回退**，保持 1.8.0 的提示词结构不变。
+- 真正能命中的场景：重新生成同一篇笔记、失败后重试、同一段材料反复处理——这些请求字节相同，缓存会真的省下来。
+
 ### 1.8.0
 
-- **提示词改成文件**：`prompts/` 下每个提示词一个 Markdown 文件（`deep-video.md` 深度笔记 / `deep-article.md` 深度笔记·图文 / `system-ask.md` 视频提问 / `system-note.md` 标准笔记 / `system-note-light.md` 轻量笔记 / `system-book.md` 拆书）。改提示词只改 md，不用再翻 500 KB 的 main.js。
+- **提示词改成文件**：`prompts/` 下每个提示词一个 Markdown 文件（`style-prefix.md` 所有模式共用的写作规范 / `deep-video.md` 深度笔记输出契约 / `deep-article.md` 图文深度笔记 / `system-ask.md` 视频提问 / `system-note.md` 深度笔记任务段 / `system-note-light.md` 简版笔记任务段 / `system-book.md` 拆书任务段）。改提示词只改 md，不用再翻 500 KB 的 main.js。
 - 构建时自动内联：`npm run build` 先跑 `scripts/gen-prompts.mjs`，把 md 生成到 `src/modules/05-prompts-data.js`（生成物，别手改）；`node scripts/gen-prompts.mjs --check` 可校验 md 与生成物是否同步。
 - **本轮是纯重构**：六段提示词文本与 1.7.5 逐字一致（测试用 sha256 守住），生成结果与之前完全相同，只是改起来更容易了。
 
