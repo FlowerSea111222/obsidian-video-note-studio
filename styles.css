@@ -3033,3 +3033,8 @@ select.vns-model-select option { text-align: center; }
 }
 .vns-health-btn:hover { background: var(--interactive-hover); }
 .vns-console-health { margin-bottom: 6px; }
+
+/* ---------------- 23. 正文播放器交互（P4） ---------------- */
+.vns-note-prog { cursor: pointer; touch-action: none; }
+.vns-note-stage:focus-visible { outline: 1px solid var(--interactive-accent); outline-offset: 2px; }
+.vns-note-rate { min-width: 40px; font-variant-numeric: tabular-nums; }

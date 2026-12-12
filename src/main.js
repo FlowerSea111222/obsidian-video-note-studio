@@ -3915,8 +3915,69 @@ class VideoNoteStudio extends Plugin {
     const muteBtn = row.createEl("button", { cls: "vns-note-btn", attr: { "aria-label": "静音" } });
     setCtlIcon(muteBtn, "volume-2");
     const vol = row.createEl("input", { cls: "vns-note-vol", attr: { type: "range", min: "0", max: "100", value: "100", "aria-label": "音量" } });
+    // P4：倍速（记住上次选择；换源后重新套上）
+    const RATES = [0.75, 1, 1.25, 1.5, 2];
+    const rateKey = "vns-note-rate";
+    let rate = 1;
+    try { const cached = Number(this.app.loadLocalStorage(rateKey)); if (RATES.indexOf(cached) >= 0) rate = cached; } catch (e) { /* ignore */ }
+    const rateBtn = row.createEl("button", { cls: "vns-note-btn vns-note-rate", attr: { "aria-label": "播放速度" } });
+    const paintRate = () => { try { video.playbackRate = rate; } catch (e) { /* ignore */ } rateBtn.setText(rate + "x"); };
+    paintRate();
+    rateBtn.onclick = () => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; paintRate(); try { this.app.saveLocalStorage(rateKey, rate); } catch (e) { /* ignore */ } };
     const fsBtn = row.createEl("button", { cls: "vns-note-btn", attr: { "aria-label": "全屏" } });
     setCtlIcon(fsBtn, "maximize");
+
+    // P4：进度条可点可拖（点哪儿跳到哪儿，拖拽跟手）
+    const seekTo = (clientX) => {
+      const rect = prog.getBoundingClientRect();
+      const dur = video.duration;
+      if (!rect.width || !isFinite(dur) || dur <= 0) return;
+      const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      try { video.currentTime = pct * dur; } catch (e) { /* ignore */ }
+      progFill.style.width = pct * 100 + "%";
+    };
+    let drag = false;
+    prog.tabIndex = 0;
+    prog.setAttribute("role", "slider");
+    prog.setAttribute("aria-label", "播放进度");
+    prog.addEventListener("pointerdown", (ev) => {
+      drag = true;
+      try { prog.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      seekTo(ev.clientX);
+      ev.preventDefault();
+    });
+    prog.addEventListener("pointermove", (ev) => { if (drag) seekTo(ev.clientX); });
+    const endDrag = (ev) => {
+      if (!drag) return;
+      drag = false;
+      try { prog.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+    };
+    prog.addEventListener("pointerup", endDrag);
+    prog.addEventListener("pointercancel", endDrag);
+
+    // P4：键盘——空格播放/暂停、左右 ±5 秒、上下调音量（焦点在播放器上时）
+    stage.tabIndex = 0;
+    stage.addEventListener("keydown", (ev) => {
+      const tag = (ev.target && ev.target.tagName) || "";
+      if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
+      if (ev.key === " " || ev.code === "Space") {
+        ev.preventDefault();
+        try { if (video.paused) video.play(); else video.pause(); } catch (e) { /* ignore */ }
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        try { video.currentTime = Math.max(0, video.currentTime - 5); } catch (e) { /* ignore */ }
+      } else if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        try { video.currentTime = Math.min(video.duration || 0, video.currentTime + 5); } catch (e) { /* ignore */ }
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        try { video.volume = Math.min(1, video.volume + 0.05); vol.value = String(Math.round(video.volume * 100)); } catch (e) { /* ignore */ }
+      } else if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        try { video.volume = Math.max(0, video.volume - 0.05); vol.value = String(Math.round(video.volume * 100)); } catch (e) { /* ignore */ }
+      }
+    });
+    video.addEventListener("loadedmetadata", () => { try { video.playbackRate = rate; } catch (e) { /* ignore */ } });
     const bar = wrap.createDiv({ cls: "vns-note-bar" });
     const hint = bar.createSpan({ cls: "vns-note-hint", text: "" });
     const refresh = bar.createEl("button", { text: "刷新链接" });

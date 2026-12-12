@@ -1041,3 +1041,20 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 ### 教训
 - 提示去重的键要包含「问题类型」而不只是平台：同平台的登录问题和直链问题要分别提示。
 - 降级重试必须只做一次，否则一条视频会因为「降级后仍失败」被重试成死循环。
+
+---
+
+## 35. 正文播放器交互补齐（1.8.7，P4）
+
+### 背景
+1.1.30 把正文播放器的原生控件换成自绘条后，只做了播放/静音/音量/全屏，进度条不能拖、没有倍速、没有快捷键——右侧播放器有，两边手感不一致。
+
+### 做法
+- **进度条**：`pointerdown/pointermove/pointerup` + `setPointerCapture`，按 `clientX` 换算成比例写 `video.currentTime`；拖动时同步填充分辨，不等 `timeupdate`，所以拖起来跟手。
+- **倍速**：`RATES = [0.75, 1, 1.25, 1.5, 2]` 循环，值存 `localStorage("vns-note-rate")`；`loadedmetadata` 里重新套用（换源会把 `playbackRate` 重置回 1）。
+- **键盘**：焦点在 `stage` 上时，空格播放/暂停、←/→ ±5 秒、↑/↓ ±5% 音量；输入框里的按键不拦截。
+- CSS：`.vns-note-prog{cursor:pointer;touch-action:none}`（`touch-action` 不加，触控板拖拽会被滚动手势抢走）。
+
+### 教训
+- `playbackRate` 不是"设一次就永久"：`<video>` 换 `src` 后会回到 1，必须在 `loadedmetadata` 里再设一次。
+- 自绘进度条不要绑 `click` 再算位置：拖动时 `click` 只在松手时触发，拖拽中看不到反馈。

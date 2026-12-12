@@ -1359,6 +1359,23 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
 })().catch((e) => { console.error("异常：", e && e.stack ? e.stack : e); process.exit(2); });
+  /* ---------------- R37 正文播放器交互（P4） ---------------- */
+  ok("R37 正文播放器进度条可点可拖",
+    /const seekTo = \(clientX\) => \{/.test(src)
+    && /prog\.addEventListener\("pointerdown"/.test(src)
+    && /prog\.addEventListener\("pointermove"/.test(src)
+    && /setPointerCapture/.test(src));
+  ok("R37 正文播放器有倍速按钮并记住选择",
+    /const RATES = \[0\.75, 1, 1\.25, 1\.5, 2\]/.test(src)
+    && /const rateKey = "vns-note-rate"/.test(src)
+    && /RATES\[\(RATES\.indexOf\(rate\) \+ 1\) % RATES\.length\]/.test(src));
+  ok("R37 正文播放器键盘：空格/左右/上下",
+    /ev\.code === "Space"/.test(src)
+    && /video\.currentTime - 5/.test(src)
+    && /video\.currentTime \+ 5/.test(src)
+    && /video\.volume \+ 0\.05/.test(src));
+  ok("R37 换源后重新套用倍速",
+    /video\.addEventListener\("loadedmetadata", \(\) => \{ try \{ video\.playbackRate = rate/.test(src));
   /* ---------------- R36 平台健康（P0） ---------------- */
   ok("R36 失败原因能归到平台/问题类型",
     /function classifyFailure\(text\)/.test(src)
