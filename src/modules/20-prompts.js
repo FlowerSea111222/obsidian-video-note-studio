@@ -21,6 +21,13 @@ function migrateSettingsSchema(settings) {
   return changed.length;
 }
 
+// 1.2.2 之前的内置模板：只用来识别「设置里存的其实还是旧内置模板」
+const OLD_PROMPT_DEEP_TS =
+  "## 章节\n3-8 行，每行 `- [mm:ss] 小标题 — 一句话说明这一段讲了什么`，时间必须取自材料里出现过的 [mm:ss]，不要编造。\n" +
+  "## 要点\n6-10 条，每条 1-2 句，写具体观点/步骤/数字/结论，禁止「介绍了…」这类空话；每条以 [mm:ss] 开头，时间只能取自材料。\n";
+const OLD_PROMPT_DEEP_ARTICLE = "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n";
+const OLD_PROMPT_TAIL = "\n## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";
+
 /** 1.2.2 模板迁移：设置里存的还是旧内置模板（原样，或只删过行动清单）就清空、改用新模板；自己改过的原样保留 */
 function migratePromptTemplates(settings) {
   if (settings.promptMerged === true) return false;

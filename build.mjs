@@ -13,6 +13,14 @@ import { gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import * as esbuild from "esbuild";
 
+// prompts/*.md → src/modules/05-prompts-data.js（提示词唯一来源是 md 文件）
+try {
+  execFileSync(process.execPath, ["scripts/gen-prompts.mjs"], { stdio: "inherit" });
+} catch (e) {
+  console.error("生成提示词数据失败：", e && e.message);
+  process.exit(1);
+}
+
 const SRC = "src/main.js";
 const MOD_DIR = "src/modules";
 const OUT = "main.js";

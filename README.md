@@ -208,6 +208,12 @@ MIT
 
 ## 更新日志
 
+### 1.8.0
+
+- **提示词改成文件**：`prompts/` 下每个提示词一个 Markdown 文件（`deep-video.md` 深度笔记 / `deep-article.md` 深度笔记·图文 / `system-ask.md` 视频提问 / `system-note.md` 标准笔记 / `system-note-light.md` 轻量笔记 / `system-book.md` 拆书）。改提示词只改 md，不用再翻 500 KB 的 main.js。
+- 构建时自动内联：`npm run build` 先跑 `scripts/gen-prompts.mjs`，把 md 生成到 `src/modules/05-prompts-data.js`（生成物，别手改）；`node scripts/gen-prompts.mjs --check` 可校验 md 与生成物是否同步。
+- **本轮是纯重构**：六段提示词文本与 1.7.5 逐字一致（测试用 sha256 守住），生成结果与之前完全相同，只是改起来更容易了。
+
 ### 1.7.5
 
 - **新增「任务控制台」**（右侧常驻面板）：批量生成时实时显示队列每一步的状态、总进度、失败原因、本次花掉的 token 和日志；可以一键重试失败项、点开刚生成的笔记。

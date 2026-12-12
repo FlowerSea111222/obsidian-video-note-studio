@@ -132,9 +132,15 @@ const WHISPER_CONSTS_SRC = src;
 const WHISPER_MODELS = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_MODELS = (\[[\s\S]*?\]);/)[1]);
 const WHISPER_DEVICES = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_DEVICES = (\[[\s\S]*?\]);/)[1]);
 const WHISPER_LANGS = eval(WHISPER_CONSTS_SRC.match(/const WHISPER_LANGS = (\[[\s\S]*?\]);/)[1]);
+/** 读 prompts/*.md（提示词的唯一来源）：设置页默认值断言用 */
+function promptTpl(name) {
+  const p = require("node:path").join(__dirname, "..", "prompts", name + ".md");
+  return require("node:fs").readFileSync(p, "utf8").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+}
+
 const factory = new Function(
   "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog",
-  `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = " + JSON.stringify(DEFAULT_PROMPT_DEEP_TS) + ";var DEFAULT_PROMPT_DEEP_ARTICLE = " + JSON.stringify(DEFAULT_PROMPT_DEEP_ARTICLE) + ";
+  `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
 var renderEnvPanel = renderEnvPanel;
 var PDFJS_NPM_TARBALL = "pdfjs-dist/-/pdfjs-dist-6.5.438.tgz";

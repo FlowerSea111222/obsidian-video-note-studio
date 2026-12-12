@@ -2392,25 +2392,9 @@ const MAIN_SELECTORS = [
  * 阅读视图里第三方 HTML 的样式表：放进 Shadow DOM，双向隔离。
  * 只依赖继承进来的主题变量，所以深/浅主题都能对。
  */
-// 深度笔记内置提示词模板（视频带时间戳版 / 文章版）——设置页为空时回显这套，生成时也用它
-// 1.2.2：行动清单整节删除；「章节」和「要点」内容重复，并成一节带时间戳的要点
-const DEFAULT_PROMPT_DEEP_TS =
-  "请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：\n" +
-  "## 概要\n3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。\n" +
-  "## 要点\n6-10 条，按讲解顺序，每条 `- [mm:ss] 小标题 — 具体观点/步骤/数字/结论`；时间必须取自材料里出现过的 [mm:ss]，不要编造；禁止「介绍了…」这类空话。\n" +
-  "## 概念\n2-6 行，每行 `- **术语**：一句话解释`（材料里出现的工具、方法、专有名词）。\n" +
-  "## 金句\n1-4 行，每行 `> 原话`（值得原样保留的判断或结论，必须是材料里的原话）。";
-const DEFAULT_PROMPT_DEEP_ARTICLE =
-  "请只输出下面这些小节（没有内容的小节整节省略）：\n" +
-  "## 概要\n2-4 句：这段内容到底在讲什么。\n" +
-  "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n" +
-  "## 概念\n2-6 行，每行 `- **术语**：一句话解释`。";
-// 1.2.2 之前的内置模板：只用来识别「设置里存的其实还是旧内置模板」
-const OLD_PROMPT_DEEP_TS =
-  "## 章节\n3-8 行，每行 `- [mm:ss] 小标题 — 一句话说明这一段讲了什么`，时间必须取自材料里出现过的 [mm:ss]，不要编造。\n" +
-  "## 要点\n6-10 条，每条 1-2 句，写具体观点/步骤/数字/结论，禁止「介绍了…」这类空话；每条以 [mm:ss] 开头，时间只能取自材料。\n";
-const OLD_PROMPT_DEEP_ARTICLE = "## 要点\n4-8 条，每条具体到观点/步骤/结论，禁止「介绍了…」。\n";
-const OLD_PROMPT_TAIL = "\n## 行动清单\n2-5 行，每行 `- 看完能直接做的动作`。";
+// 提示词模板的唯一来源是 prompts/*.md（构建时内联成 src/modules/05-prompts-data.js）：
+//   deep-video.md / deep-article.md / system-note.md / system-note-light.md / system-ask.md / system-book.md
+// 旧版内置模板常量（OLD_PROMPT_*）已挪到 src/modules/20-prompts.js，只用于识别老设置。
 
 /* 模板常量与设置项迁移已拆到 src/modules/20-prompts.js（构建时拼回，运行时同作用域） */
 
@@ -7613,7 +7597,7 @@ class VideoNoteStudio extends Plugin {
         }
         // ④ 稳定内容（逐字稿）放前面、问题放最后：同一视频连续提问时前缀一致，服务商的自动前缀缓存能命中
         const ans = await chat(this.settings, [
-          { role: "system", content: "你只根据给出的逐字稿回答，不要编造。回答里引用原文时带上 [mm:ss] 时间戳；逐字稿里没有的就直说没有。" },
+          { role: "system", content: SYSTEM_ASK },
           { role: "user", content: `标题：${link.title || link.id}\n\n逐字稿：\n${material.slice(0, 26000)}` },
           { role: "user", content: `问题：${q}` },
         ], { model: this.settings.noteModel, maxTokens: 2000, temperature: 0.2, tag: "视频提问" });
@@ -9258,7 +9242,7 @@ class VideoNoteStudio extends Plugin {
       ? `\n\n转录每行前面的 [mm:ss] 是真实时间。请输出两节：\n## 概要\n3-5 句，说清这个视频到底讲了什么（主题、结论、能解决什么问题），让人不看视频也能明白。\n## 要点\n5-8 条，每条 1-2 句，具体到观点/步骤/数字/结论，禁止写「介绍了…」这类空话；每条必须以 [mm:ss] 开头，时间只能取自转录里出现过的时间标记，不要编造。`
       : `\n\n请输出两节：\n## 概要\n2-4 句，说清这段内容到底在讲什么。\n## 要点\n3-7 条，每条具体到观点/步骤/结论，禁止写「介绍了…」。`;
     return chat(this.settings, [
-      { role: "system", content: "你是严谨的中文笔记助手。只依据给定内容，不编造。输出 Markdown，始终使用简体中文，不要使用繁体字。" },
+      { role: "system", content: SYSTEM_NOTE_LIGHT },
       { role: "user", content: head + ask },
     ], { tag: "笔记" });
   }
@@ -9278,7 +9262,7 @@ class VideoNoteStudio extends Plugin {
   async summarizeDeep(meta, text, opts) {
     opts = opts || {};
     const model = this.settings.noteModel || undefined;
-    const sys = "你是严谨的中文视频笔记编辑。只依据给定材料，不编造事实与时间。输出 Markdown，始终使用简体中文，不要使用繁体字。";
+    const sys = SYSTEM_NOTE;
     const body = String(text || "");
     const withTs = !!opts.withTimestamps;
     // 文章笔记用自己那套模板，和视频笔记分开
@@ -9831,7 +9815,7 @@ class VideoNoteStudio extends Plugin {
       let md = "";
       try {
         md = await chat(this.settings, [
-          { role: "system", content: "你是精读助手。只依据给定原文，不编造，输出 Markdown，始终使用简体中文，不要使用繁体字。" },
+          { role: "system", content: SYSTEM_BOOK },
           { role: "user", content: `原文（章节：${ch.name}）：\n${ch.text.slice(0, 14000)}\n\n请输出：\n## 一句话总结\n## 核心论点\n（3-5 条，每条附原文关键句）\n## 概念与人物\n## 可执行启发\n（2-4 条）` },
         ], { maxTokens: 2500, tag: "拆书" });
       } catch (e) {

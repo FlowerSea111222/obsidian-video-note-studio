@@ -42,6 +42,12 @@ const srcAll = SRC_FILES
   .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"))
   .join("\n");
 
+/** 读 prompts 生成的数据模块：{ "deep-video": "…", … } */
+function promptData() {
+  const code = fs.readFileSync(path.join(ROOT, "src/modules/05-prompts-data.js"), "utf8");
+  return new Function(`${code}\nreturn PROMPT_DATA;`)();
+}
+
 let pass = 0;
 let fail = 0;
 const failures = [];
@@ -1204,7 +1210,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] O6b 提问：一个词都不命中 → 返回空（调用方退回截断）", pick(rows, "xyzabc") === "");
     ok("[契约·结构] O6c 提问：只有单个 2 字词碰巧撞上不算相关", pick(rows, "别的呢") === "");
 
-    const mig = new Function(`${(src.match(/\/\/ 1\.2\.2 之前的内置模板[\s\S]*?const OLD_PROMPT_TAIL = [^\n]*\n/) || [""])[0]}${sliceFn("migratePromptTemplates")}\nreturn migratePromptTemplates;`)();
+    const mig = new Function(`${(src.match(/const OLD_PROMPT_DEEP_TS =[\s\S]*?const OLD_PROMPT_TAIL = [^\n]*\n/) || [""])[0]}${sliceFn("migratePromptTemplates")}\nreturn migratePromptTemplates;`)();
     const oldTpl = "请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：\n## 概要\n3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。\n## 章节\n3-8 行，每行 `- [mm:ss] 小标题 — 一句话说明这一段讲了什么`，时间必须取自材料里出现过的 [mm:ss]，不要编造。\n## 要点\n6-10 条，每条 1-2 句，写具体观点/步骤/数字/结论，禁止「介绍了…」这类空话；每条以 [mm:ss] 开头，时间只能取自材料。\n## 概念\n2-6 行，每行 `- **术语**：一句话解释`（材料里出现的工具、方法、专有名词）。\n## 金句\n1-4 行，每行 `> 原话`（值得原样保留的判断或结论，必须是材料里的原话）。";
     const s1 = { promptDeep: oldTpl, promptDeepArticle: "" };
     ok("[契约·结构] O8a 模板迁移：设置里存的是旧内置模板（已删行动清单）→ 清空改用新模板", mig(s1) === true && s1.promptDeep === "" && s1.promptMerged === true);
@@ -1212,7 +1218,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] O8b 模板迁移：带行动清单的旧内置模板同样被替换", mig(s2) === true && s2.promptDeep === "");
     const s3 = { promptDeep: oldTpl.replace("3-5 句", "自定义的 7 句") };
     ok("[契约·结构] O8c 模板迁移：用户自己改过的模板原样保留", mig(s3) === false && /自定义的 7 句/.test(s3.promptDeep));
-    ok("[契约·结构] O8d 新内置模板不再有章节 / 行动清单", !/## 章节|## 行动清单/.test((src.match(/const DEFAULT_PROMPT_DEEP_TS =[\s\S]*?;/) || [""])[0] + (src.match(/const DEFAULT_PROMPT_DEEP_ARTICLE =[\s\S]*?;/) || [""])[0]));
+    const pd = promptData();
+    ok("[契约·结构] O8d 新内置模板不再有章节 / 行动清单", !/## 章节|## 行动清单/.test(pd["deep-video"] + pd["deep-article"]) && /## 要点/.test(pd["deep-video"]));
     ok("[契约·结构] O8e 笔记正文：行动清单小节不再写出", !/sec\.get\("行动清单"/.test(srcAll) && !/body\.push\("## 行动清单"/.test(srcAll));
   }
 
@@ -1234,6 +1241,36 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] R22 帮助弹窗用分组目录渲染，点击直接执行命令",
       /for \(const group of VNS_MORE_GROUPS\)/.test(src)
       && /executeCommandById\("video-note-studio:" \+ it\.cmd\)/.test(src));
+  }
+
+  /* ---------------- R28 提示词外置：prompts/*.md 是唯一来源 ---------------- */
+  {
+    const NAMES = ["deep-video", "deep-article", "system-note", "system-note-light", "system-ask", "system-book"];
+    ok("[契约·结构] R28 提示词源文件齐全（prompts/*.md）",
+      NAMES.every((n) => fs.existsSync(path.join(ROOT, "prompts", n + ".md"))));
+    const data = promptData();
+    ok("[契约·结构] R28 生成的数据模块含全部模板",
+      NAMES.every((n) => typeof data[n] === "string" && data[n].length > 20));
+    let synced = false;
+    try {
+      require("node:child_process").execFileSync(process.execPath, ["scripts/gen-prompts.mjs", "--check"], { cwd: ROOT, stdio: "pipe" });
+      synced = true;
+    } catch (e) { synced = false; }
+    ok("[契约·结构] R28 生成数据与 prompts/*.md 同步（改 md 后忘了生成会红）", synced);
+    const mainSrc = fs.readFileSync(SRC_PATH, "utf8");
+    ok("[契约·结构] R28 主源码不再内联提示词正文",
+      !/请只输出下面这些小节/.test(mainSrc) && !/你是严谨的中文视频笔记编辑/.test(mainSrc));
+    ok("[契约·结构] R28 四个系统提示词都走常量",
+      /content: SYSTEM_NOTE_LIGHT/.test(src) && /const sys = SYSTEM_NOTE;/.test(src)
+      && /content: SYSTEM_ASK/.test(src) && /content: SYSTEM_BOOK/.test(src));
+    const h = (t) => require("node:crypto").createHash("sha256").update(t).digest("hex").slice(0, 16);
+    ok("[契约·结构] R28 模板文本与 1.7.5 完全一致（重构不改文案）",
+      h(data["deep-video"]) === "891a79cf55b2de51"
+      && h(data["deep-article"]) === "2a39f91bdfbfe197"
+      && h(data["system-note"]) === "72ae494a4e285ed0"
+      && h(data["system-note-light"]) === "253db7075ff5f6a2"
+      && h(data["system-ask"]) === "caa94b233201df0b"
+      && h(data["system-book"]) === "1dea95016996eb7f");
   }
 
   /* ---------------- 断言分类守卫 ---------------- */

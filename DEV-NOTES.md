@@ -869,3 +869,21 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 - `refreshConsole()` 逐个 `try/catch`：面板被拖走/关掉时 `render` 会抛，不能让主流程中断。
 
 **实测**：`plugin.openConsole()` 后右侧出现「任务控制台」；`jobStart` 假数据 3 条 → 面板显示 `0/3`、进度条、三条排队；`jobUpdate` 置一条 running 一条 error 后，面板出现「进行中」「失败 + 原因」与「重试失败的 1 条」按钮；`clearJob()` 回到空态。测试 R27 六条。
+
+## 28. 提示词外置（1.8.0）：prompts/*.md 是唯一来源
+
+**问题**：七处提示词全是 `main.js` 里的字符串常量（审计第 14 条），改一句要发版；三份 system 提示词措辞还各写各的（第 17 条，放到 1.8.2 一起收）。
+
+**做法**
+- `prompts/` 六个文件：`deep-video.md`（深度笔记·视频）、`deep-article.md`（深度笔记·图文）、`system-ask.md`（视频提问）、`system-note.md`（标准笔记 system）、`system-note-light.md`（轻量笔记 system）、`system-book.md`（拆书 system）。
+- `scripts/gen-prompts.mjs`：读 md → `src/modules/05-prompts-data.js`，导出 `PROMPT_DATA` 和 6 个别名常量（`DEFAULT_PROMPT_DEEP_TS` / `DEFAULT_PROMPT_DEEP_ARTICLE` / `SYSTEM_NOTE` / `SYSTEM_NOTE_LIGHT` / `SYSTEM_ASK` / `SYSTEM_BOOK`），所以原来的调用点一行都不用改。
+- `build.mjs` 开头 `execFileSync(process.execPath, ["scripts/gen-prompts.mjs"])`，构建必刷；`--check` 只比对不写，测试里跑它守住同步。
+- md 文件末尾空行会被裁掉（生成时 `trimEnd` 化），改文本只改正文。
+
+**验证（1.8.0）**
+- 302 项测试全绿，其中 R28 六条：源文件齐全 / 数据模块含全部模板 / `--check` 同步 / 主源码不再内联正文 / 四个 system 走常量 / 六段文本 sha256 与 1.7.5 完全一致（`891a79cf55b2de51`…`1dea95016996eb7f`）。
+- 运行时（CDP）：设置页两个提示词框的**值**分别 268 / 117 字符，首「请只输出下面这些小节」、尾「…必须是材料里的原话）。」，不含「## 章节」「## 行动清单」——说明别名常量在打包后的插件里确实解析成了模板正文。
+
+**两个踩过的坑**
+1. 测试从拼接源码里抽 `OLD_PROMPT_*` 常量用的正则以注释 `// 1.2.2 之前的内置模板` 开头；`src/main.js` 里新加的指针注释也含这串字，正则一路吞了 41 万字符，`new Function` 提前触到 `Modal`，报 `Cannot access 'Modal' before initialization`。修法：指针注释改措辞（「旧版内置模板常量…」），正则收紧成从 `const OLD_PROMPT_DEEP_TS =` 起。
+2. `OLD_PROMPT_TAIL` 迁移时漏了结尾的句号，`O8b`（「带行动清单的旧模板」）立刻红——迁移是靠**整串归一化比对**识别旧模板的，差一个标点就不算旧模板。
