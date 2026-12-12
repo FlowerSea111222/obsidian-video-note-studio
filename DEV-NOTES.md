@@ -1107,6 +1107,23 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 
 ---
 
+## 42. 发布 tag 必须指向「bump 版本的那次提交」（1.8.13 收尾）
+
+**发现**：remote 上 `1.8.1` → `4d771c6`（其实是 1.8.0 的提交）、`1.8.2` → `1730426`（其实是 1.8.1 的提交），整条标签往前错了一位。原因很朴素：先 `git tag` 再 bump 版本号提交，tag 就落在上一个版本的最后一个提交上。
+
+**已修**：`1.8.1` → `1730426`、`1.8.2` → `4f65585`，本地与远端都已强制对齐；两个 Release 的资产（main.js / manifest / pdfjs.pack / styles.css）不受影响，tag 名没变。
+
+**以后的发布顺序**（顺序反了就会再错一次）：
+
+1. 改 `manifest.json` / `package.json` / `versions.json`
+2. 写 README 变更记录 + DEV-NOTES
+3. `node build.mjs` → `npm test` → `node deploy.mjs`
+4. **`git commit`（包含版本号改动）**
+5. `git tag <version>` → `git push origin main` → `git push origin <version>`
+6. `_test/release.py` 校验「仓库与本地 sha256 一致」
+
+**核对命令**：`git rev-parse --short "1.8.13^{commit}"` 的提交信息里应当带 `1.8.13`。
+
 ## 41. 视觉模型读画面：默认关、显式开（1.8.13）
 
 **问题**：视觉模型是付费项，之前只要配了 `visionModel` 就会自动读画面，用户没有「同意付费」的机会。
