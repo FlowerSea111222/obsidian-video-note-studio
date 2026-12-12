@@ -966,3 +966,30 @@ const names = all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRS
 - 首轮 1.8.3 要点一度写到 19–20 条，把「最多 10 条」写进模板后收敛到 10 条——**提示词里的数量上限要写死，否则模型倾向多写**。
 
 **测试**：R32 五条（预算函数/接线/设置项/系统提示词/模板结构）+ 行为测试 3 条（原样返回、保头保尾、预算钳制）；`npm test` 313 + 38 + 7 + 15 全绿。
+
+---
+
+## 32. 设置页分层：一个总开关 + 折叠低频项（1.8.4）
+
+### 目标：第一屏从 45 行降到 25 行
+
+设置项本身没有减少（53 项一个都没删），变的是**默认看不看得到**：
+- **「显示高级选项」总开关**放在设置页最上面，默认关；打开后**所有 `<details>` 折叠区一起展开**（开关值存 `localStorage["vns-settings-advanced"]`，不进 settings，不跟着配置同步）。
+- 新增四个折叠区：`其他选项`（Canvas / 剪藏 / 翻译）、`模型备选`（备用 / 省钱模型）、`连接细节`（网关地址）、`直连模型服务`；`校对细节`（校对范围、常驻进程、校对模型、时长上限）。
+- 实测（CDP 在真实设置窗口里量）：**总开关关 = 25 行可见 / 11 个折叠区全收起；打开 = 46 行**，切换即时生效（`display()` 重画，localStorage 记住状态）。
+
+### 教训一：`offsetParent` 判断不了 `<details>` 里是否可见
+
+Chromium 对关闭的 `<details>` 用 `content-visibility: hidden`，子元素**仍保留 layout box**，所以 `el.offsetParent !== null`、`rect.height > 0` 都可能为真。第一版测量脚本因此报「45 行可见、折叠无效」，实际是测量口径错了。正确判据：
+
+```js
+const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.getBoundingClientRect().height > 0;
+```
+
+### 教训二：`sec(id)` 只认「当前 mount」
+
+`sub(id, title, desc, { fold: true })` 把 `mount` 指向折叠体，后续 `new Setting(sec(id))` 才会进折叠区；再调一次 `sub(id, "", "")` 就回到卡片层。★ 反例：`校对用的模型`、`自动转录时长上限` 原来写在 OCR 分组之后，所以落在 OCR 卡片里、收不进「校对细节」——必须**把代码挪到折叠区内**，不能指望顺序。
+
+### 教训三：测试桩没有 `settingEl`
+
+`new Setting(...).setName(...).addToggle(...).settingEl.addClass(...)` 在 `tests/settings-render.cjs` 的桩里炸了（桩只有 `controlEl`）。给行加 class 要写成 `(st.settingEl || st.controlEl)` 并判空。

@@ -1281,6 +1281,20 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       src.includes("/ inpNow) * 100"));
   }
 
+  /* ---------------- R33 设置页分层：高级总开关 + 低频折叠 ---------------- */
+  ok("R33 设置页有「显示高级选项」总开关（localStorage 记忆，不写进 settings）",
+    /const ADV_KEY = "vns-settings-advanced"/.test(src)
+    && /loadLocalStorage\(ADV_KEY\)/.test(src)
+    && /saveLocalStorage\(ADV_KEY, v\)/.test(src)
+    && /setName\("显示高级选项"\)/.test(src));
+  ok("R33 折叠区默认收起，总开关打开时一起展开",
+    /foldEl\.open = advOn\(\);/.test(src));
+  ok("R33 低频项收进折叠区（其他选项 / 连接细节 / 直连服务 / 校对细节）",
+    /sub\("note", "其他选项", "Canvas \/ 剪藏 \/ 翻译/.test(src)
+    && /sub\("api", "连接细节"/.test(src)
+    && /sub\("api", "直连模型服务（OpenAI 兼容）", "不用 magpie/.test(src)
+    && /sub\("asr", "校对细节"/.test(src));
+
   /* ---------------- R32 1.8.3：材料预算 + 提示词规则 ---------------- */
   {
     ok("R32 有材料预算函数与设置项（默认 26000）",

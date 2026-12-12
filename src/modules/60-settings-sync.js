@@ -133,6 +133,19 @@ display() {
     // 外部跳转（openSettingsTo）不再切分区，改为滚动定位（见 scrollToSection）。
 
     const body = containerEl.createDiv({ cls: "vns-set-body" });
+    // 高级选项总开关：默认只展开日常项，低频项都躺在 <details> 里。
+    // 存 localStorage 而不是 settings：它是「看的方式」，不是插件行为，换设备不该同步。
+    const ADV_KEY = "vns-settings-advanced";
+    const advOn = () => { try { return this.app.loadLocalStorage(ADV_KEY) === true; } catch (e) { return false; } };
+    const advMaster = new Setting(body).setName("显示高级选项")
+      .setDesc("默认只显示每天会动的十来项；打开后把校对、连接、阅读器、依赖路径这些低频设置一起展开")
+      .addToggle((t) => t.setValue(advOn()).onChange(async (v) => {
+        try { this.app.saveLocalStorage(ADV_KEY, v); } catch (e) { /* ignore */ }
+        this.display();
+      }));
+    // 测试桩没有 settingEl，只有 controlEl；这里两种都容错
+    const advRowEl = advMaster.settingEl || advMaster.controlEl;
+    if (advRowEl && typeof advRowEl.addClass === "function") advRowEl.addClass("vns-adv-master");
 
     // 说明文案全部保留（含路径、登录态这类「哪里找、什么状态」的信息）。
     // 旧的 KEEP_DESC + stripDescs() 曾把不含特定关键词的说明整块删掉，设置项因此失去解释。
@@ -204,6 +217,7 @@ display() {
       if (opts && opts.fold) {
         // 低频项收进卡内折叠区块：summary 行 = 向下箭头 + 标题，展开时箭头旋转
         const foldEl = host.createEl("details", { cls: "vns-set-fold" });
+        foldEl.open = advOn();
         const sum = foldEl.createEl("summary", { cls: "vns-set-fold-toggle" });
         // 箭头只留右侧一枚（CSS ::after），不在标题前再画一个
         sum.createSpan({ text: title || "更多" });
@@ -433,20 +447,23 @@ display() {
           });
       });
     noteModelRow = modelSetting("note", "深度笔记模型", "noteModel", "");
+    sub("note", "模型备选", "备用模型 / 省钱模型，不调就不用展开", { fold: true });
     fallbackRow = modelSetting("note", "备用模型", "fallbackModel", "");
-    syncNoteModels();
     const cheapRow = modelSetting("note", "省钱模型（分段提炼用）", "cheapModel", "分段提炼是最简单的活，可以换个便宜模型；留空 = 和深度笔记同一个");
+    syncNoteModels();
+    sub("note", "其他选项", "Canvas / 剪藏 / 翻译，不常用就不展开", { fold: true });
     toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
     toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat", "");
 
-    sub("note", "笔记内容", "");
-    toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript", "");
     let translateRow = null;
     const syncTranslate = () => { if (translateRow) hideWhen(translateRow, () => !!s.autoTranslate); };
     toggle("note", "自动翻译为中文", "autoTranslate", "", syncTranslate);
     translateRow = selectSetting("note", "翻译目标语言", "translateTo", "",
       WHISPER_LANGS.filter(([v]) => v));
     syncTranslate();
+
+    sub("note", "笔记内容", "");
+    toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript", "");
 
     // 两个 10 行提示词模板：低频，收进折叠区，别挡在常用项前面
     sub("note", "自定义提示词模板", "留空或改坏都回落到内置模板", { fold: true });
@@ -750,10 +767,15 @@ display() {
     let proofModelRow = null;
     const syncProof = () => { if (proofModelRow) hideWhen(proofModelRow, () => !!s.asrProofread); };
     toggle("asr", "转录后用模型校对错别字", "asrProofread", "", syncProof);
+    sub("asr", "校对细节", "校对范围、常驻进程，默认只校对拿不准的段落", { fold: true });
     toggle("asr", "校对全部段落", "asrProofreadAll",
       "默认只校对转录时拿不准的段（省 token）；打开后每一段都送模型校对");
     toggle("asr", "常驻转录进程（第二次起更快）", "asrWorker",
       "让 Whisper 模型留在内存里，之后每次生成少等 10–35 秒；代价是占 2–3 GB 显存，空闲 10 分钟自动退出");
+    proofModelRow = modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
+    syncProof();
+    text("asr", "自动转录时长上限（分钟）", "favAsrMaxMin",
+      "超过时长的视频不做自动转录（本地转录较慢）；GPU + large-v3 可放宽到 120", "30");
     sub("asr", "本地字幕 OCR", "不花 token 的抄字幕方式；装不上会自动退回视觉模型");
     toggle("asr", "字幕转写优先用本地 OCR", "localOcr",
       "本地读画面里的字幕文字，0 token、不联网；关掉则一律用视觉模型");
@@ -779,10 +801,6 @@ display() {
           new Notice(`安装失败：${(e && e.message) || e}`, 12000);
         } finally { try { n.hide(); } catch (e) { /* ignore */ } b.setDisabled(false); }
       }));
-    proofModelRow = modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
-    syncProof();
-    text("asr", "自动转录时长上限（分钟）", "favAsrMaxMin",
-      "超过时长的视频不做自动转录（本地转录较慢）；GPU + large-v3 可放宽到 120", "30");
     new Setting(sec("asr")).setName("测试本地转录").setDesc("检查 Python、faster-whisper 与 asr_bridge.py 是否就位")
       .addButton((b) => b.setButtonText("运行测试").onClick(async () => {
         b.setDisabled(true);
@@ -805,8 +823,10 @@ display() {
       .setDesc("")
       .addToggle((t) => t.setValue(!!s.magpieEnabled).onChange(async (v) => { s.magpieEnabled = v; await this.plugin.saveSettings(); this.display(); }));
     if (s.magpieEnabled) {
+      sub("api", "连接细节", "网关地址 / 直连服务密钥都在这里，配一次就不用再动", { fold: true });
       text("api", "magpie 地址", "magpieBaseUrl", "",
         "http://127.0.0.1:3425/v1");
+      sub("api", "", "");   // 回到卡片：模型与「测试连接」留在明面上
       // 模型选择：下拉列表 + 刷新按钮
       const modelSetting = new Setting(sec("api")).setName("magpie 模型").setDesc("");
       const select = modelSetting.controlEl.createEl("select", { cls: "dropdown vns-model-select" });
@@ -856,7 +876,7 @@ display() {
         finally { b.setDisabled(false); b.setButtonText("刷新"); }
       }));
     } else {
-      sub("api", "直连模型服务（OpenAI 兼容）", "");
+      sub("api", "直连模型服务（OpenAI 兼容）", "不用 magpie、直接填 base_url / key 时才需要", { fold: true });
       text("api", "Base URL", "llmBaseUrl", "", "https://api.deepseek.com/v1");
       secretSetting("api", "API Key", "llmApiKey", "");
       modelSetting("api", "对话模型", "llmModel", "");
