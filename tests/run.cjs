@@ -1359,6 +1359,13 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
 })().catch((e) => { console.error("异常：", e && e.stack ? e.stack : e); process.exit(2); });
+  /* ---------------- R38 术语表纠错（P1） ---------------- */
+  ok("R38 术语表纠错：本地替换，短词只认精确匹配", [
+    ["同长度近似写法才替换", () => src.includes("function fitGlossary(text, glossary)") && src.includes("const maxD = L <= 3 ? 0 : L <= 6 ? 1 : 2")],
+    ["术语表为空直接返回原文", () => src.includes("if (!src || !terms.length) return src")],
+    ["转录后按开关+术语表触发", () => src.includes("this.settings.termFix !== false && this.settings.asrGlossary")],
+    ["设置区有开关", () => src.includes('setName("转录后按术语表纠错")')],
+  ]);
   /* ---------------- R37 正文播放器交互（P4） ---------------- */
   ok("R37 正文播放器进度条可点可拖",
     /const seekTo = \(clientX\) => \{/.test(src)

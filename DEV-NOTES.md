@@ -1058,3 +1058,27 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 ### 教训
 - `playbackRate` 不是"设一次就永久"：`<video>` 换 `src` 后会回到 1，必须在 `loadedmetadata` 里再设一次。
 - 自绘进度条不要绑 `click` 再算位置：拖动时 `click` 只在松手时触发，拖拽中看不到反馈。
+
+---
+
+## 36. 术语表纠错（1.8.8，P1）
+
+**目标**：转录里专有名词经常错一两个字（Claude / Cluade / Olama），人工改很烦。做法是「本地替换」，不额外调模型、不加 token。
+
+**规则**（`src/modules/11-utils-small.js`：`glossaryTerms` / `editDistance` / `isAdjacentSwap` / `fitGlossary` / `correctTranscriptTerms`）：
+
+| 术语长度 | 允许偏差 | 说明 |
+| --- | --- | --- |
+| 2–3 字 | 0（精确） | 短词最容易误伤（我们↔你们、可以↔可信），宁可不改 |
+| 4–6 字 | 1 | 允许一个错字 / 增删一个字符 |
+| 7–12 字 | 2 | 长词更安全，容两处 |
+| > 12 字 | 不处理 | 一整句话不做模糊匹配 |
+
+额外：「相邻两字互换」单独算一个错字（`isAdjacentSwap`），因为 Levenshtein 会把 `Cluade → Claude` 算成距离 2，而直觉上就是一个错别字；不单独处理的话最常见的口误反而改不了。
+
+**接线**：`importFavItem` 的转录完成后（`// 单条生成 + 打开了「智能兜底」` 之前）执行；开关 `settings.termFix`（默认 true），术语表为空时直接跳过，老用户完全无感。
+
+**踩坑**：
+1. 第一次写成「只比对同长度窗口」，`Olama → Ollama`（少一个字母）永远匹配不上；改成对 `L`、`L±1` 三种窗口都试。
+2. 只做替换（不做增删）的版本能避免误伤，但修不了漏字的写法；最终方案是「4 字起允许增删，短词仍然精确」。
+3. 设置项第一次写成链式 `.addToggle(...)` 接在上一个 `new Setting(...)` 的 `addTextArea(...)` 后面，直接语法错误——Obsidian 的链式 API 是 `new Setting()` 起始的，每一项都要新起一行。

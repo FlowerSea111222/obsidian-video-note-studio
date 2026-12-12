@@ -7475,6 +7475,11 @@ class VideoNoteStudio extends Plugin {
       }
     }
 
+    // P1：术语表纠错（纯本地替换，不花 token；术语表为空时什么都不做）
+    if (transcript.length && this.settings.termFix !== false && this.settings.asrGlossary) {
+      try { transcript = correctTranscriptTerms(transcript, this.settings.asrGlossary); } catch (e) { console.debug("[vns] 术语纠错失败", e && e.message); }
+    }
+
     // 单条生成 + 打开了「智能兜底」：转录没拿到东西就改走画面笔记。
     // 批量默认不走这条（每条多探一次音轨、多抽几十帧，会明显变慢）
     if (!transcript.length && opts.smart === true && this.settings.favSmartRoute === true && !this.visionModelHint()) {
@@ -10274,6 +10279,7 @@ module.exports.__internals = {
   splitSections, splitSummary, dedupeSubtitleRows, summaryCacheKey,
   brightMaskXor, frameHash, frameHashDistance, hashString, transcriptLooksBad,
   pickRelevantTranscript, cleanSubtitleLine, mergeLines, fmtTime, slug, headingOf,
+  fitGlossary, correctTranscriptTerms, glossaryTerms,
   parseVtt,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),

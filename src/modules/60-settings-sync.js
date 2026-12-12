@@ -719,6 +719,9 @@ display() {
         new Setting(fold).setName("语音识别热词／术语表")
           .setDesc("用顿号隔开，作为 initial_prompt 提高专有名词准确率")
           .addTextArea((t) => { t.inputEl.rows = 2; t.inputEl.addClass("vns-prompt-area"); t.setValue(String(s.asrGlossary || "").replace(/\s*\n+\s*/g, "、")); t.onChange(async (v) => { s.asrGlossary = v; await this.plugin.saveSettings(); }); });
+        new Setting(fold).setName("转录后按术语表纠错")
+          .setDesc("本地替换差一两个字的写法（如 Cluade→Claude），不花 token；术语表为空时跳过")
+          .addToggle((t) => t.setValue(s.termFix !== false).onChange(async (v) => { s.termFix = v; await this.plugin.saveSettings(); }));
       },
       // Python 行：解释器路径
       python: (fold) => {

@@ -21,6 +21,114 @@ function isEncryptedSecret(value) {
   return typeof value === "string" && value.startsWith(SECRET_PREFIX);
 }
 
+/* ---------------- 术语表纠错（P1，本地替换，不花 token） ----------------
+ * 转录里的专有名词经常错一两个字（Claude→Cluade、Ollama→Olama）。
+ * 只做「同长度、纯替换」的近似匹配：不做增删，所以不会把「我们」改成「你们」；
+ * 短词（≤2 字）只认精确匹配，宁缺毋滥。
+ */
+
+/** 术语表按顿号/逗号/分号/换行拆开，去重、去空白、限条数 */
+function glossaryTerms(glossary) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of String(glossary || "").split(/[、，,;；\n]+/)) {
+    const t = raw.trim();
+    if (t.length < 2 || t.length > 20) continue;
+    const k = t.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+    if (out.length >= 80) break;
+  }
+  return out;
+}
+
+/** 编辑距离（允许增删改），超过 maxD 早早返回；只用于 4 字以上的术语 */
+function editDistance(a, b, maxD) {
+  const n = a.length;
+  const m = b.length;
+  if (Math.abs(n - m) > maxD) return maxD + 1;
+  let prev = new Array(m + 1);
+  for (let j = 0; j <= m; j += 1) prev[j] = j;
+  for (let i = 1; i <= n; i += 1) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= m; j += 1) {
+      const cost = a[i - 1].toLowerCase() === b[j - 1].toLowerCase() ? 0 : 1;
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      cur[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > maxD) return maxD + 1;
+    prev = cur;
+  }
+  return prev[m];
+}
+
+/** 只差一处「相邻两字互换」（Cluade / Claude）：编辑距离算 2，但直觉上就是一个错别字 */
+function isAdjacentSwap(a, b) {
+  if (a.length !== b.length) return false;
+  const diffs = [];
+  for (let i = 0; i < a.length; i += 1) if (a[i].toLowerCase() !== b[i].toLowerCase()) diffs.push(i);
+  if (diffs.length !== 2) return false;
+  const [i, j] = diffs;
+  if (j !== i + 1) return false;
+  return a[i].toLowerCase() === b[j].toLowerCase() && a[j].toLowerCase() === b[i].toLowerCase();
+}
+
+/** 把文本里与术语「差一两个字」的写法换成术语；glossary 为空时原样返回 */
+function fitGlossary(text, glossary) {
+  const src = String(text || "");
+  const terms = glossaryTerms(glossary);
+  if (!src || !terms.length) return src;
+  let out = src;
+  for (const term of terms) {
+    const L = term.length;
+    if (L > 12) continue;
+    // 短词最容易误伤（我们/你们、可以/可信），只认精确匹配；4 字起才允许差 1 个字，7 字起允许差 2 个
+    const maxD = L <= 3 ? 0 : L <= 6 ? 1 : 2;
+    if (!maxD) continue;
+    const lens = L >= 5 ? [L, L - 1, L + 1] : [L];
+    let res = "";
+    let i = 0;
+    while (i < out.length) {
+      let hit = false;
+      for (const len of lens) {
+        if (len < 2 || i + len > out.length) continue;
+        const win = out.slice(i, i + len);
+        if (win.toLowerCase() === term.toLowerCase()) {
+          res += term;
+          i += len;
+          hit = true;
+          break;
+        }
+        if (editDistance(win, term, maxD) <= maxD || isAdjacentSwap(win, term)) {
+          res += term;
+          i += len;
+          hit = true;
+          break;
+        }
+      }
+      if (hit) continue;
+      res += out[i];
+      i += 1;
+    }
+    out = res;
+  }
+  return out;
+}
+
+/** 逐段纠错：[时间戳, 文本] 数组；文本没变就返回原数组项 */
+function correctTranscriptTerms(segments, glossary) {
+  if (!Array.isArray(segments) || !glossary) return segments;
+  return segments.map((seg) => {
+    if (!Array.isArray(seg) || seg.length < 2) return seg;
+    const before = String(seg[1] || "");
+    const after = fitGlossary(before, glossary);
+    return after === before ? seg : [seg[0], after];
+  });
+}
+
 /** 笔记长度 → max_tokens。默认 standard 等于老版本写死的 6000，选别的才有差别 */
 function noteMaxTokens(settings) {
   const map = { short: 2500, standard: 6000, deep: 9000 };

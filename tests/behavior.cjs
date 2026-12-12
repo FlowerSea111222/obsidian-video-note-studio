@@ -378,3 +378,11 @@ it("budgetMaterial：非法预算回落到 26000，超小预算抬到 4000", () 
   for (const bad of [0, -5, "abc", null, undefined]) assert.ok(f(big, bad).text.length <= 26200, `预算 ${String(bad)} 没回落`);
   assert.ok(f(big, 10).text.length >= 3900, "预算 10 把材料裁没了");
 });
+
+it("术语表纠错：只替换同长度近似写法，短词不误伤", () => {
+  const f = has("fitGlossary");
+  assert.strictEqual(f("我用 Cluade 和 Olama 做本地部署", "Claude、Ollama"), "我用 Claude 和 Ollama 做本地部署");
+  assert.strictEqual(f("Claude 很好用", "Claude"), "Claude 很好用");
+  assert.strictEqual(f("我们走吧", "你们"), "我们走吧");
+  assert.strictEqual(f("保持原样", ""), "保持原样");
+});

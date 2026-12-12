@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS = {
   asrLanguage: "",
   asrDevice: "auto",
   asrGlossary: "",
+  termFix: true,   // 转录后按术语表做本地纠错（只改差一两个字的写法，不花 token）
   asrProofread: true,
   asrWorker: true,  // 常驻转录进程：模型只加载一次（占 2–3 GB 显存，空闲 10 分钟自动退出）
   localOcr: true,   // 字幕转写优先用本地 OCR（0 token）；装不上自动退回视觉模型
