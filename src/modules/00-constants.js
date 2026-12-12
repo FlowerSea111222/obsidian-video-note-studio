@@ -58,7 +58,8 @@ const DEFAULT_SETTINGS = {
   cheapModel: "",     // 省钱模型：分段提炼这类简单活走它（留空 = 和深度笔记同一个模型）
   noteMode: "auto",
   noteLen: "standard",   // 笔记长度：short 2500 / standard 6000 / deep 9000（只改 max_tokens 上限）
-  noteTemp: 0.25,        // 笔记温度：默认就是老版本写死的 0.25   // 生成方式：auto 自动判断 / transcript 总是转录 / visual 总是读画面
+  noteTemp: 0.25,
+  materialBudget: 26000,        // 笔记温度：默认就是老版本写死的 0.25   // 生成方式：auto 自动判断 / transcript 总是转录 / visual 总是读画面
   favSmartRoute: false, // 抖音收藏单条生成也走自动挑路（较慢，默认关）
   summaryCache: {},   // 摘要缓存 { key: { summary, at } }：同一视频重复生成笔记时直接复用
   deepNotes: true,

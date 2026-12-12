@@ -421,6 +421,17 @@ display() {
           .setDynamicTooltip()
           .onChange(async (v) => { s.noteTemp = Math.round(v * 100) / 100; await this.plugin.saveSettings(); });
       });
+    new Setting(sec("note")).setName("材料预算（字符）")
+      .setDesc("材料超过这个长度时：开头 30%、结尾 30% 全保留，中间均匀抽样，并插入「已省略」标记。默认 26000；0 或留空 = 用默认")
+      .addText((t) => {
+        t.setPlaceholder("26000")
+          .setValue(String(s.materialBudget || ""))
+          .onChange(async (v) => {
+            const n = Number(String(v).trim());
+            s.materialBudget = Number.isFinite(n) && n > 0 ? Math.max(4000, Math.min(200000, Math.round(n))) : 26000;
+            await this.plugin.saveSettings();
+          });
+      });
     noteModelRow = modelSetting("note", "深度笔记模型", "noteModel", "");
     fallbackRow = modelSetting("note", "备用模型", "fallbackModel", "");
     syncNoteModels();

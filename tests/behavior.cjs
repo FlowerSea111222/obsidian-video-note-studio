@@ -291,3 +291,31 @@ it("noteTemperature：默认 0.25，越界钳到 0/1", () => {
   assert.strictEqual(f({ noteTemp: -1 }), 0);
   assert.strictEqual(f({ noteTemp: "abc" }), 0.25);
 });
+
+/* ---------------- 1.8.3 材料预算 budgetMaterial ---------------- */
+it("budgetMaterial：没超预算时原样返回", () => {
+  const f = has("budgetMaterial");
+  assert.strictEqual(f("abc", 26000).text, "abc");
+  assert.strictEqual(f("abc", 26000).trimmed, false);
+});
+
+it("budgetMaterial：超预算时保头保尾、中段抽样并写省略标记", () => {
+  const f = has("budgetMaterial");
+  const head = "H".repeat(3000), tail = "T".repeat(3000);
+  const mid = Array.from({ length: 400 }, (_, i) => `第${i}段：${"中点内容。".repeat(20)}`).join("\n\n");
+  const t = head + "\n\n" + mid + "\n\n" + tail;
+  const r = f(t, 26000);
+  assert.strictEqual(r.trimmed, true);
+  assert.ok(r.text.includes("［已省略约"), "缺省略标记");
+  assert.ok(r.text.length <= 26000 + 200, `裁剪后仍过长：${r.text.length}`);
+  assert.ok(r.text.startsWith(head), "开头没保住");
+  assert.ok(r.text.endsWith(tail), "结尾没保住");
+  assert.ok(r.omitted > 1000, `省略字数太少：${r.omitted}`);
+});
+
+it("budgetMaterial：非法预算回落到 26000，超小预算抬到 4000", () => {
+  const f = has("budgetMaterial");
+  const big = "x".repeat(30000);
+  for (const bad of [0, -5, "abc", null, undefined]) assert.ok(f(big, bad).text.length <= 26200, `预算 ${String(bad)} 没回落`);
+  assert.ok(f(big, 10).text.length >= 3900, "预算 10 把材料裁没了");
+});

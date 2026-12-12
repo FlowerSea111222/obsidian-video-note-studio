@@ -7246,6 +7246,13 @@ class VideoNoteStudio extends Plugin {
    * 「默认收藏夹 / 未分类 / 全部收藏」→ 收件夹目录（默认 Clippings，可在设置里改）。
    * 设置里指定了父目录（favFolder）时，统一挂在它下面。
    */
+  /** 材料预算（字符）：超过就头尾各留 30%、中段均匀抽样 */
+  materialBudget() {
+    const n = Number(this.settings.materialBudget);
+    if (!Number.isFinite(n) || n <= 0) return 26000;
+    return Math.max(4000, Math.min(200000, Math.round(n)));
+  }
+
   favNoteDir(catName) {
     const parent = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
     const raw = String(catName || "").replace(/[\u0000-\u001f]/g, "").trim();
@@ -9269,7 +9276,10 @@ class VideoNoteStudio extends Plugin {
     opts = opts || {};
     const model = this.settings.noteModel || undefined;
     const sys = SYSTEM_NOTE;
-    const body = String(text || "");
+    const bodyRaw = String(text || "");
+    const cut = budgetMaterial(bodyRaw, this.materialBudget());
+    const body = cut.text;
+    if (cut.trimmed) console.info(`[vns] 材料超出预算（${bodyRaw.length} 字），已裁剪约 ${cut.omitted} 字，先保留头尾、中段抽样`);
     const withTs = !!opts.withTimestamps;
     // 文章笔记用自己那套模板，和视频笔记分开
     const isArticle = !!opts.article;
@@ -9316,7 +9326,7 @@ class VideoNoteStudio extends Plugin {
       const maps = got.filter(Boolean);
       material = maps.length ? maps.join("\n\n") : body.slice(0, 18000);
     } else {
-      material = body.slice(0, 20000);
+      material = body.slice(0, Math.max(20000, this.materialBudget()));
     }
 
     const defaultAsk = withTs ? DEFAULT_PROMPT_DEEP_TS : DEFAULT_PROMPT_DEEP_ARTICLE;
@@ -10189,7 +10199,7 @@ module.exports.__internals = {
   parseVtt,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
-  noteMaxTokens, noteTemperature,
+  noteMaxTokens, noteTemperature, budgetMaterial,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

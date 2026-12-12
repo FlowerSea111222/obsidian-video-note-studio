@@ -1264,10 +1264,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       /content: SYSTEM_NOTE_LIGHT/.test(src) && /const sys = SYSTEM_NOTE;/.test(src)
       && /content: SYSTEM_ASK/.test(src) && /content: SYSTEM_BOOK/.test(src));
     const h = (t) => require("node:crypto").createHash("sha256").update(t).digest("hex").slice(0, 16);
-    ok("[契约·结构] R28 模板文本与 1.7.5 完全一致（重构不改文案）",
-      h(data["deep-video"]) === "891a79cf55b2de51"
-      && h(data["deep-article"]) === "2a39f91bdfbfe197"
-      && h(data["system-note"]) === "72ae494a4e285ed0"
+    ok("[契约·结构] R28 模板文本与 1.8.3 一致（改文案必须显式改测试，防止手滑漂移）",
+      h(data["deep-video"]) === "96f9d73578546b72"
+      && h(data["deep-article"]) === "c3f404f43132283f"
+      && h(data["system-note"]) === "028d27f3c1078f4b"
       && h(data["system-note-light"]) === "253db7075ff5f6a2"
       && h(data["system-ask"]) === "caa94b233201df0b"
       && h(data["system-book"]) === "1dea95016996eb7f");
@@ -1279,6 +1279,22 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       src.includes("缓存命中 ${hitPct}%") && src.includes("cachedNow"));
     ok("[契约·结构] R30 缓存命中率来自实测的 cached token（不是猜的）",
       src.includes("/ inpNow) * 100"));
+  }
+
+  /* ---------------- R32 1.8.3：材料预算 + 提示词规则 ---------------- */
+  {
+    ok("R32 有材料预算函数与设置项（默认 26000）",
+      /function budgetMaterial\(text, budget\)/.test(src) && /materialBudget: 26000/.test(src)
+      && /materialBudget\(\) \{/.test(src));
+    ok("R32 深度笔记先按预算裁剪再分段（并打印省略字数）",
+      /const cut = budgetMaterial\(bodyRaw, this\.materialBudget\(\)\)/.test(src)
+      && /已裁剪约 \$\{cut\.omitted\} 字/.test(src));
+    ok("R32 设置页有材料预算输入框", /材料预算（字符）/.test(srcAll));
+    ok("R32 系统提示词：短句/禁套话/推断标「推测：」",
+      /不要「首先\/其次\/总的来说\/值得注意的是」这类过渡套话/.test(srcAll)
+      && /必须以「推测：」开头/.test(srcAll));
+    ok("R32 深度模板有「追问」小节与「按类型取重点」，并限制要点条数",
+      /## 追问/.test(srcAll) && /按视频类型取重点/.test(srcAll) && /宁少勿滥，最多 10 条/.test(srcAll));
   }
 
   /* ---------------- R31 1.8.2：长度三档 / 温度可调 / 缺小节补一次 ---------------- */
