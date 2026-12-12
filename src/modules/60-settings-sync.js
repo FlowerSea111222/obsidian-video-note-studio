@@ -393,6 +393,9 @@ display() {
       .setDesc("留空 = 跟随上面的收藏笔记目录")
       .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
         .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
+    new Setting(sec("note")).setName("链接即笔记")
+      .setDesc("正文里只有一条抖音链接时，打开这篇笔记就自动补成完整笔记（要点 + 逐字稿 + 内嵌播放器）")
+      .addToggle((t) => t.setValue(s.linkAutoFill !== false).onChange(async (v) => { s.linkAutoFill = v; await this.plugin.saveSettings(); }));
     // 「附件目录」已移除：封面走缓存目录（.vns/covers），生成笔记不再落附件
     new Setting(sec("note")).setName("缓存目录")
       .setDesc("收藏夹封面缓存放在这里；改了目录会重读索引")

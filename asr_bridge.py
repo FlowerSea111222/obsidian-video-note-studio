@@ -60,16 +60,22 @@ def download_audio(url, ytdlp, tmp, cookie=""):
 DIRECT_MEDIA_RE = re.compile(r"\.(mp4|m4a|mp3|webm|aac|m4s)(\?|$)", re.I)
 
 
-def download_direct(url, tmp, referer="https://www.douyin.com/"):
+def download_direct(url, tmp, referer="https://www.douyin.com/", cookie=""):
     import urllib.request
 
     out = tmp / "audio.mp4"
-    req = urllib.request.Request(url, headers={
+    # 抖音 CDN 的防盗链只认 Referer + 登录态 Cookie：缺 Cookie 时常见 403（和浏览器里能播不一致）
+    headers = {
         "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                        "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"),
         "Referer": referer or "https://www.douyin.com/",
         "Accept": "*/*",
-    })
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Accept-Encoding": "identity",
+    }
+    if cookie:
+        headers["Cookie"] = cookie
+    req = urllib.request.Request(url, headers=headers)
     log(f"$ GET {url[:120]}…")
     with urllib.request.urlopen(req, timeout=180) as resp, open(out, "wb") as f:
         shutil.copyfileobj(resp, f)
@@ -320,7 +326,7 @@ def transcribe_job(o, cache=None):
         if media_url and (DIRECT_MEDIA_RE.search(media_url) or "douyinvod" in media_url
                           or "bytecdn" in media_url):
             try:
-                audio = download_direct(media_url, tmp_path, referer)
+                audio = download_direct(media_url, tmp_path, referer, cookie)
             except Exception as exc:
                 log(f"[asr] 直链下载失败，回退 yt-dlp：{exc}")
                 audio = download_audio(url, ytdlp, tmp_path, cookie)

@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS = {
   asrLanguage: "",
   asrDevice: "auto",
   asrGlossary: "",
+  linkAutoFill: true,  // 正文只有一条抖音链接时，打开笔记自动生成内容
   termFix: true,   // 转录后按术语表做本地纠错（只改差一两个字的写法，不花 token）
   asrProofread: true,
   asrWorker: true,  // 常驻转录进程：模型只加载一次（占 2–3 GB 显存，空闲 10 分钟自动退出）
@@ -135,6 +136,7 @@ const HABIT_LABELS = {
   "habit-feedback": "写反馈邮件（附使用习惯）",
   "open-fav-hub": "打开我的收藏",
   "open-fav-gallery": "抖音收藏选片",
+  "fill-link-note": "链接笔记补内容",
   "open-bili-fav": "B站收藏选片",
   "upgrade-douyin-notes": "抖音笔记补播放器",
   "strip-douyin-titles": "抖音笔记去重复标题",

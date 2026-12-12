@@ -1359,6 +1359,13 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   console.log(`\n${pass} passed / ${fail} failed  (共 ${pass + fail} 项)`);
   if (fail) { console.log("失败项:\n" + failures.join("\n")); process.exit(1); }
 })().catch((e) => { console.error("异常：", e && e.stack ? e.stack : e); process.exit(2); });
+  /* ---------------- R39 链接即笔记 ---------------- */
+  ok("R39 只对「薄笔记」自动补内容", [
+    ["识别薄笔记与已有内容的笔记", () => src.includes("thinDouyinLinkId(raw)") && src.includes("lines.length <= 4 ? id : \"\"")],
+    ["打开笔记时自动触发（可关）", () => src.includes("this.settings.linkAutoFill !== false") && src.includes("this.fillNoteFromDouyinLink(file).catch")],
+    ["失败 10 分钟内不反复重试", () => src.includes("this._linkFillFailed[file.path] < 10 * 60 * 1000")],
+    ["有手动命令", () => src.includes('cmd("fill-link-note"')],
+  ]);
   /* ---------------- R38 术语表纠错（P1） ---------------- */
   ok("R38 术语表纠错：本地替换，短词只认精确匹配", [
     ["同长度近似写法才替换", () => src.includes("function fitGlossary(text, glossary)") && src.includes("const maxD = L <= 3 ? 0 : L <= 6 ? 1 : 2")],

@@ -1082,3 +1082,25 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 1. 第一次写成「只比对同长度窗口」，`Olama → Ollama`（少一个字母）永远匹配不上；改成对 `L`、`L±1` 三种窗口都试。
 2. 只做替换（不做增删）的版本能避免误伤，但修不了漏字的写法；最终方案是「4 字起允许增删，短词仍然精确」。
 3. 设置项第一次写成链式 `.addToggle(...)` 接在上一个 `new Setting(...)` 的 `addTextArea(...)` 后面，直接语法错误——Obsidian 的链式 API 是 `new Setting()` 起始的，每一项都要新起一行。
+
+---
+
+## 37. 链接即笔记（1.8.9）
+
+**需求**：把抖音视频链接粘进笔记，打开这篇笔记就应该变成「有内容」的笔记，而不是只有一行链接。
+
+**规则**（`src/main.js`：`thinDouyinLinkId` / `transcriptForDouyin` / `fillNoteFromDouyinLink`；纯函数在 `src/modules/11-utils-small.js`）：
+
+| 判断 | 规则 |
+| --- | --- |
+| 认链接 | `douyin.com/video/<15–25 位数字>` 与 `douyin.com/share/video/<id>` |
+| 薄笔记 | 去掉标题行后 ≤ 4 行，且没有 `## 要点/章节/关键概念/金句/逐字稿/文案`，也没有已填内容的播放器块 |
+| 已有内容 | 一律不碰（避免覆盖手写内容） |
+| 失败节流 | 按文件路径记 10 分钟，避免每次打开都重试报错 |
+
+**流程**：`ensureHiddenWv` → `fetchDouyinDetails` 取详情 → `transcriptForDouyin`（本地转录，失败重新解析直链再试候选）→ 术语纠错（若填了术语表）→ `summarize`（有模型才有要点）→ `buildFavNote` 生成属性+正文 → `mergeNoteFrontmatter` 合并（保留 title/created 等原有属性）→ 写回笔记 → `savePanelData`（播放器下面的面板读它）。
+
+**踩坑**：
+1. 自动执行必须幂等：`file-open` 400ms 防抖里同时跑「自动开播放器」和「补内容」，两个都用 `this._linkFillPath` / 定时器互斥，否则切换笔记时同一篇会被补两遍。
+2. 覆盖风险最大的不是转录失败，而是用户其实已经写过内容——所以判断顺序是「先看有没有内容，再看有没有链接」。
+3. 抖音短链（`v.douyin.com/xxx`）这条路径没做：短链需要先请求一次跳转，留在「贴链接生成笔记」命令里处理，避免打开笔记时还要发网络请求解析。

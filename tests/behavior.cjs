@@ -386,3 +386,25 @@ it("术语表纠错：只替换同长度近似写法，短词不误伤", () => {
   assert.strictEqual(f("我们走吧", "你们"), "我们走吧");
   assert.strictEqual(f("保持原样", ""), "保持原样");
 });
+
+it("链接即笔记：认链接 / 拆属性区 / 合并属性", () => {
+  const id = has("douyinIdFromText");
+  assert.strictEqual(id("看这个 https://www.douyin.com/video/7714723097256971563 不错"), "7714723097256971563");
+  assert.strictEqual(id("https://www.douyin.com/share/video/7714723097256971563?x=1"), "7714723097256971563");
+  assert.strictEqual(id("没有链接"), "");
+
+  const split = has("splitNoteFile");
+  const a = split("---\ntitle: 甲\n---\n\nhttps://www.douyin.com/video/7714723097256971563\n");
+  assert.strictEqual(a.fm, "---\ntitle: 甲\n---");
+  assert.strictEqual(a.body.trim(), "https://www.douyin.com/video/7714723097256971563");
+  assert.strictEqual(split("只有正文").fm, "");
+
+  const merge = has("mergeNoteFrontmatter");
+  const cur = "---\ntitle: 甲\ncreated: 2026-01-01\n---";
+  const gen = "---\ndouyin_id: \"7\"\nsource: \"https://www.douyin.com/video/7\"\nauthor: \"乙\"\ntags:\n  - douyin\n  - ai\n---";
+  const out = merge(cur, gen);
+  assert.ok(out.includes("title: 甲") && out.includes("created: 2026-01-01"), "原属性应保留");
+  assert.ok(out.includes('douyin_id: "7"') && out.includes('author: "乙"') && out.includes("  - ai"), "缺的属性应补上");
+  assert.strictEqual(merge("", gen), gen);
+});
+

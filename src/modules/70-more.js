@@ -10,6 +10,7 @@ const VNS_MORE_GROUPS = [
     items: [
       { label: "贴链接生成", cmd: "import-link", primary: true, hint: "粘贴抖音 / B站 链接，直接生成笔记" },
       { label: "从剪贴板生成", cmd: "import-clipboard" },
+      { label: "把当前笔记里的链接生成内容", cmd: "fill-link-note", hint: "笔记里只贴了一条抖音链接时，打开就自动补" },
       { label: "我的收藏（选片）", cmd: "open-fav-hub", primary: true, hint: "按收藏夹挑视频，自己选要生成哪些" },
       { label: "打开播放器", cmd: "open-player" },
     ],

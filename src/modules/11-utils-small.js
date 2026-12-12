@@ -129,6 +129,47 @@ function correctTranscriptTerms(segments, glossary) {
   });
 }
 
+/* ---------------- 「链接即笔记」用到的几个纯函数 ---------------- */
+
+/** 从一段文字里找抖音视频 id（www.douyin.com/video/<id>、douyin.com/share/video/<id>） */
+function douyinIdFromText(text) {
+  const m = String(text || "").match(/douyin\.com\/(?:share\/)?video\/(\d{15,25})/);
+  return m ? m[1] : "";
+}
+
+/** 把笔记拆成「属性区 + 正文」；没有属性区时 fm 为空串 */
+function splitNoteFile(raw) {
+  const text = String(raw || "");
+  if (!text.startsWith("---")) return { fm: "", body: text };
+  const end = text.indexOf("\n---", 3);
+  if (end < 0) return { fm: "", body: text };
+  const after = text.indexOf("\n", end + 4);
+  return {
+    fm: text.slice(0, after < 0 ? text.length : after).trimEnd(),
+    body: after < 0 ? "" : text.slice(after + 1),
+  };
+}
+
+/** 保留原笔记的属性（title/created 等），把生成结果里有、原笔记没有的键补进去 */
+function mergeNoteFrontmatter(cur, gen) {
+  if (!cur) return gen;
+  const has = (k) => new RegExp("^" + k + ":", "m").test(cur);
+  const extra = [];
+  for (const key of ["douyin_id", "source", "author"]) {
+    if (has(key)) continue;
+    const line = (String(gen).match(new RegExp("^" + key + ":.*$", "m")) || [])[0];
+    if (line) extra.push(line);
+  }
+  if (!has("tags")) {
+    const tags = String(gen).match(/^tags:\n(?:  - .*\n?)+/m);
+    if (tags) extra.push(tags[0].trimEnd());
+  }
+  if (!extra.length) return cur;
+  const idx = cur.lastIndexOf("\n---");
+  if (idx < 0) return cur + "\n" + extra.join("\n");
+  return cur.slice(0, idx) + "\n" + extra.join("\n") + cur.slice(idx);
+}
+
 /** 笔记长度 → max_tokens。默认 standard 等于老版本写死的 6000，选别的才有差别 */
 function noteMaxTokens(settings) {
   const map = { short: 2500, standard: 6000, deep: 9000 };
