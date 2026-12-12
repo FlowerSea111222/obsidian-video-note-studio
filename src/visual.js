@@ -20,74 +20,7 @@ module.exports = function build(h) {
   const isLocalMedia = (src) => !!src && !/^https?:\/\//i.test(src) && nodeFs.existsSync(src);
   // 批量只对「本地文件」和「本机代理流」开放（远端直链顺序读会整段下载，得不偿失）
   const batchableSource = (src) => isLocalMedia(src) || /^http:\/\/127\.0\.0\.1:/i.test(String(src || ""));
-  /** 画面笔记的用量确认框：按这个来 / 帧数减半 / 取消 */
-  class VisualNoteCostModal extends Modal {
-    constructor(app, plan, done) {
-      super(app);
-      this.plan = plan;
-      this.done = done;
-      this._answered = false;
-    }
-    onOpen() {
-      try { this.titleEl.setText("画面笔记：先看一下用量"); } catch (e) { /* ignore */ }
-      const c = this.contentEl;
-      c.addClass("vns-visual-cost");
-      const p = this.plan;
-      c.createEl("p", { text: `要读 ${p.frames} 帧画面（${p.width} 宽），预计消耗：` });
-      const ul = c.createEl("ul", { cls: "vns-visual-cost-list" });
-      ul.createEl("li", { text: `输入约 ${p.inTok.toLocaleString()} token（每帧约 ${p.per}）` });
-      ul.createEl("li", { text: `输出约 ${p.outTok.toLocaleString()} token` });
-      ul.createEl("li", { cls: "vns-visual-cost-total", text: `合计约 ${p.total.toLocaleString()} token` });
-      c.createEl("p", {
-        cls: "vns-visual-cost-note",
-        text: "同一视频重复生成会再花一次；帧数减半大约省一半。不想每次问：设置 → 画面笔记先报用量。",
-      });
-      const row = c.createDiv({ cls: "vns-visual-cost-btns" });
-      const answer = (label, cta, value) => {
-        const btn = row.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
-        btn.onclick = () => { this._answered = true; this.close(); this.done(value); };
-      };
-      const half = Math.max(3, Math.round(p.frames / 2));
-      answer("按这个来", true, { go: true, frames: p.frames });
-      answer(`帧数减半（${half} 帧）`, false, { go: true, frames: half });
-      answer("取消", false, { go: false, frames: p.frames });
-    }
-    onClose() {
-      this.contentEl.empty();
-      if (!this._answered) this.done({ go: false, frames: this.plan.frames });
-    }
-  }
-
   return {
-  /** 画面笔记读多少帧：按片长自适应（960 宽实测一帧约 700 输入 token，60 帧≈5 万） */
-  visualFrameBudget(dur) {
-    const d = Number(dur) || 0;
-    if (!d) return 30;
-    if (d <= 180) return 18;
-    if (d <= 600) return 30;
-    if (d <= 1800) return 45;
-    return 60;
-  },
-
-  /** 用量预估：口径是实测（960 宽 827 token/帧含提示词，1280 宽 1323） */
-  visualCostEstimate(frames, width) {
-    const n = Math.max(1, Math.round(Number(frames) || 1));
-    const w = Number(width) || 960;
-    const per = w >= 1200 ? 1200 : 700;
-    return { frames: n, width: w, per, inTok: n * (per + 120), outTok: n * 260, total: n * (per + 380) };
-  },
-
-  /** 花钱的事先问一句：返回 { go, frames } */
-  async confirmVisualBudget(plan, opts) {
-    if (opts && opts.noConfirm) return { go: true, frames: plan.frames };
-    if (this.settings.visualConfirm === false) return { go: true, frames: plan.frames };
-    return new Promise((resolve) => {
-      let done = false;
-      const fin = (v) => { if (!done) { done = true; resolve(v); } };
-      try { new VisualNoteCostModal(this.app, plan, fin).open(); } catch (e) { fin({ go: true, frames: plan.frames }); }
-    });
-  },
-
   /** 把一帧 PNG 存进库内，返回相对路径（供笔记里 ![[...]] 引用） */
   async saveFrameImage(link, t, dataUrl) {
     const b64 = String(dataUrl || "").split(",")[1] || "";
@@ -116,25 +49,15 @@ module.exports = function build(h) {
   },
 
   /** 抽 3 帧底部画面，看有没有字幕文字（判「字幕烧在画面里」用）。
-   *  优先本地 OCR（0 token）；装不上或读不出来才用视觉模型 */
+   *  只认本地 OCR（0 token）：装不上或读不到就当「没有字幕」，绝不按帧计费。 */
   async probeBurnedSubtitles(src, dur) {
     const total = Number(dur) || 0;
     if (!total) return false;
-    const frameOpts = { maxFrames: 3, cropBottom: 0.24, width: 1280, step: Math.max(1, total / 4) };
-    if (this.settings.localOcr !== false && await this.localOcrReady()) {
-      try {
-        const rows = await this.ocrSubtitleFrames(src, total, frameOpts, null);
-        return rows.length > 0;
-      } catch (e) { /* 落到视觉模型 */ }
-    }
-    if (!this.visualModelName()) return false;
+    if (this.settings.localOcr === false) return false;
+    if (!(await this.localOcrReady().catch(() => false))) return false;
     try {
-      const frames = await this.extractKeyFrames(src, total, frameOpts);
-      let hit = 0;
-      for (const fr of frames.slice(0, 3)) {
-        try { if (cleanSubtitleLine(await this.readSubtitleFrame(fr.b64, fr.t))) hit += 1; } catch (e) { /* 单帧失败不算 */ }
-      }
-      return hit > 0;
+      const rows = await this.ocrSubtitleFrames(src, total, { maxFrames: 3, cropBottom: 0.24, width: 1280, step: Math.max(1, total / 4) }, null);
+      return rows.length > 0;
     } catch (e) {
       return false;
     }
@@ -251,7 +174,7 @@ module.exports = function build(h) {
           continue;
         }
         if (!nodeFs.existsSync(png)) continue;
-        // 字幕模式：8×8 哈希分不清字幕，改比「亮字掩码」——同一句字幕的帧直接跳过，不送视觉模型
+        // 字幕模式：8×8 哈希分不清字幕，改比「亮字掩码」——同一句字幕的帧直接跳过，不重复 OCR
         if (opts.dedupe !== false && crop > 0) {
           try {
             const g = await runProcessBinary("ffmpeg", ["-v", "error", "-i", png, "-vf", "scale=320:-2",
@@ -467,42 +390,10 @@ module.exports = function build(h) {
     return frames;
   },
 
-  /** 视觉模型读一帧：只让它抄画面里真实出现的东西，不让它推测画面外内容 */
-  async describeFrame(b64, t, idx, total) {
-    const model = this.visualModelName();
-    if (!model) throw new Error("先设置视觉模型（设置 → 模型 API → 视觉模型）");
-    const ask = `这是视频第 ${idx + 1}/${total} 个关键画面（${fmtTime(t)}）。用两行格式输出：\n`
-      + "第一行：一句话标题（这一页在讲什么）\n"
-      + "第二行起：把画面里出现的标题/要点/表格文字原样抄下来，一行一条（没有文字就写一句客观描述）。\n"
-      + "只写画面里真实出现的内容，不要推测、不要补充背景知识。";
-    const text = await chat(this.settings, [{
-      role: "user",
-      content: [
-        { type: "text", text: ask },
-        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
-      ],
-    }], { model, maxTokens: 500, timeoutMs: 90000, temperature: 0.1, tag: "画面笔记" });
-    return String(text || "").trim();
-  },
-
-  /** 字幕模式：只读画面底部那条字幕，原样抄下来 */
-  async readSubtitleFrame(b64, t) {
-    const model = this.visualModelName();
-    if (!model) throw new Error("先设置视觉模型（设置 → 模型 API → 视觉模型）");
-    const text = await chat(this.settings, [{
-      role: "user",
-      content: [
-        { type: "text", text: `这是视频 ${fmtTime(t)} 处的画面（已裁到字幕区）。只做一件事：把画面里的字幕文字原样抄下来，一行一条；`
-          + "没有字幕就只输出一个减号 -。不要描述画面、不要翻译、不要补字。" },
-        { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
-      ],
-    }], { model, maxTokens: 200, timeoutMs: 60000, temperature: 0, tag: "字幕转写" });
-    return String(text || "").trim();
-  },
-
   /**
-   * 字幕转写（方案 2）：画面里烧着字幕的视频，逐秒取底部字幕区 → 视觉模型抄字 →
+   * 字幕转写（方案 2）：画面里烧着字幕的视频，逐秒取底部字幕区 → 本地 OCR 抄字 →
    * 去掉重复行 → 得到带时间戳的「伪逐字稿」，之后走的就是现有笔记管线。
+   * 只认本地 OCR（0 token）：装不上 / 抄不到就报错，不再走视觉模型。
    */
   async generateSubtitleNote(link, opts) {
     opts = opts || {};
@@ -519,7 +410,7 @@ module.exports = function build(h) {
     const stepSec = Math.max(wantStep, dur / maxFrames);
     const report = this.progressReporter(opts);
 
-    // ① 先试本地 OCR：0 token、不联网，装得上就不必用视觉模型
+    // ① 本地 OCR：0 token、不联网；没装就没法抄字幕
     let rows = [];
     const frameOpts = { step: stepSec, maxFrames, cropBottom: 0.24, width: 1280 };
     if (this.settings.localOcr !== false && await this.localOcrReady()) {
@@ -529,38 +420,15 @@ module.exports = function build(h) {
         rows = dedupeSubtitleRows(await this.ocrSubtitleFrames(src, dur, frameOpts, report));
         console.debug(`[vns] 本地 OCR 抄到 ${rows.length} 行`);
       } catch (e) {
-        console.debug("[vns] 本地 OCR 失败，改走视觉模型", (e && e.message) || e);
+        console.debug("[vns] 本地 OCR 失败，按「没读到字幕」处理", (e && e.message) || e);
         rows = [];
       }
     }
 
-    // ② 本地 OCR 不可用 / 抄不到东西 → 视觉模型
+    // ② 只认本地 OCR：画面里没字就不生成（不调用视觉模型，避免按帧计费）
     if (rows.length < 3) {
-      const vHint = this.visionModelHint();
-      if (vHint) throw new Error(vHint);
-      // 本地 OCR 没抄到时才动用视觉模型：这是全插件最贵的一条路（每帧一图），先报用量再跑
-      const plan = this.visualCostEstimate(maxFrames, 1280);
-      const decision = await this.confirmVisualBudget(plan, opts);
-      if (!decision.go) throw new Error("已取消（字幕转写没有跑，不产生费用）");
-      report({ stage: "抽字幕帧", done: 0, total: 0 });
-      new Notice(`正在抽字幕帧（每 ${stepSec.toFixed(1)}s 一帧，约 ${maxFrames} 帧）…`, 5000);
-      // 抽帧时就按「亮字掩码」去掉同一句字幕的重复帧，只把字幕变了的帧交给视觉模型
-      const frames = await this.extractKeyFrames(src, dur, frameOpts);
-      if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
-      new Notice(`字幕条 ${frames.length} 帧（已去掉重复画面），开始抄字…`, 5000);
-      let done = 0;
-      const tasks = frames.map((fr, i) => async () => {
-        let line = "";
-        try { line = cleanSubtitleLine(await this.readSubtitleFrame(fr.b64, fr.t)); } catch (e) { line = ""; }
-        done += 1;
-        report({ stage: "抄字幕", done, total: frames.length });
-        return { t: fr.t, line, i };
-      });
-      const got = await mapLimit(tasks, 2, (fn) => fn());
-      rows = dedupeSubtitleRows(got.sort((a, b) => a.t - b.t).map((x) => [x.t, x.line]));
-      if (!rows.length) throw new Error("画面里没读到可用字幕（本地 OCR 与视觉模型都没读到）");
+      throw new Error(`画面里只读到 ${rows.length} 行字幕，够不成一篇笔记（只读画面文字，不调用视觉模型）`);
     }
-    if (rows.length < 3) throw new Error(`画面里只读到 ${rows.length} 行字幕，够不成一篇笔记`);
     const transcript = rows;
     const meta = {
       title: this.visualNoteTitle(link, rows.map((r) => ({ t: r[0], text: r[1] }))),
@@ -641,153 +509,43 @@ module.exports = function build(h) {
   },
 
   /**
-   * 画面笔记：抽关键帧 → 视觉模型逐页读 → 合成笔记。
-   * 入口是命令面板的「用画面生成笔记」；播放器打开着的视频优先用它自己的源。
+   * 读画面文字（本地 OCR，0 token）：PPT / 代码 / 截图 / 大字画面直接成笔记。
+   * 本轮起不再调用视觉模型：按帧计费、信息密度还低，读不到字就直说，不花钱。
+   * 入口是命令面板的「读画面文字」；播放器打开着的视频优先用它自己的源。
    */
   async generateVisualNote(link, opts) {
     opts = opts || {};
     if (!link) throw new Error("先加载一个视频");
+    if (this.settings.localOcr === false) {
+      throw new Error("本地 OCR 被关掉了：设置 → 转录与环境 → 画面文字（OCR）里打开它");
+    }
     const src = await this.visualMediaSource(link);
     if (!src) throw new Error("拿不到视频源：先用播放器打开它，或改成「本地文件」");
     const dur = Number(link.duration) || await this.probeMediaDuration(src);
-    // ② 图片 token 跟分辨率走：默认 960 宽（比 1280 约省 40%）；字小的页面用 opts.width 传 1280
-    const width = Math.max(480, Math.min(1920, Number(opts.width) || Number(this.settings.visualFrameWidth) || 960));
-    const report0 = this.progressReporter(opts);
-
-    // ① 先用本地 OCR 读画面文字（0 token）：PPT / 代码 / 截图 / 带字画面够用就不必请视觉模型
-    if (this.settings.visualOcrFirst !== false && this.settings.localOcr !== false) {
-      try {
-        if (await this.localOcrReady()) {
-          const frames0 = await this.sceneChangeTimes(src, dur, Math.max(6, Math.min(60, Number(this.settings.visualOcrFrames) || 24)));
-          const probe = frames0.length
-            ? await this.extractFramesAtTimes(src, frames0, { width: 1280, pathsOnly: true })
-            : [];
-          if (probe.length) {
-            new Notice(`先用本地 OCR 读 ${probe.length} 帧画面文字（不花 token）…`, 5000);
-            let rows0 = [];
-            try {
-              rows0 = await this.ocrFrameTimeline(probe, report0);
-            } finally {
-              try { nodeFs.rmSync(nodePath.dirname(probe[0].path), { recursive: true, force: true }); } catch (e) { /* ignore */ }
-            }
-            const chars = rows0.reduce((n, r) => n + String(r[1] || "").length, 0);
-            // 行数少或总字数少，说明画面里没多少字（人像/风景），交给视觉模型
-            if (rows0.length >= 3 && chars >= 120) {
-              return await this.finishFrameTextNote(link, opts, rows0, width);
-            }
-            console.debug(`[vns] 画面文字只读到 ${rows0.length} 行 / ${chars} 字，改走视觉模型`);
-          }
-        }
-      } catch (e) {
-        console.debug("[vns] 本地 OCR 读画面失败，改走视觉模型", (e && e.message) || e);
-      }
+    if (!dur) throw new Error("拿不到时长，读画面文字需要时长才能抽帧");
+    if (!(await this.localOcrReady().catch(() => false))) {
+      throw new Error("本地 OCR 没就绪：设置 → 转录与环境 → 画面文字（OCR）里装一下（约 60–80 MB，之后不花 token）");
     }
-    // 走到这里说明画面文字不够用，只能请视觉模型。
-    // 视觉模型是付费项：开关没打开就明确告诉用户「在哪开、要花多少」，不要默默就花钱
-    if (this.settings.visualNoteEnabled !== true) {
-      throw new Error("视觉模型读画面未启用（也会产生费用），所以没有继续。"
-        + "需要的话去 设置 → 画面笔记 → 打开「启用视觉模型读画面」；"
-        + "只想读画面上的字，用本地 OCR 那条路（免费）。");
-    }
-    const vHint = this.visionModelHint();
-    if (vHint) throw new Error(vHint);
-    if (!this.hasLlm()) throw new Error("先配好模型（magpie 路由或 API Key）");
-    // 帧数按片长自适应（1.8.11）：3 分钟内 18 帧、10 分钟 30、30 分钟 45、更长 60，仍受设置上限约束
-    const cap = Math.max(3, Math.min(120, Number(this.settings.visualMaxFrames) || 60));
-    const budget = Math.max(3, Math.min(cap, Number(opts.maxFrames) || this.visualFrameBudget(dur)));
-    const plan = this.visualCostEstimate(budget, width);
-    const decision = await this.confirmVisualBudget(plan, opts);
-    if (!decision.go) throw new Error("已取消（画面笔记没有跑，不产生费用）");
-    const limit = Math.max(3, Math.min(cap, Number(decision.frames) || budget));
     const report = this.progressReporter(opts);
-    report({ stage: "抽关键帧", done: 0, total: 0 });
-    const est = this.visualCostEstimate(limit, width);
-    new Notice(`正在抽关键帧（${limit} 帧，${width} 宽，预计约 ${est.total.toLocaleString()} token）…`, 5000);
-    // 变化点抽帧（1.8.12）：同样 30 帧，优先取「画面真的变了」的时刻，覆盖比均匀采样全
-    const times = await this.sceneChangeTimes(src, dur, limit);
+    const want = Math.max(6, Math.min(60, Number(this.settings.visualOcrFrames) || 24));
+    const times = await this.sceneChangeTimes(src, dur, want);
     const frames = times.length
-      ? await this.extractFramesAtTimes(src, times, { width })
-      : await this.extractKeyFrames(src, dur, { maxFrames: limit, width });
+      ? await this.extractFramesAtTimes(src, times, { width: 1280, pathsOnly: true })
+      : [];
     if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
-
-    // 截图落库并在笔记里引用；最多放 N 张，避免笔记变成图库
-    const imgLimit = Math.max(0, Math.min(24, Number(this.settings.visualNoteImages) || 12));
-    const picks = new Set();
-    if (imgLimit > 0 && frames.length) {
-      for (let k = 0; k < Math.min(imgLimit, frames.length); k += 1) {
-        picks.add(imgLimit === 1 ? 0 : Math.round((k * (frames.length - 1)) / (Math.min(imgLimit, frames.length) - 1)));
-      }
-    }
-
-    const rows = new Array(frames.length);
-    let done = 0;
-    await mapLimit(frames, 2, async (fr, i) => {
-      let text = "";
-      try {
-        text = await this.describeFrame(fr.b64, fr.t, i, frames.length);
-      } catch (e) {
-        text = `（第 ${i + 1} 页读取失败：${(e && e.message) || e}）`;
-      }
-      // 只有要落库的那几张才留 base64，其余读完就丢（240 帧全留约 12–30 MB）
-      rows[i] = { t: fr.t, text, b64: picks.has(i) ? fr.b64 : "" };
-      frames[i] = null;
-      done += 1;
-      report({ stage: "读画面", done, total: frames.length });
-    });
-
-    let savedImgs = 0;
-    let imgErr = "";
-    for (const i of picks) {
-      try {
-        rows[i].img = await this.saveFrameImage(link, rows[i].t, `data:image/png;base64,${rows[i].b64}`);
-        rows[i].b64 = "";
-        savedImgs += 1;
-      } catch (e) {
-        if (!imgErr) imgErr = (e && e.message) || String(e);   // 图存不下不影响正文，但要说清为什么
-      }
-    }
-    if (picks.size && !savedImgs) {
-      // 一张都没存下：把 saveFrameImage 里顺手建出来的空 _frames 删掉，别在库里留个没用过的目录
-      try {
-        const adapter = this.app.vault.adapter;
-        const dir = normalizePath(`${String(this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"}/_frames`);
-        const listed = await adapter.list(dir);
-        if (!(listed.files || []).length && !(listed.folders || []).length) await adapter.rmdir(dir, false);
-      } catch (e) { /* 删不掉就算了，不影响笔记 */ }
-      new Notice(`截图没能存进库里（${imgErr || "未知原因"}），这篇笔记里只有文字`, 8000);
-    }
-
-    const material = rows.map((r) => `[${fmtTime(r.t)}] ${String(r.text).replace(/\r?\n/g, " / ")}`).join("\n");
-    let summary = "";
+    let rows = [];
+    new Notice(`正在用本地 OCR 读 ${frames.length} 帧画面文字（不花 token）…`, 5000);
     try {
-      report({ stage: "写成笔记", done: 0, total: 0 });
-      summary = await this.summarize({ title: link.title || "视频", author: link.author || "" }, material, { withTimestamps: true, onProgress: report });
-    } catch (e) {
-      summary = `> 画面笔记合成失败：${(e && e.message) || e}`;
+      rows = await this.ocrFrameTimeline(frames, report);
+    } finally {
+      try { nodeFs.rmSync(nodePath.dirname(frames[0].path), { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }
-    const meta = {
-      title: this.visualNoteTitle(link, rows),
-      author: link.author || "",
-      description: link.description || "",
-    };
-    const md = this.buildNote(link, meta, {
-      summary,
-      frames: rows.map((r) => ({ t: r.t, brief: String(r.text || "").split(/\r?\n/)[0], img: r.img })),
-    });
-    const targetDir = normalizePath(
-      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
-    );
-    await ensureFolder(this.app, targetDir);
-    const path = uniquePath(this.app, targetDir, slug(meta.title));
-    const file = await this.app.vault.create(path, md);
-    this.rememberNote(link.url, path);
-    await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript: [], source: "画面识别" });
-    if (opts.player instanceof VideoPlayerView) {
-      opts.player.notePath = path;
-      opts.player.loadSummaryPanel().catch(() => {});
+    const chars = rows.reduce((n, r) => n + String(r[1] || "").length, 0);
+    if (rows.length < 3 || chars < 120) {
+      throw new Error(`画面里只读到 ${rows.length} 行 / ${chars} 字，够不成一篇笔记。`
+        + "纯画面又没字的视频不做笔记；有对白的请用「总是转录」或等平台字幕");
     }
-    new Notice(`已生成画面笔记：${path}`, 6000);
-    return file;
+    return this.finishFrameTextNote(link, opts, rows, 1280);
   }
   };
 };

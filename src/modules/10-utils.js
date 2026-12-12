@@ -538,10 +538,7 @@ function decryptSecret(enc) {
 
 function renderEnvPanel(plugin, host, foldContent) {
   const card = host.createDiv({ cls: "vns-env" });
-  card.createDiv({
-    cls: "vns-env-intro",
-    text: "这些是「可选增强」：播放、贴链接生成笔记、PDF 阅读、收藏夹（登录后）都不需要额外安装任何东西。缺哪个点后面的按钮补哪个。",
-  });
+  // 「可选增强」说明段已删（用户要求）：行内状态文字已经足够，弹窗里的引导文案仍在
   const listEl = card.createDiv({ cls: "vns-env-list" });
   const statusEl = card.createDiv({ cls: "vns-env-status", text: "检测中…" });
   // 本次窗口会话内的失败记录：装坏了的行显示「下载失败」，重新检测成功后自然消失
@@ -763,7 +760,9 @@ function summaryCacheKey(settings, meta, body, opts) {
   const custom = String((opts && opts.article ? settings.promptDeepArticle : settings.promptDeep) || "").trim();
   // deepNotes 关掉后走的是简版模板，结果和深度笔记完全不同，必须算进 key
   const deep = settings.deepNotes !== false ? 1 : 0;
-  return hashString(JSON.stringify([tpl, model, cheapModel(settings, ""), custom, deep, meta && meta.title, opts && opts.withTimestamps ? 1 : 0, body.length, body]));
+  // 自动标签也会改变输出（多一节「## 标签」），开关必须进 key，否则关掉后还吃老缓存
+  const tags = settings.autoTags !== false ? 1 : 0;
+  return hashString(JSON.stringify([tpl, model, cheapModel(settings, ""), custom, deep, tags, meta && meta.title, opts && opts.withTimestamps ? 1 : 0, body.length, body]));
 }
 
 async function chat(settings, messages, opts = {}) {

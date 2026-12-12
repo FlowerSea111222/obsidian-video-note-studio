@@ -226,14 +226,18 @@ it("产物原型上有 asr.js 提供的方法（mixin 挂载成功）", () => {
 
 it("产物原型上有 visual.js 提供的方法", () => {
   const inst = makeInstance();
-  for (const m of ["generateVisualNote", "generateSubtitleNote", "extractKeyFrames", "describeFrame", "readSubtitleFrame", "probeBurnedSubtitles", "visualMediaSource", "hasAudioStream", "visionModelHint"]) {
+  for (const m of ["generateVisualNote", "generateSubtitleNote", "extractKeyFrames", "probeBurnedSubtitles", "visualMediaSource", "hasAudioStream", "visionModelHint"]) {
     assert.strictEqual(typeof inst[m], "function", `原型上缺方法 ${m}`);
   }
 });
 
 it("两个 mixin 工厂能独立加载，返回同名方法（拆文件后导出仍然对）", () => {
   const path = require("path");
-  const stub = new Proxy({}, { get: () => () => undefined });
+  // stub 必须能当构造函数用（模块里有 `class X extends toolbox.Foo`）；
+  // 纯箭头函数的 Proxy 会在 extends 处炸「不是构造函数」，测的不是产品代码而是 stub 的短板
+  const stub = new Proxy(function () { return undefined; }, {
+    get: (t, k) => (k === "prototype" ? t.prototype : stub),
+  });
   const asrMixin = require(path.join(__dirname, "..", "src", "asr.js"))(stub);
   const visualMixin = require(path.join(__dirname, "..", "src", "visual.js"))(stub);
   assert.strictEqual(typeof asrMixin.localTranscript, "function");
@@ -408,3 +412,20 @@ it("链接即笔记：认链接 / 拆属性区 / 合并属性", () => {
   assert.strictEqual(merge("", gen), gen);
 });
 
+/* ---------------- 笔记自动标签 ---------------- */
+it("normalizeTags：去符号、去泛词、去重、封顶", () => {
+  const { normalizeTags } = require(require("path").join(__dirname, "..", "src", "lib", "tags.js"));
+  assert.deepStrictEqual(normalizeTags("- Obsidian\n- #MCP\n- 视频\n- Obsidian\n- RAG 检索"), ["Obsidian", "MCP", "RAG-检索"]);
+  assert.deepStrictEqual(normalizeTags("AA, BB, CC, DD, EE", 3), ["AA", "BB", "CC"]);
+  assert.deepStrictEqual(normalizeTags(""), []);
+  assert.deepStrictEqual(normalizeTags("笔记"), []);
+});
+
+it("platformTag：按 kind 给稳定平台名", () => {
+  const { platformTag } = require(require("path").join(__dirname, "..", "src", "lib", "tags.js"));
+  assert.strictEqual(platformTag({ kind: "bilibili" }), "B站");
+  assert.strictEqual(platformTag({ kind: "douyin" }), "抖音");
+  assert.strictEqual(platformTag({ kind: "weixin" }), "公众号");
+  assert.strictEqual(platformTag({ kind: "unknown" }), "");
+  assert.strictEqual(platformTag(null), "");
+});

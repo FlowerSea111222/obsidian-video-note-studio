@@ -34,7 +34,7 @@ const VNS_MORE_GROUPS = [
       { label: "用模型总结", cmd: "summarize-note" },
       { label: "翻译成中文", cmd: "translate-note" },
       { label: "图片 OCR 转笔记", cmd: "ocr-image" },
-      { label: "用画面生成（无音轨）", cmd: "visual-note" },
+      { label: "读画面文字（OCR）", cmd: "visual-note" },
       { label: "字幕转写生成（烧字幕）", cmd: "subtitle-note" },
     ],
   },

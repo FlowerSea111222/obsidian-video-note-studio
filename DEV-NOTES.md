@@ -28,6 +28,28 @@
 当前基线：`main` 分支 **v1.1.0**（0.9.22 时代记的 `de3cb0a` / v0.6.1 基线已过期，不要再引用）
 
 
+## 笔记属性自动标签（2026-12-12，版本号未动）
+
+- **动机**：笔记属性里只有 `videos` + 可选的 `clippings`，检索时没法按平台或主题筛。
+- **做法（不额外花钱）**：
+  - 平台标签：`platformTag(link)` 按 kind 写死（B站 / YouTube / 抖音 / 网盘 / 公众号 / 网页 / 本地文件 / 直链）。
+  - 内容标签：模板里加一节 `## 标签`（视频、文章各一份，3–6 个），`summarize` 的输出里就有；`buildNote` 用 `_tagSection()` 取出、`normalizeTags()` 清洗（去 `#`/引号/列表符、空格转 `-`、剔掉「视频/笔记/分享」这类泛词、去重、封顶 6 个），写进 frontmatter，**正文里不再重复这一节**。
+  - 总开关：设置 → 笔记 →「自动生成标签」（`autoTags`，默认开）。关掉后不再向模型要标签，`summaryCacheKey` 里带了这一位，避免串缓存。
+  - 轻量模式（关掉「深度笔记」）没有分节输出，所以只有平台标签。
+- **纯函数**放在 `src/lib/tags.js`（`platformTag` / `normalizeTags`），`00a-imports.js` 引入；`tests/behavior.cjs` 加了两个单测，`tests/run.cjs` 加了 R44 结构守卫（默认开 / 标签节不进正文 / 开关进缓存 key / 模板含 `## 标签`）。模板指纹测试的哈希按新文案更新。
+- **不回溯**：已经生成的笔记不会自动补标签；要的话可以另写一个「按旧笔记补标签」的一次性命令。
+- **测试**：`npm test` 346 + 33 + 7 + 15 全绿，`lint:ui` 0 违规。
+
+## 画面笔记砍掉视觉模型，只留本地 OCR（2026-12-12，版本号未动）
+
+- **动机**：视觉模型读画面按帧计费、信息密度低，用户决定直接砍掉；画面里的字本来就该由本地 OCR 免费读。
+- **`generateVisualNote`**：改成「变化点抽帧（6–60，默认 24）→ 本地 OCR 读整幅画面文字 → 够 3 行 / 120 字就成笔记」，走 `finishFrameTextNote`；OCR 没装或字不够就抛错并说清下一步，不再静默切视觉模型。
+- **删掉的代码**：`VisualNoteCostModal`、`visualCostEstimate`、`confirmVisualBudget`、`visualFrameBudget`、`describeFrame`、`readSubtitleFrame`；`generateSubtitleNote` 的视觉兜底、`probeBurnedSubtitles` 的视觉兜底一并删除（后者只认本地 OCR）。
+- **删掉的设置**：`visualNoteEnabled` / `visualMaxFrames` / `visualConfirm` / `visualOcrFirst` / `visualFrameWidth` / `visualNoteImages`；新增 `visualOcrFrames`（读画面最多几帧，默认 24）。`visionModel` 保留，但现在只服务「图片 / PDF 扫描件 OCR」。
+- **行为变化**：无音轨视频只走 OCR（无字幕就报错）；纯 BGM 兜底、收藏单条的「智能兜底」也改成读画面文字（需本地 OCR）；`noteMode=visual` 的选项文案改成「读画面文字（本地 OCR）」；命令面板命令改名「高级 · 读画面文字（本地 OCR，0 token）」。
+- **顺手修的工具**：`tools/gen-settings-doc.mjs` 在 1.8.x 源码拆模块后就崩（还在读 `src/main.js` 找 VnsSettingTab），改成读 `src/modules/60-settings-sync.js` + `00-constants.js`，`SETTINGS.md` 已重新生成。
+- **测试**：R41/R42/R43、N12g/N12n/N14c/N15a-c/N16c/N17f 全部改写成新口径（断言视觉模型相关标识**不存在**、OCR 路径存在），行为测试的 mixin 方法清单同步；`npm test` 342 + 33 + 7 + 15 全绿、`lint:ui` 0 违规。
+
 ## 设置页去掉「中标题」这一层（2026-12-09，版本号未动）
 
 - **改动**：`sub()` 不再画分组小标题（h4 / summary 标题）。分区标题（h3）保留，卡片直接跟在分区标题下面；组说明（`vns-set-group-desc`）保留，作为卡片上方的一句说明。

@@ -84,10 +84,9 @@ class VnsSettingTab extends PluginSettingTab {
     btn.onkeydown = (ev) => {
       if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setOpen(!fold.classList.contains("is-open")); }
     };
-    btn.createSpan({ cls: "vns-inbox-fold-label", text: label });
-    const count = btn.createSpan({ cls: "vns-inbox-fold-count" });
+    // 开关只剩一枚向下箭头（用户要求：连「更多设置」几个字也去掉），语义放进 aria-label
     if (typeof btnCtl.insertBefore === "function" && btnCtl.firstChild) btnCtl.insertBefore(btn, btnCtl.firstChild);
-    return { fold, mount: fold, setOpen, count };
+    return { fold, mount: fold, setOpen };
   }
 
 display() {
@@ -133,19 +132,8 @@ display() {
     // 外部跳转（openSettingsTo）不再切分区，改为滚动定位（见 scrollToSection）。
 
     const body = containerEl.createDiv({ cls: "vns-set-body" });
-    // 高级选项总开关：默认只展开日常项，低频项都躺在 <details> 里。
-    // 存 localStorage 而不是 settings：它是「看的方式」，不是插件行为，换设备不该同步。
-    const ADV_KEY = "vns-settings-advanced";
-    const advOn = () => { try { return this.app.loadLocalStorage(ADV_KEY) === true; } catch (e) { return false; } };
-    const advMaster = new Setting(body).setName("显示高级选项")
-      .setDesc("默认只显示常用项，打开后展开低频设置")
-      .addToggle((t) => t.setValue(advOn()).onChange(async (v) => {
-        try { this.app.saveLocalStorage(ADV_KEY, v); } catch (e) { /* ignore */ }
-        this.display();
-      }));
-    // 测试桩没有 settingEl，只有 controlEl；这里两种都容错
-    const advRowEl = advMaster.settingEl || advMaster.controlEl;
-    if (advRowEl && typeof advRowEl.addClass === "function") advRowEl.addClass("vns-adv-master");
+    // 「显示高级选项」总开关已删除（用户要求）：低频项都躺在 <details> 里，想看点开就是，
+    // 不需要一个全局开关替用户提前决定看什么。
 
     // 说明文案全部保留（含路径、登录态这类「哪里找、什么状态」的信息）。
     // 旧的 KEEP_DESC + stripDescs() 曾把不含特定关键词的说明整块删掉，设置项因此失去解释。
@@ -217,7 +205,7 @@ display() {
       if (opts && opts.fold) {
         // 低频项收进卡内折叠区块：summary 行 = 向下箭头 + 标题，展开时箭头旋转
         const foldEl = host.createEl("details", { cls: "vns-set-fold" });
-        foldEl.open = advOn();
+        foldEl.open = false;   // 默认收起：原来的「显示高级选项」总开关已删，一律由用户自己点开
         const sum = foldEl.createEl("summary", { cls: "vns-set-fold-toggle" });
         // 箭头只留右侧一枚（CSS ::after），不在标题前再画一个
         sum.createSpan({ text: title || "更多" });
@@ -375,8 +363,7 @@ display() {
     inboxBtn.onkeydown = (ev) => {
       if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setInboxOpen(!inboxFold.classList.contains("is-open")); }
     };
-    inboxBtn.createSpan({ cls: "vns-inbox-fold-label", text: "更多目录" });
-    const inboxCount = inboxBtn.createSpan({ cls: "vns-inbox-fold-count" });
+    // 收件箱行同样只留箭头；语义都在 aria-label（展开更多目录 / 收起更多目录）里
     if (typeof inboxCtl.insertBefore === "function" && inboxCtl.firstChild) inboxCtl.insertBefore(inboxBtn, inboxCtl.firstChild);
     mount = inboxFold;   // 后续目录项挂进折叠区
     text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
@@ -408,25 +395,9 @@ display() {
         }));
     // 习惯分析笔记也是一条笔记：路径一并收到这里（原来在「支持与反馈 → 使用习惯统计」）
     text("note", "习惯笔记路径", "habitNote", "习惯笔记存放位置", "_meta/使用习惯.md");
-    // 开关上的计数：展开区里实际有几行
-    try {
-      const n = inboxFold.querySelectorAll(".setting-item").length;
-      if (n) inboxCount.setText(String(n));
-    } catch (e) { /* ignore */ }
     mount = noteGroup;   // 目录项挂完，回到大卡继续后面的组
 
     sub("note", "生成方式", "");
-    toggle("note", "生成笔记时自动摘要", "autoSummarize", "");
-    selectSetting("note", "生成方式", "noteMode",
-      "自动判断；也可强制转录或读画面",
-      [["auto", "自动判断（推荐）"], ["transcript", "总是转录（平台字幕 / 本地 Whisper）"], ["visual", "总是读画面（视觉模型）"]]);
-    // 模型只在「深度笔记」开启时才有意义，关掉就收起这两行
-    let noteModelRow = null, fallbackRow = null;
-    const syncNoteModels = () => {
-      if (noteModelRow) hideWhen(noteModelRow, () => !!s.deepNotes);
-      if (fallbackRow) hideWhen(fallbackRow, () => !!s.deepNotes);
-    };
-    toggle("note", "深度笔记", "deepNotes", "", syncNoteModels);
     selectSetting("note", "笔记长度", "noteLen",
       "只改输出上限；标准约 6000 token，简短约 800 字",
       [["short", "简短（约 800 字）"], ["standard", "标准（默认）"], ["deep", "深度（更多细节）"]]);
@@ -449,12 +420,11 @@ display() {
             await this.plugin.saveSettings();
           });
       });
-    noteModelRow = modelSetting("note", "深度笔记模型", "noteModel", "");
-    sub("note", "模型备选", "备用/省钱模型，平时不用管", { fold: true });
-    fallbackRow = modelSetting("note", "备用模型", "fallbackModel", "");
-    const cheapRow = modelSetting("note", "省钱模型（分段提炼用）", "cheapModel", "留空＝与深度笔记相同");
-    syncNoteModels();
-    sub("note", "其他选项", "Canvas / 剪藏 / 翻译", { fold: true });
+    modelSetting("note", "深度笔记模型", "noteModel", "");
+    sub("note", "模型备选", "", { fold: true });
+    modelSetting("note", "备用模型", "fallbackModel", "");
+    modelSetting("note", "省钱模型（分段提炼用）", "cheapModel", "留空＝与深度笔记相同");
+    sub("note", "其他选项", "", { fold: true });
     toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
     toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat", "");
 
@@ -510,10 +480,7 @@ display() {
       const st = new Setting(sec("play")).setName(name).setDesc(descText);
       const row = rowEl(st);
       const h = this.mountPlatformFold(row, playGroup, "play", st.controlEl, foldLabel, rememberOpen(openKey));
-      return { st, row, fold: h.fold, setOpen: h.setOpen, count: h.count };
-    };
-    const countFold = (h) => {
-      try { const n = h.fold.querySelectorAll(".setting-item").length; if (n) h.count.setText(String(n)); } catch (e) { /* ignore */ }
+      return { st, row, fold: h.fold, setOpen: h.setOpen };
     };
 
     // ────────────────── B站登录情况 ──────────────────
@@ -555,7 +522,6 @@ display() {
         } finally { b.setDisabled(false); }
       }));
     // 「B站收藏笔记目录」在「笔记 → 收件箱目录」展开区（与其它笔记目录放一起），这里不重复
-    countFold(biliH);
 
     // ────────────────── 抖音登录情况 ──────────────────
     const dyH = platformEntry("抖音登录情况", this.douyinLoginSummary(), "更多设置", "douyin");
@@ -594,8 +560,8 @@ display() {
         await this.plugin.saveSettings();
       }));
     syncLight();
-    new Setting(dy).setName("转录不到人声时改读画面")
-      .setDesc("仅单条：转录为空时改走画面笔记")
+    new Setting(dy).setName("转录不到人声时读画面文字")
+      .setDesc("仅单条：转录为空时用本地 OCR 读画面上的字")
       .addToggle((t) => t.setValue(!!s.favSmartRoute).onChange(async (v) => {
         s.favSmartRoute = v;
         await this.plugin.saveSettings();
@@ -643,7 +609,6 @@ display() {
           s.favPrefetch = v;
           await this.plugin.saveSettings();
         }));
-    countFold(dyH);
     openIfRemembered(biliH, "bili");
     openIfRemembered(dyH, "douyin");
     // 外部跳转（体检「B站登录」、B站收藏夹窗口的登录按钮）进来时把 B站条目展开
@@ -657,8 +622,9 @@ display() {
     toggle("play", "网盘视频用插件播放器直连", "netdiskNative",
       "自己的分享可完整播放；别人的未登录试看 90 秒");
 
-    // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放） ----------
-    sub("play", "PDF 与阅读器", "配一次即可", { fold: true });    new Setting(sec("play")).setName("PDF 打开方式")
+    // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放；两个折叠组合并成一个） ----------
+    sub("play", "PDF 与阅读器", "", { fold: true });
+    new Setting(sec("play")).setName("PDF 打开方式")
       .setDesc("")
       .addDropdown((d) => d
         .addOption("embedded", "内置阅读器（推荐）")
@@ -679,7 +645,6 @@ display() {
           s.pdfColor = v === "noicc" ? "noicc" : "auto";
           await this.plugin.saveSettings();
         }));
-    sub("play", "阅读器", "字号、宽度、网页阅读", { fold: true });
     text("play", "阅读器正文字号", "readerFontSize", "", "15");
     text("play", "阅读器正文宽度", "readerWidth", "", "760");
     new Setting(sec("play")).setName("网页阅读视图")
@@ -692,7 +657,7 @@ display() {
 
     // ---------- ③ 转录与环境 ----------
     // 体检面板是排障用的：默认收起，页面短一截；首次安装 / 转录报错时点开即可
-    const asrGroup = sub("asr", "环境体检与安装", "首次使用或报错时点开", { fold: true });
+    const asrGroup = sub("asr", "环境体检与安装", "", { fold: true });
     // 体检面板内联回设置页：每行体检项可折叠展开，展开就地构建相关设置项
     const foldContent = {
       // yt-dlp 行：路径 + 优先字幕语言
@@ -769,21 +734,18 @@ display() {
     };
     renderEnvPanel(this.plugin, asrGroup, foldContent);
     sub("asr", "转录后校对", "");
-    let proofModelRow = null;
-    const syncProof = () => { if (proofModelRow) hideWhen(proofModelRow, () => !!s.asrProofread); };
-    toggle("asr", "转录后用模型校对错别字", "asrProofread", "", syncProof);
-    sub("asr", "校对细节", "校对范围与常驻进程", { fold: true });
+    sub("asr", "校对细节", "", { fold: true });
     toggle("asr", "校对全部段落", "asrProofreadAll",
       "默认只校对拿不准的段，省 token");
     toggle("asr", "常驻转录进程（第二次起更快）", "asrWorker",
       "下次少等 10–35 秒；占 2–3 GB 显存，空闲 10 分钟退出");
-    proofModelRow = modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
-    syncProof();
+    modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
     text("asr", "自动转录时长上限（分钟）", "favAsrMaxMin",
       "超时不自动转录；GPU 可放宽到 120", "30");
-    sub("asr", "本地字幕 OCR", "不花 token；装不上自动退回视觉模型");
-    toggle("asr", "字幕转写优先用本地 OCR", "localOcr",
-      "读画面字幕，0 token；关掉用视觉模型");
+    sub("asr", "画面文字（本地 OCR）", "");
+    toggle("asr", "用本地 OCR 读画面文字", "localOcr",
+      "字幕转写 + 读画面笔记都走它，0 token；关掉则这两条路都不通");
+    text("asr", "读画面最多几帧", "visualOcrFrames", "按画面变化抽帧，6–60；越多覆盖越全、越慢", "24");
     new Setting(sec("asr")).setName("本地 OCR 环境")
       .setDesc("安装 OCR 依赖（约 60–80 MB）")
       .addButton((b) => b.setButtonText("检测").onClick(async () => {
@@ -791,7 +753,7 @@ display() {
         try {
           this.plugin._localOcrOk = undefined;
           const ok = await this.plugin.localOcrReady();
-          new Notice(ok ? "本地 OCR 可用：字幕转写不会再花 token" : "本地 OCR 不可用：点旁边的「安装」，或继续用视觉模型", 10000);
+          new Notice(ok ? "本地 OCR 可用：字幕转写与画面笔记都不花 token" : "本地 OCR 不可用：点旁边的「安装」后这两条路才能用", 10000);
         } finally { b.setDisabled(false); }
       }))
       .addButton((b) => b.setButtonText("安装").setCta().onClick(async () => {
@@ -828,10 +790,9 @@ display() {
       .setDesc("")
       .addToggle((t) => t.setValue(!!s.magpieEnabled).onChange(async (v) => { s.magpieEnabled = v; await this.plugin.saveSettings(); this.display(); }));
     if (s.magpieEnabled) {
-      sub("api", "连接细节", "网关地址与密钥，配一次即可", { fold: true });
-      text("api", "magpie 地址", "magpieBaseUrl", "",
-        "http://127.0.0.1:3425/v1");
-      sub("api", "", "");   // 回到卡片：模型与「测试连接」留在明面上
+      // magpie 地址原来单独收在「连接细节」折叠块里——里面只有这一项，折叠反而多一次点击，
+      // 所以直接摆在明面上（紧跟「使用 magpie 路由」开关，后面才是模型与「测试连接」）
+      text("api", "magpie 地址", "magpieBaseUrl", "", "http://127.0.0.1:3425/v1");
       // 模型选择：下拉列表 + 刷新按钮
       const modelSetting = new Setting(sec("api")).setName("magpie 模型").setDesc("");
       const select = modelSetting.controlEl.createEl("select", { cls: "dropdown vns-model-select" });
@@ -886,16 +847,9 @@ display() {
       secretSetting("api", "API Key", "llmApiKey", "");
       modelSetting("api", "对话模型", "llmModel", "");
     }
-    // 画面笔记要花钱：把「读几帧」和「先报用量」摆在模型旁边，别让用户跑完才发现贵
-    sub("api", "画面笔记", "每帧一张图，按片长自动定帧数");
-    modelSetting("api", "视觉模型", "visionModel", "要能读图的模型；留空则不启用画面笔记");
-    selectSetting("api", "帧数上限", "visualMaxFrames",
-      "960 宽一帧约 700 token；3 分钟内默认 18 帧、10 分钟 30、30 分钟 45、更长 60",
-      [[18, "18 帧（最省）"], [30, "30 帧"], [45, "45 帧"], [60, "60 帧（默认）"], [120, "120 帧（精细，最贵）"]]);
-    toggle("api", "画面笔记先报用量", "visualConfirm", "跑之前先显示预计 token，可选「帧数减半」");
-    toggle("api", "画面笔记先用本地 OCR", "visualOcrFirst", "先读画面上的字（0 token），字够就不请视觉模型");
-    toggle("api", "启用视觉模型读画面", "visualNoteEnabled",
-      "付费功能：每帧一张图发给模型。开着才会读画面（画面上的字已由本地 OCR 免费读）");
+    // 视觉模型只剩「图片 / PDF 扫描件 OCR」用；视频读画面已改成纯本地 OCR，不再按帧付费
+    sub("api", "视觉模型（图片 / PDF OCR）", "");
+    modelSetting("api", "视觉模型", "visionModel", "要能读图的模型；留空则图片/扫描件 OCR 不可用");
 
     // 一个「测试连接」：按当前路由（magpie / 直连）发一条最短消息，不再分两条各测一遍
     new Setting(sec("api")).setName("测试连接").setDesc("发一条测试消息确认能用")
@@ -994,7 +948,7 @@ display() {
       new Notice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
     };
     // 使用习惯统计：原来塞在「笔记与目录」分区，和目录/播放器混在一起，挪到这里
-    sub("help", "使用习惯统计", "存放位置见「笔记」分区", { fold: true });
+    sub("help", "使用习惯统计", "", { fold: true });
     toggle("help", "记录使用习惯", "habitEnabled", "");
     const habitModel = s.magpieEnabled
       ? `${s.magpieModel || "auto/deepseek-v4.1-flash"}（magpie 路由）`
@@ -1044,6 +998,43 @@ display() {
         await this.plugin.saveSettings();
         new Notice("使用习惯已清空");
       }));
+
+    // ---------- 展开区一律收到各自卡片的最后 ----------
+    // 折叠行 / 折叠块夹在普通行中间时，点开的内容会把下面的行顶走，也看不出「点开的东西出现在哪」。
+    // 整页画完后再按原顺序把三类折叠相关元素挪到卡片末尾：
+    //   ① 行内带折叠开关的行（收件箱目录 / B站登录情况 / 抖音登录情况）
+    //   ② 紧跟其后的 .vns-env-fold 展开区
+    //   ③ <details class="vns-set-fold"> 折叠块（低频项）
+    // 只是移动 DOM，不动构建顺序：行的控件与 dataset.sec 都不变，测试桩没有这些 API 时自然跳过。
+    const liftFoldsToBottom = () => {
+      const hasCls = (el, c) => !!(el && el.classList && typeof el.classList.contains === "function" && el.classList.contains(c));
+      const queryAll = (el, sel) => {
+        try { return el && typeof el.querySelectorAll === "function" ? Array.from(el.querySelectorAll(sel)) : []; } catch (e) { return []; }
+      };
+      for (const [sid] of SECTIONS) {
+        const secEl = sections[sid];
+        if (!secEl) continue;
+        for (const card of queryAll(secEl, ".vns-set-group")) {
+          const kids = Array.from((card && card.children) || []);
+          if (kids.length < 2) continue;
+          const picked = [];
+          for (const el of kids) {
+            const isFoldBlock = hasCls(el, "vns-set-fold");
+            const isFoldPanel = hasCls(el, "vns-env-fold");
+            const isFoldRow = !isFoldBlock && !isFoldPanel && queryAll(el, ".vns-env-fold-btn").length > 0;
+            if (isFoldBlock || isFoldPanel || isFoldRow) picked.push(el);
+          }
+          if (!picked.length) continue;
+          // 已经整块在末尾（顺序也对）就别动 DOM，省掉一次无意义的重排
+          const start = kids.length - picked.length;
+          if (picked.every((el, i) => kids[start + i] === el)) continue;
+          for (const el of picked) {
+            try { card.appendChild(el); } catch (e) { /* 移动失败就保持原位 */ }
+          }
+        }
+      }
+    };
+    liftFoldsToBottom();
 
     // 页面内重画：把滚动位置写回去（外部跳转 / 首次打开走上面的 scrollToSection）
     this._rendered = true;

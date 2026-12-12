@@ -2777,7 +2777,7 @@ class VideoNoteStudio extends Plugin {
     cmd("summarize-note", "高级 · 用模型总结当前笔记", () => this.summarizeCurrentNote());
     cmd("translate-note", "高级 · 把当前笔记翻译成中文", () => this.translateCurrentNote());
     cmd("ocr-image", "高级 · 图片 OCR 转笔记", () => this.ocrPrompt());
-    cmd("visual-note", "高级 · 用画面生成笔记（无音轨视频）", () => {
+    cmd("visual-note", "高级 · 读画面文字（本地 OCR，0 token）", () => {
       const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
       const view = leaf && leaf.view;
       if (!view || !view.link) { new Notice("先打开视频播放器并加载一个视频", 6000); return; }
@@ -3231,6 +3231,9 @@ class VideoNoteStudio extends Plugin {
       this.settings.biliNativeMigrated = true;
       this.saveSettings().catch(() => {});
     }
+    // 1.2.3：这五个开关从设置页撤下、行为固定为「开」（老配置里存过 false 的一并纠正）
+    for (const k of ["autoSummarize", "deepNotes", "autoTags", "asrProofread"]) this.settings[k] = true;
+    this.settings.noteMode = "auto";
     this._coverIndex = null;
     this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();
@@ -7596,14 +7599,15 @@ class VideoNoteStudio extends Plugin {
       try { transcript = correctTranscriptTerms(transcript, this.settings.asrGlossary); } catch (e) { console.debug("[vns] 术语纠错失败", e && e.message); }
     }
 
-    // 单条生成 + 打开了「智能兜底」：转录没拿到东西就改走画面笔记。
+    // 单条生成 + 打开了「智能兜底」：转录没拿到东西就改读画面文字（本地 OCR）。
     // 批量默认不走这条（每条多探一次音轨、多抽几十帧，会明显变慢）
-    if (!transcript.length && opts.smart === true && this.settings.favSmartRoute === true && !this.visionModelHint()) {
+    if (!transcript.length && opts.smart === true && this.settings.favSmartRoute === true
+      && this.settings.localOcr !== false && await this.localOcrReady().catch(() => false)) {
       try {
         const favLink = { kind: "douyin", id: item.id, url, duration: item.dur || 0, mediaUrl: item.play || "" };
         return await this.generateVisualNote(favLink, { folder });
       } catch (e) {
-        console.debug("[vns] 收藏画面笔记兜底失败", (e && e.message) || e);
+        console.debug("[vns] 收藏·读画面文字兜底失败", (e && e.message) || e);
       }
     }
 
@@ -9789,11 +9793,9 @@ class VideoNoteStudio extends Plugin {
       } catch (e) { console.debug(e); new Notice(`Canvas 生成失败：${e.message}`, 6000); }
     }
     new Notice(`已生成笔记：${path}`, 6000);
-    // 没有音轨/字幕：提示可以改用画面生成（有视觉模型时才有意义）
+    // 没有音轨/字幕：提示可以改用「读画面文字」（本地 OCR，不花钱）
     if (!transcript.length && !article && !["web", "weixin", "netdisk"].includes(link.kind)) {
-      new Notice(this.visualModelName()
-        ? "这篇没有音轨或字幕：用命令面板（Ctrl+P）的「用画面生成笔记」，按画面生成一篇"
-        : "这篇没有音轨或字幕：先在设置里配好视觉模型，再用命令面板的「用画面生成笔记」", 9000);
+      new Notice("这篇没有音轨或字幕：用命令面板（Ctrl+P）的「读画面文字」，让本地 OCR 读画面上的字", 9000);
     }
     return file;
   }
@@ -9803,9 +9805,9 @@ class VideoNoteStudio extends Plugin {
   /**
    * 用户只点「生成笔记」，由这里决定走哪条路：
    *   ① 网页 / 文章 → 直接抓正文做笔记
-   *   ② 视频先探音轨：没有音轨 → 画面笔记（内容都在画面里）
+   *   ② 视频先探音轨：没有音轨 → 只抄画面字幕（本地 OCR）；没字幕就报错，不自动读画面
    *   ③ 有音轨：平台字幕优先，其次本地 Whisper
-   *   ④ 有声但没转出人声（纯 BGM）→ 看画面里是不是烧着字幕 → 字幕转写，否则画面笔记
+   *   ④ 有声但没转出人声（纯 BGM）→ 看画面里是不是烧着字幕 → 字幕转写，否则读画面文字（OCR）
    */
   async generateNoteAuto(link, url, player, onProgress, extra) {
     // 没配模型时先把人领到配置框（选一家、粘 Key、测试），配好再继续
@@ -9840,8 +9842,23 @@ class VideoNoteStudio extends Plugin {
     const hasAudio = src ? await this.hasAudioStream(src) : true;
 
     if (!hasAudio) {
-      report({ stage: "没有音轨，改读画面" });
-      return this.generateVisualNote(link, Object.assign({}, base));
+      // 无音轨：只抄画面里的字幕（本地 OCR，0 token）。抄不到就直接报错，
+      // 不再自动走画面笔记（要试一次就手动点命令面板的「读画面文字」）。
+      const ocrReady = this.settings.localOcr !== false
+        && await this.localOcrReady().catch(() => false);
+      if (!ocrReady) {
+        throw new Error("这个视频没有音轨，需要本地 OCR 才能读画面字幕：到 设置 → 转录与环境 装好「本地 OCR」再试"
+          + "（无音轨视频不再自动走画面笔记）");
+      }
+      report({ stage: "没有音轨，先看画面里有没有字幕" });
+      const srcDur = Number(link.duration)
+        || (src ? await this.probeMediaDuration(src).catch(() => 0) : 0);
+      const burned = src
+        ? await this.probeBurnedSubtitles(src, srcDur).catch(() => false)
+        : false;
+      if (burned) return this.generateSubtitleNote(link, { player, onProgress: report });
+      throw new Error("这个视频没有音轨、画面里也没有读到字幕：生成不了笔记。"
+        + "想再试一次，用命令面板（Ctrl+P）的「读画面文字」");
     }
     // 本地文件不走转录：asr_bridge 是用 yt-dlp 抓流的，拿不到本机路径（和 1.2.x 的行为一致）
     if (link.kind === "file") return this.importLink(url, Object.assign({}, base, { noteSource: "本地文件" }));
@@ -9884,9 +9901,26 @@ class VideoNoteStudio extends Plugin {
 
 
 
+  /** 从模型输出里取出「## 标签」小节（没有就返回空串） */
+  _tagSection(summary) {
+    const text = String(summary || "");
+    if (!text) return "";
+    try {
+      const sec = splitSections(text);
+      return String(sec.map["标签"] || sec.map["tags"] || sec.map["Tags"] || "");
+    } catch (e) { return ""; }
+  }
+
   buildNote(link, meta, parts) {
     const tags = ["videos"];
     if (this.settings.clipperCompat) tags.push(this.settings.clipperTags || "clippings");
+    // 自动标签：平台（确定性、0 token）+ 模型在「## 标签」小节里给的关键词；设置可关
+    let auto = [];
+    if (this.settings.autoTags !== false) {
+      const plat = platformTag(link);
+      auto = (plat ? [plat] : []).concat(normalizeTags(this._tagSection(parts && parts.summary), 6 - (plat ? 1 : 0)));
+    }
+    for (const one of auto) if (!tags.includes(one)) tags.push(one);
 
     // 视频 / 文章笔记统一只保留 title / source / author / tags 四个属性
     const fm = ["---", `title: ${fmValue(meta.title)}`, `source: ${fmValue(link.url)}`];
@@ -9910,6 +9944,8 @@ class VideoNoteStudio extends Plugin {
         for (const name of sec.order) {
           // 概要只在播放器 / 阅读面板显示，不写进正文（它已经进了 savePanelData）
           if (/^概\s*要$/.test(name)) continue;
+          // 标签已经进了 frontmatter，正文里不再重复一节
+          if (/^(标\s*签|tags?)$/i.test(name)) continue;
           const text = String(sec.map[name] || "").trim();
           if (!text) continue;   // 没内容的小节整节省略（模板提示词里也是这个约定）
           body.push(`## ${name}`, "", text, "");

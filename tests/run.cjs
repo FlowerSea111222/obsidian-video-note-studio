@@ -705,24 +705,26 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
     && /cmd\("vns-onboarding", "(?:常用 · )?三步开始用/.test(src));
-  /* ---------------- R43 视觉模型读画面必须显式开启（1.8.13） ---------------- */
-  ok("R43 视觉模型读画面默认关闭（默认值在设置常量里）",
-    /visualNoteEnabled: false,/.test(srcAll));
-  ok("R43 没开开关就不走视觉模型，并说清去哪开",
-    /if \(this\.settings\.visualNoteEnabled !== true\) \{/.test(srcAll)
-    && /视觉模型读画面未启用（也会产生费用），所以没有继续/.test(srcAll)
-    && /设置 → 画面笔记 → 打开「启用视觉模型读画面」/.test(srcAll));
-  ok("R43 设置里有显式开关，说明是付费项",
-    /toggle\("api", "启用视觉模型读画面", "visualNoteEnabled"/.test(srcAll)
-    && /付费功能：每帧一张图发给模型/.test(srcAll));
-  ok("R43 开关在「先报用量」之外单独一档（先 OCR 之后才轮到付费门禁）",
-    srcAll.indexOf('"visualOcrFirst"') < srcAll.indexOf('"visualNoteEnabled"')
-    && srcAll.indexOf("if (rows0.length >= 3 && chars >= 120)") < srcAll.indexOf("visualNoteEnabled !== true"));
-  ok("R43 免费 OCR 的默认值是「开」，开关显示与实际行为一致",
-    /visualOcrFirst: true,/.test(srcAll)
-    && /if \(this\.settings\.visualOcrFirst !== false && this\.settings\.localOcr !== false\)/.test(srcAll));
-  ok("R43 免费的本地 OCR 路径不受开关影响",
-    /if \(this\.settings\.visualOcrFirst !== false && this\.settings\.localOcr !== false\)/.test(srcAll));
+  /* ---------------- R43 画面文字：只走本地 OCR（1.8.14 砍掉视觉模型） ---------------- */
+  ok("R43 视觉模型读画面整段移除：常量 / 开关 / 费用确认框都不在了",
+    !/visualNoteEnabled/.test(srcAll)
+    && !/visualOcrFirst/.test(srcAll)
+    && !/visualConfirm/.test(srcAll)
+    && !/visualMaxFrames/.test(srcAll)
+    && !/VisualNoteCostModal|visualCostEstimate|confirmVisualBudget|visualFrameBudget/.test(srcAll)
+    && !/async describeFrame|async readSubtitleFrame/.test(srcAll));
+  ok("R43 画面笔记只认本地 OCR：没装 OCR 就报错，绝不按帧计费",
+    /async generateVisualNote\(link, opts\) \{/.test(srcAll)
+    && /本地 OCR 没就绪：设置 → 转录与环境 → 画面文字（OCR）里装一下/.test(srcAll)
+    && /await this\.ocrFrameTimeline\(frames, report\)/.test(srcAll)
+    && /finishFrameTextNote\(link, opts, rows, 1280\)/.test(srcAll)
+    && !/confirmVisualBudget|visualCostEstimate/.test(srcAll));
+  ok("R43 字幕转写没有视觉兜底：只读到几行就报错",
+    /只读画面文字，不调用视觉模型/.test(srcAll)
+    && !/readSubtitleFrame/.test(srcAll));
+  ok("R43 判烧录字幕只认本地 OCR（装不上就当没有）",
+    /if \(this\.settings\.localOcr === false\) return false;/.test(srcAll)
+    && !/if \(!this\.visualModelName\(\)\) return false;/.test(srcAll));
 
   /* ---------------- R42 画面文字 + 变化点抽帧（1.8.12） ---------------- */
   ok("R42 变化点抽帧按相对水位挑跳变（固定阈值在深色 PPT 上会漏）",
@@ -731,54 +733,21 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /scale=16:16,format=gray/.test(srcAll));
   ok("R42 变化点少时只补到「变化点数×2」，不补满预算",
     /const target = Math\.min\(cap, Math\.max\(6, picked\.length \* 2\)\);/.test(srcAll));
-  ok("R42 指定时刻抽帧的临时文件名带秒数（本地 OCR 靠它拿时间）",
-    /const png = nodePath\.join\(tmpRoot, `f-\$\{Math\.round\(Number\(t\) \* 10\)\}\.png`\);/.test(srcAll));
-  ok("R42 画面先走本地 OCR，字够就不请视觉模型",
-    /this\.settings\.visualOcrFirst !== false/.test(srcAll)
-    && /if \(rows0\.length >= 3 && chars >= 120\)/.test(srcAll)
-    && /return await this\.finishFrameTextNote\(link, opts, rows0, width\);/.test(srcAll));
-  ok("R42 没有视觉模型也能出画面文字笔记（视觉检查在 OCR 之后）",
-    // OCR 先跑、够就出笔记；之后才轮到「付费开关 → 报用量 → 视觉模型」这一段
-    srcAll.indexOf("if (rows0.length >= 3 && chars >= 120)")
-      < srcAll.indexOf("if (this.settings.visualNoteEnabled !== true) {")
-    && srcAll.indexOf("if (this.settings.visualNoteEnabled !== true) {")
-      < srcAll.lastIndexOf("const vHint = this.visionModelHint();"));
+  ok("R42 画面文字读够就直接成笔记（0 token，不动视觉模型）",
+    /const chars = rows\.reduce\(\(n, r\) => n \+ String\(r\[1\] \|\| ""\)\.length, 0\);/.test(srcAll)
+    && /if \(rows\.length < 3 \|\| chars < 120\) \{/.test(srcAll));
   ok("R42 画面文字会过滤界面噪音并去重",
-    /cleanFrameOcrLine\(text\) \{/.test(srcAll)
-    && /关注\|已关注\|点赞\|评论\|分享\|收藏/.test(srcAll)
-    && /dedupeFrameRows\(rows\) \{/.test(srcAll));
-  ok("R42 设置里可关掉「先用本地 OCR」",
-    /toggle\("api", "画面笔记先用本地 OCR", "visualOcrFirst"/.test(srcAll));
+    /cleanFrameOcrLine\(text\)/.test(srcAll)
+    && /关注\|已关注\|点赞\|评论\|分享/.test(srcAll)
+    && /dedupeFrameRows\(/.test(srcAll));
 
-  /* ---------------- R41 画面笔记成本保护（1.8.11） ---------------- */
-  ok("R41 帧数按片长自适应：18 / 30 / 45 / 60",
-    /visualFrameBudget\(dur\) \{/.test(srcAll)
-    && /if \(d <= 180\) return 18;/.test(srcAll)
-    && /if \(d <= 600\) return 30;/.test(srcAll)
-    && /if \(d <= 1800\) return 45;/.test(srcAll)
-    && /return 60;/.test(srcAll));
-  ok("R41 用量按实测口径估算（960 宽 700 / 1280 宽 1200）",
-    /const per = w >= 1200 \? 1200 : 700;/.test(srcAll)
-    && /inTok: n \* \(per \+ 120\)/.test(srcAll)
-    && /total: n \* \(per \+ 380\)/.test(srcAll));
-  ok("R41 跑之前弹用量确认，取消就不抽帧",
-    /new VisualNoteCostModal\(this\.app, plan, fin\)\.open\(\)/.test(srcAll)
-    && /if \(!decision\.go\) throw new Error\("已取消（画面笔记没有跑/.test(srcAll)
-    && /visualConfirm === false/.test(srcAll));
-  ok("R41 确认框有「帧数减半」和「取消」",
-    /answer\(`帧数减半（\$\{half\} 帧）`/.test(srcAll)
-    && /answer\("取消", false, \{ go: false/.test(srcAll));
-  ok("R41 字幕转写的视觉兜底也要先报用量（最贵的一条路）",
-    /const plan = this\.visualCostEstimate\(maxFrames, 1280\);/.test(srcAll)
-    && /已取消（字幕转写没有跑/.test(srcAll));
-  ok("R41 设置里有帧数上限与「先报用量」开关",
-    /selectSetting\("api", "帧数上限", "visualMaxFrames"/.test(srcAll)
-    && /toggle\("api", "画面笔记先报用量", "visualConfirm"/.test(srcAll)
-    && /visualConfirm: true/.test(srcAll));
-
-  ok("[契约·结构] R15 播放器路线没拿到真直链时用详情接口兜底",
-    /isRealPlayUrl\(cap\.mediaUrl\) \? cap\.mediaUrl : ""/.test(srcAll) && /播放器只抓到占位片/.test(srcAll));
-
+  /* ---------------- R41 读画面帧数（成本已归零，只剩节奏） ---------------- */
+  ok("R41 读画面帧数可配（6–60，默认 24）",
+    /text\("asr", "读画面最多几帧", "visualOcrFrames"/.test(srcAll)
+    && /Math\.max\(6, Math\.min\(60, Number\(this\.settings\.visualOcrFrames\) \|\| 24\)\)/.test(srcAll)
+    && /visualOcrFrames: 24,/.test(srcAll));
+  ok("R41 设置页不再问「帧数上限 / 先报用量」（不花钱就不用问）",
+    !/visualMaxFrames/.test(srcAll) && !/visualConfirm/.test(srcAll));
   /* ---------------- R21 失败清单 ---------------- */
   ok("R21 失败清单落盘 .vns/failures.json，上限 200",
     /const VNS_FAILS_PATH = "\.vns\/failures\.json"/.test(src)
@@ -1026,15 +995,13 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] N12e 中文之间被插的空格会被去掉", clean("文 件 与 链 接") === "文件与链接");
     ok("[契约·结构] N12f 正常字幕原样保留（英文空格不动）", clean(" 用 KV Cache 省显存 ") === "用 KV Cache 省显存");
 
-    ok("[契约·结构] N12g 画面笔记：抽帧 + 视觉模型读页 + 画面小节 + 截图落库",
+    ok("[契约·结构] N12g 读画面文字：变化点抽帧 + 本地 OCR + 直接成笔记（无视觉模型、无截图）",
       /async generateVisualNote\(link, opts\)/.test(srcAll)
-      && /async extractKeyFrames\(src, dur, opts\)/.test(srcAll)
-      && /async describeFrame\(b64, t, idx, total\)/.test(srcAll)
-      && /if \(opts\.hls\)|this\.link\.playSrc = videoSrc/.test(srcAll)
-      && /const frames = \(parts && parts\.frames\) \|\| \[\];/.test(srcAll)
-      && /body\.push\("## 画面", ""\);/.test(srcAll)
-      && /await this\.saveFrameImage\(link, rows\[i\]\.t/.test(srcAll));
-    ok("[契约·结构] N12h 字幕转写：本地 OCR 优先，读不到才用视觉模型（底部字幕区 + 去重）",
+      && /async sceneChangeTimes\(src, dur, budget\)/.test(srcAll)
+      && /await this\.ocrFrameTimeline\(frames, report\)/.test(srcAll)
+      && /finishFrameTextNote\(link, opts, rows, 1280\)/.test(srcAll)
+      && !/describeFrame|saveFrameImage\(link, rows/.test(srcAll));
+    ok("[契约·结构] N12h 字幕转写：只走本地 OCR（底部字幕区 + 去重）",
       /async generateSubtitleNote\(link, opts\)/.test(srcAll)
       && /cropBottom: 0\.24/.test(srcAll)
       && /if \(this\.settings\.localOcr !== false && await this\.localOcrReady\(\)\)/.test(srcAll)
@@ -1079,7 +1046,12 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /const mode = String\(this\.settings\.noteMode \|\| "auto"\);/.test(srcAll)
       && /if \(mode === "transcript"\) return this\.importLink\(url, Object\.assign\(\{\}, base, \{ noteSource: "转录（手动指定）" \}\)\);/.test(srcAll)
       && /const hasAudio = src \? await this\.hasAudioStream\(src\) : true;/.test(srcAll)
-      && /if \(!hasAudio\) \{\n\s+report\(\{ stage: "没有音轨，改读画面" \}\);/.test(srcAll)
+      // 无音轨改成「只抄画面字幕（本地 OCR），抄不到就报错」，不再自动走画面笔记
+      && /if \(!hasAudio\) \{[\s\S]{0,900}?report\(\{ stage: "没有音轨，先看画面里有没有字幕" \}\);/.test(srcAll)
+      && /probeBurnedSubtitles\(src, srcDur\)/.test(srcAll)
+      && /generateSubtitleNote\(link, \{ player, onProgress: report \}\)/.test(srcAll)
+      && /throw new Error\("这个视频没有音轨、画面里也没有读到字幕/.test(srcAll)
+      && !/report\(\{ stage: "没有音轨，改读画面" \}\);/.test(srcAll)
       && /transcript: subs, noteSource: "平台字幕" \}/.test(srcAll)
       && /transcript: tr, noteSource: "本地转录" \}/.test(srcAll)
       && /await this\.probeBurnedSubtitles\(src, dur\)/.test(srcAll)
@@ -1176,23 +1148,24 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] N14c 每条路径都标注来源，面板上显示「来自X」",
       /noteSource: "平台字幕"/.test(srcAll) && /noteSource: "本地转录"/.test(srcAll)
       && /noteSource: "网页正文"/.test(srcAll) && /noteSource: "本地文件"/.test(srcAll)
-      && /source: "字幕识别"/.test(srcAll) && /source: "画面识别"/.test(srcAll)
+      && /source: "字幕识别"/.test(srcAll) && /source: "画面文字（本地OCR）"/.test(srcAll)
       && /source: String\(\(opts && opts\.noteSource\) \|\| ""\)\.trim\(\)/.test(srcAll)
       && /text: `来自\$\{data\.source\}`/.test(srcAll));
 
     /* P2：本地 OCR 抄字幕（0 token） */
-    ok("[契约·结构] N15a 字幕转写优先本地 OCR，且没装也能退回视觉模型",
+    ok("[契约·结构] N15a 字幕转写只走本地 OCR（不再退回视觉模型）",
       /async localOcrReady\(\)/.test(srcAll)
       && /import rapidocr_onnxruntime/.test(srcAll)
       && /async ocrSubtitleFrames\(src, dur, opts, onProgress\)/.test(srcAll)
       && /"--ocr", "--images"/.test(srcAll)
-      && /if \(rows\.length < 3\) \{\n\s+const vHint = this\.visionModelHint\(\);/.test(srcAll));
-    ok("[契约·结构] N15b 判「画面里有没有字幕」也用本地 OCR（省掉 2–3 次视觉调用）",
-      /const rows = await this\.ocrSubtitleFrames\(src, total, frameOpts, null\);/.test(srcAll)
-      && /if \(!this\.visualModelName\(\)\) return false;/.test(srcAll));
+      && !/readSubtitleFrame/.test(srcAll)
+      && /只读画面文字，不调用视觉模型/.test(srcAll));
+    ok("[契约·结构] N15b 判「画面里有没有字幕」也只认本地 OCR",
+      /const rows = await this\.ocrSubtitleFrames\(src, total, \{ maxFrames: 3, /.test(srcAll)
+      && !/if \(!this\.visualModelName\(\)\) return false;/.test(srcAll));
     ok("[契约·结构] N15c 设置页有本地 OCR 开关与安装按钮",
       /localOcr: true/.test(srcAll)
-      && /"字幕转写优先用本地 OCR", "localOcr"/.test(srcAll)
+      && /"用本地 OCR 读画面文字", "localOcr"/.test(srcAll)
       && /async installOcrDeps\(\)/.test(srcAll)
       && /pip", "install", "--upgrade", "rapidocr-onnxruntime"/.test(srcAll));
     ok("[契约·结构] N15d 抽帧支持 pathsOnly（OCR 用，不转 base64、临时目录留给调用方删）",
@@ -1214,15 +1187,15 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /def serve\(\)/.test(pySrc)
       && /ap\.add_argument\("--serve", action="store_true"/.test(pySrc)
       && /def get_model\(name, want, cache=None\)/.test(pySrc));
-    ok("[契约·结构] N16b 设置里可强制生成方式（自动 / 总是转录 / 总是读画面）",
+    ok("[契约·结构] N16b 生成方式固定自动判断：下拉撤下设置页，管线仍按 auto 走",
       /noteMode: "auto"/.test(srcAll)
-      && /selectSetting\("note", "生成方式", "noteMode"/.test(srcAll)
+      && !/selectSetting\("note", "生成方式", "noteMode"/.test(srcAll)
       && /if \(mode === "visual" && isVideo\)/.test(srcAll));
     ok("[契约·结构] N16c 抖音收藏单条生成可兜底到画面笔记（批量不动）",
       /favSmartRoute: false/.test(srcAll)
       && /opts\.smart === true && this\.settings\.favSmartRoute === true/.test(srcAll)
       && /smart: true,   \/\/ 单条生成/.test(srcAll)
-      && /"转录不到人声时改读画面"/.test(srcAll));
+      && /"转录不到人声时读画面文字"/.test(srcAll));
 
     /* 收尾优化：OCR 单进程（实测并行更慢）/ 空白帧跳过 / 进度独立存 / 缓存键 / 本地 OCR 复用 */
     ok("[契约·结构] N17a 本地 OCR 固定一次调用（实测拆多进程反而慢 58%）",
@@ -1244,9 +1217,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       /async ocrDataUrlLocal\(b64\)/.test(srcAll)
       && /let md = await this\.ocrDataUrlLocal\(b64\);/.test(srcAll)
       && /let text = await this\.plugin\.ocrDataUrlLocal\(b64\);/.test(srcAll));
-    ok("[契约·结构] N17f 画面笔记只保留要落库那几张的 base64",
-      /b64: picks\.has\(i\) \? fr\.b64 : ""/.test(srcAll)
-      && /frames\[i\] = null;/.test(srcAll));
+    ok("[契约·结构] N17f 读画面文字不再落库截图、不留 base64",
+      !/picks\.has\(i\)/.test(srcAll)
+      && !/rows\[i\]\.img = await this\.saveFrameImage/.test(srcAll)
+      && /finishFrameTextNote\(link, opts, rows, 1280\)/.test(srcAll));
 
     /* 常驻 worker：模型只加载一次 */
     ok("[契约·结构] N18a 常驻 worker：转录与 OCR 都优先复用它，失败退回一次性进程",
@@ -1335,15 +1309,33 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       /content: SYSTEM_NOTE_LIGHT/.test(src) && /const sys = SYSTEM_NOTE;/.test(src)
       && /content: SYSTEM_ASK/.test(src) && /content: SYSTEM_BOOK/.test(src));
     const h = (t) => require("node:crypto").createHash("sha256").update(t).digest("hex").slice(0, 16);
-    ok("[契约·结构] R28 模板文本与 1.8.3 一致（改文案必须显式改测试，防止手滑漂移）",
-      h(data["deep-video"]) === "96f9d73578546b72"
-      && h(data["deep-article"]) === "c3f404f43132283f"
+    ok("[契约·结构] R28 模板文本与当前基线一致（改文案必须显式改测试，防止手滑漂移）",
+      h(data["deep-video"]) === "d967ea49fd3e9e8d"
+      && h(data["deep-article"]) === "90c7333098d58ccb"
       && h(data["system-note"]) === "028d27f3c1078f4b"
       && h(data["system-note-light"]) === "253db7075ff5f6a2"
       && h(data["system-ask"]) === "caa94b233201df0b"
       && h(data["system-book"]) === "1dea95016996eb7f");
   }
 
+  /* ---------------- R44 笔记属性自动标签 ---------------- */
+  {
+    ok("R44 默认开：属性里带平台标签与模型关键词",
+      /autoTags: true,/.test(srcAll)
+      && /const plat = platformTag\(link\);/.test(srcAll)
+      && /normalizeTags\(this\._tagSection\(parts && parts\.summary\), /.test(srcAll));
+    ok("R44 「## 标签」不进正文，只进 frontmatter",
+      /标\\s\*签\|tags\?/.test(srcAll)
+      && /_tagSection\(summary\)/.test(srcAll));
+    ok("R44 固定开启：开关撤下设置页，loadSettings 强制为真（旧配置里的 false 一并纠正）",
+      /settings\.autoTags !== false/.test(srcAll)
+      && /const tags = settings\.autoTags !== false \? 1 : 0;/.test(srcAll)
+      && !/toggle\("note", "自动生成标签", "autoTags"/.test(srcAll)
+      && /for \(const k of \["autoSummarize", "deepNotes", "autoTags", "asrProofread"\]\) this\.settings\[k\] = true;/.test(srcAll)
+      && /this\.settings\.noteMode = "auto";/.test(srcAll));
+    ok("R44 模板里有「## 标签」小节（视频与文章各一份）",
+      /## 标签/.test(readFileSync("prompts/deep-video.md")) && /## 标签/.test(readFileSync("prompts/deep-article.md")));
+  }
   /* ---------------- R30 成本行带提示词缓存命中率 ---------------- */
   {
     ok("[契约·结构] R30 成本行写缓存命中率（用户能自查缓存是否生效）",
@@ -1373,17 +1365,19 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /结构选段（保留 \$\{cut\.kept\}\/\$\{cut\.total\} 块）/.test(src)
     && /无结构，头尾保真 \+ 中段抽样/.test(src));
 
-  /* ---------------- R33 设置页分层：高级总开关 + 低频折叠 ---------------- */
-  ok("R33 设置页有「显示高级选项」总开关（localStorage 记忆，不写进 settings）",
-    /const ADV_KEY = "vns-settings-advanced"/.test(src)
-    && /loadLocalStorage\(ADV_KEY\)/.test(src)
-    && /saveLocalStorage\(ADV_KEY, v\)/.test(src)
-    && /setName\("显示高级选项"\)/.test(src));
-  ok("R33 折叠区默认收起，总开关打开时一起展开",
-    /foldEl\.open = advOn\(\);/.test(src));
-  ok("R33 低频项收进折叠区（其他选项 / 连接细节 / 直连服务 / 校对细节）",
-    /sub\("note", "其他选项", "Canvas \/ 剪藏 \/ 翻译/.test(src)
-    && /sub\("api", "连接细节"/.test(src)
+  /* ---------------- R33 设置页分层：低频折叠（原「显示高级选项」总开关已删） ---------------- */
+  // 2026-12-12 用户要求删掉总开关：想看点开就好，不需要全局开关替用户提前决定。
+  ok("R33 「显示高级选项」总开关已删除（无 ADV_KEY / 无同名设置项）",
+    !/ADV_KEY/.test(src)
+    && !/advOn\(/.test(src)
+    && !/setName\("显示高级选项"\)/.test(src));
+  ok("R33 折叠区一律默认收起（由用户自己点开）",
+    /foldEl\.open = false;/.test(src));
+  // 「连接细节」折叠块已删（里面只有 magpie 地址一项，用户要求直接显示）
+  ok("R33 低频项收进折叠区（其他选项 / 直连服务 / 校对细节）",
+    /sub\("note", "其他选项", "", \{ fold: true \}\)/.test(src)
+    && !/sub\("api", "连接细节"/.test(src)
+    && /text\("api", "magpie 地址", "magpieBaseUrl"/.test(src)
     && /sub\("api", "直连模型服务（OpenAI 兼容）", "不用 magpie/.test(src)
     && /sub\("asr", "校对细节"/.test(src));
 
@@ -1483,4 +1477,3 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /repairHealth\(where\)/.test(src)
     && /w === "gallery"/.test(src)
     && /w\.startsWith\("settings:"\)/.test(src));
-

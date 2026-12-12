@@ -923,3 +923,16 @@ class MyModal extends Modal {
 - **跳转**：体检面板「B站登录」、B站收藏夹窗口的登录按钮仍调 `openSettingsTo("play")`，现在会滚到该分区并自动展开 B站条目（`_jumpOpenBili`）；离开设置页后展开区回到默认收起。
 - **样式**：小窗口时代的按钮字体统一（`--font-interface` + `--font-medium`）、说明 `text-wrap: pretty`、数字输入框 `width: 120px` 三条规范改挂到 `.vns-platform-fold` 上，放在 styles.css 末尾。
 - **测试**：`tests/settings-render.cjs` 的桩元素补了 `cls` / `parentElement` / `attrs`，断言改为「两条顶层条目无按钮、两个展开区与条目同卡、13 行落在各自展开区、默认收起、开关可聚焦、`VnsHubModal` / `openLoginHub` 已删」。
+
+### 第十轮（展开区一律收到卡片末尾，「更多设置」去掉计数徽标）
+
+用户提了两条：① 设置里凡是涉及展开区的选项，全部放到它所属卡片的最下面；②「更多设置」后面不要用数字说明藏了几项。
+
+- **统一收尾**：`display()` 末尾新增 `liftFoldsToBottom()`——整页画完后再按原顺序把三类折叠相关元素挪到各自 `.vns-set-group` 卡片末尾：行内带折叠开关的行（收件箱目录 / B站登录情况 / 抖音登录情况）、紧跟其后的 `.vns-env-fold` 展开区、`<details class="vns-set-fold">` 折叠块。只动 DOM 顺序，不动构建顺序：行的控件、`dataset.sec`、`sec(id)` 的挂载路由都没变，所以展开区里的行仍然落在展开区里。
+- **为什么不在构建时排**：卡片内容是一路 `sub()` 追加出来的（同一个分区共用一张卡，`sub()` 还会把 `mount` 指向折叠体），中途插队要改几十处调用顺序；末尾一次性重排一处就够，且组内已有「整块已在末尾就不动 DOM」的判断，重画不会产生多余的重排与滚动抖动。
+- **计数徽标**：`mountPlatformFold()` 不再创建 `.vns-inbox-fold-count`，随之删掉 `countFold()` 与两处调用；随后「收件箱目录」的 `9` 也按用户要求去掉（`inboxCount.setText()` 与整条 `.vns-inbox-fold-count` 样式一并删除）。现在「更多目录」「更多设置」后面都不带数字，开关 = 箭头 + 文字。
+- **开关只剩箭头（1.8.14 追加）**：文字「更多目录 / 更多设置」也删了（`vns-inbox-fold-label` span 不再创建），开关就一枚 `chevron-down`；语义放 `aria-label`（「展开更多目录 / 收起更多目录」「展开更多设置 / 收起更多设置」），键盘可达与展开旋转逻辑不变。`<details>` 折叠块的 summary 标题（模型备选、其他选项…）保留——那些是名字，不是「更多」占位。
+- **「连接细节」折叠块删掉（1.8.14 追加）**：里面只有 `magpieBaseUrl` 一项，折叠等于多一次点击。`sub("api", "连接细节", "", { fold: true })` 与随后的 `sub("api", "", "")` 都去掉，`text("api", "magpie 地址", …)` 直接摆在「使用 magpie 路由」下面；`allFolds` 从 10 个减到 9 个。判断标准：**折叠块里至少两项才折叠**，只有一项的摆明面上。
+- **归属规则不变**：`mountPlatformFold()` 造的展开区仍是条目行的兄弟节点（紧跟其后），行内 `flex` 不会把展开区拉到右边；`setOpen` 的 `is-open` / `aria-expanded` / 箭头旋转逻辑未改。
+- **测试**：`tests/settings-render.cjs` 增加一条源码断言「展开区统一收到卡片末尾（liftFoldsToBottom）」，并要求它排在 `this._rendered = true` 之前，防止以后有人在末尾插入新 DOM 把它挤到前面。
+- **删掉「显示高级选项」总开关（1.8.14）**：它只做一件事——`foldEl.open = advOn()` 把所有 `<details>` 预展开；用户判断「用户自己点击展开就可以了」，于是删掉整块 `Setting`、`ADV_KEY` / `advOn()` 与 `.vns-adv-master` 死类（该 class 从来没有 CSS 规则），`foldEl.open` 固定为 `false`。`tests/run.cjs` 的 R33 改成反向守卫：全仓不得再出现 `ADV_KEY` / `advOn(` / `setName("显示高级选项")`。

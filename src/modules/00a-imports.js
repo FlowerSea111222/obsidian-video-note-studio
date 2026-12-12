@@ -21,4 +21,6 @@ const {
   pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
   dedupeSubtitleRows, cleanSubtitleLine, headingOf,
 } = require("./lib/text.js");
+// 笔记自动标签（平台标签 + 模型标签小节的清洗）：纯函数，见 lib/tags.js
+const { platformTag, normalizeTags } = require("./lib/tags.js");
 /** 往系统临时目录写诊断 JSON（原实现里这段模板重复了 20 多次） */

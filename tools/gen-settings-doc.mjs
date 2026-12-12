@@ -5,17 +5,20 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(fileURLToPath(import.meta.url), "..", "..");
-const SRC = join(ROOT, "src", "main.js");
+// 1.8.x 起源码拆成 src/modules/*：设置页在 60-settings-sync.js，默认值在 00-constants.js
+const SRC = join(ROOT, "src", "modules", "60-settings-sync.js");
+const CONST = join(ROOT, "src", "modules", "00-constants.js");
 const OUT = process.argv[2] || join(ROOT, "SETTINGS.md");
 const lines = readFileSync(SRC, "utf8").split(/\r?\n/);
+const constLines = readFileSync(CONST, "utf8").split(/\r?\n/);
 
 // ---------- 默认值 ----------
 const defaults = {};
 {
-  const start = lines.findIndex((l) => /^const DEFAULT_SETTINGS\s*=\s*\{/.test(l));
+  const start = constLines.findIndex((l) => /^const DEFAULT_SETTINGS\s*=\s*\{/.test(l));
   if (start >= 0) {
-    for (let i = start + 1; i < lines.length; i += 1) {
-      const l = lines[i];
+    for (let i = start + 1; i < constLines.length; i += 1) {
+      const l = constLines[i];
       if (/^\};/.test(l)) break;
       const m = l.match(/^\s{2}([A-Za-z_][\w]*):\s*(.*)$/);
       if (m) {

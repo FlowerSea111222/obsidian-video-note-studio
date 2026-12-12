@@ -86,7 +86,7 @@ class VideoPlayerView extends ItemView {
     };
     actionBtn("打时间戳", () => this.captureTimestamp(), "is-accent", "timer");
     // 生成笔记：转录 / 画面 / 字幕三种来源合成一个按钮，默认走「转录 + AI 笔记」；
-    // 另外两种在命令面板（画面笔记 / 字幕转写），没有音轨时这里也会提示
+    // 另外两种在命令面板（读画面文字 / 字幕转写），没有音轨时这里也会提示
     this.noteBtn = actionBtn("生成笔记", () => this.runGenerateNote(), "", "file-plus");
     actionBtn("生成 Canvas", () => this.generateCanvas(), "", "layout-grid");
     // 生成的按钮统一靠左：右侧留给属性/状态（垫一个把剩下的空间吃掉）
@@ -2518,10 +2518,10 @@ class VideoPlayerView extends ItemView {
       this.plugin.generateNoteAuto(this.link, url, this, onProgress));
   }
 
-  /** 画面笔记：没有音轨 / 转录失败的视频，用关键帧 + 视觉模型生成 */
+  /** 读画面文字：没有音轨 / 转录失败的视频，用关键帧 + 本地 OCR（0 token） */
   async runVisualNote() {
     if (!this.link) { new Notice("先加载一个视频", 5000); return; }
-    return this._runNoteJob("画面笔记", (onProgress) =>
+    return this._runNoteJob("读画面文字", (onProgress) =>
       this.plugin.generateVisualNote(this.link, { player: this, onProgress }));
   }
 

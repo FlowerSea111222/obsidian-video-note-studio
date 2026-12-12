@@ -34,7 +34,8 @@ async function api(path, init = {}) {
 const SKIP_DIRS = new Set(["node_modules", ".git", "_refs", "_test", "pdfjs", ".vns", ".dsh-pilot"]);
 // 只跳过仓库根目录的三个构建产物；src/main.js 是源码，必须推
 const SKIP_ROOT = new Set(["main.js", "pdfjs.pack", "pdfjs-bundle.b64"]);
-const SKIP_RE = /(\.bak(-|$)|\.log$|\.DS_Store$|^\.smoke|\.p-pdf|^tools\/(verify-|diag-))/;
+// .tmp- 是本地临时脚本（抓包 / 一次性验证），不进仓库
+const SKIP_RE = /(\.bak(-|$)|\.log$|\.DS_Store$|^\.smoke|\.p-pdf|^\.tmp-|^tools\/(verify-|diag-))/;
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {

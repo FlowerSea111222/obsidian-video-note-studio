@@ -265,6 +265,8 @@ for (const magpie of [true, false]) {
       ["旧平台入口行「平台（B站 / 抖音）」已删除", !/setName\("平台（B站 \/ 抖音）"\)/.test(clsSrc)],
       ["环境体检渲染可复用（renderEnvPanel）", /function renderEnvPanel\(/.test(src)],
       ["平台条目展开区由 mountPlatformFold 创建", /mountPlatformFold\(rowEl, groupEl, secId, btnCtl, label, onToggle\)/.test(clsSrc)],
+      // 2026-12-12：折叠行 + 展开区 + details 折叠块统一收到各自卡片末尾（用户要求「展开区的选项放卡片最下面」）
+      ["展开区统一收到卡片末尾（liftFoldsToBottom）", /const liftFoldsToBottom = \(\) =>/.test(clsSrc) && /liftFoldsToBottom\(\);\s*\n\s*\/\/ 页面内重画/.test(clsSrc)],
       ["P0-① 收藏墙不再引用已删除的 chipsEl", !/this\.chipsEl\.children/.test(src)],
       ["P0-② 播放器 setStatus 写可见状态行", /setStatus\(text\) \{\s*console\.debug\("\[vns\]", text\);\s*if \(!this\.statusEl\)/.test(src)],
     ];

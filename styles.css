@@ -2261,15 +2261,7 @@ select.vns-model-select option { text-align: center; }
    0.9.42 · 环境体检（设置页「需要额外下载的东西」状态框）
    ============================================================================ */
 .vns-env { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 10px; }
-.vns-env-intro {
-  font-size: var(--vns-fs-smaller);
-  line-height: 1.7;
-  color: var(--text-muted);
-  padding: 10px 12px;
-  border-radius: var(--vns-radius-s);
-  background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
-}
+/* 「可选增强」说明段（.vns-env-intro）已删，别再往面板里塞引导文字 */
 .vns-env-list { display: flex; flex-direction: column; gap: 6px; }
 .vns-env-row {
   display: flex;
@@ -2813,15 +2805,7 @@ select.vns-model-select option { text-align: center; }
 .vns-settings .setting-item.is-open .vns-env-fold-btn svg { transform: rotate(180deg); }
 /* 「更多目录」开关与「B站登录情况」的「更多设置」共用 vns-env-fold-btn + vns-platform-fold-btn，
    不再单独覆盖（曾有的 margin/gap/字号覆盖导致两处观感不一致） */
-.vns-inbox-fold-count {
-  padding: 0 5px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 999px;
-  font-size: var(--vns-fs-smaller);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.5;
-}
-.vns-inbox-fold-count:empty { display: none; }
+/* 两处开关后面都不再挂计数徽标（.vns-inbox-fold-count 规则已删，别再加回来） */
 .vns-env-fold { width: 100%; padding: 4px 0 0 calc(18px + var(--vns-space-2)); }
 .vns-env-fold .setting-item {
   background: transparent; border: 0; border-radius: 0;
