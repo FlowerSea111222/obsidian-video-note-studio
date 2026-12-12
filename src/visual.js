@@ -682,7 +682,13 @@ module.exports = function build(h) {
         console.debug("[vns] 本地 OCR 读画面失败，改走视觉模型", (e && e.message) || e);
       }
     }
-    // 走到这里说明画面文字不够用，只能请视觉模型——先确认模型配好了
+    // 走到这里说明画面文字不够用，只能请视觉模型。
+    // 视觉模型是付费项：开关没打开就明确告诉用户「在哪开、要花多少」，不要默默就花钱
+    if (this.settings.visualNoteEnabled !== true) {
+      throw new Error("视觉模型读画面未启用（也会产生费用），所以没有继续。"
+        + "需要的话去 设置 → 画面笔记 → 打开「启用视觉模型读画面」；"
+        + "只想读画面上的字，用本地 OCR 那条路（免费）。");
+    }
     const vHint = this.visionModelHint();
     if (vHint) throw new Error(vHint);
     if (!this.hasLlm()) throw new Error("先配好模型（magpie 路由或 API Key）");

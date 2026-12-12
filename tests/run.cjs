@@ -705,6 +705,25 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
     && /cmd\("vns-onboarding", "(?:常用 · )?三步开始用/.test(src));
+  /* ---------------- R43 视觉模型读画面必须显式开启（1.8.13） ---------------- */
+  ok("R43 视觉模型读画面默认关闭（默认值在设置常量里）",
+    /visualNoteEnabled: false,/.test(srcAll));
+  ok("R43 没开开关就不走视觉模型，并说清去哪开",
+    /if \(this\.settings\.visualNoteEnabled !== true\) \{/.test(srcAll)
+    && /视觉模型读画面未启用（也会产生费用），所以没有继续/.test(srcAll)
+    && /设置 → 画面笔记 → 打开「启用视觉模型读画面」/.test(srcAll));
+  ok("R43 设置里有显式开关，说明是付费项",
+    /toggle\("api", "启用视觉模型读画面", "visualNoteEnabled"/.test(srcAll)
+    && /付费功能：每帧一张图发给模型/.test(srcAll));
+  ok("R43 开关在「先报用量」之外单独一档（先 OCR 之后才轮到付费门禁）",
+    srcAll.indexOf('"visualOcrFirst"') < srcAll.indexOf('"visualNoteEnabled"')
+    && srcAll.indexOf("if (rows0.length >= 3 && chars >= 120)") < srcAll.indexOf("visualNoteEnabled !== true"));
+  ok("R43 免费 OCR 的默认值是「开」，开关显示与实际行为一致",
+    /visualOcrFirst: true,/.test(srcAll)
+    && /if \(this\.settings\.visualOcrFirst !== false && this\.settings\.localOcr !== false\)/.test(srcAll));
+  ok("R43 免费的本地 OCR 路径不受开关影响",
+    /if \(this\.settings\.visualOcrFirst !== false && this\.settings\.localOcr !== false\)/.test(srcAll));
+
   /* ---------------- R42 画面文字 + 变化点抽帧（1.8.12） ---------------- */
   ok("R42 变化点抽帧按相对水位挑跳变（固定阈值在深色 PPT 上会漏）",
     /const q90 = sorted\[Math\.floor\(sorted\.length \* 0\.9\)\] \|\| 0;/.test(srcAll)
@@ -719,9 +738,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /if \(rows0\.length >= 3 && chars >= 120\)/.test(srcAll)
     && /return await this\.finishFrameTextNote\(link, opts, rows0, width\);/.test(srcAll));
   ok("R42 没有视觉模型也能出画面文字笔记（视觉检查在 OCR 之后）",
-    /\/\/ 走到这里说明画面文字不够用，只能请视觉模型——先确认模型配好了/.test(srcAll)
-    && srcAll.indexOf("const vHint = this.visionModelHint();\n    if (vHint) throw new Error(vHint);")
-       > srcAll.indexOf("if (rows0.length >= 3 && chars >= 120)"));
+    // OCR 先跑、够就出笔记；之后才轮到「付费开关 → 报用量 → 视觉模型」这一段
+    srcAll.indexOf("if (rows0.length >= 3 && chars >= 120)")
+      < srcAll.indexOf("if (this.settings.visualNoteEnabled !== true) {")
+    && srcAll.indexOf("if (this.settings.visualNoteEnabled !== true) {")
+      < srcAll.lastIndexOf("const vHint = this.visionModelHint();"));
   ok("R42 画面文字会过滤界面噪音并去重",
     /cleanFrameOcrLine\(text\) \{/.test(srcAll)
     && /关注\|已关注\|点赞\|评论\|分享\|收藏/.test(srcAll)
