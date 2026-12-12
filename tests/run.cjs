@@ -705,6 +705,30 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
     && /cmd\("vns-onboarding", "(?:常用 · )?三步开始用/.test(src));
+  /* ---------------- R42 画面文字 + 变化点抽帧（1.8.12） ---------------- */
+  ok("R42 变化点抽帧按相对水位挑跳变（固定阈值在深色 PPT 上会漏）",
+    /const q90 = sorted\[Math\.floor\(sorted\.length \* 0\.9\)\] \|\| 0;/.test(srcAll)
+    && /const thresh = Math\.max\(0\.5, q90 \* 0\.45\);/.test(srcAll)
+    && /scale=16:16,format=gray/.test(srcAll));
+  ok("R42 变化点少时只补到「变化点数×2」，不补满预算",
+    /const target = Math\.min\(cap, Math\.max\(6, picked\.length \* 2\)\);/.test(srcAll));
+  ok("R42 指定时刻抽帧的临时文件名带秒数（本地 OCR 靠它拿时间）",
+    /const png = nodePath\.join\(tmpRoot, `f-\$\{Math\.round\(Number\(t\) \* 10\)\}\.png`\);/.test(srcAll));
+  ok("R42 画面先走本地 OCR，字够就不请视觉模型",
+    /this\.settings\.visualOcrFirst !== false/.test(srcAll)
+    && /if \(rows0\.length >= 3 && chars >= 120\)/.test(srcAll)
+    && /return await this\.finishFrameTextNote\(link, opts, rows0, width\);/.test(srcAll));
+  ok("R42 没有视觉模型也能出画面文字笔记（视觉检查在 OCR 之后）",
+    /\/\/ 走到这里说明画面文字不够用，只能请视觉模型——先确认模型配好了/.test(srcAll)
+    && srcAll.indexOf("const vHint = this.visionModelHint();\n    if (vHint) throw new Error(vHint);")
+       > srcAll.indexOf("if (rows0.length >= 3 && chars >= 120)"));
+  ok("R42 画面文字会过滤界面噪音并去重",
+    /cleanFrameOcrLine\(text\) \{/.test(srcAll)
+    && /关注\|已关注\|点赞\|评论\|分享\|收藏/.test(srcAll)
+    && /dedupeFrameRows\(rows\) \{/.test(srcAll));
+  ok("R42 设置里可关掉「先用本地 OCR」",
+    /toggle\("api", "画面笔记先用本地 OCR", "visualOcrFirst"/.test(srcAll));
+
   /* ---------------- R41 画面笔记成本保护（1.8.11） ---------------- */
   ok("R41 帧数按片长自适应：18 / 30 / 45 / 60",
     /visualFrameBudget\(dur\) \{/.test(srcAll)

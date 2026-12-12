@@ -301,6 +301,143 @@ module.exports = function build(h) {
    * 批量抽帧：一次 ffmpeg 调用同时出「帧图片」和「8×8 指纹」（split 成两路输出，只解码一遍）。
    * 实测 133 秒 720p 视频：两次调用 13.7s → 单次 6.6s。
    */
+  /**
+   * 画面变化点：先在极低分辨率下（8×8 灰度）扫一遍整段，找出「画面真的变了」的时刻。
+   *
+   * 为什么不逐帧 hash 临时图片：那样 N 帧要起 N 个 ffmpeg 进程（100 帧约 8–15s）。
+   * 这里用一次 fps+scale 的 rawvideo 输出拿到全部指纹，只解码一遍。
+   * 返回的时刻数不超过 budget，不够就按均匀间隔补齐（保证长视频平均覆盖）。
+   */
+  async sceneChangeTimes(src, dur, budget) {
+    const total = Number(dur) || 0;
+    const cap = Math.max(3, Math.min(120, Number(budget) || 45));
+    if (!total) return [];
+    const denseStep = Math.max(0.5, Math.min(15, total / Math.max(40, cap * 8)));
+    const fps = 1 / denseStep;
+    let raw = Buffer.alloc(0);
+    try {
+      raw = await runProcessBinary("ffmpeg", ["-v", "error", "-i", src,
+        "-vf", `fps=${fps.toFixed(6)},scale=16:16,format=gray`, "-f", "rawvideo", "-"], 180000);
+    } catch (e) {
+      console.debug("[vns] 变化点探测失败，退回均匀抽帧", (e && e.message) || e);
+      return [];
+    }
+    const px = 256;
+    const n = Math.floor(raw.length / px);
+    if (n < 2) return [];
+    // 先算出每一对相邻帧的平均绝对差，再按「相对水位」挑跳变——
+    // 固定阈值不行：深色 PPT 换页的差值只有 1~2，而口播视频每帧都有 1~3 的微动。
+    const mads = [];
+    for (let i = 1; i < n; i += 1) {
+      let sum = 0;
+      for (let k = 0; k < px; k += 1) {
+        sum += Math.abs(raw[i * px + k] - raw[(i - 1) * px + k]);
+      }
+      mads.push(sum / px);
+    }
+    const sorted = mads.slice().sort((a, b) => a - b);
+    const q90 = sorted[Math.floor(sorted.length * 0.9)] || 0;
+    const thresh = Math.max(0.5, q90 * 0.45);
+    const gap = Math.max(denseStep, total / (cap * 2));
+    const changed = [];
+    for (let i = 0; i < mads.length; i += 1) {
+      const t = Math.min(total - 0.4, (i + 1) * denseStep);
+      if (mads[i] >= thresh && (!changed.length || t - changed[changed.length - 1] >= gap)) changed.push(t);
+    }
+    let picked = changed;
+    if (picked.length > cap) {
+      const step = picked.length / cap;
+      picked = Array.from({ length: cap }, (_, k) => picked[Math.floor(k * step)]);
+    }
+    // 变化点太少（PPT/口播）：补到「变化点数×2」，没必要补满 budget 白花 token
+    const target = Math.min(cap, Math.max(6, picked.length * 2));
+    if (picked.length < target) {
+      if (!picked.length) picked = [Math.min(denseStep, total / 2)];
+      for (let k = 1; k <= target && picked.length < target; k += 1) {
+        const t = Math.min(total - 0.4, (total * k) / target);
+        if (picked.every((x) => Math.abs(x - t) >= gap * 0.55)) picked.push(t);
+      }
+    }
+    console.debug(`[vns] 变化点 ${changed.length} 个（阈值 ${thresh.toFixed(2)}，q90 ${q90.toFixed(2)}），取 ${picked.length} 帧`);
+    return picked.sort((a, b) => a - b).slice(0, cap);
+  },
+
+  /** 按指定时刻抽帧（变化点抽帧的第二趟：只解这些时刻，不再扫全片） */
+  async extractFramesAtTimes(src, times, opts) {
+    opts = opts || {};
+    const list = (times || []).filter((t) => Number.isFinite(Number(t)) && Number(t) >= 0);
+    if (!list.length) return [];
+    const crop = Math.max(0, Math.min(0.5, Number(opts.cropBottom) || 0));
+    const vfW = Math.max(480, Math.min(1920, parseInt(opts.width, 10) || 1280));
+    const vf = crop > 0
+      ? `crop=iw:ih*${(1 - crop).toFixed(3)}:0:ih*${crop.toFixed(3)},scale=${vfW}:-2`
+      : `scale=${vfW}:-2`;
+    const tmpRoot = nodePath.join(nodeOs.tmpdir(), `vns-frames-at-${Date.now()}`);
+    nodeFs.mkdirSync(tmpRoot, { recursive: true });
+    const frames = [];
+    try {
+      for (const t of list) {
+        // 文件名 f-<秒*10>.png：本地 OCR 从文件名反推时间（见 asr_bridge.ocr_dir）
+        const png = nodePath.join(tmpRoot, `f-${Math.round(Number(t) * 10)}.png`);
+        try {
+          await runProcess("ffmpeg", ["-v", "error", "-ss", Number(t).toFixed(2), "-i", src, "-frames:v", "1",
+            "-vf", vf, "-y", png], undefined, 60000);
+        } catch (e) { continue; }
+        if (!nodeFs.existsSync(png)) continue;
+        frames.push(opts.pathsOnly ? { t: Number(t), path: png } : { t: Number(t), b64: nodeFs.readFileSync(png).toString("base64") });
+      }
+      return frames;
+    } finally {
+      if (!opts.pathsOnly) {
+        try { nodeFs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+      }
+    }
+  },
+
+  /** 画面文字（本地 OCR，0 token）：整幅画面读字，去掉界面噪音与重复行。
+   *  调用方负责删传入帧所在的临时目录（pathsOnly 抽帧不会自己删）。 */
+  cleanFrameOcrLine(text) {
+    const t = String(text || "").replace(/\s+/g, " ").trim();
+    if (t.length < 4) return "";
+    // 抖音/播放器界面上的固定字，读出来只会污染笔记
+    if (/^(关注|已关注|点赞|评论|分享|收藏|转发|复制链接|抖音号|举报|全屏|倍速|清晰度|自动|弹幕)$/.test(t)) return "";
+    if (/^(\d{1,3}(\.\d)?万?|\d+:\d{2}(\/\d+:\d{2})?)$/.test(t)) return "";
+    if (!/[\u4e00-\u9fa5A-Za-z0-9]/.test(t)) return "";
+    const cjk = (t.match(/[\u4e00-\u9fa5]/g) || []).length;
+    const alnum = (t.match(/[A-Za-z0-9]/g) || []).length;
+    if (cjk + alnum < 4) return "";
+    return t.slice(0, 220);
+  },
+
+  dedupeFrameRows(rows) {
+    const out = [];
+    const norm = (x) => String(x || "").replace(/[\s，。、,.!?！？：:；;"'“”‘’()（）\[\]]/g, "").toLowerCase();
+    for (const [t, text] of rows) {
+      const line = this.cleanFrameOcrLine(text);
+      if (!line) continue;
+      const key = norm(line);
+      const near = out.some((o) => {
+        const k2 = norm(o[1]);
+        if (!k2) return false;
+        if (k2 === key) return true;
+        // 幻灯片常常只多一行字：包含关系也算重复
+        return (k2.length > 8 && key.length > 8) && (k2.includes(key) || key.includes(k2));
+      });
+      if (!near) out.push([t, line]);
+    }
+    return out;
+  },
+
+  /** 用本地 OCR 把抽到的画面读成「时间线文字」，够多就直接成笔记（不花 token） */
+  async ocrFrameTimeline(frames, report) {
+    const dirs = frames.map((f) => f.path).filter(Boolean);
+    if (!dirs.length) return [];
+    report({ stage: "本地 OCR 读画面文字", done: 0, total: frames.length });
+    const rows = await this.runOcrBatch(dirs.map((f) => f), report);
+    report({ stage: "本地 OCR 读画面文字", done: frames.length, total: frames.length });
+    return this.dedupeFrameRows(rows.sort((a, b) => a[0] - b[0]));
+  },
+
   async extractFramesBatchLocal(src, total, step, maxFrames, vf, tmpRoot) {
     const fps = (1 / step).toFixed(6);
     const pattern = nodePath.join(tmpRoot, "b-%05d.png");
@@ -455,6 +592,41 @@ module.exports = function build(h) {
     return file;
   },
 
+  /** 用本地 OCR 读到的画面文字直接成笔记（0 token 路径） */
+  async finishFrameTextNote(link, opts, rows, width) {
+    opts = opts || {};
+    const report = this.progressReporter(opts);
+    const transcript = rows.map(([t, text]) => [Number(t), String(text)]);
+    const material = transcript.map((r) => `[${fmtTime(r[0])}] ${r[1]}`).join("\n");
+    let summary = "";
+    try {
+      report({ stage: "写成笔记", done: 0, total: 0 });
+      summary = await this.summarize({ title: link.title || "视频", author: link.author || "" }, material, { withTimestamps: true, onProgress: report });
+    } catch (e) {
+      summary = `> 画面文字合成失败：${(e && e.message) || e}`;
+    }
+    const meta = {
+      title: this.visualNoteTitle(link, transcript.map((r) => ({ t: r[0], text: r[1] }))),
+      author: link.author || "",
+      description: link.description || "",
+    };
+    const md = this.buildNote(link, meta, { summary, transcript });
+    const targetDir = normalizePath(
+      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
+    );
+    await ensureFolder(this.app, targetDir);
+    const path = uniquePath(this.app, targetDir, slug(meta.title));
+    const file = await this.app.vault.create(path, md);
+    this.rememberNote(link.url, path);
+    await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript, source: "画面文字（本地OCR）" });
+    if (opts.player instanceof VideoPlayerView) {
+      opts.player.notePath = path;
+      opts.player.loadSummaryPanel().catch(() => {});
+    }
+    new Notice(`已生成画面文字笔记：${path}（${transcript.length} 段，未花 token）`, 7000);
+    return file;
+  },
+
   /** 画面笔记的标题：链接标题是 URL 时，用第一页画面的标题行兜底 */
   visualNoteTitle(link, rows) {
     const raw = String((link && link.title) || "").trim();
@@ -475,14 +647,45 @@ module.exports = function build(h) {
   async generateVisualNote(link, opts) {
     opts = opts || {};
     if (!link) throw new Error("先加载一个视频");
-    const vHint = this.visionModelHint();
-    if (vHint) throw new Error(vHint);
-    if (!this.hasLlm()) throw new Error("先配好模型（magpie 路由或 API Key）");
     const src = await this.visualMediaSource(link);
     if (!src) throw new Error("拿不到视频源：先用播放器打开它，或改成「本地文件」");
     const dur = Number(link.duration) || await this.probeMediaDuration(src);
     // ② 图片 token 跟分辨率走：默认 960 宽（比 1280 约省 40%）；字小的页面用 opts.width 传 1280
     const width = Math.max(480, Math.min(1920, Number(opts.width) || Number(this.settings.visualFrameWidth) || 960));
+    const report0 = this.progressReporter(opts);
+
+    // ① 先用本地 OCR 读画面文字（0 token）：PPT / 代码 / 截图 / 带字画面够用就不必请视觉模型
+    if (this.settings.visualOcrFirst !== false && this.settings.localOcr !== false) {
+      try {
+        if (await this.localOcrReady()) {
+          const frames0 = await this.sceneChangeTimes(src, dur, Math.max(6, Math.min(60, Number(this.settings.visualOcrFrames) || 24)));
+          const probe = frames0.length
+            ? await this.extractFramesAtTimes(src, frames0, { width: 1280, pathsOnly: true })
+            : [];
+          if (probe.length) {
+            new Notice(`先用本地 OCR 读 ${probe.length} 帧画面文字（不花 token）…`, 5000);
+            let rows0 = [];
+            try {
+              rows0 = await this.ocrFrameTimeline(probe, report0);
+            } finally {
+              try { nodeFs.rmSync(nodePath.dirname(probe[0].path), { recursive: true, force: true }); } catch (e) { /* ignore */ }
+            }
+            const chars = rows0.reduce((n, r) => n + String(r[1] || "").length, 0);
+            // 行数少或总字数少，说明画面里没多少字（人像/风景），交给视觉模型
+            if (rows0.length >= 3 && chars >= 120) {
+              return await this.finishFrameTextNote(link, opts, rows0, width);
+            }
+            console.debug(`[vns] 画面文字只读到 ${rows0.length} 行 / ${chars} 字，改走视觉模型`);
+          }
+        }
+      } catch (e) {
+        console.debug("[vns] 本地 OCR 读画面失败，改走视觉模型", (e && e.message) || e);
+      }
+    }
+    // 走到这里说明画面文字不够用，只能请视觉模型——先确认模型配好了
+    const vHint = this.visionModelHint();
+    if (vHint) throw new Error(vHint);
+    if (!this.hasLlm()) throw new Error("先配好模型（magpie 路由或 API Key）");
     // 帧数按片长自适应（1.8.11）：3 分钟内 18 帧、10 分钟 30、30 分钟 45、更长 60，仍受设置上限约束
     const cap = Math.max(3, Math.min(120, Number(this.settings.visualMaxFrames) || 60));
     const budget = Math.max(3, Math.min(cap, Number(opts.maxFrames) || this.visualFrameBudget(dur)));
@@ -494,7 +697,11 @@ module.exports = function build(h) {
     report({ stage: "抽关键帧", done: 0, total: 0 });
     const est = this.visualCostEstimate(limit, width);
     new Notice(`正在抽关键帧（${limit} 帧，${width} 宽，预计约 ${est.total.toLocaleString()} token）…`, 5000);
-    const frames = await this.extractKeyFrames(src, dur, { maxFrames: limit, width });
+    // 变化点抽帧（1.8.12）：同样 30 帧，优先取「画面真的变了」的时刻，覆盖比均匀采样全
+    const times = await this.sceneChangeTimes(src, dur, limit);
+    const frames = times.length
+      ? await this.extractFramesAtTimes(src, times, { width })
+      : await this.extractKeyFrames(src, dur, { maxFrames: limit, width });
     if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
 
     // 截图落库并在笔记里引用；最多放 N 张，避免笔记变成图库

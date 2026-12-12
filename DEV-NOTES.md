@@ -1107,6 +1107,28 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 
 ---
 
+## 40. 画面文字（本地 OCR 时间线）+ 变化点抽帧（1.8.12）
+
+**背景**：视觉模型一帧 700–1200 token，30 分钟视频几万 token。多数「要看画面」的视频其实是讲 PPT / 代码 / 截图，文字就是信息主体。
+
+**做法一：本地 OCR 时间线**
+
+- `sceneChangeTimes()` 先挑时刻 → `extractFramesAtTimes()` 抽帧（文件名 `f-<秒*10>.png`，`asr_bridge.ocr_dir` 靠它反推时间）→ `runOcrBatch()` 整幅 OCR → `cleanFrameOcrLine()` 过滤界面噪音 → `dedupeFrameRows()` 去重 → 够 3 行 / 120 字就 `finishFrameTextNote()` 直接成笔记。
+- 视觉模型检查挪到 OCR 之后：**没配视觉模型也能用**。
+- 实测（60 秒 4 页幻灯片测试片）：抽 6 帧 → OCR 0.7s → 4 行、170 字 → 817 B 笔记，`[0:10]/[0:15]/[0:30]/[0:45]` 时间线正确，**0 token**。
+
+**做法二：变化点抽帧**
+
+- 两次 pass：`scale=16:16` 灰度 rawvideo 扫全片算相邻帧 MAD（1 次解码，60 秒约 120ms）→ 挑跳变 → 只在这些时刻抽原分辨率帧。
+- **阈值必须相对**：深色 PPT 换页 MAD 只有 1.2~1.7，口播视频每帧都有 1~3 微动；固定阈值 12 会「一个变化点都挑不到」。现在用 `thresh = max(0.5, q90 × 0.45)`。
+- 变化点少于预算时补到「变化点数×2」为止（静止画面补满只是白花 token）。
+
+**坑**
+
+- `rapidocr-onnxruntime` 在清华镜像里没有，`--index-url https://pypi.org/simple` 装（14.9 MB，断流会续传）。
+- `localOcrReady()` 把结果缓存在插件实例上；装完 OCR 必须重载插件，否则一直是 false。
+- OCR 临时目录（`pathsOnly` 抽帧）由调用方删，`ocrFrameTimeline` 不删——忘了删会在 Temp 里堆目录。
+
 ## 39. 画面笔记成本保护（1.8.11）
 
 **症状**：视觉模式固定抽 60 帧，长视频一跑就是几万 token，用户不知道价钱。
