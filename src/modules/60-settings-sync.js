@@ -885,8 +885,15 @@ display() {
       text("api", "Base URL", "llmBaseUrl", "", "https://api.deepseek.com/v1");
       secretSetting("api", "API Key", "llmApiKey", "");
       modelSetting("api", "对话模型", "llmModel", "");
-      modelSetting("api", "视觉模型", "visionModel", "");
     }
+    // 画面笔记要花钱：把「读几帧」和「先报用量」摆在模型旁边，别让用户跑完才发现贵
+    sub("api", "画面笔记", "每帧一张图，按片长自动定帧数");
+    modelSetting("api", "视觉模型", "visionModel", "要能读图的模型；留空则不启用画面笔记");
+    selectSetting("api", "帧数上限", "visualMaxFrames",
+      "960 宽一帧约 700 token；3 分钟内默认 18 帧、10 分钟 30、30 分钟 45、更长 60",
+      [[18, "18 帧（最省）"], [30, "30 帧"], [45, "45 帧"], [60, "60 帧（默认）"], [120, "120 帧（精细，最贵）"]]);
+    toggle("api", "画面笔记先报用量", "visualConfirm", "跑之前先显示预计 token，可选「帧数减半」");
+
     // 一个「测试连接」：按当前路由（magpie / 直连）发一条最短消息，不再分两条各测一遍
     new Setting(sec("api")).setName("测试连接").setDesc("发一条测试消息确认能用")
       .addButton((b) => b.setButtonText("测试").setCta().onClick(async () => {

@@ -1107,6 +1107,30 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 
 ---
 
+## 39. 画面笔记成本保护（1.8.11）
+
+**症状**：视觉模式固定抽 60 帧，长视频一跑就是几万 token，用户不知道价钱。
+
+**实测口径**（960/1280 宽 PNG 走 magpie `/vision` → glm-5.4，读 `~/.config/magpie/usage.jsonl`）：
+
+| 宽度 | 输入 token/帧 | 输出 token/帧 | 单帧耗时 |
+| --- | --- | --- | --- |
+| 960 | 827（含 ~120 提示词） | 247–855 | 6–14s |
+| 1280 | 1323（含 ~120 提示词） | 240–710 | 10–17s |
+
+**改法**：
+
+1. `visualFrameBudget(dur)` 按片长给 18/30/45/60 帧，`settings.visualMaxFrames` 可再压低。
+2. `visualCostEstimate()` 用上表口径估算；`confirmVisualBudget()` 弹 `VisualNoteCostModal`，按钮「按这个来 / 帧数减半 / 取消」，关掉「先报用量」可跳过。
+3. 字幕转写走视觉兜底时上限 240→120，并在进入前同样确认——这条路原先是「最贵且不问」。
+4. 设置页新增「画面笔记」分组：视觉模型、帧数上限、先报用量。
+
+**坑**：
+
+- `VisualNoteCostModal` 要继承 `Modal`，而 `src/visual.js` 的 mixin 只拿到 `SUBSYS_TOOLS`，得在 `src/main.js` 的 `SUBSYS_TOOLS` 里补 `Modal`。
+- 测试里 `src` 只有 `src/main.js` + `src/modules/*`，`src/visual.js` 在 `srcAll` 里——新断言写错变量会「静默不匹配」。
+- `settings.visionModel` 为空时画面笔记根本跑不起来（`visionModelHint()` 直接拦），所以「贵」只发生在配了视觉模型的用户身上。
+
 ## 38. 设置页说明文案精简（1.8.10）
 
 - 范围：`src/modules/60-settings-sync.js` 里 `text/toggle/sub/modelSetting` 的第 4 个参数与 `.setDesc()`，共 **55 处**（51 个设置项 + 4 处分区说明）。

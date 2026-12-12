@@ -8,7 +8,8 @@ module.exports = function build(h) {
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
-    ensureFolder, uniquePath, normalizePath, Notice, splitSummary, douyinTitleFromDesc, VideoPlayerView
+    ensureFolder, uniquePath, normalizePath, Notice, splitSummary, douyinTitleFromDesc, VideoPlayerView,
+    Modal
   } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
@@ -19,7 +20,74 @@ module.exports = function build(h) {
   const isLocalMedia = (src) => !!src && !/^https?:\/\//i.test(src) && nodeFs.existsSync(src);
   // 批量只对「本地文件」和「本机代理流」开放（远端直链顺序读会整段下载，得不偿失）
   const batchableSource = (src) => isLocalMedia(src) || /^http:\/\/127\.0\.0\.1:/i.test(String(src || ""));
+  /** 画面笔记的用量确认框：按这个来 / 帧数减半 / 取消 */
+  class VisualNoteCostModal extends Modal {
+    constructor(app, plan, done) {
+      super(app);
+      this.plan = plan;
+      this.done = done;
+      this._answered = false;
+    }
+    onOpen() {
+      try { this.titleEl.setText("画面笔记：先看一下用量"); } catch (e) { /* ignore */ }
+      const c = this.contentEl;
+      c.addClass("vns-visual-cost");
+      const p = this.plan;
+      c.createEl("p", { text: `要读 ${p.frames} 帧画面（${p.width} 宽），预计消耗：` });
+      const ul = c.createEl("ul", { cls: "vns-visual-cost-list" });
+      ul.createEl("li", { text: `输入约 ${p.inTok.toLocaleString()} token（每帧约 ${p.per}）` });
+      ul.createEl("li", { text: `输出约 ${p.outTok.toLocaleString()} token` });
+      ul.createEl("li", { cls: "vns-visual-cost-total", text: `合计约 ${p.total.toLocaleString()} token` });
+      c.createEl("p", {
+        cls: "vns-visual-cost-note",
+        text: "同一视频重复生成会再花一次；帧数减半大约省一半。不想每次问：设置 → 画面笔记先报用量。",
+      });
+      const row = c.createDiv({ cls: "vns-visual-cost-btns" });
+      const answer = (label, cta, value) => {
+        const btn = row.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
+        btn.onclick = () => { this._answered = true; this.close(); this.done(value); };
+      };
+      const half = Math.max(3, Math.round(p.frames / 2));
+      answer("按这个来", true, { go: true, frames: p.frames });
+      answer(`帧数减半（${half} 帧）`, false, { go: true, frames: half });
+      answer("取消", false, { go: false, frames: p.frames });
+    }
+    onClose() {
+      this.contentEl.empty();
+      if (!this._answered) this.done({ go: false, frames: this.plan.frames });
+    }
+  }
+
   return {
+  /** 画面笔记读多少帧：按片长自适应（960 宽实测一帧约 700 输入 token，60 帧≈5 万） */
+  visualFrameBudget(dur) {
+    const d = Number(dur) || 0;
+    if (!d) return 30;
+    if (d <= 180) return 18;
+    if (d <= 600) return 30;
+    if (d <= 1800) return 45;
+    return 60;
+  },
+
+  /** 用量预估：口径是实测（960 宽 827 token/帧含提示词，1280 宽 1323） */
+  visualCostEstimate(frames, width) {
+    const n = Math.max(1, Math.round(Number(frames) || 1));
+    const w = Number(width) || 960;
+    const per = w >= 1200 ? 1200 : 700;
+    return { frames: n, width: w, per, inTok: n * (per + 120), outTok: n * 260, total: n * (per + 380) };
+  },
+
+  /** 花钱的事先问一句：返回 { go, frames } */
+  async confirmVisualBudget(plan, opts) {
+    if (opts && opts.noConfirm) return { go: true, frames: plan.frames };
+    if (this.settings.visualConfirm === false) return { go: true, frames: plan.frames };
+    return new Promise((resolve) => {
+      let done = false;
+      const fin = (v) => { if (!done) { done = true; resolve(v); } };
+      try { new VisualNoteCostModal(this.app, plan, fin).open(); } catch (e) { fin({ go: true, frames: plan.frames }); }
+    });
+  },
+
   /** 把一帧 PNG 存进库内，返回相对路径（供笔记里 ![[...]] 引用） */
   async saveFrameImage(link, t, dataUrl) {
     const b64 = String(dataUrl || "").split(",")[1] || "";
@@ -310,7 +378,7 @@ module.exports = function build(h) {
     const wantStep = Math.max(0.6, Math.min(4, Number(opts.step) || Number(this.settings.visualSubtitleStep) || 1.2));
     // 抽帧硬上限 240（extractKeyFrames 里那一层）。按原步长算，20 分钟的视频只能覆盖前 4.8 分钟，
     // 后半段字幕直接丢——所以这里先把步长拉到能盖住整段，再按实际步长抽。
-    const maxFrames = Math.max(10, Math.min(240, Math.ceil(dur / wantStep)));
+    const maxFrames = Math.max(10, Math.min(120, Math.ceil(dur / wantStep)));
     const stepSec = Math.max(wantStep, dur / maxFrames);
     const report = this.progressReporter(opts);
 
@@ -333,6 +401,10 @@ module.exports = function build(h) {
     if (rows.length < 3) {
       const vHint = this.visionModelHint();
       if (vHint) throw new Error(vHint);
+      // 本地 OCR 没抄到时才动用视觉模型：这是全插件最贵的一条路（每帧一图），先报用量再跑
+      const plan = this.visualCostEstimate(maxFrames, 1280);
+      const decision = await this.confirmVisualBudget(plan, opts);
+      if (!decision.go) throw new Error("已取消（字幕转写没有跑，不产生费用）");
       report({ stage: "抽字幕帧", done: 0, total: 0 });
       new Notice(`正在抽字幕帧（每 ${stepSec.toFixed(1)}s 一帧，约 ${maxFrames} 帧）…`, 5000);
       // 抽帧时就按「亮字掩码」去掉同一句字幕的重复帧，只把字幕变了的帧交给视觉模型
@@ -409,12 +481,19 @@ module.exports = function build(h) {
     const src = await this.visualMediaSource(link);
     if (!src) throw new Error("拿不到视频源：先用播放器打开它，或改成「本地文件」");
     const dur = Number(link.duration) || await this.probeMediaDuration(src);
-    const limit = Math.max(3, Math.min(120, Number(opts.maxFrames) || Number(this.settings.visualMaxFrames) || 60));
     // ② 图片 token 跟分辨率走：默认 960 宽（比 1280 约省 40%）；字小的页面用 opts.width 传 1280
     const width = Math.max(480, Math.min(1920, Number(opts.width) || Number(this.settings.visualFrameWidth) || 960));
+    // 帧数按片长自适应（1.8.11）：3 分钟内 18 帧、10 分钟 30、30 分钟 45、更长 60，仍受设置上限约束
+    const cap = Math.max(3, Math.min(120, Number(this.settings.visualMaxFrames) || 60));
+    const budget = Math.max(3, Math.min(cap, Number(opts.maxFrames) || this.visualFrameBudget(dur)));
+    const plan = this.visualCostEstimate(budget, width);
+    const decision = await this.confirmVisualBudget(plan, opts);
+    if (!decision.go) throw new Error("已取消（画面笔记没有跑，不产生费用）");
+    const limit = Math.max(3, Math.min(cap, Number(decision.frames) || budget));
     const report = this.progressReporter(opts);
     report({ stage: "抽关键帧", done: 0, total: 0 });
-    new Notice(`正在抽关键帧（上限 ${limit} 帧，${width} 宽）…`, 5000);
+    const est = this.visualCostEstimate(limit, width);
+    new Notice(`正在抽关键帧（${limit} 帧，${width} 宽，预计约 ${est.total.toLocaleString()} token）…`, 5000);
     const frames = await this.extractKeyFrames(src, dur, { maxFrames: limit, width });
     if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
 

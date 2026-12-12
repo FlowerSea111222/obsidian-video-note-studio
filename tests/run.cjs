@@ -705,6 +705,32 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
     && /cmd\("vns-onboarding", "(?:常用 · )?三步开始用/.test(src));
+  /* ---------------- R41 画面笔记成本保护（1.8.11） ---------------- */
+  ok("R41 帧数按片长自适应：18 / 30 / 45 / 60",
+    /visualFrameBudget\(dur\) \{/.test(srcAll)
+    && /if \(d <= 180\) return 18;/.test(srcAll)
+    && /if \(d <= 600\) return 30;/.test(srcAll)
+    && /if \(d <= 1800\) return 45;/.test(srcAll)
+    && /return 60;/.test(srcAll));
+  ok("R41 用量按实测口径估算（960 宽 700 / 1280 宽 1200）",
+    /const per = w >= 1200 \? 1200 : 700;/.test(srcAll)
+    && /inTok: n \* \(per \+ 120\)/.test(srcAll)
+    && /total: n \* \(per \+ 380\)/.test(srcAll));
+  ok("R41 跑之前弹用量确认，取消就不抽帧",
+    /new VisualNoteCostModal\(this\.app, plan, fin\)\.open\(\)/.test(srcAll)
+    && /if \(!decision\.go\) throw new Error\("已取消（画面笔记没有跑/.test(srcAll)
+    && /visualConfirm === false/.test(srcAll));
+  ok("R41 确认框有「帧数减半」和「取消」",
+    /answer\(`帧数减半（\$\{half\} 帧）`/.test(srcAll)
+    && /answer\("取消", false, \{ go: false/.test(srcAll));
+  ok("R41 字幕转写的视觉兜底也要先报用量（最贵的一条路）",
+    /const plan = this\.visualCostEstimate\(maxFrames, 1280\);/.test(srcAll)
+    && /已取消（字幕转写没有跑/.test(srcAll));
+  ok("R41 设置里有帧数上限与「先报用量」开关",
+    /selectSetting\("api", "帧数上限", "visualMaxFrames"/.test(srcAll)
+    && /toggle\("api", "画面笔记先报用量", "visualConfirm"/.test(srcAll)
+    && /visualConfirm: true/.test(srcAll));
+
   ok("[契约·结构] R15 播放器路线没拿到真直链时用详情接口兜底",
     /isRealPlayUrl\(cap\.mediaUrl\) \? cap\.mediaUrl : ""/.test(srcAll) && /播放器只抓到占位片/.test(srcAll));
 
@@ -1038,7 +1064,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] N13f 抽帧步长会拉大以覆盖整段（长视频不再只抽到前几分钟）",
       /const step = Math\.max\(wantStep, \(Number\(dur\) \|\| 0\) \/ maxFrames\);/.test(srcAll)
       && /const wantStep = Math\.max\(0\.6, Math\.min\(4, Number\(opts\.step\)/.test(srcAll)
-      && /Math\.max\(10, Math\.min\(240, Math\.ceil\(dur \/ wantStep\)\)/.test(srcAll));
+      && /Math\.max\(10, Math\.min\(120, Math\.ceil\(dur \/ wantStep\)\)/.test(srcAll));   // 1.8.11 上限 240→120
     ok("[契约·结构] N13g 转录失败分得清「没人声」和「下载坏了」，并带出实际听到的那句",
       /这个视频基本没有人声/.test(srcAll) && /只听到「\$\{sample\}」/.test(srcAll)
       && !/多半拿到的是占位片或广告音轨`\);/.test(srcAll)

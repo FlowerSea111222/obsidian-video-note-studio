@@ -94,7 +94,8 @@ const DEFAULT_SETTINGS = {
   biliUser: null,
   webviewPages: true,
   netdiskNative: true,   // 网盘「在线播放」地址走插件自绘播放器（关掉则一律内嵌浏览器）
-  visualMaxFrames: 60,   // 画面笔记最多抽多少关键帧（越多越全，越慢越贵）
+  visualMaxFrames: 60,
+  visualConfirm: true,   // 画面笔记跑之前先报用量（1.8.11）   // 画面笔记最多抽多少关键帧（越多越全，越慢越贵）
   visualFrameWidth: 960,  // 画面笔记抽帧宽度：图片 token 跟分辨率走，1280 → 960 约省 40%
   visualNoteImages: 12,  // 画面笔记里最多插多少张页面截图
   visualSubtitleStep: 1.2,  // 字幕转写每多少秒抽一帧
