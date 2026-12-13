@@ -730,6 +730,47 @@ it("asrErrorText：从 bridge 日志里只挑出人话那一句", () => {
   assert.ok(f("[error] " + "字".repeat(400)).length <= 161);
 });
 
+it("biliPartLabel：P{页} {标题} · {时长}，缺字段不留下多余空格", () => {
+  const f = has("biliPartLabel");
+  assert.strictEqual(f({ page: 1, part: "序言", duration: 92 }), "P1 序言 · 1:32");
+  assert.strictEqual(f({ page: 12 }), "P12");
+  assert.strictEqual(f({ page: 2, duration: 60 }), "P2 · 1:00");
+  assert.strictEqual(f({ part: "只有标题" }), "P1 只有标题");
+  assert.strictEqual(f(null), "P1");
+  assert.strictEqual(f({ page: 0, part: "  ", duration: -5 }), "P1");
+});
+
+it("tsLink / seekUrl：应用内时间戳链接带分集，浏览器地址用 t=p 参数", () => {
+  const tsLink = has("tsLink");
+  const seekUrl = has("seekUrl");
+  const link = { kind: "bilibili", id: "BV1xx411c7mD", page: 3, url: "https://www.bilibili.com/video/BV1xx411c7mD?p=3" };
+  const inApp = tsLink(link, 95, "inapp");
+  assert.ok(inApp.startsWith("obsidian://vns?"), inApp);
+  assert.ok(inApp.indexOf("t=95") > 0, inApp);
+  assert.ok(inApp.indexOf("p=3") > 0, inApp);
+  // 第 1 集不带 p
+  const inApp1 = tsLink({ kind: "bilibili", id: "BV1xx411c7mD", page: 1, url: "https://www.bilibili.com/video/BV1xx411c7mD" }, 5, "inapp");
+  assert.ok(inApp1.indexOf("p=") < 0, inApp1);
+  // 浏览器地址：B站拼 ?t=，YouTube 用 youtu.be
+  const br = seekUrl(link, 95);
+  assert.ok(br.indexOf("?t=95") > 0 && br.indexOf("p=3") > 0, br);
+  const yt = seekUrl({ kind: "youtube", id: "abc1234defg", url: "https://www.youtube.com/watch?v=abc1234defg" }, 42);
+  assert.strictEqual(yt, "https://youtu.be/abc1234defg?t=42");
+  // 秒数取整、负数为 0
+  assert.ok(tsLink(link, -3, "inapp").indexOf("t=0") > 0);
+  assert.ok(tsLink(link, 9.7, "inapp").indexOf("t=9") > 0);
+});
+
+it("embedFor：B站按分集拼 page，YouTube 走 t 参数", () => {
+  const f = has("embedFor");
+  const b = f({ kind: "bilibili", id: "BV1xx411c7mD", page: 4 }, 30);
+  assert.ok(b.indexOf("bvid=BV1xx411c7mD") > 0 && b.indexOf("page=4") > 0, b);
+  const b1 = f({ kind: "bilibili", id: "BV1xx411c7mD", page: 1 }, 0);
+  assert.ok(b1.indexOf("page=1") > 0 && b1.indexOf("autoplay=0") > 0, b1);
+  const y = f({ kind: "youtube", id: "abc1234defg" }, 65);
+  assert.ok(y.indexOf("youtube.com/embed/abc1234defg") > 0 && y.indexOf("start=65") > 0, y);
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {

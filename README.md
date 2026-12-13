@@ -207,7 +207,30 @@ MIT
 - 笔记正文里的播放器（````vns-player```` 代码块）同样是直链原生：渲染时现场解析，所以不会像写死的 mp4 链接那样过期；
 - 收藏夹读取、Cookie 抓取仍然用后台隐藏的 webview，与播放无关。
 
+<!-- vns:facts:start -->
+> 下面这些数字由 `tools/gen-readme-facts.mjs` 从 `manifest.json` 与构建产物算出来，
+> `npm test` 会校验它没过期（改体积/版本/设置项数量后记得跑 `npm run facts`）。
+
+| 事实 | 数值 |
+|---|---|
+| 版本 | `1.9.5` |
+| 必需分发文件 | 4045.5 KB（`main.js` 580.7 KB + `styles.css` 121.4 KB + `pdfjs.pack` 3.27 MB） |
+| 含可选文件的完整分发 | 4.23 MB（另含 `hls.light.min.js`） |
+| 设置项 | 93 个 |
+| 命令面板条目 | 32 条 |
+| 测试套件 | 8 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
+<!-- vns:facts:end -->
+
 ## 更新日志
+
+### 1.9.5（2026-12-13）把「证明它能用」补上
+
+- **新增冒烟测试（`npm test` 里跑）**：加载产物后检查「关键方法都在原型上 / 三个子系统 mixin 都挂上 / `SUBSYS_TOOLS` 注入的名字真的存在 / 纯函数接线 / `pdfjs.pack` 能解出 200+ 文件且含 `pdf.min.mjs`」。1.9.4 里「画面笔记必崩」「PDF 阅读器全废」这两类问题，现在会在这一层红灯
+- **新增真机冒烟 `npm run smoke:real`**：Obsidian 带 `--remote-debugging-port` 启动后，验证插件加载、PDF 引擎解包+`getDocument`、依赖自检 PDF 行、设置页渲染、收藏墙能开，并检查期间没有 vns 异常
+- **新增子系统依赖静态检查 `scripts/check-subsys.cjs`**：直接扫 `visual.js / asr.js / douyin-page.js` 里的裸函数调用，凡是「入口里定义过、却没进 `SUBSYS_TOOLS`」的一律报错。**当场抓到并修掉了 `douyin-page.js` 少注入 `setCtlIcon`（webview 播放控件一进来就会 ReferenceError）**
+- **依赖自检与引导**：环境体检里的「PDF 引擎」以前恒为绿（写死「已内嵌」），现在真的检查 `pdfjs.pack` / `pdfjs/`；新增「检查依赖与环境」命令与「修复引擎」按钮（删掉解开的 `pdfjs/` 重新解包校验）；启动后 3 天一次静默自检，缺件时给一句可执行的下一步
+- **契约瘦身 + 纯函数抽取**：`biliPartLabel`（分集下拉标签）抽成纯函数，`tsLink / seekUrl / embedFor` 补真行为测试；删掉一条已被行为测试覆盖的源码正则断言
+- **README 事实块自动生成**：版本 / 分发包体积 / 设置项数 / 命令数 / 测试套件数由 `tools/gen-readme-facts.mjs` 从 `manifest.json` 与构建产物算出，`npm test` 校验它没过期（`npm run facts` 更新）
 
 ### 1.9.4（2026-12-13）全功能测试修出来的问题
 

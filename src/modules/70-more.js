@@ -54,6 +54,7 @@ const VNS_MORE_GROUPS = [
   {
     title: "维护与设置",
     items: [
+      { label: "检查依赖与环境（缺什么点哪里）", cmd: "check-deps", primary: true, hint: "PDF 引擎 / 转录 / OCR / yt-dlp 一次看全" },
       { label: "失败清单（可重试）", cmd: "open-failures", primary: true },
       { label: "三步开始用", cmd: "vns-onboarding" },
       { label: "编辑笔记模板", cmd: "vns-templates" },

@@ -2816,6 +2816,10 @@ class VideoNoteStudio extends Plugin {
     cmd("open-console", "任务 · 打开控制台（批量进度/失败/日志）", () => this.openConsole());
     cmd("open-failures", "常用 · 失败清单（可重试）", () => this.openFailures());
     cmd("vns-help", "常用 · 使用帮助 / 更多功能", () => this.openHelp());
+    cmd("check-deps", "常用 · 检查依赖与环境（缺什么点哪里）", async () => {
+      await this.checkDependencies();
+      this.openSettingsTo("asr");
+    });
     cmd("vns-onboarding", "常用 · 三步开始用（模型 / 登录 / 试一条）", () => new VnsOnboardingModal(this.app, this).open());
     cmd("vns-templates", "高级 · 编辑提示词模板（决定笔记长什么样）", () => new VnsTemplateModal(this.app, this).open());
     cmd("open-bili-fav", "兼容 · B站收藏夹直开（旧入口）", () => this.openBiliFav());
@@ -2830,6 +2834,8 @@ class VideoNoteStudio extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.rebuildIndex();
       this.maybeAutoSyncFavorites();
+      // 依赖自检：只读检查，缺件时给一句可执行的下一步（3 天一次）
+      this._maybeSelfCheckDeps();
       // 全新安装：第一次打开弹一次欢迎页（老用户 loadSettings 已把 onboarded 置真）
       if (this.settings.onboarded === false) {
         setTimeout(() => {
@@ -3437,8 +3443,26 @@ class VideoNoteStudio extends Plugin {
     push("bridge", "asr_bridge.py（内置脚本）", bridgeOk,
       bridgeOk ? this.bridgePath : "缺失：重启插件会自动重新释放", { desc: "内置转录脚本，重启自动释放", optional: true });
 
-    // 6) PDF 阅读器资源（内嵌，不用下载）
-    push("pdfjs", "PDF 阅读器资源（pdf.js）", true, "已内嵌进 main.js，解包到临时目录即可，无需联网", { desc: "内嵌阅读器资源，无需下载", optional: true });
+    // 6) PDF 引擎：1.9.3 起引擎外置成 pdfjs.pack，必须真的看文件在不在（以前这一行恒为「已内嵌」，
+    //    结果 1.9.x 里 pdfjs.pack 路径解析错了也一直显示绿）
+    let pdfOk = false;
+    let pdfDetail = "";
+    try {
+      const dir = this.pluginAbsDir();
+      const pack = dir ? nodePath.join(dir, "pdfjs.pack") : "";
+      const ready = dir ? nodePath.join(dir, "pdfjs", ".ready") : "";
+      const hasPack = !!pack && nodeFs.existsSync(pack);
+      const hasReady = !!ready && nodeFs.existsSync(ready);
+      pdfOk = hasPack || hasReady;
+      pdfDetail = hasReady
+        ? "已解包并校验（插件目录/pdfjs/）"
+        : hasPack
+          ? "引擎包已就位（首次打开 PDF 时解包校验）"
+          : "缺 pdfjs.pack：PDF 阅读器打不开。重装插件，或把 pdfjs.pack 放进插件目录后点「修复引擎」";
+    } catch (e) {
+      pdfDetail = `检查失败：${(e && e.message) || e}`;
+    }
+    push("pdfjs", "PDF 引擎（pdfjs.pack）", pdfOk, pdfDetail, { desc: "PDF 阅读器要用（必需）" });
 
     // 7) 模型 API / magpie
     const llmOk = this.hasLlm();
@@ -3456,6 +3480,74 @@ class VideoNoteStudio extends Plugin {
       { desc: "登录后才能同步收藏夹", optional: true, action: "accounts" });
 
     return rows;
+  }
+
+  /**
+   * 依赖自检：必需项（PDF 引擎）+ 可选项（转录 / OCR / yt-dlp / 模型 / 登录）。
+   * 不静默失败——缺什么、下一步去哪点，都写清楚。
+   */
+  async checkDependencies(opts) {
+    const silent = !!(opts && opts.silent);
+    let rows = [];
+    try { rows = await this.collectEnvStatus(); } catch (e) { rows = []; }
+    const required = rows.filter((r) => r.id === "pdfjs");
+    const missingRequired = required.filter((r) => !r.ok);
+    const missingOptional = rows.filter((r) => r.id !== "pdfjs" && !r.ok && !r.optional);
+    const optionalSoft = rows.filter((r) => r.optional && !r.ok);
+    if (!silent) {
+      const bits = [];
+      if (missingRequired.length) bits.push(`必需：${missingRequired.map((r) => r.name).join("、")}`);
+      if (missingOptional.length) bits.push(`建议：${missingOptional.map((r) => r.name).join("、")}`);
+      if (optionalSoft.length) bits.push(`可选：${optionalSoft.map((r) => r.name).join("、")}`);
+      vnsNotice(bits.length
+        ? `依赖自检：${bits.join("；")}。下一步：设置 → 转录与环境 → 环境体检与安装（每行都有按钮）`
+        : "依赖自检通过：PDF 引擎、转录与 OCR 都就位", bits.length ? 14000 : 6000);
+    }
+    return { rows, missingRequired, missingOptional, optionalSoft };
+  }
+
+  /** 启动后的一次性自检：3 天内只弹一次，避免每次开 Obsidian 都打扰 */
+  _maybeSelfCheckDeps() {
+    try {
+      const last = Number(this.settings.depCheckedAt) || 0;
+      if (Date.now() - last < 3 * 24 * 3600 * 1000) return;
+      setTimeout(async () => {
+        try {
+          const res = await this.checkDependencies({ silent: true });
+          this.settings.depCheckedAt = Date.now();
+          this.saveSettings().catch(() => {});
+          const need = res.missingRequired.concat(res.missingOptional.filter((r) => ["localocr", "faster-whisper", "ytdlp", "python"].includes(r.id)));
+          if (need.length) {
+            vnsNotice(`自检：${need.map((r) => r.name).join("、")} 未就位 → 设置 → 转录与环境 → 环境体检与安装（每行有按钮）`, 14000);
+          }
+        } catch (e) { /* 自检失败不打扰 */ }
+      }, 6000);
+    } catch (e) { /* ignore */ }
+  }
+
+  /** 修复 PDF 引擎：删掉解出来的 pdfjs/ 再按包重解一遍（pack 缺失时给出明确下一步） */
+  async repairPdfjs() {
+    try {
+      const fs = nodeFs;
+      const dir = this.pluginAbsDir();
+      if (!dir) throw new Error("拿不到插件目录");
+      const pack = nodePath.join(dir, "pdfjs.pack");
+      const outDir = nodePath.join(dir, "pdfjs");
+      if (!fs.existsSync(pack)) {
+        throw new Error("插件目录里没有 pdfjs.pack：请重新安装插件（或把 pdfjs.pack 放回插件目录）");
+      }
+      try { fs.rmSync(outDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+      this._pdfjsLib = null;
+      this._pdfViewerMod = null;
+      this._pdfjsDir = "";
+      if (this._pdfWorkerUrl) { try { URL.revokeObjectURL(this._pdfWorkerUrl); } catch (e) { /* ignore */ } this._pdfWorkerUrl = ""; }
+      await this.ensurePdfjsFiles();
+      vnsNotice("PDF 引擎已重新解包并校验，可以再打开 PDF 了", 8000);
+      return true;
+    } catch (e) {
+      vnsNotice(`修复 PDF 引擎失败：${(e && e.message) || e}`, 12000);
+      return false;
+    }
   }
 
   /** 点击笔记属性里的 source → 视频走播放器，网页/公众号文章在右侧分栏打开阅读视图 */
@@ -9942,7 +10034,7 @@ const SUBSYS_TOOLS = {
   isRealPlayUrl, douyinTitleFromDesc, ASR_BRIDGE_B64, LIVE_PROCS, cp,
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
   // vnsNotice 必须在注入清单里：visual/asr 是独立模块，拿不到入口作用域的函数
-  vnsNotice, asrErrorText, PLAY_CACHE_SOFT,
+  vnsNotice, asrErrorText, setCtlIcon, PLAY_CACHE_SOFT,
 };
 Object.assign(VideoNoteStudio.prototype,
   require("./asr.js")(SUBSYS_TOOLS),
@@ -9959,7 +10051,7 @@ module.exports.__internals = {
   pickRelevantTranscript, cleanSubtitleLine, mergeLines, fmtTime, slug, headingOf,
   fitGlossary, correctTranscriptTerms, glossaryTerms,
   douyinIdFromText, splitNoteFile, mergeNoteFrontmatter,
-  parseVtt, epubChapterTitle,
+  parseVtt, epubChapterTitle, biliPartLabel, tsLink, seekUrl, embedFor,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
   noteMaxTokens, noteTemperature, budgetMaterial, materialBlocks, scoreMaterialBlock, collapseRepeats,

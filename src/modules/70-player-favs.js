@@ -2116,7 +2116,7 @@ class VideoPlayerView extends ItemView {
       const sel = row.createEl("select", { cls: "dropdown vns-ctl-parts" });
       sel.title = "切换分集（分 P / 合集）";
       for (const p of opts.parts) {
-        const label = `P${p.page}${p.part ? ` ${p.part}` : ""}${p.duration ? ` · ${fmtTime(p.duration)}` : ""}`;
+        const label = biliPartLabel(p);
         const opt = sel.createEl("option", { value: String(p.page), text: label });
         if (p.page === (Math.max(1, Number(opts.currentPage) || 1))) opt.selected = true;
       }

@@ -90,6 +90,7 @@ const DEFAULT_SETTINGS = {
   habits: { counters: {}, events: [] },
   onboarded: undefined,   // 全新安装时弹一次欢迎页；老用户 loadSettings 里自动置真
   pdfSelHint: false,      // PDF 选中复制的一次性提示
+  depCheckedAt: 0,        // 上次依赖自检时间（毫秒时间戳；3 天内不重复弹）
   biliCookies: {},
   biliUser: null,
   webviewPages: true,

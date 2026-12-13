@@ -647,6 +647,12 @@ function renderEnvPanel(plugin, host, foldContent) {
           await rerender();
         });
       }
+      if (row.id === "pdfjs" && (!row.ok || failed)) {
+        mkAct("修复引擎", true, async () => {
+          await plugin.repairPdfjs();
+          await rerender();
+        });
+      }
       if (row.id === "localocr" && (!row.ok || failed)) {
         mkAct("安装", true, async () => {
           const n = vnsNotice("正在安装 rapidocr-onnxruntime…（约 1 分钟）", 0);
@@ -1041,4 +1047,12 @@ function splitChapters(text) {
     const first = p.trim().split(/\r?\n/)[0].replace(/^#+\s*/, "").slice(0, 60);
     return { name: first || "章节", text: p.trim() };
   });
+}
+
+/** B站分集下拉/卡片上的标签：P{page} {part} · {时长}（part/duration 可能缺） */
+function biliPartLabel(part) {
+  const page = Math.max(1, Math.floor(Number(part && part.page) || 1));
+  const title = String((part && part.part) || "").trim();
+  const dur = Math.max(0, Math.floor(Number(part && part.duration) || 0));
+  return `P${page}${title ? " " + title : ""}${dur > 0 ? " · " + fmtTime(dur) : ""}`;
 }

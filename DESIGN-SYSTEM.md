@@ -1926,3 +1926,14 @@ class MyModal extends Modal {
  命令行、含 `site-packages`/`.dll` 的行，只留最后一句人话，全噪声时给兜底文案。
 - **收藏笔记的自动区段 / 重新生成**：`buildFavNote()` 正文也包 `<!-- vns:auto -->`；`importFavItem()` 与 `biliFavNote()` 都走 `writeAutoNote({ dedupe: true, force })`，并把 URL→路径 交给 `rememberNote`（否则下一次 `lookupNote` 找不到，又会 `uniquePath` 出一份 `(2)`）。卡片上已生成的条目多一个「重新生成」（force），批量仍按原来的 done 索引跳过。
 - **换平台控件残留**：`mountNativePlayer()` 开头统一复位 `partsSelect / subBtn / biliParts`。
+
+### 第十三轮（1.9.5：冒烟 / 依赖注入检查 / 依赖自检 / 文档事实块）
+
+起因：1.9.4 一天里挖出 7 个 bug，其中两个是「整块功能全废」（画面笔记 `ReferenceError`、PDF 阅读器找不到 `pdfjs.pack`），而 372 条契约测试全绿——说明防线建在了「源码里有没有这段字符串」上。这一轮全部补在「证明它能用」：
+
+- **headless 冒烟 `tests/smoke.cjs`（进 npm test）**：加载真实产物后检查关键方法在原型上、三个子系统 mixin 都挂上、`SUBSYS_TOOLS` 注入的名字真的存在、纯函数接线、`pdfjs.pack` 能解出 200+ 文件且含 `pdf.min.mjs` / `pdf.worker.min.mjs` / `pdf_viewer.css`。以后再出现「少注入一个函数」「引擎包路径错」会直接红灯。
+- **真机冒烟 `tools/smoke-cdp.cjs`（npm run smoke:real）**：Obsidian 带 `--remote-debugging-port` 启动后，验证插件加载、PDF 引擎解包+`getDocument`、依赖自检 PDF 行、设置页渲染（5 分区 / ≥40 行 / 无「高级选项」）、收藏墙能开、期间没有 vns 异常。注意：收藏面板会开在「当前活动窗口」，所以要先 `app.setting.close()` 再开，否则会落到设置 popout 里。
+- **子系统依赖静态检查 `scripts/check-subsys.cjs`**：剥掉注释/字符串后找「裸函数调用」（前面不是点号），排除模块内声明、形参、从 `h` 解构、`require` 的名字，剩下的若「入口/其它模块里确实定义过」却没进 `SUBSYS_TOOLS`，就是漏注入。带 `--self-test`（故意漏一个必须被抓到、带 `this` 的调用不能误报）。**它当场抓到了 `douyin-page.js` 少注入 `setCtlIcon`——webview 播放控件一进来就会 ReferenceError。**
+- **契约瘦身原则**：源码正则只守「结构性约束」（例如「全仓只有 vnsNotice 里还直接 new Notice」），纯函数行为一律进 `tests/behavior.cjs` 真调用。本轮把 `biliPartLabel`（分集下拉标签）从播放器里抽成纯函数并补测试，`tsLink / seekUrl / embedFor` 也补了真调用；删掉 1 条已被行为测试覆盖的正则断言。
+- **依赖自检与引导**：环境体检的 `pdfjs` 行以前恒为绿（写死「已内嵌进 main.js」），现在真查 `pluginAbsDir()/pdfjs.pack` 与 `pdfjs/.ready`；新增 `checkDependencies()`、`_maybeSelfCheckDeps()`（启动后 3 天一次、静默，缺件时给「设置 → 转录与环境 → 环境体检与安装」这一步）、命令「检查依赖与环境」、以及 `repairPdfjs()`（删掉解开的 `pdfjs/` 按包重解，环境面板里是「修复引擎」按钮）。
+- **README 事实块**：`tools/gen-readme-facts.mjs` 从 `manifest.json` 与构建产物算版本 / 必需分发体积 / 完整体积 / 设置项数 / 命令数 / 测试套件数，写进 `<!-- vns:facts:start/end -->`；`npm test` 用 `--check` 守漂移，`npm run facts` 更新。以前 README 里「视觉模型」「3.7 MB 内嵌 pdf.js」这类错就是这样漂出来的。

@@ -1,14 +1,16 @@
 {
   "name": "video-note-studio",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "private": true,
   "description": "Obsidian 插件 Video Note Studio 的构建脚本（源码 src/main.js → 产物 main.js）",
   "type": "commonjs",
   "scripts": {
-    "build": "node build.mjs",
-    "test": "node tests/run.cjs && node tests/behavior.cjs && node tests/frames.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/buildnote.cjs && node tools/check-mixin.cjs asr.js && node tools/check-mixin.cjs visual.js && node tools/check-mixin.cjs douyin-page.js && node scripts/lint-ui.cjs",
+    "build": "node build.mjs && node tools/gen-readme-facts.mjs --write",
+    "facts": "node tools/gen-readme-facts.mjs --write",
+    "test": "node tests/run.cjs && node scripts/check-subsys.cjs --self-test && node scripts/check-subsys.cjs && node tests/smoke.cjs && node tests/behavior.cjs && node tests/frames.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/buildnote.cjs && node scripts/lint-ui.cjs && node tools/gen-readme-facts.mjs --check",
     "check": "node --check main.js",
-    "lint:ui": "node scripts/lint-ui.cjs"
+    "lint:ui": "node scripts/lint-ui.cjs",
+    "smoke:real": "node tools/smoke-cdp.cjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

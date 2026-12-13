@@ -740,11 +740,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /环境体检与安装 → 本地 OCR 行点「安装」/.test(srcAll));
 
   /* ---------------- R45 体验三件套 + 批量 OCR（1.9.1） ---------------- */
-  ok("R45 通知统一走 vnsNotice：长提示只留第一句",
-    /function noticeHead\(msg\) \{/.test(srcAll)
-    && /function vnsNotice\(msg, ms\) \{/.test(srcAll)
-    && /详情见诊断日志/.test(srcAll)
-    && /if \(text\.length <= 60\) return/.test(srcAll));
+  // noticeHead 的「长提示只留第一句」已由 tests/behavior.cjs 真调用覆盖，这里只守「全部通知走 vnsNotice」
+  ok("R45 通知统一走 vnsNotice", /function vnsNotice\(msg, ms\) \{/.test(srcAll) && /详情见诊断日志/.test(srcAll));
   ok("R45 全仓库只有 vnsNotice 里还直接 new Notice",
     (srcAll.match(/new Notice\(/g) || []).length === 1
     && /return new Notice\(rest \? head/.test(srcAll));
