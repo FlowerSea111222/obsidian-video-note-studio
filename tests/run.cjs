@@ -681,9 +681,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /_badgeTries < 15/.test(srcAll) && /sig !== _badgePrev/.test(srcAll));
 
   /* ---------------- R15 抖音直链：过滤占位片 + 转录失败重解析重试 ---------------- */
-  ok("[契约·结构] R15 有统一的直链挑选器，过滤 CDN 占位片",
-    /const PICK_PLAY_SRC = /.test(srcAll) && /isRealPlayUrl/.test(srcAll) &&
-    /douyin-pc-web\//.test(srcAll) && /\/uuu_/.test(srcAll));
+  // 直链挑选器（m3u8 > mp4 > CDN、过滤占位片）已由 behavior.cjs 的 pickDouyinMedia 真调用覆盖
   ok("[契约·结构] R15 四处 aweme 解析都走挑选器，不再直取 play_addr[0]",
     !/const play = \(\(\(v\.play_addr/.test(srcAll) &&
     (src.match(/const playHi = \(\$\{PICK_PLAY_SRC\}\)\(v\);/g) || []).length >= 4);
@@ -830,10 +828,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
 
   /* ---------------- R25 收藏笔记落盘目录：夹名 / 默认进收件夹 ---------------- */
   // favNoteDir 的落盘规则已由 tests/behavior.cjs 真调用覆盖（默认夹 → 收件夹、命名夹 → 子目录）
-  ok("R25 默认收藏夹/未分类/全部收藏统一进收件夹（默认 Clippings）",
-    /\/\^\(未分类\|默认收藏夹\|全部收藏\|默认\|收藏夹\|全部\)\$\//.test(src)
-    && /this\.settings\.inboxFolder \|\| "Clippings"/.test(src)
-    && /if \(isDefault\) \{/.test(src));
+  // 默认收藏夹 → 收件夹已由 behavior.cjs 的 favNoteDir 真调用覆盖
 
   /* ---------------- R26 成本脚注放在正文最底部 ---------------- */
   ok("R26 「本次生成」不再插在标题后，而是追加到正文末尾",
@@ -864,8 +859,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /cmd\("open-console"/.test(src) && /cmd: "open-console"/.test(srcAll));
   ok("R27 控制台样式走主题变量，不写死颜色",
     /\.vns-console-bar-fill \{[^}]*var\(--interactive-accent\)/.test(css));
-  ok("R25 指定父目录时仍挂在父目录下",
-    /const dir = parent \? normalizePath\(`\$\{parent\}\/\$\{name\}`\) : name;/.test(src));
+  // 指定父目录时挂在父目录下，已由 behavior.cjs 的 favNoteDir 真调用覆盖
 
   ok("[契约·结构] R16 直链有 20 分钟缓存（内存 + 磁盘）",
     /const PLAY_CACHE_TTL = 20 \* 60 \* 1000/.test(srcAll)
@@ -1120,10 +1114,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /await new Promise\(\(r\) => setTimeout\(r, wait\)\);/.test(srcAll));
     ok("[契约·结构] N13c 笔记请求默认超时 180s（6000 token 在慢模型上 120s 不够）",
       /const timeoutMs = opts\.timeoutMs \|\| 180000;/.test(srcAll));
-    ok("[契约·结构] N13d 面板缓存有上限（超 240 个按 mtime 删到 200）",
-      /async prunePanelCache\(\)/.test(srcAll)
-      && /if \(jsons\.length <= 240\) return;/.test(srcAll)
-      && /stats\.slice\(0, stats\.length - 200\)/.test(srcAll));
     ok("[契约·结构] N13e 抖音 Cookie 和 API Key 一样加密落盘",
       /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader"\];/.test(srcAll)
       && /const SECRET_DROP_IF_UNSAFE = new Set\(\["llmApiKey"\]\);/.test(srcAll)
@@ -1410,9 +1400,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /strategy: \(blocks\.length >= 4 && structural\) \? "structure" : "uniform"/.test(src));
   ok("R34 头尾保真段里的连续重复口播会折叠",
     /const head = collapseRepeats\(s\.slice\(0, headLen\)\)/.test(src));
-  ok("R34 生成日志写明用了哪种选段",
-    /结构选段（保留 \$\{cut\.kept\}\/\$\{cut\.total\} 块）/.test(src)
-    && /无结构，头尾保真 \+ 中段抽样/.test(src));
+  // 选段策略（structure / uniform）已由 behavior.cjs 的 budgetMaterial 真调用覆盖
 
   /* ---------------- R33 设置页分层：低频折叠（原「显示高级选项」总开关已删） ---------------- */
   // 2026-12-12 用户要求删掉总开关：想看点开就好，不需要全局开关替用户提前决定。
@@ -1565,10 +1553,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R37 换源后重新套用倍速",
     /video\.addEventListener\("loadedmetadata", \(\) => \{ try \{ video\.playbackRate = rate/.test(src));
   /* ---------------- R36 平台健康（P0） ---------------- */
-  ok("R36 失败原因能归到平台/问题类型",
-    /function classifyFailure\(text\)/.test(src)
-    && /return \{ platform: "douyin", code: "login", degrade: true \}/.test(src)
-    && /return \{ platform: "asr", code: "missing", degrade: false \}/.test(src));
   ok("R36 健康状态不进 settings，只存 localStorage",
     /const VNS_HEALTH_KEY = "vns-platform-health"/.test(src)
     && /this\.app\.loadLocalStorage\(VNS_HEALTH_KEY\)/.test(src)

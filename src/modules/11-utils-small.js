@@ -485,3 +485,51 @@ function qualityItemText(q) {
   const label = String(item.label || "");
   return item.available === false ? `${label} （需登录/会员）` : label;
 }
+
+/** 播放器倍速档位（顺序就是点击循环的顺序） */
+const PLAY_RATES = [1, 1.25, 1.5, 2, 0.75];
+
+/** 下一档倍速：当前值不在档位里时回到第一档 */
+function nextPlayRate(current, rates) {
+  const list = Array.isArray(rates) && rates.length ? rates : PLAY_RATES;
+  const cur = Number(current) || 1;
+  const idx = list.findIndex((r) => Math.abs(r - cur) < 0.01);
+  return list[(idx + 1) % list.length];
+}
+
+/** 倍速按钮文字：整数显示 1.0x，其余 1.25x */
+function rateText(r) {
+  const v = Number(r) || 1;
+  return `${v.toFixed(v % 1 === 0 ? 1 : 2)}x`;
+}
+
+/** 音量夹到 0–1（NaN 当 0） */
+function clampVolume(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(1, Math.max(0, n));
+}
+
+/** 跳转目标：不小于 0；给了时长则不超过时长 */
+function clampSeek(sec, dur) {
+  const s = Math.max(0, Number(sec) || 0);
+  const d = Number(dur);
+  if (Number.isFinite(d) && d > 0) return Math.min(d, s);
+  return s;
+}
+
+/** 静音图标名 */
+function muteIconName(muted) {
+  return muted ? "volume-x" : "volume-2";
+}
+
+/** 面板缓存清理：不超过上限不删；超了按 mtime 最旧删到 keep 个，返回要删的个数 */
+function panelPruneCount(count, cap, keep) {
+  const n = Number(count) || 0;
+  const c = Number(cap);
+  const k = Number(keep);
+  const limit = Number.isFinite(c) ? c : 240;
+  const keepN = Number.isFinite(k) ? k : 200;
+  if (n <= limit) return 0;
+  return Math.max(0, n - keepN);
+}

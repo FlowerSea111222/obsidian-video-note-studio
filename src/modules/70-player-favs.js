@@ -2395,11 +2395,11 @@ class VideoPlayerView extends ItemView {
   }
 
   setVolume(v) {
-    const vol = Math.min(1, Math.max(0, v));
+    const vol = clampVolume(v);
     if (this.videoEl) this.videoEl.volume = vol;
     if (this.audioEl) this.audioEl.volume = vol;
     this.syncVolTrack(this.volSlider, vol);
-    if (this.muteBtn && this.videoEl) setCtlIcon(this.muteBtn, this.videoEl.muted ? "volume-x" : "volume-2");
+    if (this.muteBtn && this.videoEl) setCtlIcon(this.muteBtn, muteIconName(this.videoEl.muted));
     if (this.link && this.link.kind === "douyin") {
       this.plugin.settings.wvVolume = vol;
       clearTimeout(this._volSaveT);
@@ -2410,14 +2410,11 @@ class VideoPlayerView extends ItemView {
   applyRate(next) {
     if (this.videoEl) this.videoEl.playbackRate = next;
     if (this.audioEl) this.audioEl.playbackRate = next;
-    if (this.rateBtn) this.rateBtn.setText(`${next.toFixed(next % 1 === 0 ? 1 : 2)}x`);
+    if (this.rateBtn) this.rateBtn.setText(rateText(next));
   }
 
   cycleRate() {
-    const rates = [1, 1.25, 1.5, 2, 0.75];
-    const cur = this.videoEl ? this.videoEl.playbackRate : 1;
-    const idx = rates.findIndex((r) => Math.abs(r - cur) < 0.01);
-    const next = rates[(idx + 1) % rates.length];
+    const next = nextPlayRate(this.videoEl ? this.videoEl.playbackRate : 1);
     this.applyRate(next);
     // 倍速是跨视频的偏好，记住它
     this.plugin.settings.playRate = next;
@@ -2557,7 +2554,7 @@ class VideoPlayerView extends ItemView {
   }
 
   seek(sec) {
-    const s = Math.max(0, sec || 0);
+    const s = clampSeek(sec);
     if (!this.link) return;
     this.lastKnownTime = s;
     if (this.videoEl) {

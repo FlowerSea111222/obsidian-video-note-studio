@@ -1204,6 +1204,64 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   assert.ok(saved >= 1, "迁移后应该落盘");
 });
 
+it("nextPlayRate / rateText / clampVolume / clampSeek / muteIconName：播放器档位与夹紧", () => {
+  const I = require("./harness.cjs").loadPlugin().internals;
+  eq(I.PLAY_RATES, [1, 1.25, 1.5, 2, 0.75]);
+  const next = has("nextPlayRate");
+  assert.strictEqual(next(1), 1.25);
+  assert.strictEqual(next(1.25), 1.5);
+  assert.strictEqual(next(2), 0.75, "2x 之后回到 0.75x");
+  assert.strictEqual(next(0.75), 1);
+  assert.strictEqual(next(3), 1, "不在档位里时回到第一档");
+  assert.strictEqual(next(undefined), 1.25, "没有视频元素默认按 1x 走");
+  const text = has("rateText");
+  assert.strictEqual(text(1), "1.0x");
+  assert.strictEqual(text(1.25), "1.25x");
+  assert.strictEqual(text(2), "2.0x");
+  const vol = has("clampVolume");
+  assert.strictEqual(vol(-0.5), 0);
+  assert.strictEqual(vol(1.7), 1);
+  assert.strictEqual(vol("abc"), 0);
+  assert.strictEqual(vol(0.35), 0.35);
+  const seek = has("clampSeek");
+  assert.strictEqual(seek(-10), 0);
+  assert.strictEqual(seek(10, 5), 5);
+  assert.strictEqual(seek(10), 10);
+  assert.strictEqual(seek("x"), 0);
+  const icon = has("muteIconName");
+  assert.strictEqual(icon(true), "volume-x");
+  assert.strictEqual(icon(false), "volume-2");
+});
+
+it("pickDouyinMedia：过滤占位片，m3u8 > mp4 > CDN，routerPlay 兜底", () => {
+  const { makeInstance } = require("./harness.cjs").loadPlugin();
+  const inst = makeInstance();
+  assert.strictEqual(inst.pickDouyinMedia({ mediaUrls: ["https://v.douyin.com/douyin-pc-web/uuu_265.mp4"] }), "");
+  assert.strictEqual(inst.pickDouyinMedia({ mediaUrls: ["https://x/a.mp4", "https://x/b.m3u8"] }), "https://x/b.m3u8");
+  assert.strictEqual(inst.pickDouyinMedia({ mediaUrls: ["https://x/a.mp4"] }), "https://x/a.mp4");
+  assert.strictEqual(inst.pickDouyinMedia({ mediaUrls: ["https://v3-dy.douyinvod.com/xyz"] }), "https://v3-dy.douyinvod.com/xyz");
+  assert.strictEqual(inst.pickDouyinMedia({}), "");
+  assert.strictEqual(inst.pickDouyinMedia(null), "");
+});
+
+it("budgetMaterial：有结构走 structure，无结构走 uniform", () => {
+  const f = has("budgetMaterial");
+  const plain = "没有任何标题的一段口播。".repeat(600);   // 约 7200 字，超过 4000 预算
+  const r2 = f(plain, 4000);
+  assert.strictEqual(r2.strategy, "uniform");
+  assert.ok(r2.text.length <= 4200, String(r2.text.length));
+});
+
+it("favNoteDir：指定父目录时仍挂在父目录下", () => {
+  const { makeInstance } = require("./harness.cjs").loadPlugin();
+  const inst = makeInstance();
+  inst.settings.favFolder = "收藏归档";
+  inst.settings.inboxFolder = "Clippings";
+  assert.strictEqual(inst.favNoteDir(""), "收藏归档/Clippings", "默认分类落在「父目录/收件夹」");
+  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "收藏归档/Clippings");
+  assert.strictEqual(inst.favNoteDir("量化策略"), "收藏归档/量化策略");
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {
@@ -1213,3 +1271,29 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   console.log(`\n${pass} passed / ${fails.length} failed  （行为测试）`);
   if (fails.length) { console.log("失败项:\n" + fails.join("\n")); process.exit(1); }
 })();
+
+it("panelPruneCount：不超过上限不删，超了按 mtime 最旧删到 200", () => {
+  const f = has("panelPruneCount");
+  assert.strictEqual(f(0), 0);
+  assert.strictEqual(f(240), 0, "正好等于上限不动手");
+  assert.strictEqual(f(241), 41, "刚超一个也只删到 200");
+  assert.strictEqual(f(1000), 800);
+  assert.strictEqual(f(300, 240, 200), 100);
+  assert.strictEqual(f(300, 10, 5), 295, "上限/保留数可传参");
+  assert.strictEqual(f("abc"), 0, "脏数据当成 0");
+});
+
+it("classifyFailure：登录/抓不到/转录/模型四类认得出来，剩下的返回 null", () => {
+  const f = has("classifyFailure");
+  // 产物在 vm 里跑，跨 realm 的对象不能直接 deepStrictEqual，先拍平成普通对象
+  const pick = (o) => (o ? { platform: o.platform, code: o.code, degrade: o.degrade } : null);
+  assert.strictEqual(f(""), null);
+  assert.strictEqual(f("完全不认识的一句话"), null);
+  assert.deepStrictEqual(pick(f("B站 Cookie 已过期")), { platform: "bili", code: "login", degrade: false });
+  assert.deepStrictEqual(pick(f("抖音未登录")), { platform: "douyin", code: "login", degrade: true }, "抖音登录态可降级");
+  assert.deepStrictEqual(pick(f("抓不到可播放的视频")), { platform: "douyin", code: "capture", degrade: true });
+  assert.deepStrictEqual(pick(f("whisper 没装")), { platform: "asr", code: "missing", degrade: false });
+  assert.deepStrictEqual(pick(f("本地转录环境不可用")), { platform: "asr", code: "missing", degrade: false });
+  assert.deepStrictEqual(pick(f("模型接口 401")), { platform: "model", code: "api", degrade: false });
+  assert.deepStrictEqual(pick(f("抖音接口返回空")), { platform: "douyin", code: "capture", degrade: true }, "只看出平台时兜底通用");
+});

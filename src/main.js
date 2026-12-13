@@ -3755,15 +3755,16 @@ class VideoNoteStudio extends Plugin {
       if (!(await adapter.exists(dir))) return;
       const listed = await adapter.list(dir);
       const jsons = (listed.files || []).filter((f) => /\.json$/i.test(f));
-      if (jsons.length <= 240) return;
+      const drop = panelPruneCount(jsons.length);
+      if (!drop) return;
       const stats = await Promise.all(jsons.map(async (f) => {
         try { const st = await adapter.stat(f); return { f, t: (st && st.mtime) || 0 }; } catch (e) { return { f, t: 0 }; }
       }));
       stats.sort((a, b) => a.t - b.t);
-      for (const it of stats.slice(0, stats.length - 200)) {
+      for (const it of stats.slice(0, drop)) {
         try { await adapter.remove(it.f); } catch (e) { /* 单个删不掉不影响其它 */ }
       }
-      console.debug(`[vns] 面板缓存已清理：${jsons.length} → ${stats.length - (stats.length - 200)}`);
+      console.debug(`[vns] 面板缓存已清理：${jsons.length} → ${jsons.length - drop}`);
     } catch (e) {
       console.debug("[vns] 面板缓存清理失败", e && e.message);
     }
@@ -10056,11 +10057,12 @@ module.exports.__internals = {
   filterFavItems, pickNoteSection, parseStampRows, panelDataFromNote, biliQualityLabel, douyinTitleFromDesc,
   // 播放器状态机纯函数 + 设置默认值（1.9.8）
   progressLabel, progressPercent, clockLabel, seekPercent, qualityItemText,
+  PLAY_RATES, nextPlayRate, rateText, clampVolume, clampSeek, muteIconName, panelPruneCount,
   DEFAULT_SETTINGS, migrateSettingsSchema,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
   noteMaxTokens, noteTemperature, budgetMaterial, materialBlocks, scoreMaterialBlock, collapseRepeats,
-  noticeHead, isOcrImageName, favCapHint, favCountLabel, asrErrorText,
+  noticeHead, isOcrImageName, favCapHint, favCountLabel, asrErrorText, classifyFailure,
   // 分集标识 / 笔记原地更新 / Canvas 复用（src/modules/12-note-merge.js）
   linkCacheKey, subtitleFileName, pageScopedTitle, frontmatterEnd,
   wrapAutoBlock, autoRegionOf, mergeAutoRegion, stripAutoRegion, isPluginCanvasNode, mergeCanvas,

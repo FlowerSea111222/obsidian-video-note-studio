@@ -1964,3 +1964,10 @@ class MyModal extends Modal {
 - 播放器：`progressLabel` / `progressPercent` / `clockLabel` / `seekPercent` / `qualityItemText` 从 `paintProgress / renderProgress / showQualityMenu` 里抽出，输出逐字一致（行为测试断言具体字符串）。
 - 设置：`DEFAULT_SETTINGS` 与 `migrateSettingsSchema` 暴露给测试；用假 `loadData` 真跑 `loadSettings()`，验证 biliNative 迁移、废弃键清理、旧目录名归一、pdfEmbedded 迁移与落盘。这替代了 3 条「源码里有这行字符串」的契约断言。
 - 边界修复：`progressLabel(p, 0)` 原来把 0 当「没传」，回退到 `Date.now()`，会显示「已用 499215:46:22」；改用 `Number.isFinite` 判断。这类 bug 只有真调用才抓得到，正是这一系列迁移的意义。
+
+### 第十三轮补充四（1.9.9：播放器控制 + 断言棘轮）
+
+- 播放器：`PLAY_RATES` / `nextPlayRate` / `rateText` / `clampVolume` / `clampSeek` / `muteIconName` 从 `cycleRate / applyRate / setVolume / seek` 抽出，输出逐字一致。
+- 数据侧：`pickDouyinMedia`（占位片过滤 + m3u8/mp4/CDN 优先级 + routerPlay 兜底）、`budgetMaterial` 策略、`favNoteDir` 父目录规则，从「源码里有没有这段字符串」升级为真调用断言。
+- 棘轮守卫：`tests/smoke.cjs` 现在同时守「行为测试 ≥ 95」与「纯源码字符串断言 ≤ 176（基线，只许降）」。每轮把可运行的行为迁走后，把预算数字继续下调。
+- 判断依据：纯源码断言里剩下的大多是 wiring（谁调谁）、UI 文案与不可运行时断言的安全/结构约束；这些留作 smoke + lint 的角色，不再当作「覆盖」。
