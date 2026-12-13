@@ -48,6 +48,23 @@ const body = [
 const head = await api(`/git/ref/heads/main`);
 const commitSha = head.object.sha;
 
+// 0) versions.json 必须已经有这个版本，否则 Obsidian 装不上「这个版本要 Obsidian 多新」的信息
+{
+  let versionsRaw = "";
+  try {
+    const vj = await api(`/contents/versions.json?ref=main`);
+    versionsRaw = Buffer.from(vj.content || "", "base64").toString("utf8");
+  } catch (e) {
+    if (!/404/.test(e.message)) throw e;
+  }
+  const versions = versionsRaw ? JSON.parse(versionsRaw) : {};
+  if (!(version in versions)) {
+    throw new Error(
+      `versions.json 里没有 ${version}：先跑 node tools/sync-versions.mjs，再 node tools/push-github.mjs --apply，最后再发 Release`,
+    );
+  }
+}
+
 // 1) tag（幂等）
 try {
   await api("/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/tags/${version}`, sha: commitSha }) });

@@ -7,6 +7,8 @@
   "scripts": {
     "build": "node build.mjs && node tools/gen-readme-facts.mjs --write",
     "facts": "node tools/gen-readme-facts.mjs --write",
+    "versions": "node tools/sync-versions.mjs",
+    "release": "npm run build && npm run versions && node tools/push-github.mjs --apply && node tools/release-github.mjs",
     "test": "node tests/run.cjs && node scripts/check-subsys.cjs --self-test && node scripts/check-subsys.cjs && node tests/smoke.cjs && node tests/behavior.cjs && node tests/frames.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/buildnote.cjs && node scripts/lint-ui.cjs && node tools/gen-readme-facts.mjs --check",
     "check": "node --check main.js",
     "lint:ui": "node scripts/lint-ui.cjs",
