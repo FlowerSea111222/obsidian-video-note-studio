@@ -226,7 +226,7 @@ it("产物原型上有 asr.js 提供的方法（mixin 挂载成功）", () => {
 
 it("产物原型上有 visual.js 提供的方法", () => {
   const inst = makeInstance();
-  for (const m of ["generateVisualNote", "generateSubtitleNote", "extractKeyFrames", "probeBurnedSubtitles", "visualMediaSource", "hasAudioStream", "visionModelHint"]) {
+  for (const m of ["generateVisualNote", "generateSubtitleNote", "extractKeyFrames", "probeBurnedSubtitles", "visualMediaSource", "hasAudioStream"]) {
     assert.strictEqual(typeof inst[m], "function", `原型上缺方法 ${m}`);
   }
 });

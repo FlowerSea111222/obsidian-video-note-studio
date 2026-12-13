@@ -20,7 +20,7 @@
 | `note` | 笔记 | 22 |
 | `play` | 播放与阅读 | 9 |
 | `asr` | 转录与环境 | 8 |
-| `api` | 模型 API | 9 |
+| `api` | 模型 API | 8 |
 | `help` | 支持与反馈 | 2 |
 
 ## 笔记（`note`）
@@ -156,19 +156,13 @@
 | Base URL | 单行文本 | `llmBaseUrl` | "https://api.deepseek.com/v1" | src/main.js:826 |
 | API Key | 密钥 | `llmApiKey` | "" | src/main.js:827 |
 | 对话模型 | 模型下拉 | `llmModel` | "deepseek-chat" | src/main.js:828 |
-
-### 视觉模型（图片 / PDF OCR）
-
-| 名称 | 类型 | 设置键 | 默认值 | 代码 |
-|---|---|---|---|---|
-| 视觉模型 | 模型下拉 | `visionModel` | "" | src/main.js:832 |
-| 测试连接 | 按钮 | — |  | src/main.js:835 |
+| 测试连接 | 按钮 | — |  | src/main.js:833 |
 
 ### token 用量
 
 | 名称 | 类型 | 设置键 | 默认值 | 代码 |
 |---|---|---|---|---|
-| 清空 token 用量 | 按钮 | — |  | src/main.js:865 |
+| 清空 token 用量 | 按钮 | — |  | src/main.js:863 |
 
 ## 支持与反馈（`help`）
 
@@ -177,10 +171,10 @@
 
 | 名称 | 类型 | 设置键 | 默认值 | 代码 |
 |---|---|---|---|---|
-| 记录使用习惯 | 开关 | `habitEnabled` | true | src/main.js:932 |
+| 记录使用习惯 | 开关 | `habitEnabled` | true | src/main.js:930 |
 
 ### 诊断日志
 
 | 名称 | 类型 | 设置键 | 默认值 | 代码 |
 |---|---|---|---|---|
-| 诊断日志 | 按钮 | — |  | src/main.js:955 |
+| 诊断日志 | 按钮 | — |  | src/main.js:953 |

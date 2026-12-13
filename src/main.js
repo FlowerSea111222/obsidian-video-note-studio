@@ -10106,19 +10106,11 @@ class VideoNoteStudio extends Plugin {
   async ocrImage(file) {
     const buf = await this.app.vault.readBinary(file);
     const b64 = Buffer.from(buf).toString("base64");
-    // 先试本地 OCR（0 token）；读不出字再走视觉模型
-    let md = await this.ocrDataUrlLocal(b64);
+    // 只走本地 OCR（0 token）：1.8.16 起不再有「读不出就发给视觉模型」的付费兜底
+    const md = await this.ocrDataUrlLocal(b64);
     if (!md) {
-      const vHint = this.visionModelHint();
-      if (vHint) throw new Error(`${vHint}（本机本地 OCR 也没读出来，可以先在设置里装本地字幕 OCR）`);
-      const ext = (file.extension || "png").toLowerCase().replace("jpg", "jpeg");
-      md = await chat(this.settings, [{
-        role: "user",
-        content: [
-          { type: "text", text: "把图片里的文字完整提取出来，保留标题层级和列表结构；如果有表格用 Markdown 表格。只输出内容，不要解释。" },
-          { type: "image_url", image_url: { url: `data:image/${ext};base64,${b64}` } },
-        ],
-      }], { model: this.settings.visionModel, maxTokens: 3000, tag: "图片 OCR" });
+      throw new Error("本地 OCR 没从这张图里读出文字。可以先在 设置 → 转录与环境 → 环境体检与安装 → 本地 OCR 行装一下；"
+        + "或者换一张更清晰、字更大的图。");
     }
 
     await ensureFolder(this.app, this.settings.ocrFolder);

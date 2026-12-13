@@ -72,7 +72,6 @@ const DEFAULT_SETTINGS = {
   llmBaseUrl: "https://api.deepseek.com/v1",
   llmApiKey: "",
   llmModel: "deepseek-chat",
-  visionModel: "",
   magpieEnabled: false,
   magpieBaseUrl: "http://127.0.0.1:3425/v1",
   magpieModel: "auto/deepseek-v4.1-flash",

@@ -620,22 +620,12 @@ class VideoPlayerView extends ItemView {
         if (!canvas) throw new Error("这一页还没渲染好");
         const dataUrl = canvas.toDataURL("image/png");
         const b64 = String(dataUrl).split(",")[1] || "";
-        let text = await this.plugin.ocrDataUrlLocal(b64);
+        // 只走本地 OCR（0 token）：1.8.16 起不再有「读不出就发给视觉模型」的兜底
+        const text = await this.plugin.ocrDataUrlLocal(b64);
         if (!text) {
-          if (!this.plugin.settings.visionModel) {
-            new Notice("这一页本地 OCR 没读出文字，可以先在设置里装本地字幕 OCR，或用视觉模型", 9000);
-            return;
-          }
-          const md = await chat(this.plugin.settings, [{
-            role: "user",
-            content: [
-              { type: "text", text: "把这张 PDF 页面里的文字完整提取出来，保留标题层级与段落顺序；如果有表格用 Markdown 表格。只输出内容，不要解释。" },
-              { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
-            ],
-          }], { model: this.plugin.settings.visionModel, maxTokens: 4000, tag: "PDF OCR" });
-          text = String(md || "").trim();
+          new Notice("这一页本地 OCR 没读出文字：先在 设置 → 转录与环境 → 环境体检与安装 → 本地 OCR 装一下，或换一页清晰的", 10000);
+          return;
         }
-        if (!text) throw new Error("没有读出文字");
         await doCopy(text, `第 ${state.page} 页 OCR 文字`);
       } catch (e) {
         new Notice("OCR 失败：" + ((e && e.message) || e), 10000);

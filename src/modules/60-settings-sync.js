@@ -827,9 +827,7 @@ display() {
       secretSetting("api", "API Key", "llmApiKey", "");
       modelSetting("api", "对话模型", "llmModel", "");
     }
-    // 视觉模型只剩「图片 / PDF 扫描件 OCR」用；视频读画面已改成纯本地 OCR，不再按帧付费
-    sub("api", "视觉模型（图片 / PDF OCR）", "");
-    modelSetting("api", "视觉模型", "visionModel", "要能读图的模型；留空则图片/扫描件 OCR 不可用");
+    // 「视觉模型」设置行已删除（1.8.16）：视频读画面、图片 / PDF OCR 都只走本地 OCR，不再有按图计费的路径
 
     // 一个「测试连接」：按当前路由（magpie / 直连）发一条最短消息，不再分两条各测一遍
     new Setting(sec("api")).setName("测试连接").setDesc("发一条测试消息确认能用")

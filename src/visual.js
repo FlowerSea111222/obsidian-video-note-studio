@@ -63,23 +63,6 @@ module.exports = function build(h) {
     }
   },
 
-  visualModelName() { return String(this.settings.visionModel || "").trim(); },
-
-  /**
-   * 视觉模型体检：配的模型已经不在当前 magpie 网关列表里时（改名/下线，调用会 403/404），
-   * 给一句照着做就行的提示。列表没拉到时不做判断，避免误报。
-   */
-  visionModelHint() {
-    const m = this.visualModelName();
-    if (!m) return "先设置视觉模型（设置 → 模型 API → 视觉模型；要能读图的那种）";
-    const list = this.magpieModels || [];
-    if (this.settings.magpieEnabled && list.length && !list.includes(m)) {
-      return `视觉模型「${m}」不在这台网关的模型列表里（可能已下线或改名），读图会失败。`
-        + "到 设置 → 模型 API → 视觉模型，点「刷新」后换一个能读图的模型";
-    }
-    return "";
-  },
-
   /** ffmpeg 的输入：本地文件给路径，网络流给本机代理地址（能补 Referer/Cookie，HLS 也能读） */
   async visualMediaSource(link) {
     if (!link) return "";

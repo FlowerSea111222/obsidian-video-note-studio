@@ -705,6 +705,20 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
     && /cmd\("vns-onboarding", "(?:常用 · )?三步开始用/.test(src));
+  /* ---------------- R46 视觉模型整段删除（1.8.16） ---------------- */
+  ok("R46 常量里没有 visionModel 了",
+    !/visionModel/.test(srcAll));
+  ok("R46 设置页没有「视觉模型」分组与行",
+    !/视觉模型（图片 \/ PDF OCR）/.test(srcAll)
+    && !/modelSetting\("api", "视觉模型"/.test(srcAll));
+  ok("R46 图片 OCR 不再把图发给模型，读不出直接报错并指路",
+    /本地 OCR 没从这张图里读出文字/.test(srcAll)
+    && /环境体检与安装 → 本地 OCR 行装一下/.test(srcAll)
+    && !/tag: "图片 OCR"/.test(srcAll));
+  ok("R46 视频读画面的报错仍在，且只提本地 OCR",
+    /只读画面文字，不调用视觉模型/.test(srcAll)
+    && /本地 OCR 没就绪/.test(srcAll));
+
   /* ---------------- R45 本地 OCR 并进「环境体检与安装」（1.8.15） ---------------- */
   ok("R45 环境体检里有「本地 OCR（rapidocr）」这一行",
     /"localocr", "本地 OCR（rapidocr）", ocrOk/.test(srcAll)
@@ -1104,10 +1118,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && !/多半拿到的是占位片或广告音轨`\);/.test(srcAll)
       && /const quiet = !!\(opts && opts\.quiet\);/.test(srcAll)
       && /\{ quiet: true \}/.test(srcAll));
-    ok("[契约·结构] N13h 视觉模型失效会给出可操作的提示（而不是读到一半才失败）",
-      /visionModelHint\(\) \{/.test(srcAll)
-      && /不在这台网关的模型列表里/.test(srcAll)
-      && /const vHint = this\.visionModelHint\(\);/.test(srcAll));
+    ok("[契约·结构] N13h 视觉模型整段移除：常量 / 设置项 / 调用都不在了（1.8.16）",
+      // 只留说明性注释里提到「视觉模型」没问题，代码里不能再有这个字段或调用
+      !/visionModel/.test(srcAll)
+      && !/视觉模型（图片 \/ PDF OCR）/.test(srcAll));
 
     /* P0：入口统一到自动挑路 + 先读面板缓存 + 标注实际走的路径 */
     ok("[契约·结构] N14a 贴链接 / 剪贴板 / vns:// 都走 importLinkAuto（和播放器同一套挑路）",
@@ -1230,10 +1244,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] N17d 摘要缓存键含深度笔记开关",
       /const deep = settings\.deepNotes !== false \? 1 : 0;/.test(srcAll)
       && /cheapModel\(settings, ""\), custom, deep,/.test(srcAll));
-    ok("[契约·结构] N17e 图片 / PDF OCR 先试本地 OCR，读不出才用视觉模型",
+    ok("[契约·结构] N17e 图片 / PDF OCR 只走本地 OCR，读不出就报错（不按图计费）",
       /async ocrDataUrlLocal\(b64\)/.test(srcAll)
-      && /let md = await this\.ocrDataUrlLocal\(b64\);/.test(srcAll)
-      && /let text = await this\.plugin\.ocrDataUrlLocal\(b64\);/.test(srcAll));
+      && /const md = await this\.ocrDataUrlLocal\(b64\);/.test(srcAll)
+      && /本地 OCR 没从这张图里读出文字/.test(srcAll)
+      && !/data:image\/\$\{ext\};base64/.test(srcAll));
     ok("[契约·结构] N17f 读画面文字不再落库截图、不留 base64",
       !/picks\.has\(i\)/.test(srcAll)
       && !/rows\[i\]\.img = await this\.saveFrameImage/.test(srcAll)
