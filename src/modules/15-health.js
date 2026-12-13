@@ -87,7 +87,7 @@ class PlatformHealth {
     this.map[platform] = { code: String(code || "unknown"), msg: String(msg || ""), fix: String(fix || ""), at: now };
     this.write();
     if (!dup) {
-      try { new Notice(`⚠ ${VNS_HEALTH_LABEL[platform] || platform}：${msg}${fix ? "　" + fix : ""}`, 9000); } catch (e) { /* ignore */ }
+      try { vnsNotice(`⚠ ${VNS_HEALTH_LABEL[platform] || platform}：${msg}${fix ? "　" + fix : ""}`, 9000); } catch (e) { /* ignore */ }
       try { this.app.workspace.trigger("vns:health", { platform, code }); } catch (e) { /* ignore */ }
     }
     return !dup;

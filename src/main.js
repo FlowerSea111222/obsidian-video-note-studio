@@ -2572,7 +2572,7 @@ class VnsHelpModal extends Modal {
           this.close();
           setTimeout(() => {
             try { this.app.commands.executeCommandById("video-note-studio:" + it.cmd); }
-            catch (e) { new Notice(String((e && e.message) || e), 6000); }
+            catch (e) { vnsNotice(String((e && e.message) || e), 6000); }
           }, 60);
         };
       }
@@ -2757,6 +2757,14 @@ class VideoNoteStudio extends Plugin {
       this.openPlayer();
     });
 
+    // 失败徽标（1.9.1）：有失败就在状态栏亮一个可点的角标，用户不用去翻命令面板
+    this.failBadgeEl = this.addStatusBarItem();
+    this.failBadgeEl.addClass("vns-fail-badge");
+    this.failBadgeEl.style.display = "none";
+    this.failBadgeEl.setAttribute("aria-label", "Video Note Studio 失败任务");
+    this.failBadgeEl.addEventListener("click", () => { try { this.openFailures(); } catch (e) { /* ignore */ } });
+    setTimeout(() => { this.refreshFailureBadge().catch(() => {}); }, 2500);
+
     const cmd = (id, name, fn) => this.addCommand({ id, name, callback: () => { this.recordHabit(id); Promise.resolve(fn()).catch((e) => this.fail(e)); } });
 
     cmd("open-player", "常用 · 打开视频播放器", () => this.openPlayer());
@@ -2769,7 +2777,7 @@ class VideoNoteStudio extends Plugin {
     cmd("capture-frame", "常用 · 截取当前帧写入笔记", () => {
       const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
       if (leaf && leaf.view instanceof VideoPlayerView) return leaf.view.captureFrame();
-      new Notice("先打开视频播放器并加载一个视频", 5000);
+      vnsNotice("先打开视频播放器并加载一个视频", 5000);
     });
     cmd("video-index", "高级 · 生成视频笔记索引页", () => this.buildVideoNoteIndex());
     cmd("export-anki", "高级 · 把当前笔记的金句导出为 Anki CSV", () => this.exportQuotesToAnki());
@@ -2777,16 +2785,17 @@ class VideoNoteStudio extends Plugin {
     cmd("summarize-note", "高级 · 用模型总结当前笔记", () => this.summarizeCurrentNote());
     cmd("translate-note", "高级 · 把当前笔记翻译成中文", () => this.translateCurrentNote());
     cmd("ocr-image", "高级 · 图片 OCR 转笔记", () => this.ocrPrompt());
+    cmd("ocr-image-folder", "高级 · 图片 OCR 转笔记（整个文件夹）", () => this.ocrFolderPrompt());
     cmd("visual-note", "高级 · 读画面文字（本地 OCR，0 token）", () => {
       const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
       const view = leaf && leaf.view;
-      if (!view || !view.link) { new Notice("先打开视频播放器并加载一个视频", 6000); return; }
+      if (!view || !view.link) { vnsNotice("先打开视频播放器并加载一个视频", 6000); return; }
       return view.runVisualNote();
     });
     cmd("subtitle-note", "高级 · 字幕转写生成笔记（画面烧字幕的视频）", () => {
       const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
       const view = leaf && leaf.view;
-      if (!view || !view.link) { new Notice("先打开视频播放器并加载一个视频", 6000); return; }
+      if (!view || !view.link) { vnsNotice("先打开视频播放器并加载一个视频", 6000); return; }
       return view.runSubtitleNote();
     });
     cmd("make-canvas", "高级 · 把当前笔记拆成 Canvas 白板", () => this.canvasFromActiveNote());
@@ -2797,11 +2806,11 @@ class VideoNoteStudio extends Plugin {
     cmd("open-fav-gallery", "兼容 · 抖音收藏直开（旧入口）", () => this.openFavGallery());
     cmd("fill-link-note", "常用 · 把当前笔记里的抖音链接生成内容", async () => {
       const file = this.app.workspace.getActiveFile();
-      if (!file) { new Notice("先打开一篇放着抖音链接的笔记", 6000); return; }
+      if (!file) { vnsNotice("先打开一篇放着抖音链接的笔记", 6000); return; }
       const r = await this.fillNoteFromDouyinLink(file);
       if (!r.ok) {
         const why = { "not-thin": "这篇不是「只有一条链接」的薄笔记，怕覆盖你的内容就没动它", "not-md": "当前不是 Markdown 笔记", "recent-fail": "刚才失败过，10 分钟后再试", busy: "正在处理这一篇" };
-        new Notice(why[r.reason] || `没补成：${r.reason}`, 7000);
+        vnsNotice(why[r.reason] || `没补成：${r.reason}`, 7000);
       }
     });
     cmd("open-console", "任务 · 打开控制台（批量进度/失败/日志）", () => this.openConsole());
@@ -2815,7 +2824,7 @@ class VideoNoteStudio extends Plugin {
     cmd("sync-douyin-fav", "兼容 · 抖音一键同步收藏（自动最近 N 条）", () => this.openFavSync());
     cmd("douyin-cookie", "高级 · 抖音：打开页面抓取 Cookie", async () => {
       const r = await this.probeDouyinCookies();
-      new Notice(r && r.cookie ? `抖音 Cookie 已更新（${this.douyinCookieInfo()}）` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
+      vnsNotice(r && r.cookie ? `抖音 Cookie 已更新（${this.douyinCookieInfo()}）` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
     });
 
     this.app.workspace.onLayoutReady(() => {
@@ -3252,7 +3261,7 @@ class VideoNoteStudio extends Plugin {
           delete data[f];
           if (!this._secretWarned) {
             this._secretWarned = true;
-            new Notice("当前环境拿不到系统钥匙串，API Key 没有写入磁盘（只在本次运行有效）", 12000);
+            vnsNotice("当前环境拿不到系统钥匙串，API Key 没有写入磁盘（只在本次运行有效）", 12000);
           }
         } else {
           // Cookie 类：拿不到钥匙串就照旧存明文，别把登录态悄悄弄丢
@@ -3274,7 +3283,7 @@ class VideoNoteStudio extends Plugin {
 
   fail(e) {
     console.error("[video-note-studio]", e);
-    new Notice(`出错了：${e && e.message ? e.message : e}`, 8000);
+    vnsNotice(`出错了：${e && e.message ? e.message : e}`, 8000);
   }
 
   /* ---------- 播放器 ---------- */
@@ -3637,7 +3646,7 @@ class VideoNoteStudio extends Plugin {
       "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto", "notectl", "ctlwatch", "ctlstat"]);
     const cmd = (params && params.cmd) || "";
     if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
-      new Notice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
+      vnsNotice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
       return;
     }
     if (params && params.cmd === "upgrade") { const r = await this.upgradeDouyinNotes(); try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-upgrade.json"), JSON.stringify(r)); } catch (e) {} return; }
@@ -3680,7 +3689,7 @@ class VideoNoteStudio extends Plugin {
       try {
         writeTmpJson("vns-secret.json", out);
       } catch (e) { /* ignore */ }
-      new Notice(out.diskEncrypted ? "密钥已加密落盘" : (out.setValue ? "密钥未落盘，见 vns-secret.json" : "密钥已清空"), 6000);
+      vnsNotice(out.diskEncrypted ? "密钥已加密落盘" : (out.setValue ? "密钥未落盘，见 vns-secret.json" : "密钥已清空"), 6000);
       return;
     }
     if (params && params.cmd === "favsync") { this.openFavSync({ limit: parseInt(params.l || "0", 10) || undefined, mode: params.mode || undefined }); return; }
@@ -3688,7 +3697,7 @@ class VideoNoteStudio extends Plugin {
     if (params && params.cmd === "diag") { await this.runDouyinDiag(); return; }
     if (params && params.cmd === "import" && params.u) {
       const safe = await this.sanitizeProtocolUrl(params.u);
-      if (!safe) { new Notice("已拒绝：只能导入 http(s) 地址或库内文件", 6000); return; }
+      if (!safe) { vnsNotice("已拒绝：只能导入 http(s) 地址或库内文件", 6000); return; }
       await this.importLinkAuto(safe); return;
     }
     const u = await this.sanitizeProtocolUrl((params && params.u) || "");
@@ -3704,7 +3713,7 @@ class VideoNoteStudio extends Plugin {
     } else {
       view.seek(t);
     }
-    if (t > 0) new Notice(`已跳转到 ${fmtTime(t)}`, 2000);
+    if (t > 0) vnsNotice(`已跳转到 ${fmtTime(t)}`, 2000);
   }
 
   /** 抖音收藏诊断：验证 window.use('webSignUrl') 出签 + listcollection 接口 */
@@ -3920,236 +3929,6 @@ class VideoNoteStudio extends Plugin {
   }
 
 
-  /** 笔记正文里的播放器：现取直链 + 原生 <video> 播放（干净的播放界面，不会过期） */
-  async renderNotePlayer(src, el) {
-    const wrap = el.createDiv({ cls: "vns-note-player" });
-    const stage = wrap.createDiv({ cls: "vns-note-stage" });
-    // 不用原生 controls：Chromium 内置控件条只在「播放中且鼠标离开视频」时才会自己淡出，
-    // 暂停就永远挂在画面上，也没法用 CSS 关掉。这里整套自绘，显隐才可控。
-    const video = stage.createEl("video", { attr: { playsinline: "playsinline", preload: "metadata" } });
-    const ctl = stage.createDiv({ cls: "vns-note-ctl" });
-    const prog = ctl.createDiv({ cls: "vns-note-prog" });
-    const progFill = prog.createDiv({ cls: "vns-note-prog-fill" });
-    const row = ctl.createDiv({ cls: "vns-note-row" });
-    const playBtn = row.createEl("button", { cls: "vns-note-btn", attr: { "aria-label": "播放 / 暂停" } });
-    setCtlIcon(playBtn, "play");
-    const timeEl = row.createSpan({ cls: "vns-note-time", text: "0:00 / 0:00" });
-    row.createDiv({ cls: "vns-note-spacer" });
-    const muteBtn = row.createEl("button", { cls: "vns-note-btn", attr: { "aria-label": "静音" } });
-    setCtlIcon(muteBtn, "volume-2");
-    const vol = row.createEl("input", { cls: "vns-note-vol", attr: { type: "range", min: "0", max: "100", value: "100", "aria-label": "音量" } });
-    // P4：倍速（记住上次选择；换源后重新套上）
-    const RATES = [0.75, 1, 1.25, 1.5, 2];
-    const rateKey = "vns-note-rate";
-    let rate = 1;
-    try { const cached = Number(this.app.loadLocalStorage(rateKey)); if (RATES.indexOf(cached) >= 0) rate = cached; } catch (e) { /* ignore */ }
-    const rateBtn = row.createEl("button", { cls: "vns-note-btn vns-note-rate", attr: { "aria-label": "播放速度" } });
-    const paintRate = () => { try { video.playbackRate = rate; } catch (e) { /* ignore */ } rateBtn.setText(rate + "x"); };
-    paintRate();
-    rateBtn.onclick = () => { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; paintRate(); try { this.app.saveLocalStorage(rateKey, rate); } catch (e) { /* ignore */ } };
-    const fsBtn = row.createEl("button", { cls: "vns-note-btn", attr: { "aria-label": "全屏" } });
-    setCtlIcon(fsBtn, "maximize");
-
-    // P4：进度条可点可拖（点哪儿跳到哪儿，拖拽跟手）
-    const seekTo = (clientX) => {
-      const rect = prog.getBoundingClientRect();
-      const dur = video.duration;
-      if (!rect.width || !isFinite(dur) || dur <= 0) return;
-      const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-      try { video.currentTime = pct * dur; } catch (e) { /* ignore */ }
-      progFill.style.width = pct * 100 + "%";
-    };
-    let drag = false;
-    prog.tabIndex = 0;
-    prog.setAttribute("role", "slider");
-    prog.setAttribute("aria-label", "播放进度");
-    prog.addEventListener("pointerdown", (ev) => {
-      drag = true;
-      try { prog.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-      seekTo(ev.clientX);
-      ev.preventDefault();
-    });
-    prog.addEventListener("pointermove", (ev) => { if (drag) seekTo(ev.clientX); });
-    const endDrag = (ev) => {
-      if (!drag) return;
-      drag = false;
-      try { prog.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-    };
-    prog.addEventListener("pointerup", endDrag);
-    prog.addEventListener("pointercancel", endDrag);
-
-    // P4：键盘——空格播放/暂停、左右 ±5 秒、上下调音量（焦点在播放器上时）
-    stage.tabIndex = 0;
-    stage.addEventListener("keydown", (ev) => {
-      const tag = (ev.target && ev.target.tagName) || "";
-      if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
-      if (ev.key === " " || ev.code === "Space") {
-        ev.preventDefault();
-        try { if (video.paused) video.play(); else video.pause(); } catch (e) { /* ignore */ }
-      } else if (ev.key === "ArrowLeft") {
-        ev.preventDefault();
-        try { video.currentTime = Math.max(0, video.currentTime - 5); } catch (e) { /* ignore */ }
-      } else if (ev.key === "ArrowRight") {
-        ev.preventDefault();
-        try { video.currentTime = Math.min(video.duration || 0, video.currentTime + 5); } catch (e) { /* ignore */ }
-      } else if (ev.key === "ArrowUp") {
-        ev.preventDefault();
-        try { video.volume = Math.min(1, video.volume + 0.05); vol.value = String(Math.round(video.volume * 100)); } catch (e) { /* ignore */ }
-      } else if (ev.key === "ArrowDown") {
-        ev.preventDefault();
-        try { video.volume = Math.max(0, video.volume - 0.05); vol.value = String(Math.round(video.volume * 100)); } catch (e) { /* ignore */ }
-      }
-    });
-    video.addEventListener("loadedmetadata", () => { try { video.playbackRate = rate; } catch (e) { /* ignore */ } });
-    const bar = wrap.createDiv({ cls: "vns-note-bar" });
-    const hint = bar.createSpan({ cls: "vns-note-hint", text: "" });
-    const refresh = bar.createEl("button", { text: "刷新链接" });
-    const openBtn = bar.createEl("button", { text: "打开抖音页" });
-    if (/douyin\.com|iesdouyin\.com/.test(src)) {
-      openBtn.onclick = () => this.playVideoUrl(src);
-    } else {
-      openBtn.remove();
-    }
-
-    // 命中直链缓存：立刻出画面（封面 + 直链），解析放到空闲时再说
-    const idm = (/douyin\.com|iesdouyin\.com/.test(src)
-      ? ((src.match(/(?:video|note)\/(\d{6,})/) || src.match(/(\d{6,})/) || [])[1] || "")
-      : "");
-    let hot = null;
-    try { hot = idm ? this.playCached(idm) : null; } catch (e) { hot = null; }
-    if (hot) {
-      if (hot.cover) video.setAttribute("poster", hot.cover);
-      video.src = hot.urls[0];
-      hint.setText("已载入（缓存直链，秒开）");
-    }
-
-    let lastUrls = [];
-    let tried = 0;
-    const load = async (silent) => {
-      hint.setText(silent ? "正在刷新播放地址…" : "正在获取播放地址…");
-      let r = {};
-      if (/douyin\.com|iesdouyin\.com/.test(src)) {
-        const m = src.match(/(?:video|note)\/(\d{6,})/);
-        const id = m ? m[1] : (src.match(/(\d{6,})/) || [])[1];
-        if (!id) { hint.setText("链接里没有作品 id"); return; }
-        r = await this.resolveDouyinPlay(id);
-        if (r && r.cover) video.setAttribute("poster", r.cover);
-      } else {
-        r = { urls: [src] };
-      }
-      if (!r || r.err || !(r.urls || []).length) {
-        hint.setText(`取不到播放地址${r && r.err ? `：${r.err}` : ""}（点「刷新链接」重试）`);
-        return;
-      }
-      lastUrls = r.urls || [];
-      video.src = lastUrls[0];
-      tried = 0;
-      hint.setText("已载入，可播放/暂停/拖动；链接失效时点「刷新链接」");
-      try { await video.play().catch(() => {}); } catch (e) { /* ignore */ }
-    };
-
-    video.addEventListener("error", () => {
-      if (tried < 2 && lastUrls.length > tried + 1) {
-        tried += 1;
-        video.src = lastUrls[tried];
-        return;
-      }
-      if (tried < 2) { tried += 1; load(true); return; }
-      hint.setText("播放失败：直链可能已过期，点「刷新链接」重新取");
-    });
-    refresh.onclick = () => { tried = 0; load(true); };
-
-    // ---- 自绘控制条：播放/暂停、进度、时间、音量、全屏 ----
-    const paint = () => {
-      const dur = isFinite(video.duration) ? video.duration : 0;
-      const cur = video.currentTime || 0;
-      progFill.style.width = dur ? `${Math.min(100, (cur / dur) * 100)}%` : "0%";
-      timeEl.setText(`${fmtTime(cur)} / ${dur ? fmtTime(dur) : "0:00"}`);
-    };
-    const togglePlay = () => {
-      if (video.paused) video.play().catch(() => {});
-      else video.pause();
-    };
-    playBtn.onclick = (ev) => { ev.preventDefault(); togglePlay(); };
-    muteBtn.onclick = (ev) => {
-      ev.preventDefault();
-      video.muted = !video.muted;
-      setCtlIcon(muteBtn, video.muted ? "volume-x" : "volume-2");
-    };
-    vol.oninput = () => {
-      const v = Number(vol.value) / 100;
-      video.volume = v;
-      video.muted = v === 0;
-      setCtlIcon(muteBtn, video.muted ? "volume-x" : "volume-2");
-    };
-    fsBtn.onclick = (ev) => {
-      ev.preventDefault();
-      try {
-        if (document.fullscreenElement) document.exitFullscreen();
-        else stage.requestFullscreen();
-      } catch (e) { /* ignore */ }
-    };
-    video.addEventListener("click", togglePlay);
-    video.addEventListener("dblclick", (ev) => { ev.preventDefault(); fsBtn.onclick(ev); });
-    video.addEventListener("play", () => setCtlIcon(playBtn, "pause"));
-    video.addEventListener("pause", () => setCtlIcon(playBtn, "play"));
-    video.addEventListener("timeupdate", paint);
-    video.addEventListener("durationchange", paint);
-    video.addEventListener("progress", paint);
-    video.addEventListener("loadedmetadata", paint);
-    let dragging = false;
-    const seekAt = (ev) => {
-      const r = prog.getBoundingClientRect();
-      const ratio = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
-      if (isFinite(video.duration)) video.currentTime = ratio * video.duration;
-      paint();
-    };
-    prog.addEventListener("mousedown", (ev) => { dragging = true; seekAt(ev); ev.preventDefault(); });
-    window.addEventListener("mousemove", (ev) => { if (dragging) seekAt(ev); });
-    window.addEventListener("mouseup", () => { dragging = false; });
-
-    // ---- 自动隐藏：光标静止 1.5s 或移出播放区就收起；停在控制条上不收 ----
-    let idleTimer = null;
-    let overCtl = false;
-    const hideCtl = () => { clearTimeout(idleTimer); stage.addClass("is-ctl-idle"); };
-    const wakeCtl = () => {
-      stage.removeClass("is-ctl-idle");
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => { if (!overCtl && !dragging) hideCtl(); }, 1500);
-    };
-    // 用文档级 mousemove + 命中测试唤醒：视频被点后会拿焦点、DOM 里还可能有遮盖层，
-    // 只绑在 stage 上容易收不到事件（1.1.31 就出现过「永远不显示」）。
-    const doc = stage.ownerDocument || document;
-    const inStage = (ev) => {
-      const r = stage.getBoundingClientRect();
-      if (!r.width || !r.height) return true;
-      return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
-    };
-    const onDocMove = (ev) => {
-      if (!stage.isConnected) { doc.removeEventListener("mousemove", onDocMove, true); return; }
-      if (!inStage(ev)) {
-        if (!stage.classList.contains("is-ctl-idle")) hideCtl();
-        return;
-      }
-      if (ctl.contains(ev.target)) return; // 在控制条上不动它，交给 overCtl
-      wakeCtl();
-    };
-    doc.addEventListener("mousemove", onDocMove, true);
-    stage.addEventListener("mousedown", wakeCtl);
-    ctl.addEventListener("mouseenter", () => { overCtl = true; stage.removeClass("is-ctl-idle"); clearTimeout(idleTimer); });
-    ctl.addEventListener("mouseleave", () => { overCtl = false; wakeCtl(); });
-    video.addEventListener("play", wakeCtl);
-    video.addEventListener("pause", wakeCtl);
-    wakeCtl(); // 打开笔记时先显示，静止 1.5s 后自己收
-    paint();
-
-    if (hot) {
-      // 已经有画面：缓存超过软期限时后台刷新，用户无感
-      if (Date.now() - Number(hot.at || 0) > PLAY_CACHE_SOFT) setTimeout(() => { load(true).catch(() => {}); }, 1200);
-    } else {
-      setTimeout(() => { load(false).catch(() => {}); }, 30);
-    }
-  }
 
   /** 给历史笔记补上正文播放器（只处理有 douyin_id 的笔记，幂等） */
   async upgradeDouyinNotes() {
@@ -4174,7 +3953,7 @@ class VideoNoteStudio extends Plugin {
       await this.app.vault.modify(f, lines.join("\n"));
       changed += 1;
     }
-    new Notice(`已为 ${changed} 篇抖音笔记补上播放器${skipped ? `（${skipped} 篇已有）` : ""}`);
+    vnsNotice(`已为 ${changed} 篇抖音笔记补上播放器${skipped ? `（${skipped} 篇已有）` : ""}`);
     return { changed, skipped };
   }
 
@@ -4429,106 +4208,6 @@ class VideoNoteStudio extends Plugin {
     return out;
   }
 
-  async runCtlWatch(op, target) {
-    const out = { op, codeVersion: "ctlwatch-r1", at: Date.now() };
-    try {
-      if (op === "stop") {
-        if (this._ctlWatch) { this._ctlWatch.off(); this._ctlWatch = null; }
-        out.stopped = true;
-      } else if (op === "start") {
-        const usePlayer = target === "player";
-        const st = usePlayer ? document.querySelector(".vns-player") : this.findNoteStage();
-        if (!st) {
-          out.error = "no-stage";
-        } else {
-          if (this._ctlWatch) this._ctlWatch.off();
-          const t0 = Date.now();
-          const log = [];
-          const rec = (ev) => log.push({
-            t: Date.now() - t0, type: ev.type, trust: ev.isTrusted,
-            cx: ev.clientX, cy: ev.clientY, sx: ev.screenX, sy: ev.screenY,
-            idle: st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle"),
-          });
-          const types = ["mousemove", "mouseenter", "mouseleave", "mouseover", "mouseout"];
-          for (const t of types) st.addEventListener(t, rec, true);
-          const mo = new MutationObserver(() => {
-            const ctlEl = usePlayer ? st.querySelector(".vns-ctl") : st.querySelector(".vns-note-ctl");
-            const cst = ctlEl ? getComputedStyle(ctlEl) : null;
-            log.push({
-              t: Date.now() - t0, type: "class",
-              idle: st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle"),
-              opacity: cst ? cst.opacity : null,
-              pe: cst ? cst.pointerEvents : null,
-              cls: String(st.className || "").replace(/\s+/g, " ").trim().slice(0, 120),
-            });
-          });
-          mo.observe(st, { attributes: true, attributeFilter: ["class"] });
-          const rect = st.getBoundingClientRect();
-          let lastOp = null;
-          const iv = setInterval(() => {
-            const ctlEl = usePlayer ? st.querySelector(".vns-ctl") : st.querySelector(".vns-note-ctl");
-            if (!ctlEl) return;
-            const cs2 = getComputedStyle(ctlEl);
-            const sig = cs2.opacity + "|" + cs2.pointerEvents + "|" + (st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle") ? "idle" : "shown");
-            if (sig === lastOp) return;
-            lastOp = sig;
-            log.push({ t: Date.now() - t0, type: "css", opacity: cs2.opacity, pe: cs2.pointerEvents, idle: st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle") });
-          }, 120);
-          this._ctlWatch = {
-            stage: st, log, t0, mo,
-            rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
-            off: () => {
-              for (const t of types) st.removeEventListener(t, rec, true);
-              try { clearInterval(iv); } catch (e) {}
-              try { mo.disconnect(); } catch (e) {}
-            },
-          };
-          out.started = true;
-          out.rect = this._ctlWatch.rect;
-          out.metrics = {
-            screenX: window.screenX, screenY: window.screenY,
-            innerW: window.innerWidth, innerH: window.innerHeight,
-            outerW: window.outerWidth, outerH: window.outerHeight,
-            screenW: window.screen.width, screenH: window.screen.height,
-            dpr: window.devicePixelRatio,
-          };
-          out.idle = st.classList.contains(usePlayer ? "vns-ui-idle" : "is-ctl-idle");
-        }
-      } else {
-        const w = this._ctlWatch;
-        if (!w) out.error = "not-started";
-        else {
-          out.rect = w.rect;
-          out.log = w.log.slice(-260);
-          out.count = w.log.length;
-          out.idleNow = w.stage.classList.contains("is-ctl-idle");
-          const ctl = w.stage.querySelector(".vns-note-ctl");
-          const cs = ctl ? getComputedStyle(ctl) : null;
-          const vid = w.stage.querySelector("video");
-          out.render = {
-            ctlOpacity: cs ? cs.opacity : null,
-            ctlTransform: cs ? cs.transform : null,
-            ctlPointerEvents: cs ? cs.pointerEvents : null,
-            ctlRect: ctl ? (() => { const r = ctl.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })() : null,
-            videoPaused: vid ? vid.paused : null,
-            videoTime: vid ? Math.round(vid.currentTime * 10) / 10 : null,
-          };
-          out.trustedEvents = w.log.filter((e) => e.type !== "class" && e.trust === true).length;
-          out.syntheticEvents = w.log.filter((e) => e.type !== "class" && e.trust === false).length;
-          out.idleTimeline = w.log.map((e) => (e.type === "class" ? (e.idle ? "1" : "0") : ".")).join("").slice(-140);
-        }
-      }
-    } catch (e) {
-      out.error = String((e && e.message) || e);
-    }
-    try {
-      const fs = require("fs");
-      const os = require("os");
-      const path = require("path");
-      fs.writeFileSync(path.join(os.tmpdir(), "vns-ctlwatch.json"), JSON.stringify(out, null, 2));
-    } catch (e) {}
-    return out;
-  }
 
   async runNoteCtlProbe() {
     const out = { codeVersion: "notectl-r1", at: new Date().toISOString() };
@@ -4975,101 +4654,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /** 收藏夹内分页取列表：页面自己会调 /aweme/v1/web/collects/video/list/，复用它的参数 + 出签后翻页 */
-  /**
-   * 在抖音页面里装一个网络探针：包一层 fetch / XMLHttpRequest，
-   * 把页面自己发出的 aweme 列表响应（收藏夹视频、收藏视频…）记到 window.__vnsTap。
-   * 这样就不用猜接口地址了——页面怎么拉，我们就怎么拿。
-   */
-  async installDouyinTap(wv) {
-    const js = `(() => {
-      if (window.__vnsTap && window.__vnsTap.v === 4) return 'already';
-      window.__vnsTap = { v: 4, fid: '', pin: '', urls: [], recs: [], items: [], hasMore: true, at: 0 };
-      const absorb = (u, text) => {
-        // 每次读 window.__vnsTap：旧包装器(闭包)也能把数据写进新版本的对象里
-        const T = window.__vnsTap;
-        if (!T || T.v !== 4 || !text || text.indexOf('aweme_list') < 0) return;
-        const us = String(u);
-        try { T.urls.push(us.slice(0, 1200)); if (T.urls.length > 40) T.urls.shift(); } catch (e) {}
-        try {
-          const j = JSON.parse(text);
-          const list = j.aweme_list || [];
-          try {
-            const rec = { u: us.slice(0, 1200), list: list, hasMore: j.has_more, at: Date.now(), fid: '', cur: 0 };
-            const mf = us.match(/[?&]collects_id=([^&]+)/);
-            if (mf) { try { rec.fid = decodeURIComponent(mf[1]); } catch (e) { rec.fid = mf[1]; } }
-            const mc = us.match(/[?&]cursor=(\\d+)/);
-            if (mc) rec.cur = Number(mc[1]) || 0;
-            T.recs.push(rec);
-            // 上限 60 条；满了先扔「别的夹」的，别把当前正看的夹第 1 页挤掉
-            while (T.recs.length > 60) {
-              let ix = -1;
-              for (let i = 0; i < T.recs.length; i += 1) {
-                const r0 = T.recs[i];
-                if (!r0 || String(r0.fid || '') !== String(T.pin || '')) { ix = i; break; }
-              }
-              if (ix < 0) ix = 0;
-              T.recs.splice(ix, 1);
-            }
-          } catch (e) {}
-          const seen = {};
-          for (const x of T.items) { if (x && x.aweme_id) seen[String(x.aweme_id)] = 1; }
-          for (const raw of list) {
-            const it = raw && raw.aweme_info ? raw.aweme_info : raw;
-            const id = String((it && it.aweme_id) || '');
-            if (!id || seen[id]) continue;
-            seen[id] = 1;
-            T.items.push(it);
-          }
-          if (typeof j.has_more !== 'undefined') T.hasMore = !!j.has_more;
-          T.at = Date.now();
-        } catch (e) {}
-      };
-      try {
-        const of = window.fetch;
-        if (typeof of === 'function' && (!of.__vnsTap || of.__vnsTap < 4)) {
-          const nf = function () {
-            const p = of.apply(this, arguments);
-            try {
-              const a0 = arguments[0];
-              const u = String((a0 && (a0.url || a0)) || '');
-              if (u.indexOf('/aweme/v1/web/') >= 0 && p && p.then) {
-                p.then((r) => { try { r.clone().text().then((t) => absorb(u, t)).catch(() => {}); } catch (e) {} }).catch(() => {});
-              }
-            } catch (e) {}
-            return p;
-          };
-          nf.__vnsTap = 4;
-          window.fetch = nf;
-        }
-      } catch (e) {}
-      try {
-        const P = XMLHttpRequest.prototype;
-        if (!P.__vnsTapOpen || P.__vnsTapOpen < 4) {
-          const XO = P.open;
-          P.open = function (m, u) { try { this.__vnsUrl = u; } catch (e) {} return XO.apply(this, arguments); };
-          P.__vnsTapOpen = 4;
-        }
-        if (!P.__vnsTapSend || P.__vnsTapSend < 4) {
-          const XS = P.send;
-          P.send = function () {
-            try {
-              this.addEventListener('load', () => {
-                try {
-                  const u = String(this.__vnsUrl || this.responseURL || '');
-                  if (u.indexOf('/aweme/v1/web/') >= 0) absorb(u, this.responseText);
-                } catch (e) {}
-              });
-            } catch (e) {}
-            return XS.apply(this, arguments);
-          };
-          P.__vnsTapSend = 4;
-        }
-      } catch (e) {}
-      return 'installed';
-    })()`;
-    try { return await wv.executeJavaScript(js, true); } catch (e) { return "err:" + String((e && e.message) || e); }
-  }
 
   /**
    * 读某个收藏夹（分类）里的视频。
@@ -5784,6 +5368,19 @@ class VideoNoteStudio extends Plugin {
     return this._failQueue;
   }
 
+  /** 状态栏失败角标：数量来自 .vns/failures.json，0 条时隐藏 */
+  async refreshFailureBadge() {
+    try {
+      if (!this.failBadgeEl) return;
+      const list = await this.readFavFailures();
+      const n = Array.isArray(list) ? list.length : 0;
+      if (!n) { this.failBadgeEl.style.display = "none"; return; }
+      this.failBadgeEl.style.display = "";
+      this.failBadgeEl.setText(`⚠ ${n} 个失败`);
+      this.failBadgeEl.title = `${n} 条没生成成功：点击查看，可单条或全部重试`;
+    } catch (e) { /* 状态栏可选 */ }
+  }
+
   async readFavFailures() {
     try {
       const raw = await this.app.vault.adapter.read(VNS_FAILS_PATH);
@@ -5797,6 +5394,7 @@ class VideoNoteStudio extends Plugin {
       const adapter = this.app.vault.adapter;
       if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
       await writeTextAtomic(adapter, VNS_FAILS_PATH, JSON.stringify(Array.isArray(list) ? list : [], null, 1));
+      this.refreshFailureBadge().catch(() => {});
       return true;
     } catch (e) {
       vnsLog("写入失败清单出错", String((e && e.message) || e));
@@ -6232,7 +5830,7 @@ class VideoNoteStudio extends Plugin {
       else if (tab && typeof tab.display === "function") tab.display();
     } catch (e) {
       console.debug("[vns] 打开设置分区失败", e && e.message);
-      new Notice("打开设置失败，请手动：设置 → 第三方插件 → Video Note Studio", 6000);
+      vnsNotice("打开设置失败，请手动：设置 → 第三方插件 → Video Note Studio", 6000);
     }
   }
 
@@ -6824,169 +6422,6 @@ class VideoNoteStudio extends Plugin {
   }
 
 
-  /** 在抖音页面里装一个通用签名请求器（window.__vnsApi），收藏夹相关接口都走它 */
-  async installDouyinApi(wv) {
-    const js = `(async () => {
-  const out = { ok: false };
-  try {
-    if (window.__vnsApi && window.__vnsApi.v === 5) { out.ok = true; out.installed = 'already'; out.sign = !!window.__vnsSignReady; return JSON.stringify(out); }
-    // 签名器（webSignUrl）在页面刚打开时常常还没就绪：只在后台轮询，安装本身不再等它。
-    // 精简参数模式（plain）压根不需要签名器，可以立刻发请求。
-    if (!window.__vnsSignPoll) {
-      window.__vnsSignPoll = (async function () {
-        for (let i = 0; i < 120; i += 1) {
-          if (typeof (window.use && window.use('webSignUrl')) === 'function') { window.__vnsSignReady = true; return; }
-          await new Promise(function (r) { setTimeout(r, 500); });
-        }
-      })();
-    }
-    const plainBase = {
-      device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web',
-      cookie_enabled: 'true', browser_language: navigator.language || 'zh-CN',
-      browser_platform: 'Win32', browser_name: 'Chrome'
-    };
-    const base = {
-      device_platform: 'webapp', aid: '6383', channel: 'channel_pc_web',
-      publish_video_strategy_type: '2', pc_client_type: '1', pc_libra_divert: 'Windows',
-      update_version_code: '170400', support_h265: '1', support_dash: '1',
-      version_code: '170400', version_name: '17.4.0', cookie_enabled: 'true',
-      screen_width: String((window.screen && window.screen.width) || 1920),
-      screen_height: String((window.screen && window.screen.height) || 1080),
-      browser_language: navigator.language || 'zh-CN', browser_platform: 'Win32',
-      browser_name: 'Edge', browser_version: ((navigator.userAgent || '').match(/Edg\\/([\\d.]+)/) || [])[1] || '131.0.0.0',
-      browser_online: 'true', engine_name: 'Blink', engine_version: '131.0.0.0',
-      os_name: 'Windows', os_version: '10',
-      cpu_core_num: String(navigator.hardwareConcurrency || 8),
-      device_memory: String(navigator.deviceMemory || 8),
-      platform: 'PC', downlink: '10', effective_type: '4g', round_trip_time: '50'
-    };
-    // 页面自己请求时带 msToken 等一串参数；我们照抄最近一次同路径真实请求的参数，只替换分页/夹 id，
-    // 再重新签名——比手写 base 参数更接近真实请求（手写那套会被当异常流量回 HTML 壳）。
-    const tplOf = function (pth) {
-      const recs = (window.__vnsTap && window.__vnsTap.recs) || [];
-      for (let i = recs.length - 1; i >= 0; i -= 1) {
-        const u = String((recs[i] && recs[i].u) || '');
-        if (!u || u.indexOf(pth) < 0) continue;
-        const qi = u.indexOf('?');
-        if (qi < 0) continue;
-        const o = {};
-        for (const kv of u.slice(qi + 1).split('&')) {
-          const k = kv.split('=')[0];
-          if (!k || k === 'a_bogus' || k === 'X-Bogus' || k === '_signature') continue;
-          o[k] = kv.slice(k.length + 1);
-        }
-        if (o.msToken || o.collects_id || o.device_platform) return o;
-      }
-      return null;
-    };
-    window.__vnsApi = async function (path, extra) {
-      const o = { ok: false };
-      try {
-        const pick = (extra && extra.__pick) || '';
-        const plain = !!(extra && extra.__plain);
-        o.plain = plain ? 1 : 0;
-        let tpl = null;
-        if (!plain) { try { tpl = tplOf(path); } catch (e) {} }
-        const p = plain ? Object.assign({}, plainBase, extra || {}) : Object.assign({}, base, tpl || {}, extra || {});
-        o.tpl = tpl ? 1 : 0;
-        delete p.__pick;
-        delete p.__plain;
-        o.pcount = Object.keys(p).length;
-        let webid = '';
-        try { const s = JSON.parse(localStorage.getItem('SysInfo') || '{}'); if (s && s.webid) webid = String(s.webid); } catch (e) {}
-        if (!webid) {
-          try {
-            for (let i = 0; i < localStorage.length; i++) {
-              const k = localStorage.key(i);
-              if (!k || k.indexOf('__tea_cache_tokens_') !== 0) continue;
-              const v = JSON.parse(localStorage.getItem(k) || '{}');
-              if (v && v.user_unique_id) { webid = String(v.user_unique_id); break; }
-            }
-          } catch (e) {}
-        }
-        if (!plain && webid) p.webid = webid;
-        const ck = (document.cookie || '').split('; ');
-        const uifid = ((ck.filter(function (x) { return x.indexOf('UIFID=') === 0; })[0] || '').slice(6));
-        if (!plain && uifid) p.uifid = uifid;
-        const qs = Object.keys(p).map(function (k) { return k + '=' + encodeURIComponent(p[k]); }).join('&');
-        let url = 'https://www.douyin.com' + path + '?' + qs;
-        if (plain) o.diag = 'plain';
-        const fn = plain ? null : (window.use && window.use('webSignUrl'));
-        if (!plain && typeof fn !== 'function') { o.err = 'webSignUrl 不可用（签名器还没就绪）'; return o; }
-        if (typeof fn === 'function') {
-          try {
-            const sg = await fn(url);
-            if (typeof sg === 'string' && sg) url = sg;
-            else if (sg && typeof sg.url === 'string' && sg.url) url = sg.url;
-            else o.signErr = 'sign-shape:' + JSON.stringify(sg && Object.keys(sg).slice(0, 5));
-          } catch (e) { o.signErr = String((e && e.message) || e); }
-        }
-        const r = await fetch(url, plain ? { credentials: 'include' } : { credentials: 'include', headers: { 'x-secsdk-csrf-token': 'DOWNGRADE' } });
-        const t = await r.text();
-        o.status = r.status;
-        o.hasMs = /[?&]msToken=/.test(url) ? 1 : 0;
-        o.plen = url.length;
-        if (!t) { o.err = 'empty-body' + (plain ? ',plain' : ''); return o; }
-        let j = null;
-        try { j = JSON.parse(t); } catch (e) { o.err = 'body(' + r.status + ',plain=' + (plain ? 1 : 0) + ',tpl=' + (o.tpl ? 1 : 0) + ',ms=' + (o.hasMs ? 1 : 0) + '):' + String(t).slice(0, 160); return o; }
-        if (j && j.status_code && j.status_code !== 0) { o.err = 'code:' + j.status_code + ' ' + String(j.status_msg || '') + (plain ? ' [plain]' : ''); return o; }
-        if (pick === 'folders') {
-          o.folders = (j.collects_list || []).map(function (x) {
-            return {
-              id: String(x.collects_id_str || x.collects_id || ''),
-              name: String(x.collects_name || ''),
-              total: Number(x.total_number || x.aweme_count || 0) || 0
-            };
-          }).filter(function (x) { return x.id; });
-        } else if (pick === 'ids') {
-          o.ids = (j.aweme_list || []).map(function (x) { return String(x.aweme_id_str || x.aweme_id || ''); }).filter(Boolean);
-        } else if (pick === 'items') {
-          o.items = (j.aweme_list || []).map(function (it) {
-            try {
-              const v = it.video || {};
-              const cover = (((v.cover || {}).url_list) || [])[0] || ((((v.origin_cover || {}).url_list) || [])[0]) || '';
-              const playHi = (${PICK_PLAY_SRC})(v);
-        const play = playHi;
-              const imgs = (it.images || []).map(function (im) { return ((im.url_list) || [])[0] || ''; }).filter(function (x) { return !!x; });
-              const dur = Number(v.duration || 0);
-              const stat = it.statistics || {};
-              return {
-                id: String(it.aweme_id_str || it.aweme_id || ''),
-                desc: String(it.desc || ''),
-                author: String(((it.author || {}).nickname) || ''),
-                time: Number(it.create_time || 0),
-                dur: Math.round(dur > 1000 ? dur / 1000 : dur),
-                cover: cover,
-                play: playHi,
-                imgs: imgs,
-                type: imgs.length ? 'image' : 'video',
-                digg: Number(stat.digg_count || 0),
-                comment: Number(stat.comment_count || 0),
-                collect: Number(stat.collect_count || 0)
-              };
-            } catch (e) { return null; }
-          }).filter(Boolean);
-        } else {
-          o.json = j;
-        }
-        o.hasMore = !!(j.has_more || j.hasMore);
-        o.cursor = Number(j.max_cursor || j.cursor || 0) || 0;
-        o.total = Number(j.total || j.total_number || 0) || 0;
-        o.ok = true;
-      } catch (e) { o.err = String((e && e.message) || e); }
-      return o;
-    };
-    window.__vnsApi.v = 5;
-    out.ok = true;
-    out.installed = 'installed';
-    out.sign = !!window.__vnsSignReady;
-  } catch (e) { out.err = String((e && e.message) || e); }
-  return JSON.stringify(out);
-})()`;
-    let raw = "";
-    try { raw = await wv.executeJavaScript(js, true); } catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
-    try { return JSON.parse(raw); } catch (e) { return { ok: false, err: String(raw).slice(0, 120) }; }
-  }
 
   /** 调 __vnsApi：先试不带签名的精简参数，不行再退回签名路径；成败都记 probe，便于判断风控口味 */
   async callDouyinApi(wv, path, extra) {
@@ -7237,7 +6672,7 @@ class VideoNoteStudio extends Plugin {
       await this.app.vault.modify(f, next);
       changed += 1;
     }
-    new Notice(changed ? `已去掉 ${changed} 篇抖音笔记正文里的重复标题` : "没有需要处理的笔记（正文开头没有与标题重复的 H1）", 6000);
+    vnsNotice(changed ? `已去掉 ${changed} 篇抖音笔记正文里的重复标题` : "没有需要处理的笔记（正文开头没有与标题重复的 H1）", 6000);
     return changed;
   }
 
@@ -7386,12 +6821,12 @@ class VideoNoteStudio extends Plugin {
           title: item.title, overview: sp.overview || "", outline: transcript.length ? sp.points : [], transcript: rows,
         });
       } catch (e) { console.debug("[vns] 面板数据保存失败", e && e.message); }
-      new Notice(`已按链接生成内容：${item.title.slice(0, 24)}`, 6000);
+      vnsNotice(`已按链接生成内容：${item.title.slice(0, 24)}`, 6000);
       return { ok: true, id, title: item.title };
     } catch (e) {
       this._linkFillFailed = this._linkFillFailed || {};
       this._linkFillFailed[file.path] = Date.now();
-      new Notice(`没补成：${String((e && e.message) || e).slice(0, 80)}`, 8000);
+      vnsNotice(`没补成：${String((e && e.message) || e).slice(0, 80)}`, 8000);
       return { ok: false, reason: String((e && e.message) || e) };
     } finally {
       this._linkFillPath = "";
@@ -7562,7 +6997,7 @@ class VideoNoteStudio extends Plugin {
       durOk &&
       this.settings.asrEnabled &&
       (mode === "heavy" ? opts.transcribe !== false : this.settings.favLightTranscribe !== false);
-    if (wantAsr && mode !== "heavy") new Notice("正在本地转录音频，用于生成带时间戳的要点…");
+    if (wantAsr && mode !== "heavy") vnsNotice("正在本地转录音频，用于生成带时间戳的要点…");
     if (wantAsr) {
       // 不落盘：把直链交给 asr_bridge，由它自己下载到临时目录再转录
       const tryAsr = (mediaUrl) => this.localTranscript({ kind: "douyin", id: item.id, url, mediaUrl: mediaUrl || "", duration: item.dur });
@@ -7575,7 +7010,7 @@ class VideoNoteStudio extends Plugin {
           try {
             const fresh = await this.resolveDouyinPlay(item.id);
             const cands = ((fresh && fresh.urls) || []).filter((u) => isRealPlayUrl(u) && u !== item.play).slice(0, 3);
-            if (cands.length) new Notice(`这条视频的直链像占位片/已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
+            if (cands.length) vnsNotice(`这条视频的直链像占位片/已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
             for (const u of cands) {
               transcript = await tryAsr(u);
               bad = transcriptLooksBad(transcript, item.dur);
@@ -7715,7 +7150,7 @@ class VideoNoteStudio extends Plugin {
         status: String(fm.note_status || ""),
       });
     }
-    if (!rows.length) { new Notice("还没有视频笔记（先用链接生成几篇）", 6000); return; }
+    if (!rows.length) { vnsNotice("还没有视频笔记（先用链接生成几篇）", 6000); return; }
     const order = ["bilibili", "douyin", "youtube", "weixin", "local"];
     const label = { bilibili: "B站", douyin: "抖音", youtube: "YouTube", weixin: "公众号", local: "本地文件" };
     rows.sort((a, b) => (b.created || "").localeCompare(a.created || "") || a.title.localeCompare(b.title));
@@ -7741,7 +7176,7 @@ class VideoNoteStudio extends Plugin {
     const exist = this.app.vault.getAbstractFileByPath(path);
     if (exist instanceof TFile) await this.app.vault.modify(exist, text);
     else await this.app.vault.create(path, text);
-    new Notice(`索引页已更新：${path}（${rows.length} 篇）`, 6000);
+    vnsNotice(`索引页已更新：${path}（${rows.length} 篇）`, 6000);
     try { await this.app.workspace.getLeaf("tab").openFile(this.app.vault.getAbstractFileByPath(path)); } catch (e) { /* ignore */ }
   }
 
@@ -7751,7 +7186,7 @@ class VideoNoteStudio extends Plugin {
    */
   async exportQuotesToAnki() {
     const file = this.app.workspace.getActiveFile();
-    if (!file || file.extension !== "md") { new Notice("先打开一篇视频笔记", 5000); return; }
+    if (!file || file.extension !== "md") { vnsNotice("先打开一篇视频笔记", 5000); return; }
     const text = await this.app.vault.cachedRead(file);
     const sec = (name) => {
       const re = new RegExp(`^##\\s*${name}\\s*$([\\s\\S]*?)(?=^##\\s|\\s*$)`, "m");
@@ -7769,14 +7204,14 @@ class VideoNoteStudio extends Plugin {
       const m = /^\s*[-*]\s*\*\*(.+?)\*\*[：:]\s*(.+)$/.exec(line);
       if (m) cards.push([m[1].trim(), m[2].trim()]);
     }
-    if (!cards.length) { new Notice("这篇笔记里没有「金句」或「概念」小节", 6000); return; }
+    if (!cards.length) { vnsNotice("这篇笔记里没有「金句」或「概念」小节", 6000); return; }
     const esc = (s) => `"${String(s).replace(/"/g, '""')}"`;
     const csv = ["Front,Back", ...cards.map(([a, b]) => `${esc(a)},${esc(b)}`)].join("\n");
     const dir = "_meta";
     await ensureFolder(this.app, dir);
     const path = uniquePath(this.app, dir, `Anki-${slug(title)}`, "csv");
     await this.app.vault.create(path, csv);
-    new Notice(`已导出 ${cards.length} 张卡片：${path}（Anki 里「导入文件」即可）`, 10000);
+    vnsNotice(`已导出 ${cards.length} 张卡片：${path}（Anki 里「导入文件」即可）`, 10000);
   }
 
   /**
@@ -7787,13 +7222,13 @@ class VideoNoteStudio extends Plugin {
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
     const view = leaf && leaf.view instanceof VideoPlayerView ? leaf.view : null;
     const link = view && view.link;
-    if (!link) { new Notice("先打开视频播放器并加载一个视频", 5000); return; }
-    if (!this.hasLlm()) { new Notice("先配置模型（设置 → 模型 API）", 6000); return; }
+    if (!link) { vnsNotice("先打开视频播放器并加载一个视频", 5000); return; }
+    if (!this.hasLlm()) { vnsNotice("先配置模型（设置 → 模型 API）", 6000); return; }
 
     const go = async (q) => {
       if (!q) return;
       this.setStatus && this.setStatus("正在就视频提问…");
-      new Notice("正在读逐字稿并回答…", 3000);
+      vnsNotice("正在读逐字稿并回答…", 3000);
       try {
         const data = await this.loadPanelData(link);
         const rows = (data && data.transcript) || [];
@@ -7803,7 +7238,7 @@ class VideoNoteStudio extends Plugin {
           const f = bound ? this.app.vault.getAbstractFileByPath(bound) : null;
           if (f instanceof TFile) material = (await this.app.vault.cachedRead(f)).slice(0, 24000);
         }
-        if (!material) { new Notice("这个视频还没有逐字稿：先生成笔记（会顺带存逐字稿）", 8000); return; }
+        if (!material) { vnsNotice("这个视频还没有逐字稿：先生成笔记（会顺带存逐字稿）", 8000); return; }
         // ⑥ 长逐字稿只挑和问题相关的段：按问题里的词给每行打分，带上前后各一行上下文
         if (rows.length && material.length > 9000) {
           material = pickRelevantTranscript(rows, q);
@@ -7818,7 +7253,7 @@ class VideoNoteStudio extends Plugin {
         const text = String(ans || "").trim() || "（模型没有返回内容）";
         await this.showAnswer(link, q, text);
       } catch (e) {
-        new Notice(`提问失败：${(e && e.message) || e}`, 9000);
+        vnsNotice(`提问失败：${(e && e.message) || e}`, 9000);
       }
     };
 
@@ -7839,9 +7274,9 @@ class VideoNoteStudio extends Plugin {
     b1.onclick = async () => {
       try {
         await this.insertIntoActiveNote(`### 问：${question}\n\n${answer}\n`, link);
-        new Notice("已插入笔记", 4000);
+        vnsNotice("已插入笔记", 4000);
         modal.close();
-      } catch (e) { new Notice(`插入失败：${(e && e.message) || e}`, 6000); }
+      } catch (e) { vnsNotice(`插入失败：${(e && e.message) || e}`, 6000); }
     };
     const b2 = row.createEl("button", { cls: "vns-btn", text: "关闭" });
     b2.onclick = () => modal.close();
@@ -7885,7 +7320,7 @@ class VideoNoteStudio extends Plugin {
     this._dyExpiredAt = now;
     const who = this.hasDouyinLogin() ? "抖音登录可能过期了" : "还没登录抖音";
     const why = reason ? `（${String(reason).slice(0, 60)}）` : "";
-    const n = new Notice(`${who}${why}：抓取被挡回。点这条提示重新登录，登录后不用重启。`, 15000);
+    const n = vnsNotice(`${who}${why}：抓取被挡回。点这条提示重新登录，登录后不用重启。`, 15000);
     try {
       n.messageEl.style.cursor = "pointer";
       n.messageEl.onclick = () => {
@@ -8301,240 +7736,6 @@ class VideoNoteStudio extends Plugin {
     return this._hlsLoading;
   }
 
-  async ensureMediaProxy() {
-    if (this._mediaProxy) {
-      if (this._mediaProxyReady) await this._mediaProxyReady.catch(() => {});
-      return this._mediaProxyPort;
-    }
-    const httpMod = require("http");
-    const httpsMod = require("https");
-    const fsMod = nodeFs;
-    const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
-    const allowed = /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net|douyinvod\.com|bytecdn\.cn|byteimg\.com|douyinpic\.com|ibytedtos\.com|amemv\.com|snssdk\.com|douyin\.com|pcs\.baidu\.com|baidupcs\.com|pan\.baidu\.com)$/i;
-    const refererFor = (host) => (/bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com"
-      : /baidu/i.test(host) ? "https://pan.baidu.com"
-      : "https://www.douyin.com");
-    this._localAllowed = this._localAllowed || new Set();
-    // 会话级随机令牌：别的网页即使扫到端口，没有令牌也读不到内容
-    if (!this._proxyToken) this._proxyToken = require("crypto").randomBytes(24).toString("hex");
-    const TOKEN = this._proxyToken;
-    // 只挡住「网页」来源：远程 http(s) 页面不能读；app:// / capacitor:// / 本地回环放行
-    const originBlocked = (req) => {
-      const o = req.headers.origin;
-      if (!o) return false; // <video> 等 no-cors 请求不带 Origin
-      if (!/^https?:/i.test(o)) return false;
-      return !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(o);
-    };
-    const corsFor = (req) => (req.headers.origin
-      ? { "Access-Control-Allow-Origin": String(req.headers.origin), Vary: "Origin" }
-      : {});
-    const deny = (res, code, why) => {
-      try { res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); res.end(why); } catch (e) { /* ignore */ }
-    };
-    const upstream = (target, range, cookie) => new Promise((resolve, reject) => {
-      const t = new URL(target);
-      const mod = t.protocol === "http:" ? httpMod : httpsMod;
-      const ref = refererFor(t.hostname);
-      const headers = { "User-Agent": UA, Referer: ref + "/", Origin: ref, Accept: "*/*" };
-      if (range) headers.Range = range;
-      // 网盘（d.pcs / api/streaming）认登录态：cookie 从 persist:vns-web 分区现取
-      if (cookie) { headers.Cookie = cookie; headers["User-Agent"] = /pcs\.baidu\.com/i.test(t.hostname) ? "pan.baidu.com" : UA; }
-      const upReq = mod.request({
-        protocol: t.protocol, hostname: t.hostname, port: t.port || undefined,
-        path: t.pathname + t.search, method: "GET", headers,
-      }, (upRes) => resolve(upRes));
-      upReq.on("error", reject);
-      upReq.setTimeout(30000, () => upReq.destroy(new Error("upstream timeout")));
-      upReq.end();
-    });
-    const server = httpMod.createServer(async (req, res) => {
-      try {
-        // 1) 只收 GET/HEAD
-        if (req.method !== "GET" && req.method !== "HEAD" && !(req.method === "POST" && String(req.url || "").indexOf("/hls/put") === 0)) { deny(res, 405, "method not allowed"); return; }
-        // 2) Host 必须是本机回环，挡 DNS rebinding
-        const hostHdr = String(req.headers.host || "");
-        const portNow = this._mediaProxyPort;
-        if (hostHdr !== "127.0.0.1:" + portNow && hostHdr !== "localhost:" + portNow) { deny(res, 403, "bad host"); return; }
-        // 3) Origin 只放行非网页来源
-        if (originBlocked(req)) { deny(res, 403, "bad origin"); return; }
-        const cors = corsFor(req);
-        const u = new URL(req.url || "/", "http://127.0.0.1");
-
-        // ---- 内嵌 PDF 阅读器静态资源：/pdfjs/<token>/<rel> ----
-        const pdfRel = /^\/pdfjs\/([0-9a-f]{48})\/(.+)$/.exec(u.pathname || "");
-        if (pdfRel) {
-          if (pdfRel[1] !== TOKEN) { deny(res, 403, "bad token"); return; }
-          const base = this._pdfjsDir || "";
-          const rel = decodeURIComponent(pdfRel[2]);
-          const file = base ? nodePath.join(base, rel) : "";
-          const relCheck = base ? nodePath.relative(base, file) : "";
-          if (!base || !file || !relCheck || relCheck.indexOf("..") === 0 || nodePath.isAbsolute(relCheck)) { deny(res, 404, "not found"); return; }
-          let st = null;
-          try { st = fsMod.statSync(file); } catch (e) { deny(res, 404, "not found"); return; }
-          if (!st.isFile()) { deny(res, 404, "not found"); return; }
-          const mime = /.html$/i.test(rel) ? "text/html; charset=utf-8"
-            : /\.(mjs|js)$/i.test(rel) ? "text/javascript; charset=utf-8"
-            : /\.css$/i.test(rel) ? "text/css; charset=utf-8"
-            : /\.json$/i.test(rel) ? "application/json; charset=utf-8"
-            : /\.svg$/i.test(rel) ? "image/svg+xml"
-            : /\.wasm$/i.test(rel) ? "application/wasm"
-            : /\.pfb$/i.test(rel) ? "font/otf"
-            : "application/octet-stream";
-          res.writeHead(200, { "Content-Type": mime, "Content-Length": String(st.size), "Cache-Control": "no-store", ...cors });
-          if (req.method === "HEAD") { res.end(); return; }
-          fsMod.createReadStream(file).pipe(res);
-          return;
-        }
-
-        // ---- 以下两类都要求查询参数 t= 令牌 ----
-        if (u.searchParams.get("t") !== TOKEN) { deny(res, 403, "bad token"); return; }
-
-        // ---- 网盘 HLS：/hls/put 存一份页面里取到的播放列表；/hls?k= 再吐出来 ----
-        // 播放列表的签名绑页面会话，服务端拿它不是 403 就是 errno -6；
-        // 但页面里 fetch 一次是好的，所以让页面取文本、这里只做改写与分片代理（分片不需要 Cookie）。
-        if (req.method === "POST" && u.pathname === "/hls/put") {
-          if (u.searchParams.get("t") !== TOKEN) { deny(res, 403, "bad token"); return; }
-          const chunks = [];
-          for await (const c of req) chunks.push(c);
-          let payload = null;
-          try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) { payload = null; }
-          if (!payload || typeof payload.text !== "string" || payload.text.indexOf("#EXTM3U") !== 0) { deny(res, 400, "bad playlist"); return; }
-          const key = require("crypto").randomBytes(9).toString("hex");
-          this._hlsStore = this._hlsStore || new Map();
-          while (this._hlsStore.size > 24) { this._hlsStore.delete(this._hlsStore.keys().next().value); }
-          this._hlsStore.set(key, { base: String(payload.base || ""), text: payload.text });
-          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors });
-          res.end(JSON.stringify({ key }));
-          return;
-        }
-        const hlsKey = u.searchParams.get("k");
-        if (hlsKey) {
-          if (u.searchParams.get("t") !== TOKEN) { deny(res, 403, "bad token"); return; }
-          const rec = this._hlsStore && this._hlsStore.get(hlsKey);
-          if (!rec) { deny(res, 404, "playlist gone"); return; }
-          const text = rewriteHlsPlaylist(rec.text, rec.base, (x) => `/hls?t=${TOKEN}&u=${encodeURIComponent(x)}`);
-          res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8", "Cache-Control": "no-store", ...cors });
-          res.end(req.method === "HEAD" ? undefined : text);
-          return;
-        }
-
-        // ---- 网盘 HLS：/hls?u=<m3u8 或分片地址> ----
-        // 百度给的播放地址是 m3u8（分片在 baidupcs CDN 上，签名自带有效期），
-        // 浏览器直连会被 CORS 挡、也带不了 Cookie，所以统一从这里代取；
-        // 播放列表里的每个地址改写成再走一次本服务，hls.js 就只需连本机。
-        const hlsTarget = u.searchParams.get("u");
-        if (hlsTarget) {
-          let th = null;
-          try { th = new URL(hlsTarget); } catch (e) { deny(res, 400, "bad u"); return; }
-          if (!allowed.test(th.hostname)) { deny(res, 403, "host not allowed"); return; }
-          const cookie = /baidu/i.test(th.hostname) ? await this.baiduCookieHeader() : "";
-          const upRes = await upstream(hlsTarget, req.headers.range, cookie);
-          const chunks = [];
-          for await (const c of upRes) chunks.push(c);
-          const body = Buffer.concat(chunks);
-          const out = { "Cache-Control": "no-store", ...cors };
-          if (body.slice(0, 7).toString("utf8") === "#EXTM3U") {
-            const owner = `/hls?t=${TOKEN}&u=`;
-            const text = rewriteHlsPlaylist(body.toString("utf8"), hlsTarget, (u) => owner + encodeURIComponent(u));
-            res.writeHead(200, { ...out, "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8" });
-            res.end(req.method === "HEAD" ? undefined : text);
-            return;
-          }
-          if (upRes.statusCode >= 400) { deny(res, upRes.statusCode, body.toString("utf8").slice(0, 200) || "upstream error"); return; }
-          if (upRes.headers["content-range"]) out["Content-Range"] = upRes.headers["content-range"];
-          res.writeHead(upRes.statusCode || 200, {
-            ...out,
-            "Content-Type": upRes.headers["content-type"] || "application/octet-stream",
-            "Content-Length": String(body.length),
-            "Accept-Ranges": "bytes",
-          });
-          res.end(req.method === "HEAD" ? undefined : body);
-          return;
-        }
-
-        // ---- 本地文件 ----
-        const localPath = u.searchParams.get("p");
-        if (localPath) {
-          const key = String(localPath).toLowerCase();
-          if (!this._localAllowed.has(key)) { deny(res, 403, "path not opened"); return; }
-          let st = null;
-          try { st = fsMod.statSync(localPath); } catch (e) { deny(res, 404, "not found"); return; }
-          if (!st.isFile()) { deny(res, 400, "not a file"); return; }
-          const total = st.size;
-          let start = 0;
-          let end = total - 1;
-          let status = 200;
-          const range = req.headers.range;
-          if (range) {
-            const m = /bytes=(\d*)-(\d*)/.exec(range);
-            if (m) {
-              if (m[1]) start = Number(m[1]);
-              if (m[2]) end = Math.min(Number(m[2]), total - 1);
-              if (!m[1] && m[2]) { start = Math.max(0, total - Number(m[2])); end = total - 1; }
-              if (start > end) { res.writeHead(416, { "Content-Range": "bytes */" + total }); res.end(); return; }
-              status = 206;
-            }
-          }
-          const headers = {
-            "Content-Type": mimeForPath(localPath),
-            ...cors,
-            "Accept-Ranges": "bytes",
-            "Content-Length": String(end - start + 1),
-            "Cache-Control": "no-store",
-          };
-          if (status === 206) headers["Content-Range"] = `bytes ${start}-${end}/${total}`;
-          res.writeHead(status, headers);
-          if (req.method === "HEAD") { res.end(); return; }
-          const rs = fsMod.createReadStream(localPath, { start, end });
-          rs.on("error", () => { try { res.destroy(); } catch (e) { /* ignore */ } });
-          res.on("close", () => { try { rs.destroy(); } catch (e) { /* ignore */ } });
-          rs.pipe(res);
-          return;
-        }
-
-        // ---- 远端 CDN ----
-        const target = u.searchParams.get("u") || "";
-        if (!target) { deny(res, 400, "missing u"); return; }
-        const t = new URL(target);
-        if (!allowed.test(t.hostname)) { deny(res, 403, "host not allowed"); return; }
-        const up = await upstream(target, req.headers.range);
-        const out = {
-          "Content-Type": up.headers["content-type"] || "video/mp4",
-          "Accept-Ranges": "bytes",
-          "Cache-Control": "no-store",
-          ...cors,
-        };
-        if (up.headers["content-length"]) out["Content-Length"] = up.headers["content-length"];
-        if (up.headers["content-range"]) out["Content-Range"] = up.headers["content-range"];
-        res.writeHead(up.statusCode || 200, out);
-        up.pipe(res);
-        up.on("error", () => { try { res.destroy(); } catch (e) { /* ignore */ } });
-        res.on("close", () => { try { up.destroy(); } catch (e) { /* ignore */ } });
-      } catch (e) {
-        deny(res, 502, "proxy error");
-      }
-    });
-    this._mediaProxy = server;
-    this._mediaProxyReady = new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => {
-        this._mediaProxyPort = server.address().port;
-        console.debug("[vns] 媒体服务已启动 127.0.0.1:" + this._mediaProxyPort);
-        resolve();
-      });
-    });
-    try { await this._mediaProxyReady; } catch (e) { this._mediaProxy = null; throw e; }
-    try {
-      this.register(() => {
-        try { server.closeAllConnections?.(); } catch (e) { /* ignore */ }
-        try { server.close(); } catch (e) { /* ignore */ }
-        try { server.unref?.(); } catch (e) { /* ignore */ }
-        this._mediaProxy = null;
-        this._mediaProxyPort = 0;
-      });
-    } catch (e) { /* ignore */ }
-    return this._mediaProxyPort;
-  }
 
   /** 把 CDN 地址换成走本机代理的地址 */
   async mediaProxyUrl(raw) {
@@ -8767,7 +7968,7 @@ class VideoNoteStudio extends Plugin {
       const electron = require("electron");
       const remote = electron.remote;
       if (!remote || !remote.dialog || typeof remote.dialog.showOpenDialog !== "function") {
-        new Notice("拿不到系统文件对话框：把完整路径粘到播放器地址栏也行", 9000);
+        vnsNotice("拿不到系统文件对话框：把完整路径粘到播放器地址栏也行", 9000);
         return;
       }
       const res = await remote.dialog.showOpenDialog({
@@ -8783,7 +7984,7 @@ class VideoNoteStudio extends Plugin {
       const p = res.filePaths[0];
       if (typeof cb === "function") cb({ isExternal: true, path: p, name: p.split(/[\\\\/]/).pop() || "本地文件" });
     } catch (e) {
-      new Notice(`系统文件对话框不可用：${(e && e.message) || e}`, 9000);
+      vnsNotice(`系统文件对话框不可用：${(e && e.message) || e}`, 9000);
     }
   }
 
@@ -9574,7 +8775,7 @@ class VideoNoteStudio extends Plugin {
       const zh = await this.translate(body.slice(0, 20000));
       if (!String(zh || "").trim()) return;
       await this.app.vault.modify(file, text.replace(/\s*$/, "") + "\n\n## 中文翻译\n\n" + zh + "\n");
-      new Notice("已自动翻译为中文", 4000);
+      vnsNotice("已自动翻译为中文", 4000);
     } catch (e) {
       vnsLog("自动翻译失败", String((e && e.message) || e));
     }
@@ -9601,7 +8802,7 @@ class VideoNoteStudio extends Plugin {
     const body = text.replace(/^---[\s\S]*?---/, "").trim();
     const md = await this.summarize({ title: file.basename }, body);
     await this.app.vault.process(file, (d) => `${d.trimEnd()}\n\n${md}\n`);
-    new Notice("已追加 AI 摘要");
+    vnsNotice("已追加 AI 摘要");
   }
 
   async translateCurrentNote() {
@@ -9609,7 +8810,7 @@ class VideoNoteStudio extends Plugin {
     const body = text.replace(/^---[\s\S]*?---/, "").trim().slice(0, 8000);
     const tr = await this.translate(body);
     await this.app.vault.process(file, (d) => `${d.trimEnd()}\n\n## 译文\n\n${tr}\n`);
-    new Notice("已追加译文");
+    vnsNotice("已追加译文");
   }
 
   /* ---------- 贴链接 → 笔记 ---------- */
@@ -9639,10 +8840,10 @@ class VideoNoteStudio extends Plugin {
     if (link.kind !== "douyin") link.url = url;   // 抖音保留规范地址，短链解析后也用规范地址
     report({ stage: "解析链接" });
     if (link.kind === "short") {
-      new Notice("正在解析分享短链…");
+      vnsNotice("正在解析分享短链…");
       link = await this.resolveShortLink(url);
     }
-    new Notice(`解析 ${link.kind} 链接…`);
+    vnsNotice(`解析 ${link.kind} 链接…`);
 
     // 抖音：没有播放直链就没法转录音频，先抓一次
     if (link.kind === "douyin") {
@@ -9687,7 +8888,7 @@ class VideoNoteStudio extends Plugin {
       : await this.fetchMeta(link);
     // 仍然只拿到登录墙：明确告知怎么解决，而不是生成一篇空笔记
     if (meta && meta.walled) {
-      new Notice(
+      vnsNotice(
         "这篇可能需要登录才能看全文。已用浏览器会话抓过一次；"
         + "如果还是不完整，打开阅读视图登录一次（登录态会记住），再重新生成笔记。",
         12000,
@@ -9727,11 +8928,11 @@ class VideoNoteStudio extends Plugin {
         if (cached && Array.isArray(cached.transcript) && cached.transcript.length
           && !transcriptLooksBad(cached.transcript, link.duration || meta.duration)) {
           transcript = cached.transcript;
-          new Notice("复用上次的转录缓存", 3000);
+          vnsNotice("复用上次的转录缓存", 3000);
         }
       }
       if (!transcript.length && this.settings.asrEnabled) {
-        new Notice("没有平台字幕，改用本地 Whisper 转录（可能要 1-3 分钟）…", 6000);
+        vnsNotice("没有平台字幕，改用本地 Whisper 转录（可能要 1-3 分钟）…", 6000);
         report({ stage: "本地转录（Whisper）" });
         transcript = await this.localTranscript(link, report);
       }
@@ -9797,12 +8998,12 @@ class VideoNoteStudio extends Plugin {
       try {
         const canvasPath = await this.makeCanvas(meta.title, md, this.settings.canvasFolder);
         await this.linkCanvasInNote(file, canvasPath);
-      } catch (e) { console.debug(e); new Notice(`Canvas 生成失败：${e.message}`, 6000); }
+      } catch (e) { console.debug(e); vnsNotice(`Canvas 生成失败：${e.message}`, 6000); }
     }
-    new Notice(`已生成笔记：${path}`, 6000);
+    vnsNotice(`已生成笔记：${path}`, 6000);
     // 没有音轨/字幕：提示可以改用「读画面文字」（本地 OCR，不花钱）
     if (!transcript.length && !article && !["web", "weixin", "netdisk"].includes(link.kind)) {
-      new Notice("这篇没有音轨或字幕：用命令面板（Ctrl+P）的「读画面文字」，让本地 OCR 读画面上的字", 9000);
+      vnsNotice("这篇没有音轨或字幕：用命令面板（Ctrl+P）的「读画面文字」，让本地 OCR 读画面上的字", 9000);
     }
     return file;
   }
@@ -10028,7 +9229,7 @@ class VideoNoteStudio extends Plugin {
     await ensureFolder(this.app, folder);
     const path = uniquePath(this.app, folder, `${slug(title)}-拆解`).replace(/\.md$/, ".canvas");
     await this.app.vault.create(path, JSON.stringify({ nodes, edges }, null, 2));
-    new Notice(`已生成 Canvas：${path}`, 6000);
+    vnsNotice(`已生成 Canvas：${path}`, 6000);
     return path;
   }
 
@@ -10060,7 +9261,7 @@ class VideoNoteStudio extends Plugin {
 
   async distillBook(file) {
     if (!this.hasLlm()) throw new Error("拆书需要模型 API Key 或开启 magpie 路由");
-    new Notice(`读取《${file.basename}》…`);
+    vnsNotice(`读取《${file.basename}》…`);
     let chapters = [];
     if ((file.extension || "").toLowerCase() === "epub") {
       const buf = await this.app.vault.readBinary(file);
@@ -10077,7 +9278,7 @@ class VideoNoteStudio extends Plugin {
     let n = 0;
     for (const ch of chapters) {
       n += 1;
-      new Notice(`拆解 ${n}/${chapters.length}…`, 1500);
+      vnsNotice(`拆解 ${n}/${chapters.length}…`, 1500);
       let md = "";
       try {
         md = await chat(this.settings, [
@@ -10093,7 +9294,7 @@ class VideoNoteStudio extends Plugin {
       index.push(`- [[${path.replace(/\.md$/, "")}|${headingOf(ch.name)}]]`);
     }
     await this.app.vault.create(uniquePath(this.app, outDir, "00 索引"), index.join("\n") + "\n");
-    new Notice(`拆书完成：${outDir}`, 8000);
+    vnsNotice(`拆书完成：${outDir}`, 8000);
     this.recordHabit("distill-book");
   }
 
@@ -10102,8 +9303,40 @@ class VideoNoteStudio extends Plugin {
     new FilePickModal(this.app, ["png", "jpg", "jpeg", "webp", "gif", "bmp"], (f) => this.ocrImage(f).catch((e) => this.fail(e)), "选一张图片").open();
   }
 
+  ocrFolderPrompt() {
+    new VnsFolderPickModal(this.app, (folder) => this.ocrImageFolder(folder).catch((e) => this.fail(e)), "选一个装图片的文件夹").open();
+  }
 
-  async ocrImage(file) {
+  /** 整个文件夹批量 OCR：逐张出笔记，失败项汇总到诊断日志（1.9.1） */
+  async ocrImageFolder(folder) {
+    const imgs = ((folder && folder.children) || []).filter((f) => f instanceof TFile && isOcrImageName(f.name));
+    if (!imgs.length) { vnsNotice(`「${folder.path || ""}」里没有能识别的图片（png/jpg/webp/gif/bmp）`, 7000); return; }
+    const total = imgs.length;
+    let ok = 0;
+    const failed = [];
+    this.setStatusBar(`图片 OCR 0/${total}…`);
+    for (let i = 0; i < total; i += 1) {
+      const f = imgs[i];
+      this.setStatusBar(`图片 OCR ${i + 1}/${total}：${f.name}`);
+      try {
+        await this.ocrImage(f, { silent: true });
+        ok += 1;
+      } catch (e) {
+        failed.push({ name: f.name, msg: (e && e.message) || String(e) });
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    this.setStatusBar("");
+    if (failed.length) {
+      vnsLog("批量 OCR 失败：" + failed.map((x) => `${x.name}: ${x.msg}`).join(" | "));
+      vnsNotice(`批量 OCR：成功 ${ok} 张，失败 ${failed.length} 张（详情见诊断日志）`, 12000);
+    } else {
+      vnsNotice(`批量 OCR 完成：${ok} 张都生成了笔记`, 8000);
+    }
+  }
+
+
+  async ocrImage(file, opts = {}) {
     const buf = await this.app.vault.readBinary(file);
     const b64 = Buffer.from(buf).toString("base64");
     // 只走本地 OCR（0 token）：1.8.16 起不再有「读不出就发给视觉模型」的付费兜底
@@ -10117,7 +9350,8 @@ class VideoNoteStudio extends Plugin {
     const head = `---\ntitle: ${fmValue(file.basename)}\nsource: ${fmValue(file.path)}\ntype: ocr\ncreated: ${new Date().toISOString().slice(0, 10)}\ntags:\n  - ocr\n---\n\n![[${file.name}]]\n\n`;
     const path = uniquePath(this.app, this.settings.ocrFolder, `${slug(file.basename)}-OCR`);
     await this.app.vault.create(path, head + md + "\n");
-    new Notice(`OCR 完成：${path}`, 6000);
+    if (!opts.silent) vnsNotice(`OCR 完成：${path}`, 6000);
+    return path;
   }
 
   /* ---------- Web Clipper 兼容 ---------- */
@@ -10247,14 +9481,14 @@ class VideoNoteStudio extends Plugin {
       const link = detectLink(m[1]);
       if (!["bilibili", "youtube", "douyin"].includes(link.kind)) continue;
       link.url = m[1].trim();
-      new Notice(`补全 ${f.basename}…`, 1500);
+      vnsNotice(`补全 ${f.basename}…`, 1500);
       const transcript = await this.fetchTranscript(link);
       if (!transcript.length) continue;
       const section = ["", "## 时间戳", "", ...transcript.map(([t, s]) => `- [${fmtTime(t)}](${tsLink(link, t, "inapp")}) ${s}`), ""].join("\n");
       await this.app.vault.process(f, (d) => `${d.trimEnd()}\n${section}`);
       done += 1;
     }
-    new Notice(done ? `已补全 ${done} 篇剪藏` : "没有需要补全的剪藏（或都没有字幕）", 6000);
+    vnsNotice(done ? `已补全 ${done} 篇剪藏` : "没有需要补全的剪藏（或都没有字幕）", 6000);
   }
 
   /* ---------- 使用习惯 ---------- */
@@ -10291,7 +9525,7 @@ class VideoNoteStudio extends Plugin {
     let analysis = "";
     if (this.hasLlm() && rows.length) {
       try {
-        new Notice("正在让模型分析使用习惯…", 4000);
+        vnsNotice("正在让模型分析使用习惯…", 4000);
         const prompt = [
           "下面是我（用户）用一款 Obsidian 视频笔记插件的操作统计。请像产品负责人一样分析，输出 Markdown，不要客套，不要重复表格。",
           "",
@@ -10343,7 +9577,7 @@ class VideoNoteStudio extends Plugin {
     const existing = this.app.vault.getAbstractFileByPath(target);
     if (existing) await this.app.vault.modify(existing, text);
     else await this.app.vault.create(target, text);
-    new Notice(`已生成使用习惯分析：${target}`, 6000);
+    vnsNotice(`已生成使用习惯分析：${target}`, 6000);
   }
 
   /** 反馈邮件（附使用习惯分析）：正文带一段按操作统计 + 模型分析提炼的建议；mailto 协议带不了附件，md 文件落盘后在资源管理器里定位，拖进邮件即可（md 全文同时复制进剪贴板兜底） */
@@ -10351,7 +9585,7 @@ class VideoNoteStudio extends Plugin {
     const h = this.settings.habits || { counters: {} };
     const total = Object.values(h.counters || {}).reduce((a, v) => a + v, 0);
     if (!total) {
-      new Notice("使用习惯统计还是空的：先用几次功能，再来生成附分析的反馈邮件", 8000);
+      vnsNotice("使用习惯统计还是空的：先用几次功能，再来生成附分析的反馈邮件", 8000);
       return;
     }
     this.recordHabit("habit-feedback");
@@ -10393,7 +9627,7 @@ class VideoNoteStudio extends Plugin {
     try {
       window.open(`mailto:${mail}?subject=${encodeURIComponent("Video Note Studio 使用反馈（附使用习惯分析）")}&body=${encodeURIComponent(body)}`);
     } catch (e) {
-      new Notice(`系统没有默认邮件客户端。收件邮箱：${mail}`, 8000);
+      vnsNotice(`系统没有默认邮件客户端。收件邮箱：${mail}`, 8000);
     }
     try {
       const electron = require("electron");
@@ -10401,9 +9635,9 @@ class VideoNoteStudio extends Plugin {
       if (typeof electron.shell.showItemInFolder === "function") electron.shell.showItemInFolder(abs);
       else await electron.shell.openPath(abs);
       await copyTextToClipboard(text);
-      new Notice(`分析已生成：${target}（全文已复制到剪贴板，请在邮件里拖入该文件作附件）`, 9000);
+      vnsNotice(`分析已生成：${target}（全文已复制到剪贴板，请在邮件里拖入该文件作附件）`, 9000);
     } catch (e) {
-      new Notice(`已生成 ${target}，请到库里找到它拖进邮件附件`, 8000);
+      vnsNotice(`已生成 ${target}，请到库里找到它拖进邮件附件`, 8000);
     }
   }
 }
@@ -10420,6 +9654,7 @@ const SUBSYS_TOOLS = {
 };
 Object.assign(VideoNoteStudio.prototype,
   require("./asr.js")(SUBSYS_TOOLS),
+  require("./douyin-page.js")(SUBSYS_TOOLS),
   require("./visual.js")(SUBSYS_TOOLS));
 
 module.exports = VideoNoteStudio;
@@ -10436,6 +9671,7 @@ module.exports.__internals = {
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
   noteMaxTokens, noteTemperature, budgetMaterial, materialBlocks, scoreMaterialBlock, collapseRepeats,
+  noticeHead, isOcrImageName, favCapHint,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

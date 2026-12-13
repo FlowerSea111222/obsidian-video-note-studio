@@ -195,13 +195,13 @@ module.exports = function build(h) {
       this.settings.lastAsrError = `这个视频基本没有人声（${Math.round(Number(parsed.duration) || 0)}s 里只测到 ${speech.toFixed(1)}s 人声）`
         + "，内容多半在画面里";
       await this.saveSettings();
-      if (!quiet) new Notice(this.settings.lastAsrError, 8000);
+      if (!quiet) vnsNotice(this.settings.lastAsrError, 8000);
       return [];
     }
     if (!segs.length) {
       this.settings.lastAsrError = `识别到 0 段语音（语言检测 ${parsed.language || "?"}），这个视频大概率没人声/只有配乐`;
       await this.saveSettings();
-      if (!quiet) new Notice(this.settings.lastAsrError, 8000);
+      if (!quiet) vnsNotice(this.settings.lastAsrError, 8000);
       return [];
     }
     if (transcriptLooksBad(segs, link && link.duration)) {
@@ -216,7 +216,7 @@ module.exports = function build(h) {
     if (this.settings.asrProofread !== false && this.hasLlm()) {
       try {
         const lowN = segs.filter((x) => x[2] === 1).length;
-        new Notice(`转录完成（${parsed.device === "cuda" ? "GPU" : "CPU"}，${segs.length} 段），正在校对错别字（${this.settings.asrProofreadAll === true ? "全部" : `${lowN} 段拿不准`}）…`, 5000);
+        vnsNotice(`转录完成（${parsed.device === "cuda" ? "GPU" : "CPU"}，${segs.length} 段），正在校对错别字（${this.settings.asrProofreadAll === true ? "全部" : `${lowN} 段拿不准`}）…`, 5000);
         return (await this.proofreadTranscript(segs, onProgress)).map(([t, s]) => [t, s]);
       } catch (e) {
         console.debug("[vns] 转录校对跳过", e);
@@ -312,7 +312,7 @@ module.exports = function build(h) {
         const cands = ((fresh && fresh.urls) || [])
           .filter((u) => isRealPlayUrl(u) && u !== link.mediaUrl).slice(0, 3);
         if (cands.length) {
-          new Notice(`这条视频的直链像占位片或已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
+          vnsNotice(`这条视频的直链像占位片或已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
           for (const u of cands) {
             link.mediaUrl = u;
             const got = await this.localTranscript(link);
@@ -326,7 +326,7 @@ module.exports = function build(h) {
     this.settings.lastAsrError = lastErr;
     await this.saveSettings();
     // quiet：自动挑路时由调用方决定下一步（改走画面/字幕），这里不要先弹一条红字吓人
-    if (!quiet) new Notice(`本地转录失败：${lastErr}`, 10000);
+    if (!quiet) vnsNotice(`本地转录失败：${lastErr}`, 10000);
     return [];
   },
 

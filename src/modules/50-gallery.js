@@ -579,7 +579,9 @@ class DouyinFavGalleryModal extends Modal {
       this.hasMore = !!res.hasMore;
       // tap 兜底常常只抓到部分（页面还没请求到某页）：夹总数已知且没抓满 → 保持「还能再试」
       if (inFolder && via === "tap" && this.total && this.items.length < this.total) this.hasMore = true;
-      this.setStatus(`${inFolder ? `「${this.sourceName}」` : ""}已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜勾选后点「生成笔记」`);
+      // 页面兜底只能抓到已渲染的那一屏（通常 ≤60 条），和夹总数对不上时如实说明
+      const capHint = favCapHint(inFolder, via, this.total, this.items.length);
+      this.setStatus(`${inFolder ? `「${this.sourceName}」` : ""}已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜勾选后点「生成笔记」${capHint}`);
       this.renderGrid();
       // 落缓存：下次打开这个窗口直接铺出来。tap 结果也落盘——v0.9.15 起每条响应都按
       // collects_id 校验过归属，串夹风险已消除；不落盘就会让同一个夹每次打开都重走最慢路径。
@@ -655,7 +657,7 @@ class DouyinFavGalleryModal extends Modal {
       } catch (e) {
         const msg = (e && e.message) || String(e);
         this.setStatus(`❌ 生成失败：${msg}`);
-        new Notice(`生成失败：${msg}（已记入失败清单，可重试）`, 8000);
+        vnsNotice(`生成失败：${msg}（已记入失败清单，可重试）`, 8000);
         this.plugin.recordFavFailure({
           source: "单条生成", id: item.id, title: this.plugin.favTitle(item), msg,
           mode: this.mode, item: vnsSnapshotFavItem(item),
@@ -823,11 +825,11 @@ class DouyinFavGalleryModal extends Modal {
       this.selected.delete(item.id);
       await this.plugin.stampNoteCost(path, startedAt, tot0);
       this.setStatus(`笔记生成好了：${path}`);
-      new Notice(`笔记生成好了：${path}\n（用时和 token 消耗写在笔记顶部）`, 6000);
+      vnsNotice(`笔记生成好了：${path}\n（用时和 token 消耗写在笔记顶部）`, 6000);
     } catch (e) {
       const msg = (e && e.message) || String(e);
       this.setStatus(`这条没成：${msg}｜双击卡片可以重试，或换「轻量」模式`);
-      new Notice(`这条没成：${msg}\n下一步：双击卡片重试，或把模式切成「轻量」。`, 10000);
+      vnsNotice(`这条没成：${msg}\n下一步：双击卡片重试，或把模式切成「轻量」。`, 10000);
     } finally {
       this.busy = false;
       this.plugin.setStatusBar("");
@@ -921,7 +923,7 @@ class DouyinFavGalleryModal extends Modal {
     const tail = this.cancelled ? "（已手动停止）" : "";
     this.setStatus(`批量完成${tail}：成功 ${ok} 篇${fail ? `，失败 ${fail} 篇（见下方清单）` : ""}`);
     this.failed = fail ? failed : null;
-    if (!fail && ok) new Notice(`抖音收藏：生成 ${ok} 篇笔记`, 6000);
+    if (!fail && ok) vnsNotice(`抖音收藏：生成 ${ok} 篇笔记`, 6000);
     this.renderFailed();
     this.renderHealth();
     this.renderGrid();
@@ -978,7 +980,7 @@ class DouyinFavGalleryModal extends Modal {
       this.mode = "light";
       try { this.plugin.settings.favMode = "light"; this.plugin.saveSettings(); } catch (e) { /* ignore */ }
       if (this.filterSel) this.filterSel.value = "mode:light";
-      new Notice("已切到轻量模式：只取文案和封面，几秒就有结果", 5000);
+      vnsNotice("已切到轻量模式：只取文案和封面，几秒就有结果", 5000);
     }
     const ids = new Set(this.failed.map((f) => f.id).filter(Boolean));
     this.failed = null;

@@ -607,7 +607,7 @@ function renderEnvPanel(plugin, host, foldContent) {
         b.onclick = async () => {
           b.disabled = true;
           try { await fn(); }
-          catch (e) { failState[row.id] = true; await rerender(); new Notice(`操作失败：${(e && e.message) || e}`, 12000); }
+          catch (e) { failState[row.id] = true; await rerender(); vnsNotice(`操作失败：${(e && e.message) || e}`, 12000); }
           finally { b.disabled = false; }
         };
       };
@@ -624,7 +624,7 @@ function renderEnvPanel(plugin, host, foldContent) {
       }
       if ((row.id === "faster-whisper" || row.id === "opencc") && !row.ok) {
         mkAct("安装依赖", true, async () => {
-          const n = new Notice("正在安装 faster-whisper + opencc…（1–3 分钟）", 0);
+          const n = vnsNotice("正在安装 faster-whisper + opencc…（1–3 分钟）", 0);
           try {
             await plugin.installAsrDeps(false);
             plugin._asrDepsCheck = null;
@@ -634,17 +634,17 @@ function renderEnvPanel(plugin, host, foldContent) {
       }
       if (row.id === "ytdlp" && (!row.ok || failed)) {
         mkAct("尝试安装", true, async () => {
-          const n = new Notice("正在用 pip 安装/更新 yt-dlp…（约 1 分钟）", 0);
+          const n = vnsNotice("正在用 pip 安装/更新 yt-dlp…（约 1 分钟）", 0);
           try {
             const out = await plugin.installAsrDeps(false, { ytDlpOnly: true });
-            if (out) new Notice(String(out).slice(-300), 9000);
+            if (out) vnsNotice(String(out).slice(-300), 9000);
           } finally { try { n.hide(); } catch (e) { /* ignore */ } }
           await rerender();
         });
       }
       if (row.id === "localocr" && (!row.ok || failed)) {
         mkAct("安装", true, async () => {
-          const n = new Notice("正在安装 rapidocr-onnxruntime…（约 1 分钟）", 0);
+          const n = vnsNotice("正在安装 rapidocr-onnxruntime…（约 1 分钟）", 0);
           try {
             await plugin.installOcrDeps();
             plugin._localOcrOk = undefined;

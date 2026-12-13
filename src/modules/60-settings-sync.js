@@ -254,20 +254,20 @@ display() {
       paint();
       saveBtn.addEventListener("click", async () => {
         const v = input.value.trim();
-        if (!v) { new Notice("先粘贴 API Key，再点「保存」"); return; }
-        if (!getSafeStorage()) { new Notice("当前环境拿不到系统钥匙串（safeStorage），为安全起见不保存明文密钥", 12000); return; }
+        if (!v) { vnsNotice("先粘贴 API Key，再点「保存」"); return; }
+        if (!getSafeStorage()) { vnsNotice("当前环境拿不到系统钥匙串（safeStorage），为安全起见不保存明文密钥", 12000); return; }
         s[key] = v;
         input.value = "";
         await this.plugin.saveSettings();
         paint();
-        new Notice("已加密保存到本机（data.json 里只有密文）", 6000);
+        vnsNotice("已加密保存到本机（data.json 里只有密文）", 6000);
       });
       clearBtn.addEventListener("click", async () => {
         s[key] = "";
         input.value = "";
         await this.plugin.saveSettings();
         paint();
-        new Notice("已清除本机保存的 API Key", 6000);
+        vnsNotice("已清除本机保存的 API Key", 6000);
       });
     };
     const toggle = (id, name, key, desc, after) => new Setting(sec(id)).setName(name).setDesc(desc || "")
@@ -317,8 +317,8 @@ display() {
         try {
           const models = await refresh();
           populate(models);
-          new Notice(`拉到 ${models.length} 个模型`);
-        } catch (e) { new Notice(`拉取失败：${(e && e.message) || e}`, 8000); }
+          vnsNotice(`拉到 ${models.length} 个模型`);
+        } catch (e) { vnsNotice(`拉取失败：${(e && e.message) || e}`, 8000); }
         finally { b.setDisabled(false); b.setButtonText("刷新"); }
       }));
       return setting;
@@ -496,8 +496,8 @@ display() {
       .addButton((b) => b.setButtonText("测试直链").onClick(async () => {
         b.setDisabled(true);
         try {
-          new Notice(await this.plugin.diagnoseBiliStream(), 15000);
-        } catch (e) { new Notice(`诊断失败：${e.message}`, 15000); }
+          vnsNotice(await this.plugin.diagnoseBiliStream(), 15000);
+        } catch (e) { vnsNotice(`诊断失败：${e.message}`, 15000); }
         finally { b.setDisabled(false); }
       }));
     new Setting(bili).setName("B站使用原生播放器")
@@ -515,10 +515,10 @@ display() {
           const u = await this.plugin.refreshBiliUser();
           this.plugin._biliFolders = null;
           this.plugin._biliFoldersAt = 0;
-          new Notice(u ? `B站 登录态正常${u.uname ? "：" + u.uname : ""}` : "没读到 B站 登录态，请重新扫码登录", 8000);
+          vnsNotice(u ? `B站 登录态正常${u.uname ? "：" + u.uname : ""}` : "没读到 B站 登录态，请重新扫码登录", 8000);
           afterLogin();
         } catch (e) {
-          new Notice(`读取失败：${(e && e.message) || e}`, 8000);
+          vnsNotice(`读取失败：${(e && e.message) || e}`, 8000);
         } finally { b.setDisabled(false); }
       }));
     // 「B站收藏笔记目录」在「笔记 → 收件箱目录」展开区（与其它笔记目录放一起），这里不重复
@@ -532,10 +532,10 @@ display() {
         b.setDisabled(true);
         try {
           const r = await this.plugin.probeDouyinCookies();
-          new Notice(r && r.cookie ? `已抓取抖音 Cookie：${this.plugin.douyinCookieInfo()}` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
+          vnsNotice(r && r.cookie ? `已抓取抖音 Cookie：${this.plugin.douyinCookieInfo()}` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
           afterLogin();
         } catch (e) {
-          new Notice(`抓取失败：${e.message}`, 8000);
+          vnsNotice(`抓取失败：${e.message}`, 8000);
         } finally { b.setDisabled(false); }
       }))
       .addButton((b) => b.setButtonText("清空").onClick(async () => {
@@ -718,9 +718,9 @@ display() {
             b.setDisabled(true);
             try {
               await this.plugin.ensurePdfjsFiles();
-              new Notice("PDF 引擎已就绪", 4000);
+              vnsNotice("PDF 引擎已就绪", 4000);
             } catch (e) {
-              new Notice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
+              vnsNotice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
             } finally { b.setDisabled(false); }
           }));
       },
@@ -751,7 +751,7 @@ display() {
     new Setting(sec("asr")).setName("测试本地转录").setDesc("检查 Python 与转录依赖")
       .addButton((b) => b.setButtonText("运行测试").onClick(async () => {
         b.setDisabled(true);
-        try { new Notice(await this.plugin.testBridge(), 12000); } finally { b.setDisabled(false); }
+        try { vnsNotice(await this.plugin.testBridge(), 12000); } finally { b.setDisabled(false); }
       }));
     // ---------- ③-b 额外文件：模型 / 依赖 / yt-dlp / PDF 引擎都收进「下载中心」小窗口 ----------
     // 设置页不再平铺下载按钮，也不再一进页面就起子进程做体检；点「管理」才探测。
@@ -796,7 +796,7 @@ display() {
         currentModel = alt;
         s.magpieModel = alt;
         this.plugin.saveSettings();
-        new Notice(`当前 magpie 模型已不在网关里，已改为 ${alt}`, 6000);
+        vnsNotice(`当前 magpie 模型已不在网关里，已改为 ${alt}`, 6000);
       };
       fixModelIfUnknown();
       populateOptions(cachedModels.length ? cachedModels : [currentModel]);
@@ -817,8 +817,8 @@ display() {
             await this.plugin.saveSettings();
           }
           populateOptions(models);
-          new Notice(`拉到 ${models.length} 个模型`);
-        } catch (e) { new Notice(`拉取失败：${e.message}`, 8000); }
+          vnsNotice(`拉到 ${models.length} 个模型`);
+        } catch (e) { vnsNotice(`拉取失败：${e.message}`, 8000); }
         finally { b.setDisabled(false); b.setButtonText("刷新"); }
       }));
     } else {
@@ -836,8 +836,8 @@ display() {
         const which = s.magpieEnabled ? "magpie" : "模型";
         try {
           const reply = await chat(this.plugin.settings, [{ role: "user", content: "只回复两个字：通了" }], { maxTokens: 16 });
-          new Notice(`${which} 可用 → ${reply}`, 8000);
-        } catch (e) { new Notice(`${which} 不可用：${(e && e.message) || e}`, 12000); }
+          vnsNotice(`${which} 可用 → ${reply}`, 8000);
+        } catch (e) { vnsNotice(`${which} 不可用：${(e && e.message) || e}`, 12000); }
         finally { b.setDisabled(false); }
       }));
 
@@ -883,14 +883,14 @@ display() {
     const fbCopy = fbActions.createEl("button", { cls: "mod-cta", text: "复制邮箱" });
     fbCopy.onclick = async () => {
       const ok = await copyTextToClipboard(FEEDBACK_MAIL);
-      new Notice(ok ? `邮箱已复制：${FEEDBACK_MAIL}` : `复制失败，邮箱是 ${FEEDBACK_MAIL}`, 6000);
+      vnsNotice(ok ? `邮箱已复制：${FEEDBACK_MAIL}` : `复制失败，邮箱是 ${FEEDBACK_MAIL}`, 6000);
     };
     const fbWrite = fbActions.createEl("button", { text: "写邮件" });
     fbWrite.onclick = () => {
       try {
         window.open(`mailto:${FEEDBACK_MAIL}?subject=${encodeURIComponent("Video Note Studio 反馈")}`);
       } catch (e) {
-        new Notice(`系统没有默认邮件客户端，邮箱：${FEEDBACK_MAIL}`, 8000);
+        vnsNotice(`系统没有默认邮件客户端，邮箱：${FEEDBACK_MAIL}`, 8000);
       }
     };
     const fbHabit = fbActions.createEl("button", { text: "写邮件（附使用习惯分析）" });
@@ -899,7 +899,7 @@ display() {
       try {
         await this.plugin.sendFeedbackWithHabits(FEEDBACK_MAIL);
       } catch (e) {
-        new Notice(`生成失败：${(e && e.message) || e}`, 9000);
+        vnsNotice(`生成失败：${(e && e.message) || e}`, 9000);
       } finally {
         fbHabit.disabled = false;
       }
@@ -923,7 +923,7 @@ display() {
         `收藏笔记目录：${this.plugin.settings.favFolder || "（库根目录）"}${this.plugin.settings.biliFavFolder ? ` / B站：${this.plugin.settings.biliFavFolder}` : ""}`,
       ];
       const ok = await copyTextToClipboard(lines.join("\n"));
-      new Notice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
+      vnsNotice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
     };
     // 使用习惯统计：原来塞在「笔记与目录」分区，和目录/播放器混在一起，挪到这里
     // 里面只有一个开关 + 一个按钮，不值得折叠（1.8.17 起直接平铺）
@@ -936,7 +936,7 @@ display() {
       .setDesc(`分析模型：${String(habitModel).split("/").pop()}`)
       .addButton((b) => b.setButtonText("生成分析").setCta().onClick(async () => {
         b.setDisabled(true);
-        try { await this.plugin.writeHabitNote(); } catch (e) { new Notice(`生成失败：${(e && e.message) || e}`, 9000); }
+        try { await this.plugin.writeHabitNote(); } catch (e) { vnsNotice(`生成失败：${(e && e.message) || e}`, 9000); }
         finally { b.setDisabled(false); }
       }));
     // 诊断日志：插件里被 catch 吞掉的错误都在这里，出问题时用户能直接复制给作者
@@ -954,7 +954,7 @@ display() {
     new Setting(sec("help")).setName("诊断日志").setDesc(`环形缓冲 ${vnsLog.CAP} 条，重启插件清空`)
       .addButton((b) => b.setButtonText("复制").onClick(async () => {
         const ok = await copyTextToClipboard(vnsLog.dump(30) || "（暂无记录）");
-        new Notice(ok ? "诊断日志已复制" : "复制失败", 5000);
+        vnsNotice(ok ? "诊断日志已复制" : "复制失败", 5000);
       }))
       .addButton((b) => b.setButtonText("清空").onClick(() => { vnsLog.clear(); paintLog(); }));
 
@@ -975,7 +975,7 @@ display() {
         b.setButtonText("清空");
         s.habits = { counters: {}, events: [] };
         await this.plugin.saveSettings();
-        new Notice("使用习惯已清空");
+        vnsNotice("使用习惯已清空");
       }));
 
     // ---------- 展开区一律收到各自卡片的最后 ----------
@@ -1066,7 +1066,7 @@ class DouyinFavSyncModal extends Modal {
     this.openBtn.onclick = () => {
       const dir = this.plugin.settings.favFolder || "";
       if (dir) this.plugin.app.workspace.openLinkText(dir, "", false);
-      else new Notice("收藏笔记按分类放在库根目录（设置里可指定统一父目录）", 6000);
+      else vnsNotice("收藏笔记按分类放在库根目录（设置里可指定统一父目录）", 6000);
     };
     this.logEl = wrap.createDiv({ cls: "vns-fav-log" });
 
@@ -1271,6 +1271,6 @@ class DouyinFavSyncModal extends Modal {
     p._favSyncing = false;
     p.settings.favLastSync = Date.now();
     try { await p.saveSettings(); } catch (e) { /* ignore */ }
-    if (imported) new Notice(`抖音收藏：新增 ${imported} 篇笔记`, 8000);
+    if (imported) vnsNotice(`抖音收藏：新增 ${imported} 篇笔记`, 8000);
   }
 }

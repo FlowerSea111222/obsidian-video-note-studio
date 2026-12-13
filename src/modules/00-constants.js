@@ -127,6 +127,7 @@ const HABIT_LABELS = {
   "summarize-note": "模型总结当前笔记",
   "translate-note": "翻译当前笔记",
   "ocr-image": "图片 OCR",
+  "ocr-image-folder": "批量图片 OCR",
   "make-canvas": "生成 Canvas",
   "distill-book": "拆书",
   "enrich-clippings": "补全旧剪藏",

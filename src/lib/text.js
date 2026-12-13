@@ -44,6 +44,15 @@ function splitSections(md) {
   };
 }
 
+/** 纯函数：收藏夹走页面兜底时，拿到的条数少于夹总数就提示「可能不全」 */
+function favCapHint(inFolder, via, total, loaded) {
+  if (!inFolder || via !== "tap") return "";
+  const t = Number(total) || 0;
+  const n = Number(loaded) || 0;
+  if (!t || n >= t) return "";
+  return `（页面兜底只拿到 ${n} 条，可能不全；点「加载更多」可再试）`;
+}
+
 function fmtTime(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -92,5 +101,5 @@ function headingOf(name) { return String(name).replace(/[#\[\]|]/g, "").slice(0,
 
 module.exports = {
   pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
-  dedupeSubtitleRows, cleanSubtitleLine, headingOf,
+  dedupeSubtitleRows, cleanSubtitleLine, headingOf, favCapHint,
 };

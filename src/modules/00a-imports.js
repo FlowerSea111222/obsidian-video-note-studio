@@ -16,10 +16,34 @@ const nodePath = (() => { try { return require("path"); } catch (e) { return nul
 const nodeOs = (() => { try { return require("os"); } catch (e) { return null; } })();
 // 诊断日志：接管 console.* 里带 [vns] 的记录，设置页「诊断」能看到
 const vnsLog = require("./log.js");
+
+/* ---------------- 通知口径（1.9.1） ----------------
+ * 一句话能在通知条里看完；超长的那部分（路径、操作指引）进诊断日志，避免一次失败糊一大片。
+ * 所有提示统一走 vnsNotice()，以后新写的也自动遵守。 */
+
+/** 纯函数：把一段提示拆成「通知条上的短句」+「进日志的全文」 */
+/** 纯函数：这张图要不要送去 OCR（批量识别按扩展名挑） */
+function isOcrImageName(name) {
+  return /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(name || ""));
+}
+
+function noticeHead(msg) {
+  const text = String(msg === undefined || msg === null ? "" : msg);
+  if (text.length <= 60) return { head: text, rest: "" };
+  // 优先切在第一句话的句号/问号/感叹号/换行处；切不出来就按 58 字硬切
+  const first = (text.split(/[。！？\n]/)[0] || "").trim().slice(0, 58) || text.slice(0, 58);
+  return { head: first, rest: text.length > first.length ? text : "" };
+}
+
+function vnsNotice(msg, ms) {
+  const { head, rest } = noticeHead(msg);
+  try { if (rest) vnsLog("通知详情：" + String(msg)); } catch (e) { /* 日志失败不影响通知 */ }
+  return new Notice(rest ? head + "（详情见诊断日志）" : head, ms);
+}
 // 纯文本工具（切片、时间格式化、文件名清洗）：已拆到 lib/text.js，行为不变
 const {
   pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
-  dedupeSubtitleRows, cleanSubtitleLine, headingOf,
+  dedupeSubtitleRows, cleanSubtitleLine, headingOf, favCapHint,
 } = require("./lib/text.js");
 // 笔记自动标签（平台标签 + 模型标签小节的清洗）：纯函数，见 lib/tags.js
 const { platformTag, normalizeTags } = require("./lib/tags.js");

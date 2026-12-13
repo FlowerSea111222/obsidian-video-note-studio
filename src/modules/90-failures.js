@@ -96,8 +96,8 @@ class VnsFailureCenterModal extends Modal {
       retry.onclick = () => this.retryOne(f);
       const copy = acts.createEl("button", { text: "复制原因" });
       copy.onclick = async () => {
-        try { await navigator.clipboard.writeText(`${f.title || f.id}\n${f.msg || ""}`); new Notice("已复制原因"); }
-        catch (e) { new Notice("复制失败：" + e.message); }
+        try { await navigator.clipboard.writeText(`${f.title || f.id}\n${f.msg || ""}`); vnsNotice("已复制原因"); }
+        catch (e) { vnsNotice("复制失败：" + e.message); }
       };
       const del = acts.createEl("button", { text: "移除" });
       del.onclick = async () => {
@@ -111,7 +111,7 @@ class VnsFailureCenterModal extends Modal {
   /** 单条重试：直接用存下来的快照重新生成，成功后从清单里移除 */
   async retryOne(f) {
     if (this.busy) return;
-    if (!f.item) { new Notice("这条没有快照，请去收藏页重新挑一次"); return; }
+    if (!f.item) { vnsNotice("这条没有快照，请去收藏页重新挑一次"); return; }
     this.busy = true;
     this.render();
     try {
@@ -121,12 +121,12 @@ class VnsFailureCenterModal extends Modal {
       });
       await this.plugin.removeFavFailure(f);
       this.list = this.list.filter((x) => vnsFailKey(x) !== vnsFailKey(f));
-      new Notice(`已重新生成：${f.title || f.id}`, 5000);
+      vnsNotice(`已重新生成：${f.title || f.id}`, 5000);
     } catch (e) {
       const msg = (e && e.message) || String(e);
       await this.plugin.updateFavFailure(f, { msg, at: Date.now() });
       this.list = this.list.map((x) => (vnsFailKey(x) === vnsFailKey(f) ? { ...x, msg, at: Date.now() } : x));
-      new Notice(`还是失败：${msg}`, 8000);
+      vnsNotice(`还是失败：${msg}`, 8000);
     } finally {
       this.busy = false;
       this.render();
@@ -137,7 +137,7 @@ class VnsFailureCenterModal extends Modal {
   async retryAll() {
     if (this.busy) return;
     const queue = this.list.filter((f) => f.item);
-    if (!queue.length) { new Notice("没有可重试的快照，请去收藏页重新挑一次"); return; }
+    if (!queue.length) { vnsNotice("没有可重试的快照，请去收藏页重新挑一次"); return; }
     this.busy = true;
     this.render();
     let ok = 0;
@@ -158,7 +158,7 @@ class VnsFailureCenterModal extends Modal {
       this.render();
     }
     this.busy = false;
-    new Notice(`重试完成：成功 ${ok} / ${queue.length}`, 6000);
+    vnsNotice(`重试完成：成功 ${ok} / ${queue.length}`, 6000);
     this.render();
   }
 

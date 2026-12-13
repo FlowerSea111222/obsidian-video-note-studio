@@ -79,7 +79,7 @@ class VnsTemplateModal extends Modal {
       s.promptDeep = String(ta.value || "").trim();
       s.promptDeepArticle = String(tb.value || "").trim();
       await this.plugin.saveSettings();
-      new Notice("模板已保存，下次生成笔记生效", 5000);
+      vnsNotice("模板已保存，下次生成笔记生效", 5000);
       this.close();
     };
     const close = actions.createEl("button", { text: "取消" });

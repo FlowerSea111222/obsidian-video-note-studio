@@ -85,7 +85,7 @@ class VnsModelSetupModal extends Modal {
         await this.plugin.saveSettings();
         status.setText(`通得：${String(reply || "").slice(0, 20)}`);
         status.addClass("is-ok");
-        new Notice("模型已保存，现在可以直接生成笔记了", 6000);
+        vnsNotice("模型已保存，现在可以直接生成笔记了", 6000);
         this.finished = true;
         this.close();
         this.onDone(true);
@@ -223,12 +223,12 @@ class VnsFavPreviewModal extends Modal {
       genBtn.setText("已开始，进度看状态行…");
       try {
         if (this.opts.onGenerate) await this.opts.onGenerate();
-        new Notice("生成任务已开始：进度会显示在底部状态栏", 5000);
+        vnsNotice("生成任务已开始：进度会显示在底部状态栏", 5000);
         this.close();
       } catch (e) {
         genBtn.disabled = false;
         genBtn.setText("生成笔记");
-        new Notice(`没能开始：${(e && e.message) || e}`, 8000);
+        vnsNotice(`没能开始：${(e && e.message) || e}`, 8000);
       }
     };
     side.createDiv({ cls: "vns-preview-tip", text: "双击卡片可以直接生成；勾选多张可以批量生成。" });

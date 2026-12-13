@@ -398,7 +398,7 @@ module.exports = function build(h) {
     const frameOpts = { step: stepSec, maxFrames, cropBottom: 0.24, width: 1280 };
     if (this.settings.localOcr !== false && await this.localOcrReady()) {
       report({ stage: "本地 OCR 抄字幕", done: 0, total: 0 });
-      new Notice(`正在抽字幕帧并本地 OCR（每 ${stepSec.toFixed(1)}s 一帧）…`, 5000);
+      vnsNotice(`正在抽字幕帧并本地 OCR（每 ${stepSec.toFixed(1)}s 一帧）…`, 5000);
       try {
         rows = dedupeSubtitleRows(await this.ocrSubtitleFrames(src, dur, frameOpts, report));
         console.debug(`[vns] 本地 OCR 抄到 ${rows.length} 行`);
@@ -439,7 +439,7 @@ module.exports = function build(h) {
       opts.player.notePath = path;
       opts.player.loadSummaryPanel().catch(() => {});
     }
-    new Notice(`已生成字幕笔记：${path}（${transcript.length} 句）`, 6000);
+    vnsNotice(`已生成字幕笔记：${path}（${transcript.length} 句）`, 6000);
     return file;
   },
 
@@ -474,7 +474,7 @@ module.exports = function build(h) {
       opts.player.notePath = path;
       opts.player.loadSummaryPanel().catch(() => {});
     }
-    new Notice(`已生成画面文字笔记：${path}（${transcript.length} 段，未花 token）`, 7000);
+    vnsNotice(`已生成画面文字笔记：${path}（${transcript.length} 段，未花 token）`, 7000);
     return file;
   },
 
@@ -517,7 +517,7 @@ module.exports = function build(h) {
       : [];
     if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
     let rows = [];
-    new Notice(`正在用本地 OCR 读 ${frames.length} 帧画面文字（不花 token）…`, 5000);
+    vnsNotice(`正在用本地 OCR 读 ${frames.length} 帧画面文字（不花 token）…`, 5000);
     try {
       rows = await this.ocrFrameTimeline(frames, report);
     } finally {

@@ -10,7 +10,8 @@ const modFiles = fs.existsSync(modDir)
   ? fs.readdirSync(modDir).filter((f) => f.endsWith(".js")).sort().sort((a, b) => (a === "00a-imports.js" ? -1 : b === "00a-imports.js" ? 1 : 0))
   : [];
 const src = modFiles.map((f) => fs.readFileSync(path.join(modDir, f), "utf8")).join("\n")
-  + "\n" + fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8").replace(/\r\n/g, "\n");
+  + "\n" + fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8").replace(/\r\n/g, "\n")
+  + "\n" + fs.readFileSync(path.join(__dirname, "..", "src", "douyin-page.js"), "utf8").replace(/\r\n/g, "\n");
 
 function sliceBraced(from) {
   const open = src.indexOf("{", from);

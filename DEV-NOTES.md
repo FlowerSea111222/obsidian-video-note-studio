@@ -1243,3 +1243,18 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - 改法：`_test` 里用脚本按「旧串→新串」精确替换并断言每串至少命中 1 次，避免手改漏项。
 - 连带改测试：`tests/run.cjs` 的 N9 原来断言网盘说明以「贴网盘分享链接」开头，改为新文案「自己的分享可完整播放」。
 - 测试：**333 + 34 + 7 + 15**。
+
+## 43. 1.9.1 体验批：通知收敛 / 失败角标 / 批量 OCR / main.js 再瘦身
+
+- 这轮改的都是「打磨」，没有新功能面，但每一处都有可验证的行为：
+  - `src/modules/00a-imports.js` 新增 `noticeHead()`（纯函数）+ `vnsNotice()`；全仓 `new Notice(` 收敛到 1 处（只剩 `vnsNotice` 内部），共替换 179 处。>60 字的提示只把第一句放到通知条，全文写进诊断日志，通知末尾带「（详情见诊断日志）」。
+  - `src/main.js` 的 `failBadgeEl`（`vns-fail-badge`）+ `refreshFailureBadge()`：`writeFavFailures()` 成功后自动刷新，0 条隐藏。这样「有条目没生成成功」不再藏在弹窗里。
+  - 收藏夹页脚兜底只拿到部分条目时，用 `favCapHint()`（`src/lib/text.js`，纯函数）在列表底部写明「只拿到 N 条，可能不全」。
+  - 批量图片 OCR：命令 `ocr-image-folder` + `ocrImageFolder(folder)` + `VnsFolderPickModal`（递归列出所有文件夹）；`ocrImage(file, { silent: true })` 复用原来的单张逻辑，进度走状态栏。
+  - PDF 整本 OCR：`ocrPageText(p)`（`doc.getPage` → scale 2 离屏 canvas → `toDataURL` → 本地 OCR）与 `ocrWhole()`（按 `## 第 N 页` 拼接、再点一次取消）。
+- **main.js 再瘦身**：用 `tools/extract-mixin.cjs` 把 `renderNotePlayer` / `runCtlWatch` / `installDouyinTap` / `installDouyinApi` / `ensureMediaProxy`（822 行）抽到 `src/douyin-page.js`，`src/main.js` 10,499 → 9,677 行。抽完要同步三处，否则测试会「搬家式失败」：
+  1. `tests/run.cjs` 的 `src`/`SRC_FILES` 要带上 `src/douyin-page.js`（否则 R16/R18/R20/R37 这些「内容断言」找不到方法）；
+  2. `tests/proxy.cjs` 的「逻辑源码拼接」也要带上它（`ensureMediaProxy` 在那里被抽取求值）；
+  3. `package.json` 的 `test` 加一条 `check-mixin.cjs douyin-page.js`。
+- 坑：`tools/extract-mixin.cjs` 的目标路径是相对 `src/` 的，写 `src/douyin-page.js` 会变成 `src/src/…`；直接写 `douyin-page.js`。
+- 测试：**360 + 33 + 7 + 15**（新增 5 条契约 + 3 条真实行为：`noticeHead` / `isOcrImageName` / `favCapHint`）。

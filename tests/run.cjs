@@ -25,8 +25,11 @@ const src = (() => {
   const root = "src/main.js";
   let mods = [];
   try { mods = fs.readdirSync("src/modules").filter((f) => f.endsWith(".js")).sort().map((f) => "src/modules/" + f); } catch (e) { mods = []; }
+  // 抽到 src/*.js 的 mixin（播放器/媒体代理/抖音页面）也要算进「源码」，否则内容断言会因为搬家误报
+  const extras = ["src/douyin-page.js"].filter((f) => fs.existsSync(f));
   return fs.readFileSync(root, "utf8").replace(/\r\n/g, "\n") + "\n" +
-    mods.map((f) => fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n")).join("\n");
+    mods.map((f) => fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n")).join("\n") +
+    "\n" + extras.map((f) => fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n")).join("\n");
 })();
 const artifact = fs.readFileSync(ART_PATH, "utf8"); // 产物：做分发检查
 const pySrc = fs.readFileSync(path.join(ROOT, "asr_bridge.py"), "utf8").replace(/\r\n/g, "\n"); // 桥接层源码
@@ -36,7 +39,7 @@ const MOD_FILES = (() => {
   try { return require("node:fs").readdirSync("src/modules").filter((f) => f.endsWith(".js")).sort().map((f) => "src/modules/" + f); }
   catch (e) { return []; }
 })();
-const SRC_FILES = MOD_FILES.concat(["src/main.js", "src/asr.js", "src/visual.js", "src/log.js", "src/lib/text.js"]);
+const SRC_FILES = MOD_FILES.concat(["src/main.js", "src/douyin-page.js", "src/asr.js", "src/visual.js", "src/log.js", "src/lib/text.js"]);
 const srcAll = SRC_FILES
   .filter((f) => fs.existsSync(path.join(ROOT, f)))
   .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"))
@@ -736,7 +739,31 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("R45 报错文案指向新位置（环境体检与安装 → 本地 OCR）",
     /环境体检与安装 → 本地 OCR 行点「安装」/.test(srcAll));
 
-  /* ---------------- R43 画面文字：只走本地 OCR（1.8.14 砍掉视觉模型） ---------------- */
+  /* ---------------- R45 体验三件套 + 批量 OCR（1.9.1） ---------------- */
+  ok("R45 通知统一走 vnsNotice：长提示只留第一句",
+    /function noticeHead\(msg\) \{/.test(srcAll)
+    && /function vnsNotice\(msg, ms\) \{/.test(srcAll)
+    && /详情见诊断日志/.test(srcAll)
+    && /if \(text\.length <= 60\) return/.test(srcAll));
+  ok("R45 全仓库只有 vnsNotice 里还直接 new Notice",
+    (srcAll.match(/new Notice\(/g) || []).length === 1
+    && /return new Notice\(rest \? head/.test(srcAll));
+  ok("R45 状态栏有失败角标，写失败清单后自动刷新",
+    /this\.failBadgeEl = this\.addStatusBarItem\(\)/.test(src)
+    && /vns-fail-badge/.test(src)
+    && /async refreshFailureBadge\(\)/.test(src)
+    && /writeFavFailures[\s\S]{0,900}refreshFailureBadge\(\)/.test(src));
+  ok("R45 批量图片 OCR：命令 / 文件夹选择 / 逐张识别",
+    /"ocr-image-folder"/.test(src) && /高级 · 图片 OCR 转笔记（整个文件夹）/.test(src)
+    && /async ocrImageFolder\(folder\)/.test(src)
+    && /class VnsFolderPickModal/.test(src)
+    && /"ocr-image-folder": "批量图片 OCR"/.test(src)
+    && /async ocrImage\(file, opts = \{\}\)/.test(src));
+  ok("R45 PDF 支持整本 OCR（可取消、按页拼接）",
+    /"OCR 整本"/.test(srcAll) && /const ocrPageText = async \(p\) =>/.test(srcAll)
+    && /state\.ocrAllCancel = true/.test(srcAll) && /## 第 \$\{p\} 页/.test(srcAll));
+
+/* ---------------- R43 画面文字：只走本地 OCR（1.8.14 砍掉视觉模型） ---------------- */
   ok("R43 视觉模型读画面整段移除：常量 / 开关 / 费用确认框都不在了",
     !/visualNoteEnabled/.test(srcAll)
     && !/visualOcrFirst/.test(srcAll)

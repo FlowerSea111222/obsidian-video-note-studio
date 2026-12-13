@@ -340,7 +340,7 @@ class VideoPlayerView extends ItemView {
       if (f instanceof TFile) return this.loadFile(f, startAt);
       // 不在库里：按磁盘绝对路径打开（file:// 与 app://local/ 会被 Obsidian 拦，统一走本机媒体服务）
       if (/^[A-Za-z]:[\\/]/.test(raw) || /^file:\/\//i.test(raw)) return this.loadLocalPath(raw, startAt);
-      new Notice("找不到这个本地文件：可以点「本地」从磁盘选，或把完整路径粘到地址栏");
+      vnsNotice("找不到这个本地文件：可以点「本地」从磁盘选，或把完整路径粘到地址栏");
       return;
     }
     if (link.kind === "short") {
@@ -349,7 +349,7 @@ class VideoPlayerView extends ItemView {
         // 注意传抠出来的短链（link.url），不能传 raw：raw 可能是整段分享文案
         link = await this.plugin.resolveShortLink(link.url);
       } catch (e) {
-        new Notice(e.message, 8000);
+        vnsNotice(e.message, 8000);
         this.showEmpty(e.message);
         return;
       }
@@ -373,7 +373,7 @@ class VideoPlayerView extends ItemView {
         if (t instanceof TFile) text = await this.app.vault.read(t);
       } catch (e2) { /* ignore */ }
     }
-    if (!text) { new Notice(`读不到这个文件：${abs}`, 8000); return; }
+    if (!text) { vnsNotice(`读不到这个文件：${abs}`, 8000); return; }
     const title = abs.split(/[\\/]/).pop().replace(/^app:\/\/local\//i, "");
     const ext = String(title).split(".").pop().toLowerCase();
     this.link = { kind: "file", id: abs, url: abs, title };
@@ -422,7 +422,7 @@ class VideoPlayerView extends ItemView {
     if (!this.plugin.settings.pdfSelHint) {
       this.plugin.settings.pdfSelHint = true;
       this.plugin.saveSettings().catch(() => {});
-      new Notice("PDF 可以直接拖选文字：选中后按 Ctrl+C，或点选区旁浮出的「复制」", 9000);
+      vnsNotice("PDF 可以直接拖选文字：选中后按 Ctrl+C，或点选区旁浮出的「复制」", 9000);
     }
     const bar = wrap.createDiv({ cls: "vns-pdf-bar" });    const mkBtn = (label, fn, tip, extraCls) => {
       const b = bar.createEl("button", { cls: `vns-pdf-btn ${extraCls || ""}`.trim(), text: label });
@@ -441,7 +441,8 @@ class VideoPlayerView extends ItemView {
     mkBtn("整页", () => { state.fit = "page"; draw(); }, "整页显示");
     const copyBtn = mkBtn("复制本页", () => copyPage(), "把本页文字复制到剪贴板", "is-copy");
     const selCopyBtn = mkBtn("复制所选", () => copySelection(), "复制当前选中的文字（选中后也可以直接按 Ctrl+C）", "is-copy");
-    const ocrBtn = mkBtn("OCR 本页", () => ocrPage(), "扫描件没有文字层时，用视觉模型把这一页识别成文字并复制", "is-copy");
+    const ocrBtn = mkBtn("OCR 本页", () => ocrPage(), "扫描件没有文字层时，用本地 OCR 把这一页识别成文字并复制", "is-copy");
+    const ocrAllBtn = mkBtn("OCR 整本", () => ocrWhole(), "逐页本地 OCR（0 token），完成后把全文复制到剪贴板；再点一次可停止", "is-copy");
     const copyAllBtn = mkBtn("复制全文", () => copyAll(), "把整份 PDF 的文字复制到剪贴板", "is-copy");
     const searchBtn = mkBtn("搜索", () => runSearch(), "在当前 PDF 里全文搜索（扫描件需要先 OCR）");
     const outlineBtn = mkBtn("目录", () => showOutline(), "显示 PDF 自带的目录大纲");
@@ -502,7 +503,7 @@ class VideoPlayerView extends ItemView {
               const idx = await state.doc.getPageIndex(dest[0]);
               jumpToPage(idx + 1);
             } catch (e) {
-              new Notice("这个目录项指向的位置无法解析（PDF 内部链接损坏），请直接翻到对应页", 5000);
+              vnsNotice("这个目录项指向的位置无法解析（PDF 内部链接损坏），请直接翻到对应页", 5000);
               console.debug("[vns] outline dest", e && e.message);
             }
           };
@@ -564,7 +565,7 @@ class VideoPlayerView extends ItemView {
     const doCopy = async (text, what) => {      try {
         if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
         else throw new Error("no clipboard api");
-        new Notice(`已复制${what}（${text.length} 字）`, 4000);
+        vnsNotice(`已复制${what}（${text.length} 字）`, 4000);
       } catch (e) {
         // 兜底：临时 textarea + execCommand
         try {
@@ -576,9 +577,9 @@ class VideoPlayerView extends ItemView {
           const ok = document.execCommand("copy");
           ta.remove();
           if (!ok) throw new Error("execCommand 失败");
-          new Notice(`已复制${what}（${text.length} 字）`, 4000);
+          vnsNotice(`已复制${what}（${text.length} 字）`, 4000);
         } catch (e2) {
-          new Notice("复制失败：" + ((e2 && e2.message) || e2), 8000);
+          vnsNotice("复制失败：" + ((e2 && e2.message) || e2), 8000);
         }
       }
     };
@@ -587,7 +588,7 @@ class VideoPlayerView extends ItemView {
       try {
         copyBtn.disabled = true;
         const text = (await pageText(state.page)).trim();
-        if (!text) { new Notice("这一页没有可复制的文字（可能是扫描图片）", 6000); return; }
+        if (!text) { vnsNotice("这一页没有可复制的文字（可能是扫描图片）", 6000); return; }
         await doCopy(text, `第 ${state.page} 页文字`);
       } finally { copyBtn.disabled = false; }
     };
@@ -604,7 +605,7 @@ class VideoPlayerView extends ItemView {
         let text = "";
         for (const t of texts) text += t + "\n\n";
         text = text.trim();
-        if (!text) { new Notice("这份 PDF 没有可复制的文字（可能是扫描图片）", 6000); return; }
+        if (!text) { vnsNotice("这份 PDF 没有可复制的文字（可能是扫描图片）", 6000); return; }
         await doCopy(text, `全文（${state.doc.numPages} 页）`);
       } finally {
         copyAllBtn.disabled = false;
@@ -623,15 +624,65 @@ class VideoPlayerView extends ItemView {
         // 只走本地 OCR（0 token）：1.8.16 起不再有「读不出就发给视觉模型」的兜底
         const text = await this.plugin.ocrDataUrlLocal(b64);
         if (!text) {
-          new Notice("这一页本地 OCR 没读出文字：先在 设置 → 转录与环境 → 环境体检与安装 → 本地 OCR 装一下，或换一页清晰的", 10000);
+          vnsNotice("这一页本地 OCR 没读出文字：先在 设置 → 转录与环境 → 环境体检与安装 → 本地 OCR 装一下，或换一页清晰的", 10000);
           return;
         }
         await doCopy(text, `第 ${state.page} 页 OCR 文字`);
       } catch (e) {
-        new Notice("OCR 失败：" + ((e && e.message) || e), 10000);
+        vnsNotice("OCR 失败：" + ((e && e.message) || e), 10000);
       } finally {
         ocrBtn.disabled = false;
         ocrBtn.setText("OCR 本页");
+      }
+    };
+
+    /** 把某一页离屏渲染成 PNG，再交给本地 OCR（不打扰当前正在看的那一页） */
+    const ocrPageText = async (p) => {
+      const page = await state.doc.getPage(p);
+      const vp = page.getViewport({ scale: 2 });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.floor(vp.width));
+      canvas.height = Math.max(1, Math.floor(vp.height));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport: vp, background: "#ffffff" }).promise;
+      const b64 = String(canvas.toDataURL("image/png")).split(",")[1] || "";
+      return await this.plugin.ocrDataUrlLocal(b64);
+    };
+
+    /** 整本 OCR：逐页识别，进度写在按钮上；再点一次 = 停止（已识别的部分照样复制） */
+    const ocrWhole = async () => {
+      if (!state.doc) return;
+      if (state.ocrAllBusy) { state.ocrAllCancel = true; return; }
+      const total = state.doc.numPages;
+      state.ocrAllBusy = true;
+      state.ocrAllCancel = false;
+      ocrAllBtn.disabled = false;
+      ocrAllBtn.setText("停止");
+      const parts = [];
+      let failedPages = 0;
+      try {
+        for (let p = 1; p <= total; p += 1) {
+          if (state.ocrAllCancel) break;
+          ocrAllBtn.setText(`OCR ${p}/${total}`);
+          try {
+            const text = (await ocrPageText(p)) || "";
+            if (String(text).trim()) parts.push(`## 第 ${p} 页\n\n${String(text).trim()}`);
+            else failedPages += 1;
+          } catch (e) {
+            failedPages += 1;
+            console.debug("[vns] 整本 OCR 第", p, "页失败", e && e.message);
+          }
+        }
+        if (!parts.length) {
+          vnsNotice(`整本 OCR 没读出文字：${total} 页里有 ${failedPages} 页空白或失败`, 10000);
+          return;
+        }
+        await doCopy(parts.join("\n\n"), `整本 OCR（${parts.length}/${total} 页${failedPages ? `，${failedPages} 页没读出` : ""}）`);
+      } finally {
+        state.ocrAllBusy = false;
+        ocrAllBtn.setText("OCR 整本");
       }
     };
 
@@ -691,7 +742,7 @@ class VideoPlayerView extends ItemView {
     };
     const copySelection = async () => {
       const hit = selectionInPage();
-      if (!hit) { new Notice("先在 PDF 上拖选一段文字，再复制", 4000); return; }
+      if (!hit) { vnsNotice("先在 PDF 上拖选一段文字，再复制", 4000); return; }
       await doCopy(hit.text, "所选文字");
       hideSelBar();
     };
@@ -874,18 +925,18 @@ class VideoPlayerView extends ItemView {
     const fsMod = nodeFs;
     try {
       const st = fsMod.statSync(absPath);
-      if (st.size > 80 * 1024 * 1024) { new Notice("文件超过 80 MB，建议用系统程序打开", 8000); return; }
+      if (st.size > 80 * 1024 * 1024) { vnsNotice("文件超过 80 MB，建议用系统程序打开", 8000); return; }
       const folder = "本地文件";
       await ensureFolder(this.app, folder);
       const base = String(title || "文档").replace(/\.pdf$/i, "");
       const dest = uniquePath(this.app, folder, base, "pdf");
       await this.app.vault.createBinary(dest, fsMod.readFileSync(absPath));
       const f = this.app.vault.getAbstractFileByPath(dest);
-      new Notice("已复制到 " + dest + "，正在打开…", 5000);
+      vnsNotice("已复制到 " + dest + "，正在打开…", 5000);
       if (f instanceof TFile) this.app.workspace.getLeaf(false).openFile(f);
       this.setStatus("已复制并打开：" + dest);
     } catch (e) {
-      new Notice("复制失败：" + ((e && e.message) || e), 9000);
+      vnsNotice("复制失败：" + ((e && e.message) || e), 9000);
     }
   }
 
@@ -897,26 +948,26 @@ class VideoPlayerView extends ItemView {
         electron.shell.openPath(absPath);
         this.setStatus("已交给系统程序打开");
       } else {
-        new Notice("拿不到系统打开能力，请手动打开：" + absPath, 9000);
+        vnsNotice("拿不到系统打开能力，请手动打开：" + absPath, 9000);
       }
     } catch (e) {
-      new Notice("打不开：" + ((e && e.message) || e), 8000);
+      vnsNotice("打不开：" + ((e && e.message) || e), 8000);
     }
   }
 
   /** 打开磁盘上的文件（不在 vault 里）：音视频播放，文档/PDF 用阅读视图 */
   async loadLocalPath(rawPath, startAt) {
     const abs = String(rawPath || "").trim().replace(/^file:\/\/\/?/i, "");
-    if (!abs) { new Notice("没有路径"); return; }
+    if (!abs) { vnsNotice("没有路径"); return; }
     const ext = abs.split(".").pop().toLowerCase();
     if (DOC_TEXT_EXT.includes(ext)) return this.showLocalDoc(abs);
     if (ext === "pdf") return this.showLocalPdf(abs);
     if (ext === "epub") {
-      new Notice("EPUB 用命令「拆书：书籍转章节笔记」导入（会按章节拆成笔记）", 9000);
+      vnsNotice("EPUB 用命令「拆书：书籍转章节笔记」导入（会按章节拆成笔记）", 9000);
       return;
     }
     if (DOC_EXT.includes(ext)) {
-      new Notice("这个格式暂不支持直接打开（doc/docx/rtf）：先另存为 md 或 pdf 再试", 9000);
+      vnsNotice("这个格式暂不支持直接打开（doc/docx/rtf）：先另存为 md 或 pdf 再试", 9000);
       return;
     }
     this.setStatus("准备本地文件…");
@@ -930,7 +981,7 @@ class VideoPlayerView extends ItemView {
     } catch (e) {
       const msg = (e && e.message) || String(e);
       this.setStatus("打不开：" + msg);
-      new Notice(`打不开这个文件：${msg}`, 9000);
+      vnsNotice(`打不开这个文件：${msg}`, 9000);
       this.showEmpty("文件不可读：" + msg);
     }
   }
@@ -1004,7 +1055,7 @@ class VideoPlayerView extends ItemView {
     } catch (e) {
       if (token !== this._netdiskToken || this.link !== link) return;
       // 不是本人分享这种「正常回落」不用报错打扰，直接进内嵌浏览器
-      if (mode !== "share") new Notice(`网盘直连播放失败：${(e && e.message) || e}`, 9000);
+      if (mode !== "share") vnsNotice(`网盘直连播放失败：${(e && e.message) || e}`, 9000);
       this.mountWebview(link, startAt);
     }
   }
@@ -1136,7 +1187,7 @@ class VideoPlayerView extends ItemView {
     this.douyinUrlIdx = 0;
     this._douyinReResolved = false;
     if (!id) {
-      new Notice("抖音链接里没有作品 id，无法解析直链", 6000);
+      vnsNotice("抖音链接里没有作品 id，无法解析直链", 6000);
       this.setStatus("链接里没有作品 id");
       return;
     }
@@ -1149,7 +1200,7 @@ class VideoPlayerView extends ItemView {
     if (!this.douyinUrls.length) {
       console.debug("[vns] 抖音直链解析失败", r && r.err);
       this.setStatus("抖音直链取不到");
-      new Notice(`抖音直链取不到${(r && r.err) ? `（${r.err}）` : ""}，可到浏览器里看`, 8000);
+      vnsNotice(`抖音直链取不到${(r && r.err) ? `（${r.err}）` : ""}，可到浏览器里看`, 8000);
       this.showEmpty("抖音直链没取到：先在抖音里登录一次再试，或直接到浏览器打开这条视频。");
       const openBtn = this.stage.createEl("button", { cls: "vns-empty-btn", text: "在浏览器打开" });
       openBtn.addEventListener("click", () => { try { window.open(link.url); } catch (e) { /* ignore */ } });
@@ -1303,9 +1354,9 @@ class VideoPlayerView extends ItemView {
       console.debug("[vns] B站 直链失败，回退 iframe", e.message);
       this.setStatus("直链失败，已回退内嵌播放器");
       if (!this.plugin._biliRefererOk) {
-        new Notice(`B站 直链失败（Referer 注入未生效，这是 Electron 权限问题）：${e.message}`, 10000);
+        vnsNotice(`B站 直链失败（Referer 注入未生效，这是 Electron 权限问题）：${e.message}`, 10000);
       } else {
-        new Notice(`B站 直链解析失败，已回退内嵌播放器：${e.message}`, 8000);
+        vnsNotice(`B站 直链解析失败，已回退内嵌播放器：${e.message}`, 8000);
       }
       this.biliStream = null;
       this.mountIframe(embedFor(link, startAt));
@@ -1355,7 +1406,7 @@ class VideoPlayerView extends ItemView {
       }
       this.setStatus(`已切换到 ${biliQualityLabel(qn)}`);
     } catch (e) {
-      new Notice(`切换画质失败：${e.message}`, 6000);
+      vnsNotice(`切换画质失败：${e.message}`, 6000);
     }
   }
 
@@ -1598,7 +1649,7 @@ class VideoPlayerView extends ItemView {
     } catch (e) {
       if (!alive()) return;
       try { this.stage.empty(); } catch (e2) { /* ignore */ }
-      new Notice("没能只提取正文，已回退到原网页：" + ((e && e.message) || e), 8000);
+      vnsNotice("没能只提取正文，已回退到原网页：" + ((e && e.message) || e), 8000);
       this.mountWebview(link, 0);
     }
   }
@@ -1862,7 +1913,7 @@ class VideoPlayerView extends ItemView {
       this.wvRate = real;
       if (this.wvRateBtn) this.wvRateBtn.setText(`${real.toFixed(real % 1 === 0 ? 1 : 2)}x`);
       this.plugin.settings.playRate = real;
-      new Notice("这个页面的播放器锁死了倍速，改不动（百度网盘就是这样）");
+      vnsNotice("这个页面的播放器锁死了倍速，改不动（百度网盘就是这样）");
     }, 700);
   }
 
@@ -2016,12 +2067,12 @@ class VideoPlayerView extends ItemView {
         if (this.retryDouyinUrl()) { this.setStatus("换一条直链重试…"); return; }
         if (!this._douyinReResolved) {
           this._douyinReResolved = true;
-          new Notice("抖音直链失效，正在重新解析…", 4000);
+          vnsNotice("抖音直链失效，正在重新解析…", 4000);
           this.setStatus("直链失效，重新解析…");
           this.loadDouyinNative(this.link, this.lastKnownTime || 0);
           return;
         }
-        new Notice("抖音直链还是取不到：稍后再试，或直接到浏览器观看", 6000);
+        vnsNotice("抖音直链还是取不到：稍后再试，或直接到浏览器观看", 6000);
         this.setStatus("直链失效");
       }
       if (this.link && this.link.kind === "bilibili") {
@@ -2047,7 +2098,7 @@ class VideoPlayerView extends ItemView {
       this.setStatus("加载失败");
       if (this.link && this.link.kind === "bilibili" && this.biliStream) {
         // 直链过期 → 回退 iframe
-        new Notice("B站 直链已过期，已回退内嵌播放器", 6000);
+        vnsNotice("B站 直链已过期，已回退内嵌播放器", 6000);
         this.mountIframe(embedFor(this.link, this.currentTime()));
       }
     });
@@ -2249,7 +2300,7 @@ class VideoPlayerView extends ItemView {
     const dur = this.videoEl.duration;
     if (isFinite(dur) && rec.t > dur - 8) return;   // 已经看到结尾就别再跳
     this.seek(rec.t);
-    new Notice(`从上次位置继续：${fmtTime(rec.t)}`, 3500);
+    vnsNotice(`从上次位置继续：${fmtTime(rec.t)}`, 3500);
   }
 
   /** 每 5 秒记一次播放位置，避免 timeupdate 把磁盘写爆 */
@@ -2276,7 +2327,7 @@ class VideoPlayerView extends ItemView {
         text: q.available === false ? `${q.label} （需登录/会员）` : q.label,
       });
       item.addEventListener("click", () => {
-        if (q.available === false) { new Notice(`「${q.label}」需要登录对应账号或更高权限`, 5000); return; }
+        if (q.available === false) { vnsNotice(`「${q.label}」需要登录对应账号或更高权限`, 5000); return; }
         this.switchBiliQuality(q.qn);
       });
       menu.appendChild(item);
@@ -2449,14 +2500,14 @@ class VideoPlayerView extends ItemView {
   }
 
   async captureTimestamp() {
-    if (!this.link) { new Notice("先加载一个视频"); return; }
+    if (!this.link) { vnsNotice("先加载一个视频"); return; }
     const t = await this.plugin.askTime(this.currentTime(), this.currentDuration());
     if (t === null) return;
     const url = tsLink(this.link, t, "inapp");
     const line = `- [${fmtTime(t)}](${url}) `;
     await this.plugin.insertIntoActiveNote(line, this.link);
     this.plugin.recordHabit("timestamp");
-    new Notice(`已插入时间戳 ${fmtTime(t)}`);
+    vnsNotice(`已插入时间戳 ${fmtTime(t)}`);
   }
 
   /**
@@ -2485,14 +2536,14 @@ class VideoPlayerView extends ItemView {
         this.notePath = file.path;
         this.endProgress(`笔记生成好了：${file.path}`);
         await this.plugin.stampNoteCost(file.path, startedAt, tot0);
-        new Notice(`笔记生成好了：${file.path}\n（本次用时写在笔记顶部）`, 7000);
+        vnsNotice(`笔记生成好了：${file.path}\n（本次用时写在笔记顶部）`, 7000);
       } else {
         this.endProgress("没能生成笔记：先确认链接能打开、抖音已登录，再试一次");
       }
     } catch (e) {
       const msg = (e && e.message) || String(e);
       this.endProgress(`${title}没成：${msg}`);
-      new Notice(`${title}没成：${msg}\n下一步：点底部状态栏回到播放器重试，或者把模式切成「轻量」再试一次。`, 12000);
+      vnsNotice(`${title}没成：${msg}\n下一步：点底部状态栏回到播放器重试，或者把模式切成「轻量」再试一次。`, 12000);
     } finally {
       this._genRunning = false;
       this.plugin.setStatusBar("");
@@ -2503,29 +2554,29 @@ class VideoPlayerView extends ItemView {
   /** 转录 / AI 笔记（默认那条路） */
   async runGenerateNote() {
     const url = this.link ? this.link.url : this.urlInput && this.urlInput.value;
-    if (!url || !String(url).trim()) { new Notice("先加载一个视频，或粘贴一个链接", 5000); return; }
+    if (!url || !String(url).trim()) { vnsNotice("先加载一个视频，或粘贴一个链接", 5000); return; }
     return this._runNoteJob("生成笔记", (onProgress) =>
       this.plugin.generateNoteAuto(this.link, url, this, onProgress));
   }
 
   /** 读画面文字：没有音轨 / 转录失败的视频，用关键帧 + 本地 OCR（0 token） */
   async runVisualNote() {
-    if (!this.link) { new Notice("先加载一个视频", 5000); return; }
+    if (!this.link) { vnsNotice("先加载一个视频", 5000); return; }
     return this._runNoteJob("读画面文字", (onProgress) =>
       this.plugin.generateVisualNote(this.link, { player: this, onProgress }));
   }
 
   /** 字幕转写：画面里烧着字幕的视频，逐帧抄字幕 → 伪逐字稿 → 笔记 */
   async runSubtitleNote() {
-    if (!this.link) { new Notice("先加载一个视频", 5000); return; }
+    if (!this.link) { vnsNotice("先加载一个视频", 5000); return; }
     return this._runNoteJob("字幕转写", (onProgress) =>
       this.plugin.generateSubtitleNote(this.link, { player: this, onProgress }));
   }
 
   /** 截当前帧存成库内图片，带时间戳写进绑定笔记（图表/公式/画面很难用文字记） */
   async captureFrame() {
-    if (!this.link) { new Notice("先加载一个视频"); return; }
-    if (!this.videoEl || !this.videoEl.videoWidth) { new Notice("只有原生播放器里的视频能截帧（B站原页/嵌入页不行）", 6000); return; }
+    if (!this.link) { vnsNotice("先加载一个视频"); return; }
+    if (!this.videoEl || !this.videoEl.videoWidth) { vnsNotice("只有原生播放器里的视频能截帧（B站原页/嵌入页不行）", 6000); return; }
     const t = this.currentTime();
     try {
       const canvas = document.createElement("canvas");
@@ -2538,15 +2589,15 @@ class VideoPlayerView extends ItemView {
       const line = `![[${path}]]\n- [${fmtTime(t)}](${url}) 截图`;
       await this.plugin.insertIntoActiveNote(line, this.link);
       this.plugin.recordHabit("frame");
-      new Notice(`已插入截图 ${fmtTime(t)} → ${path}`, 5000);
+      vnsNotice(`已插入截图 ${fmtTime(t)} → ${path}`, 5000);
     } catch (e) {
-      new Notice(`截帧失败：${(e && e.message) || e}`, 8000);
+      vnsNotice(`截帧失败：${(e && e.message) || e}`, 8000);
     }
   }
 
   async generateCanvas() {
     const raw = this.link ? this.link.url : String(this.urlInput.value || "").trim();
-    if (!raw) { new Notice("先加载视频或粘贴链接"); return; }
+    if (!raw) { vnsNotice("先加载视频或粘贴链接"); return; }
     this.setStatus("生成 Canvas…");
     try {
       const boundPath = this.notePath || (this.link && this.plugin.lookupNote(this.link.url));
@@ -2837,7 +2888,7 @@ class BiliFavModal extends Modal {
       };
       thumb.onclick = (ev) => {
         if (ev.target === check) return;
-        if (item.invalid) { new Notice("这条收藏在 B站 已经失效了", 4000); return; }
+        if (item.invalid) { vnsNotice("这条收藏在 B站 已经失效了", 4000); return; }
         this.playItem(item);
       };
 
@@ -2848,7 +2899,7 @@ class BiliFavModal extends Modal {
       titleEl.setAttribute("role", "button");
       titleEl.setAttribute("aria-label", `播放：${item.title}`);
       const playByTitle = () => {
-        if (item.invalid) { new Notice("这条收藏在 B站 已经失效了", 4000); return; }
+        if (item.invalid) { vnsNotice("这条收藏在 B站 已经失效了", 4000); return; }
         this.playItem(item);
       };
       titleEl.onclick = playByTitle;
@@ -2887,12 +2938,12 @@ class BiliFavModal extends Modal {
   }
 
   async playItem(item) {
-    if (!item || !item.url) { new Notice("这条没有可播放的链接", 4000); return; }
+    if (!item || !item.url) { vnsNotice("这条没有可播放的链接", 4000); return; }
     try {
       this.plugin.recordHabit && this.plugin.recordHabit("bili-fav-play");
       await this.plugin.playVideoUrl(item.url);
     } catch (e) {
-      new Notice("播放失败：" + ((e && e.message) || e), 6000);
+      vnsNotice("播放失败：" + ((e && e.message) || e), 6000);
     }
   }
 
@@ -2920,7 +2971,7 @@ class BiliFavModal extends Modal {
         this.done[item.bvid] = { p: file.path, at: Date.now() };
         this.selected.delete(item.bvid);
         this.selected.delete(item.aid);
-        new Notice(`已生成笔记：${file.path}`, 5000);
+        vnsNotice(`已生成笔记：${file.path}`, 5000);
         this.refreshCardDone(item.bvid);
         this.updateSelInfo();
         this.setStatus(`已生成：${file.path}`);
@@ -2929,7 +2980,7 @@ class BiliFavModal extends Modal {
       }
     } catch (e) {
       const msg = (e && e.message) || String(e);
-      new Notice("生成失败：" + msg, 8000);
+      vnsNotice("生成失败：" + msg, 8000);
       this.setStatus("生成失败：" + msg);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = label || "生成笔记"; }
@@ -2940,7 +2991,7 @@ class BiliFavModal extends Modal {
     const keys = [...this.selected];
     if (!keys.length) return;
     const list = keys.map((k) => this.byId.get(k)).filter((it) => it && !it.invalid);
-    if (!list.length) { new Notice("选中的都是失效条目", 4000); return; }
+    if (!list.length) { vnsNotice("选中的都是失效条目", 4000); return; }
     if (this.busyGen) return;
     this.busyGen = true;
     this.cancelled = false;
@@ -2981,7 +3032,7 @@ class BiliFavModal extends Modal {
       this.renderGrid();
       const tail = this.cancelled ? "（已手动停止）" : "";
       this.setStatus(`批量完成${tail}：成功 ${ok} / ${list.length}${failed.length ? `，失败 ${failed.length}` : ""}`);
-      if (!failed.length && ok) new Notice(`B站收藏：成功生成 ${ok} / ${list.length} 条笔记`, 6000);
+      if (!failed.length && ok) vnsNotice(`B站收藏：成功生成 ${ok} / ${list.length} 条笔记`, 6000);
     } finally {
       this.busyGen = false;
       this.cancelled = false;

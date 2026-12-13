@@ -429,3 +429,31 @@ it("platformTag：按 kind 给稳定平台名", () => {
   assert.strictEqual(platformTag({ kind: "unknown" }), "");
   assert.strictEqual(platformTag(null), "");
 });
+
+it("noticeHead：短提示原样，长提示取第一句", () => {
+  const noticeHead = has("noticeHead");
+  eq(noticeHead("下载完成"), { head: "下载完成", rest: "" });
+  const long = "下载失败：目标文件被另一个程序占用，请先关闭正在使用它的播放器或同步软件，然后回到这里重新点击开始按钮重试。错误码 EACCES。";
+  const r = noticeHead(long);
+  assert.strictEqual(r.head, "下载失败：目标文件被另一个程序占用，请先关闭正在使用它的播放器或同步软件，然后回到这里重新点击开始按钮重试");
+  assert.strictEqual(r.rest, long);
+  // 没有标点也要有上限
+  const noPunct = "字".repeat(200);
+  assert.ok(noticeHead(noPunct).head.length <= 58);
+  eq(noticeHead(null), { head: "", rest: "" });
+});
+
+it("isOcrImageName：只认图片扩展名", () => {
+  const isOcrImageName = has("isOcrImageName");
+  for (const n of ["a.png", "B.JPG", "c.jpeg", "d.webp", "e.gif", "f.bmp"]) assert.strictEqual(isOcrImageName(n), true, n);
+  for (const n of ["note.md", "video.mp4", "a.png.txt", "", null]) assert.strictEqual(isOcrImageName(n), false, String(n));
+});
+
+it("favCapHint：只有页面兜底且没取全才提示", () => {
+  const favCapHint = has("favCapHint");
+  assert.strictEqual(favCapHint(true, "tap", 120, 60), "（页面兜底只拿到 60 条，可能不全；点「加载更多」可再试）");
+  assert.strictEqual(favCapHint(true, "api", 120, 60), "");
+  assert.strictEqual(favCapHint(true, "tap", 60, 60), "");
+  assert.strictEqual(favCapHint(false, "tap", 120, 0), "");
+  assert.strictEqual(favCapHint(true, "tap", 0, 0), "");
+});

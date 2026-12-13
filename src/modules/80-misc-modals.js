@@ -98,14 +98,14 @@ class VoiceModelSetupModal extends Modal {
       try { await this.plugin.saveSettings(); } catch (e) { /* ignore */ }
       if (this.fillEl) this.fillEl.style.width = "100%";
       this.setStat(`完成：${this.model}（${this.fmtMB(r.bytes)}）`);
-      new Notice(`语音模型 ${this.model} 已就绪，可以直接转录了`, 9000);
+      vnsNotice(`语音模型 ${this.model} 已就绪，可以直接转录了`, 9000);
       if (typeof this.opts.onDone === "function") this.opts.onDone();
     } catch (e) {
       const errText = String((e && e.message) || e);
       if (this.cancelled) this.setStat("已取消（已下载的部分会保留，下次续传）");
       else {
         this.setStat(`失败：${errText}`);
-        new Notice(`模型下载失败：${errText}`, 12000);
+        vnsNotice(`模型下载失败：${errText}`, 12000);
       }
     } finally {
       this.running = false;
@@ -121,6 +121,31 @@ class LocalVideoSuggest extends FuzzySuggestModal {
   }
   getItemText(f) { return f.path; }
   onChooseItem(f) { this.onPick(f); }
+}
+
+/** 选文件夹（批量 OCR 用）：输入框里打几个字就能筛 */
+class VnsFolderPickModal extends FuzzySuggestModal {
+  constructor(app, onPick, placeholder) {
+    super(app);
+    this.onPick = onPick;
+    try { this.setPlaceholder(placeholder || "选一个文件夹"); } catch (e) { /* ignore */ }
+  }
+
+  getItems() {
+    const out = [];
+    const walk = (folder) => {
+      out.push(folder);
+      for (const c of folder.children || []) if (c instanceof TFolder) walk(c);
+    };
+    try { walk(this.app.vault.getRoot()); } catch (e) { /* ignore */ }
+    return out;
+  }
+
+  getItemText(folder) { return folder.path || "/"; }
+
+  onChooseItem(folder) {
+    try { this.onPick(folder); } catch (e) { /* 由调用方兜底 */ }
+  }
 }
 
 class FilePickModal extends FuzzySuggestModal {
@@ -222,7 +247,7 @@ class BiliLoginModal extends Modal {
       await this.plugin.clearBiliLogin();
       if (this.onChange) await this.onChange(false);
       this.close();
-      new Notice("已退出 B站登录");
+      vnsNotice("已退出 B站登录");
     });
   }
 
@@ -331,7 +356,7 @@ class BiliLoginModal extends Modal {
       await this.plugin.applyBiliCookies();
       await this.plugin.refreshBiliUser();
       if (this.onChange) await this.onChange(true);
-      new Notice("B站登录成功，正在重载视频以应用账号画质", 6000);
+      vnsNotice("B站登录成功，正在重载视频以应用账号画质", 6000);
       this.close();
       return;
     }
@@ -477,7 +502,7 @@ class DouyinCaptureModal extends Modal {
     this.onDone = null;
     this.close();
     if (cb) cb(result);
-    if (tip) new Notice(`抖音抓取：${tip}`, 6000);
+    if (tip) vnsNotice(`抖音抓取：${tip}`, 6000);
   }
 
   onClose() {
