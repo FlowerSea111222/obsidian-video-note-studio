@@ -905,9 +905,16 @@ class VideoPlayerView extends ItemView {
       this.setStatus("正在加载 PDF：" + title);
       state.base = await this.plugin.pdfAssetBase();
       state.pdfjs = await this.plugin.loadPdfjs(state.base);
-      const pdfUrl = await this.plugin.localMediaUrl(abs);
+      // 直接把字节交给 pdf.js：本地 PDF 走 /local 代理时会撞上跨源读取限制，
+      // 小文件读进内存更快也更稳；超大文件（>80MB）才退回 URL 流式读
+      let pdfData = null;
+      try {
+        const st = nodeFs.statSync(abs);
+        if (st && st.size <= 80 * 1024 * 1024) pdfData = new Uint8Array(nodeFs.readFileSync(abs));
+      } catch (e) { pdfData = null; }
+      const pdfUrl = pdfData ? "" : await this.plugin.localMediaUrl(abs);
       state.doc = await state.pdfjs.getDocument({
-        url: pdfUrl,
+        ...(pdfData ? { data: pdfData } : { url: pdfUrl }),
         cMapUrl: state.base + "cmaps/",
         cMapPacked: true,
         standardFontDataUrl: state.base + "standard_fonts/",
@@ -1225,7 +1232,7 @@ class VideoPlayerView extends ItemView {
     this.mountNativePlayer(this.douyinUrls[0], {
       startAt,
       title: link.title,
-      poster: (r && r.cover) || "",
+      poster: this.plugin.coverUrlFor(link.id),
     });
     this.loadSummaryPanel().catch(() => {});
     this.setStatus("直链播放");
@@ -2030,8 +2037,13 @@ class VideoPlayerView extends ItemView {
   mountNativePlayer(videoSrc, opts) {
     opts = opts || {};
     this.destroyPlayerChrome();
-    // 重挂（换直链/换画质）时清掉上一份播放器 DOM，避免叠层
+    // 重挂（换直链/换画质/换平台）时清掉上一份播放器 DOM，避免叠层；
+    // 控件引用也要一起清：否则从「B站多 P」切到抖音后，partsSelect / subBtn 还指着已脱离 DOM 的旧元素
     if (this.stage) this.stage.empty();
+    this.partsSelect = null;
+    this.subBtn = null;
+    this.detachSubtitleTrack();
+    if (!this.link || this.link.kind !== "bilibili") this.biliParts = [];
 
     const wrap = this.stage.createDiv({ cls: "vns-player" });
 
@@ -2053,7 +2065,8 @@ class VideoPlayerView extends ItemView {
         this.attachHls(videoSrc);
       }, { once: true });
     }
-    if (opts.poster) this.videoEl.setAttribute("poster", opts.poster);
+    // Obsidian 的 CSP 是 img-src app: data:，远程封面会被拦掉并刷一条报错——只挂本地缓存过的封面
+    if (opts.poster && !/^https?:/i.test(String(opts.poster))) this.videoEl.setAttribute("poster", opts.poster);
     this._nativeOpts = opts;
     if (opts.title) this.videoEl.title = opts.title;
 
@@ -2962,7 +2975,7 @@ class BiliFavModal extends Modal {
         this.byId.set(key, it);
         this.items.push(it);
       }
-      this.countEl.textContent = `${this.items.length}${this.total ? "/" + this.total : ""} 条 · ${this.folderTitle}`;
+      this.countEl.textContent = `${favCountLabel(this.items.length, this.total)} · ${this.folderTitle}`;
       this.renderGrid();
       const more = this.hasMore ? "还有更多" : "已到底";
       this.setStatus(`已载入 ${this.items.length} 条（${more}）`);
@@ -3009,13 +3022,18 @@ class BiliFavModal extends Modal {
       if (item.invalid) card.addClass("is-invalid");
 
       const thumb = card.createDiv({ cls: "vns-fav-thumb" });
-      if (item.cover) {
-        const img = thumb.createEl("img");
-        img.src = item.cover;
-        img.loading = "lazy";
-        img.referrerPolicy = "no-referrer";
-        img.alt = "";
-        img.onerror = () => { thumb.addClass("is-broken"); };
+      // 只挂本地缓存封面：Obsidian CSP 只放行 img-src app: data:，远程封面加载必然失败。
+      // 还没有本地缓存时先建一个空 <img> 并登记到 _coverImgs——prefetchCovers() 落盘后会原地补上 src，
+      // 所以这里不能直接标 is-broken（否则图永远不会补）
+      const coverSrc = this.plugin.coverUrlFor(item.id);
+      const img = thumb.createEl("img");
+      img.loading = "lazy";
+      img.alt = "";
+      if (coverSrc) img.src = coverSrc;
+      img.onerror = () => { try { img.remove(); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
+      if (this.plugin.settings.favCoverCache !== false) {
+        if (!this.plugin._coverImgs) this.plugin._coverImgs = new Map();
+        this.plugin._coverImgs.set(String(item.id), img);
       }
       if (item.dur) thumb.createDiv({ cls: "vns-fav-dur", text: fmtTime(item.dur) });
       if (item.invalid) thumb.createDiv({ cls: "vns-fav-tagtype", text: "失效" });
@@ -3061,6 +3079,9 @@ class BiliFavModal extends Modal {
       if (doneRec) {
         const openBtn = actions.createEl("button", { text: "打开笔记", cls: "is-ghost" });
         openBtn.onclick = () => { this.app.workspace.openLinkText(doneRec.p, "", false); };
+        // 已生成过：给一个显式的「重新生成」（原地替换自动区段，手写内容保留）
+        const againBtn = actions.createEl("button", { text: "重新生成", cls: "is-ghost" });
+        againBtn.onclick = () => this.makeNote(item, againBtn, true);
       } else {
         const noteBtn = actions.createEl("button", { text: "生成笔记", cls: "is-ghost" });
         noteBtn.onclick = () => this.makeNote(item, noteBtn);
@@ -3105,13 +3126,13 @@ class BiliFavModal extends Modal {
     }
   }
 
-  async makeNote(item, btn) {
+  async makeNote(item, btn, force) {
     if (!item || item.invalid) return;
     const label = btn ? btn.textContent : "";
     if (btn) { btn.disabled = true; btn.textContent = "生成中…"; }
     this.setStatus(`正在生成笔记：${String(item.title || "").slice(0, 24)}…`);
     try {
-      const file = await this.plugin.biliFavNote(item, this.folderTitle || (this.currentFolder() || {}).title || "未分类");
+      const file = await this.plugin.biliFavNote(item, this.folderTitle || (this.currentFolder() || {}).title || "未分类", { force: !!force });
       if (file && item.bvid) {
         this.done[item.bvid] = { p: file.path, at: Date.now() };
         this.selected.delete(item.bvid);

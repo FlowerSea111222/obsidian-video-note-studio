@@ -631,9 +631,12 @@ module.exports = function build(h) {
       if (!/^https?:/i.test(o)) return false;
       return !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(o);
     };
-    const corsFor = (req) => (req.headers.origin
-      ? { "Access-Control-Allow-Origin": String(req.headers.origin), Vary: "Origin" }
-      : {});
+    // 跨源读取：pdf.js 用 fetch/XHR 取 /local 上的 PDF，没有 ACAO 会被浏览器拦成 "Failed to fetch"。
+    // 服务本身只监听 127.0.0.1 且每个地址都带会话令牌，所以这里给 * 是安全的。
+    const corsFor = (req) => ({
+      "Access-Control-Allow-Origin": String(req.headers.origin || "*"),
+      Vary: "Origin",
+    });
     const deny = (res, code, why) => {
       try { res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); res.end(why); } catch (e) { /* ignore */ }
     };

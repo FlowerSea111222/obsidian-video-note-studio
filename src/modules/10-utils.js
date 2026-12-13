@@ -969,6 +969,23 @@ async function writeTextAtomic(adapter, path, text) {
   try { if (await adapter.exists(tmp)) await adapter.remove(tmp); } catch (e) { /* ignore */ }
 }
 
+/**
+ * EPUB 章节标题：优先 <h1>~<h3>，其次 <title>，再退正文第一行。
+ * 都不行才用 zip 里的文件名（ch01.xhtml 这种当笔记标题很难看）。
+ */
+function epubChapterTitle(html) {
+  const raw = String(html || "");
+  const pick = (re) => {
+    const m = re.exec(raw);
+    if (!m) return "";
+    const text = htmlToText(m[1]).replace(/\s+/g, " ").trim();
+    return text.slice(0, 60);
+  };
+  return pick(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/i)
+    || pick(/<title[^>]*>([\s\S]*?)<\/title>/i)
+    || "";
+}
+
 function parseEpub(buffer) {
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
@@ -1006,12 +1023,16 @@ function parseEpub(buffer) {
   for (const f of files) {
     if (!/\.x?html?$/i.test(f.name)) continue;
     try {
-      const text = htmlToText(readEntry(f));
-      if (text.length > 200) chapters.push({ name: f.name, text });
+      const html = readEntry(f);
+      const text = htmlToText(html);
+      if (text.length <= 200) continue;
+      const firstLine = (text.split(/\r?\n/).find((l) => l.trim()) || "").trim().slice(0, 60);
+      chapters.push({ name: epubChapterTitle(html) || firstLine || f.name, text, _path: f.name });
     } catch (e) { /* 跳过坏条目 */ }
   }
-  chapters.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  return chapters;
+  // 按压缩包里的路径排（保留书的顺序），再把内部字段去掉
+  chapters.sort((a, b) => a._path.localeCompare(b._path, undefined, { numeric: true }));
+  return chapters.map((c) => ({ name: c.name, text: c.text }));
 }
 
 function splitChapters(text) {

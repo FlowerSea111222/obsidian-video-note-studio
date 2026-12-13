@@ -5748,6 +5748,23 @@ class VideoNoteStudio extends Plugin {
     return rec && rec.p ? rec.p : "";
   }
 
+  /**
+   * 能直接喂给 <img src> / <video poster> 的封面地址：只返回已缓存到库内的那份（app://）。
+   * Obsidian 的 CSP 是 `img-src app: data:`，远程封面（douyinpic 等）一定会被拦掉并在控制台刷错误，
+   * 所以没有本地缓存就返回空串，调用方按「没有封面」处理。
+   */
+  coverUrlFor(id) {
+    try {
+      const local = this.coverLocalPath(id);
+      if (!local) return "";
+      if (!this.app.vault.getAbstractFileByPath(local)) return "";
+      const adapter = this.app.vault.adapter;
+      return adapter && typeof adapter.getResourcePath === "function" ? adapter.getResourcePath(local) : "";
+    } catch (e) {
+      return "";
+    }
+  }
+
   coverUrls(item) {
     const out = [];
     const push = (u) => { u = String(u || ""); if (u && !out.includes(u)) out.push(u); };
@@ -6078,10 +6095,14 @@ class VideoNoteStudio extends Plugin {
     };
   }
 
-  async biliFavNote(item, folderTitle) {
+  async biliFavNote(item, folderTitle, opts) {
     if (!item || !item.url) throw new Error("这条收藏没有可用的视频链接");
     const folder = normalizePath(`${this.biliFavRootDir()}/${this.favCategoryDir(folderTitle || "未分类")}`);
-    const file = await this.importLink(item.url, { folder, from: "bili-fav" });
+    const file = await this.importLink(item.url, {
+      folder, from: "bili-fav",
+      dedupe: true,                       // 同一个视频只留一篇笔记（已存在就打开）
+      force: !!(opts && opts.force),      // 「重新生成」：原地替换自动区段，手写内容保留
+    });
     if (file && item.bvid) {
       const idx = await this.biliFavIndex();
       idx[item.bvid] = { p: file.path, at: Date.now(), title: item.title };
@@ -6837,7 +6858,8 @@ class VideoNoteStudio extends Plugin {
         "",
       );
     }
-    return fm.join("\n") + body.join("\n");
+    // 收藏笔记也包自动区段：重新生成时只替换这段，手写内容不动
+    return fm.join("\n") + wrapAutoBlock(body.join("\n")) + "\n";
   }
 
   /* ---------------- 链接即笔记：正文只有一条抖音链接时，打开就补成完整内容 ---------------- */
@@ -7174,8 +7196,14 @@ class VideoNoteStudio extends Plugin {
     }
 
     const md = this.buildFavNote(item, { title, transcript, summary });
-    const path = uniquePath(this.app, folder, slug(title));
-    await this.app.vault.create(path, md);
+    // 走统一写入口：同一视频已有笔记就复用（force 时原地更新自动区段），不再每次 uniquePath 出新文件
+    const written = await this.writeAutoNote(
+      { kind: "douyin", id: item.id, url },
+      { title },
+      md,
+      { folder, dedupe: true, force: !!(opts && opts.force) },
+    );
+    const path = written.path;
     // 概要 + 时间戳存到隐藏目录 .vns/panels：播放器下方的面板直接读这份，抖音笔记也能显示时间戳
     try {
       const sp = splitSummary(summary);
@@ -7806,6 +7834,24 @@ class VideoNoteStudio extends Plugin {
     return `http://127.0.0.1:${port}/hls?t=${this._proxyToken}&k=${j.key}`;
   }
 
+  /**
+   * 插件目录的绝对路径。
+   * Obsidian 给的 `manifest.dir` 是「库内相对路径」（如 .obsidian/plugins/video-note-studio），
+   * 直接喂给 fs 会按进程 cwd 解析——cwd 通常不是库根，于是 pdfjs.pack / pdfjs/ 全都找不到。
+   * 所有需要 fs 的地方一律走这里。
+   */
+  pluginAbsDir() {
+    try {
+      const adapter = this.app.vault.adapter || {};
+      const base = adapter.basePath || "";
+      const configDir = this.app.vault.configDir || ".obsidian";
+      const raw = (this.manifest && this.manifest.dir) || nodePath.join(configDir, "plugins", this.manifest.id);
+      return nodePath.isAbsolute(raw) ? raw : nodePath.join(base, raw);
+    } catch (e) {
+      return "";
+    }
+  }
+
   /** 懒加载 hls.js（随插件目录一起分发，和 pdfjs.pack 一样属于外部资源） */
   async ensureHlsJs() {
     if (this._hlsLib) return this._hlsLib;
@@ -7917,8 +7963,7 @@ class VideoNoteStudio extends Plugin {
   async acquirePdfjsTar() {
     const fs = nodeFs;
     const zlib = require("zlib");
-    const pluginDir = this.manifest.dir
-      || nodePath.join(this.app.vault.adapter.basePath || "", this.app.vault.configDir, "plugins", this.manifest.id);
+    const pluginDir = this.pluginAbsDir();
 
     // 1) 构建时内联的（VNS_EMBED_PDFJS=1）
     if (PDFJS_BUNDLE_B64 && PDFJS_BUNDLE_B64.indexOf("__PDFJS") !== 0) {
@@ -7964,8 +8009,7 @@ class VideoNoteStudio extends Plugin {
   async ensurePdfjsFiles() {
     const fs = nodeFs;
     const crypto = require("crypto");
-    const pluginDir = this.manifest.dir
-      || nodePath.join(this.app.vault.adapter.basePath || "", this.app.vault.configDir, "plugins", this.manifest.id);
+    const pluginDir = this.pluginAbsDir();
     const dir = nodePath.join(pluginDir, "pdfjs");
     const marker = nodePath.join(dir, ".ready");
     const want = PDFJS_FILES_SHA || {};
@@ -8658,6 +8702,7 @@ class VideoNoteStudio extends Plugin {
     const hit = dedupe && url ? this.lookupNote(url) : "";
     const hitFile = hit ? this.app.vault.getAbstractFileByPath(hit) : null;
     if (hitFile instanceof TFile && !opts.force) {
+      try { if (url) this.rememberNote(url, hit); } catch (e) { /* ignore */ }
       vnsNotice(`已有笔记，已打开：${hit}`, 5000);
       try { await this.app.workspace.getLeaf("tab").openFile(hitFile); } catch (e) { /* 打不开也不影响 */ }
       return { file: hitFile, path: hit, mode: "opened" };
@@ -8668,11 +8713,13 @@ class VideoNoteStudio extends Plugin {
       const region = autoRegionOf(md);
       const merged = mergeAutoRegion(before, region ? `${AUTO_MARK_START}${region.inner}${AUTO_MARK_END}` : md);
       if (merged.text !== before) await this.app.vault.modify(hitFile, merged.text);
+      try { if (url) this.rememberNote(url, hit); } catch (e) { /* ignore */ }
       return { file: hitFile, path: hit, mode: merged.mode === "insert" ? "inserted" : "updated" };
     }
     await ensureFolder(this.app, targetDir);
     const path = uniquePath(this.app, targetDir, slug(meta.title));
     const file = await this.app.vault.create(path, md);
+    try { if (url) this.rememberNote(url, path); } catch (e) { /* ignore */ }
     return { file, path, mode: "created" };
   }
 
@@ -9044,7 +9091,8 @@ class VideoNoteStudio extends Plugin {
 
     // ③ 去重：同一链接已有笔记就直接打开，不再生成第二份。
     // 批量任务（B站收藏夹按目录落盘）有自己的去重与目标目录，保持原行为不动。
-    const dedupeOk = !(opts && (opts.folder || opts.from));
+    // 显式 dedupe 优先（收藏批量也用它做「同一视频只有一篇笔记」）；否则批量任务保持原来的每次新建
+    const dedupeOk = opts && opts.dedupe === true ? true : !(opts && (opts.folder || opts.from));
     if (dedupeOk && !opts.force) {
       const hit = this.lookupNote(link.url || url);
       const hitFile = hit ? this.app.vault.getAbstractFileByPath(hit) : null;
@@ -9893,7 +9941,8 @@ const SUBSYS_TOOLS = {
   frameHash, frameHashDistance, brightMaskXor, fmtTime, slug, splitSummary,
   isRealPlayUrl, douyinTitleFromDesc, ASR_BRIDGE_B64, LIVE_PROCS, cp,
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
-  PLAY_CACHE_SOFT,
+  // vnsNotice 必须在注入清单里：visual/asr 是独立模块，拿不到入口作用域的函数
+  vnsNotice, asrErrorText, PLAY_CACHE_SOFT,
 };
 Object.assign(VideoNoteStudio.prototype,
   require("./asr.js")(SUBSYS_TOOLS),
@@ -9910,11 +9959,11 @@ module.exports.__internals = {
   pickRelevantTranscript, cleanSubtitleLine, mergeLines, fmtTime, slug, headingOf,
   fitGlossary, correctTranscriptTerms, glossaryTerms,
   douyinIdFromText, splitNoteFile, mergeNoteFrontmatter,
-  parseVtt,
+  parseVtt, epubChapterTitle,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
   noteMaxTokens, noteTemperature, budgetMaterial, materialBlocks, scoreMaterialBlock, collapseRepeats,
-  noticeHead, isOcrImageName, favCapHint,
+  noticeHead, isOcrImageName, favCapHint, favCountLabel, asrErrorText,
   // 分集标识 / 笔记原地更新 / Canvas 复用（src/modules/12-note-merge.js）
   linkCacheKey, subtitleFileName, pageScopedTitle, frontmatterEnd,
   wrapAutoBlock, autoRegionOf, mergeAutoRegion, stripAutoRegion, isPluginCanvasNode, mergeCanvas,

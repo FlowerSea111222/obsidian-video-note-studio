@@ -256,7 +256,7 @@ class DouyinFavGalleryModal extends Modal {
       this.ready = true;
       if (this.picked) {
         if (this.items.length) {
-          this.setStatus(`已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}（刷新中）｜勾选后点「生成笔记」`);
+          this.setStatus(`已载入 ${favCountLabel(this.items.length, this.total)}（刷新中）｜勾选后点「生成笔记」`);
         }
         if (!this.items.length || (this.hasMore && Date.now() - (this.cachedAt || 0) > 5 * 60 * 1000)) await this.loadPage();
       } else {
@@ -392,7 +392,7 @@ class DouyinFavGalleryModal extends Modal {
         const cur = (this.statusEl && this.statusEl.textContent) || "";
         if (/正在连接抖音|已连上抖音/.test(cur)) {
           this.setStatus(this.picked
-            ? `已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜收藏夹 ${list.length} 个｜勾选后点「生成笔记」`
+            ? `已载入 ${favCountLabel(this.items.length, this.total)}｜收藏夹 ${list.length} 个｜勾选后点「生成笔记」`
             : `收藏夹 ${list.length} 个｜正在载入…`);
         }
       }
@@ -465,7 +465,7 @@ class DouyinFavGalleryModal extends Modal {
       this.hasMore = true;
     }
     this.setStatus(this.items.length
-      ? `已显示 ${this.items.length} 条缓存${this.total ? ` / 共 ${this.total} 条` : ""}，正在刷新…`
+      ? `已显示 ${this.items.length} 条缓存，正在刷新…`
       : `正在读取「${this.sourceName}」…`);
     await this.loadPage();
   }
@@ -581,7 +581,7 @@ class DouyinFavGalleryModal extends Modal {
       if (inFolder && via === "tap" && this.total && this.items.length < this.total) this.hasMore = true;
       // 页面兜底只能抓到已渲染的那一屏（通常 ≤60 条），和夹总数对不上时如实说明
       const capHint = favCapHint(inFolder, via, this.total, this.items.length);
-      this.setStatus(`${inFolder ? `「${this.sourceName}」` : ""}已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}｜勾选后点「生成笔记」${capHint}`);
+      this.setStatus(`${inFolder ? `「${this.sourceName}」` : ""}已载入 ${favCountLabel(this.items.length, this.total)}｜勾选后点「生成笔记」${capHint}`);
       this.renderGrid();
       // 落缓存：下次打开这个窗口直接铺出来。tap 结果也落盘——v0.9.15 起每条响应都按
       // collects_id 校验过归属，串夹风险已消除；不落盘就会让同一个夹每次打开都重走最慢路径。
@@ -609,7 +609,7 @@ class DouyinFavGalleryModal extends Modal {
           for (const it of fresh2) { this.byId.set(it.id, it); this.items.push(it); }
           this.cursor = Number(res2.cursor) || 0;
           this.hasMore = !!res2.hasMore;
-          this.setStatus(`「${this.sourceName}」已载入 ${this.items.length} 条${this.total ? ` / 共 ${this.total} 条` : ""}（自动翻页中…）｜勾选后点「生成笔记」`);
+          this.setStatus(`「${this.sourceName}」已载入 ${favCountLabel(this.items.length, this.total)}（自动翻页中…）｜勾选后点「生成笔记」`);
           this.renderGrid();
           const keepAuto = Math.min(this.items.length, 100);
           this.plugin.putFavCache({
@@ -721,23 +721,14 @@ class DouyinFavGalleryModal extends Modal {
       thumb.setAttribute("aria-label", `播放：${this.plugin.favTitle(item) || item.id}`);
       thumb.onclick = preview;
       thumb.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); preview(); } };
+      // 只挂本地缓存封面（CSP 只放行 img-src app: data:）；没有就先给空 <img>，
+      // prefetchCovers() 落盘后原地补 src，不要在这里标 broken
       const localCover = this.plugin.coverLocalPath(item.id);
-      const src = localCover ? this.app.vault.adapter.getResourcePath(localCover) : this.coverFor(item);
-      if (src) {
-        const img = thumb.createEl("img", { attr: { loading: "lazy", src: src, alt: "" } });
-        let triedRemote = false;
-        img.onerror = () => {
-          if (localCover && !triedRemote) {
-            const remote = this.coverFor(item);
-            if (remote) { triedRemote = true; img.src = remote; return; }
-          }
-          img.remove(); thumb.addClass("is-broken");
-        };
-        if (!localCover && this.plugin.settings.favCoverCache !== false) {
-          this.plugin._coverImgs.set(String(item.id), img);   // 落盘后原地换成本地图
-        }
-      } else {
-        thumb.addClass("is-broken");
+      const src = localCover ? this.app.vault.adapter.getResourcePath(localCover) : "";
+      const img = thumb.createEl("img", { attr: { loading: "lazy", src: src, alt: "" } });
+      img.onerror = () => { try { img.remove(); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
+      if (!localCover && this.plugin.settings.favCoverCache !== false) {
+        this.plugin._coverImgs.set(String(item.id), img);   // 落盘后原地换成本地图
       }
       if (item.dur) thumb.createSpan({ cls: "vns-fav-dur", text: fmtTime(item.dur) });
       if (item.type === "image") thumb.createSpan({ cls: "vns-fav-tagtype", text: "图文" });
@@ -771,6 +762,11 @@ class DouyinFavGalleryModal extends Modal {
       const one = acts.createEl("button", { cls: "is-accent", text: done ? "打开笔记" : "生成" });
       if (done) one.onclick = () => this.app.workspace.openLinkText(done, "", false);
       else one.onclick = () => this.generateOne(item, one);
+      if (done) {
+        // 已经生成过：给一个显式的「重新生成」——原地替换自动区段，手写内容保留
+        const again = acts.createEl("button", { cls: "is-ghost", text: "重新生成" });
+        again.onclick = () => this.generateOne(item, again, { force: true });
+      }
       const openLink = acts.createEl("button", { cls: "is-ghost", text: "打开" });
       openLink.onclick = () => this.plugin.playVideoUrl(`https://www.douyin.com/video/${item.id}`);
     }
@@ -801,7 +797,7 @@ class DouyinFavGalleryModal extends Modal {
   }
 
   /* ---------- 生成 ---------- */
-  async generateOne(item, btn) {
+  async generateOne(item, btn, opts) {
     if (this.busy) return;
     if ((this.plugin.settings.autoSummarize || this.plugin.settings.deepNotes) && !this.plugin.hasLlm()) {
       if (!(await this.plugin.ensureModel())) return;
@@ -819,6 +815,7 @@ class DouyinFavGalleryModal extends Modal {
         transcribe: this.mode === "heavy",
         subFolder: this.source ? (this.sourceName || "") : "",
         smart: true,   // 单条生成：转录拿不到东西时允许改走画面笔记
+        force: !!(opts && opts.force),   // 「重新生成」：原地更新，手写内容保留
       });
       this.index[item.id] = path;
       await this.plugin.saveFavIndex(this.index);

@@ -1505,6 +1505,35 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] R37 已有笔记时按钮变「重新生成笔记」",
     /updateNoteBtn\(\) \{/.test(src) && /重新生成笔记/.test(src));
 
+  /* ---------------- R39 子系统模块的依赖注入（1.9.3 回归） ---------------- */
+  // visual.js / asr.js 是独立模块（require 后传入 h），拿不到入口作用域的函数；
+  // 少注入一个 vnsNotice，读画面文字 / 字幕转写就会在运行时 ReferenceError。
+  {
+    // visual.js / asr.js 不在 src/modules 里（是 require 进来的独立模块），要单独读文件
+    const subMods = ["src/visual.js", "src/asr.js"].map((f) => fs.readFileSync(path.join(ROOT, f), "utf8"));
+    ok("[契约·结构] R39 子模块用到的 vnsNotice 已注入 SUBSYS_TOOLS",
+      /const SUBSYS_TOOLS = \{[\s\S]*?\bvnsNotice\b/.test(src)
+      && subMods.every((t) => /const \{[\s\S]*?\bvnsNotice[\s\S]*?\} = h;/.test(t)));
+  }
+
+  /* ---------------- R40 收藏墙计数文案（1.9.4） ---------------- */
+  ok("[契约·结构] R40 收藏墙计数统一走 favCountLabel（不再手拼「共 N 条」）",
+    /function favCountLabel\(count, total\)/.test(src)
+    && (src.match(/favCountLabel\(this\.items\.length, this\.total\)/g) || []).length >= 5
+    && !/\$\{this\.items\.length\} 条\$\{this\.total/.test(src));
+
+  /* ---------------- R41 收藏笔记：标记 + 去重 + 原地更新（1.9.4） ---------------- */
+  ok("[契约·结构] R41 收藏笔记正文也包自动区段标记",
+    /buildFavNote\(item, extra\) \{/.test(src)
+    && /return fm\.join\("\\n"\) \+ wrapAutoBlock\(body\.join\("\\n"\)\) \+ "\\n";/.test(src));
+  ok("[契约·结构] R41 收藏批量走统一写入口（dedupe + force）",
+    /const written = await this\.writeAutoNote\(/.test(src)
+    && /dedupe: true, force: !!\(opts && opts\.force\)/.test(src)
+    && /dedupe: true,                       \/\/ 同一个视频只留一篇笔记/.test(src));
+  ok("[契约·结构] R41 收藏卡片有「重新生成」（已生成时才出现）",
+    (src.match(/重新生成/g) || []).length >= 2
+    && /this\.generateOne\(item, again, \{ force: true \}\)/.test(src)
+    && /this\.makeNote\(item, againBtn, true\)/.test(src));
   /* ---------------- 断言分类守卫 ---------------- */
   {
     const names = [...src.matchAll(/ok\("([^"]*)"/g)].map((m) => m[1]);

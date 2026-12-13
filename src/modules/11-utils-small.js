@@ -347,3 +347,37 @@ function killAllProcs() {
   for (const p of LIVE_PROCS) { try { p.kill(); } catch (e) { /* ignore */ } }
   LIVE_PROCS.clear();
 }
+
+/**
+ * 收藏墙的计数文案：`20 条` / `20 / 共 47 条`。
+ * `total` 来自接口（或缓存元数据），可能小于已经显示的条数（缓存跨收藏夹、接口分页口径不同），
+ * 倒挂时一律按「已知条数」算，绝不出现「已显示 3 条缓存 / 共 2 条」这种自相矛盾的文案。
+ */
+function favCountLabel(count, total) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  const t = Math.max(Math.floor(Number(total) || 0), n);
+  return t > n ? `${n} / 共 ${t} 条` : `${n} 条`;
+}
+
+/**
+ * 从 asr_bridge 的输出里挑出「用户能看懂的那一句」。
+ * 原始 lastAsrError 会把整段 stderr 塞进来（CUDA DLL 路径、$ GET 命令行、[asr] 日志），
+ * 800 多字里真正的错误只有最后一行——比如「Fresh cookies ... are needed」。
+ */
+function asrErrorText(raw) {
+  const text = String(raw || "");
+  if (!text.trim()) return "";
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const noise = (l) => /^\[asr\]/i.test(l)
+    || /^\$/.test(l)
+    || /^(GET|POST)\s+https?:/i.test(l)
+    || /cublas|cudnn|cuda_nvrtc|site-packages|\.dll\b/i.test(l);
+  const keep = lines.filter((l) => !noise(l));
+  // 整段都是日志（没有一句人话）时别把日志当错误原样回显，直接给兜底文案
+  if (!keep.length) return "本地转录失败（详情见诊断日志）";
+  let pick = keep[keep.length - 1];
+  pick = pick.replace(/^\[error\]\s*/i, "").replace(/^ERROR:\s*/i, "").replace(/^(https?:\/\/\S+):\s*/, (m, u) => (/\.(com|cn|net)\//.test(u) ? "" : m));
+  pick = pick.replace(/\s+/g, " ").trim();
+  if (!pick) return "本地转录失败（详情见诊断日志）";
+  return pick.length > 160 ? pick.slice(0, 160) + "…" : pick;
+}

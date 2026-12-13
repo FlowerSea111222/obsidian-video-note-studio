@@ -7,7 +7,7 @@ module.exports = function build(h) {
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
-    ensureFolder, uniquePath, normalizePath, Notice, splitSummary, douyinTitleFromDesc, VideoPlayerView
+    ensureFolder, uniquePath, normalizePath, Notice, vnsNotice, asrErrorText, splitSummary, douyinTitleFromDesc, VideoPlayerView
   } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
@@ -323,7 +323,7 @@ module.exports = function build(h) {
         console.debug("[vns] 直链重解析失败", e && e.message);
       }
     }
-    this.settings.lastAsrError = lastErr;
+    this.settings.lastAsrError = asrErrorText(lastErr) || lastErr;
     await this.saveSettings();
     // quiet：自动挑路时由调用方决定下一步（改走画面/字幕），这里不要先弹一条红字吓人
     if (!quiet) vnsNotice(`本地转录失败：${lastErr}`, 10000);

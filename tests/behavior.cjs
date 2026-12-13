@@ -680,6 +680,56 @@ itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更�
   assert.ok(files.get(backup).includes("- 第一版"), "备份里应是旧版本");
 });
 
+it("favCountLabel：计数文案不倒挂，总数缺失/偏小时只报已知条数", () => {
+  const f = has("favCountLabel");
+  // 正常：已知比总数少 → 显示比例
+  assert.strictEqual(f(20, 47), "20 / 共 47 条");
+  // 倒挂：缓存条数比接口总数多（跨收藏夹缓存 / 口径不同）→ 不能出现「共 2 条」
+  assert.strictEqual(f(3, 2), "3 条");
+  assert.strictEqual(f(20, 0), "20 条");
+  assert.strictEqual(f(0, 0), "0 条");
+  // 还没加载但已知总数：显示「0 / 共 12 条」（这是有信息量的，0 条会让人以为收藏夹是空的）
+  assert.strictEqual(f(0, 12), "0 / 共 12 条");
+  // 非法值
+  assert.strictEqual(f(undefined, undefined), "0 条");
+  assert.strictEqual(f("7", "9"), "7 / 共 9 条");
+  assert.strictEqual(f(5, 5), "5 条");
+  assert.strictEqual(f(-3, -1), "0 条");
+});
+
+it("epubChapterTitle：h1-h3 > title > 正文首行，文件名只当兜底", () => {
+  const f = has("epubChapterTitle");
+  // h1 优先（带标签、实体、空白）
+  assert.strictEqual(f("<html><body><h1>第一章 &amp; 起点</h1><p>x</p></body></html>"), "第一章 & 起点");
+  // h1 缺失时用 <title>
+  assert.strictEqual(f("<html><head><title>第二章 取舍</title></head><body><p>x</p></body></html>"), "第二章 取舍");
+  // h2 / h3 也认
+  assert.strictEqual(f("<h2>小节 A</h2>"), "小节 A");
+  assert.strictEqual(f("<h3>小节 B</h3>"), "小节 B");
+  // 都没有 → 空串（调用方回退正文首行 / 文件名）
+  assert.strictEqual(f("<p>只有正文</p>"), "");
+  assert.strictEqual(f(""), "");
+  assert.strictEqual(f(null), "");
+});
+
+it("asrErrorText：从 bridge 日志里只挑出人话那一句", () => {
+  const f = has("asrErrorText");
+  const sample = [
+    "python → \\Local\\Programs\\Python\\Python312\\Lib\\site-packages\\nvidia\\cublas\\bin; C:\\Users\\x\\site-packages\\nvidia\\cudnn\\bin",
+    "$ GET https://v11-weba.douyinvod.com/abc/video",
+    "[asr] 直链下载失败，回退 yt-dlp：HTTP Error 403: Forbidden",
+    "$ C:\\Python312\\Scripts\\yt-dlp.exe -f bestaudio https://www.douyin.com/video/123",
+    "[error] 音频下载失败: ERROR: [Douyin] 123: Fresh cookies (not necessarily logged in) are needed",
+  ].join("\r\n");
+  assert.strictEqual(f(sample), "音频下载失败: ERROR: [Douyin] 123: Fresh cookies (not necessarily logged in) are needed");
+  // 纯日志 → 兜底文案
+  assert.strictEqual(f("[asr] x\n$ GET https://a.com/b"), "本地转录失败（详情见诊断日志）");
+  assert.strictEqual(f(""), "");
+  assert.strictEqual(f(null), "");
+  // 超长截断
+  assert.ok(f("[error] " + "字".repeat(400)).length <= 161);
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {
