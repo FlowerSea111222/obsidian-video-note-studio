@@ -1258,3 +1258,10 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
   3. `package.json` 的 `test` 加一条 `check-mixin.cjs douyin-page.js`。
 - 坑：`tools/extract-mixin.cjs` 的目标路径是相对 `src/` 的，写 `src/douyin-page.js` 会变成 `src/src/…`；直接写 `douyin-page.js`。
 - 测试：**360 + 33 + 7 + 15**（新增 5 条契约 + 3 条真实行为：`noticeHead` / `isOcrImageName` / `favCapHint`）。
+
+## 44. CI 抓到的 mixin 缺口（1.9.2）
+
+- 现象：1.9.1 push 后 GitHub Actions 的 `Run tests` 失败，日志最后是 `❌ 用到但没传进 toolbox（1个）: PLAY_CACHE_SOFT`，出错步骤是 `node tools/check-mixin.cjs douyin-page.js`。
+- 原因：`renderNotePlayer` 原来在 `src/main.js` 里直接引用模块级常量 `PLAY_CACHE_SOFT`，抽到 `src/douyin-page.js` 后它只能从 toolbox 拿；我本地只跑了 `npm test` 并用 `grep` 过滤输出，**没有检查退出码**，所以红着就发布了。
+- 修法：`src/douyin-page.js` 的工厂参数解构补 `PLAY_CACHE_SOFT`，`SUBSYS_TOOLS` 里也补一项。
+- 教训：`npm test | grep ...` 永远拿不到真实退出码；发布前要么看 `echo $?`，要么直接看最后一行是否 `passed / 0 failed` 且无 `❌`。

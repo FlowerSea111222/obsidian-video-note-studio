@@ -7,13 +7,13 @@ module.exports = function build(h) {
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
-    ensureFolder, uniquePath, normalizePath, Notice,
+    ensureFolder, uniquePath, normalizePath, Notice, PLAY_CACHE_SOFT,
   } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
   void brightMaskXor; void fmtTime; void slug; void ASR_BRIDGE_B64; void LIVE_PROCS; void cp;
   void nodeFs; void nodePath; void nodeOs; void ensureFolder; void uniquePath; void normalizePath;
-  void Notice; void chat; void runProcess;
+  void Notice; void chat; void runProcess; void PLAY_CACHE_SOFT;
   return {
   /** 笔记正文里的播放器：现取直链 + 原生 <video> 播放（干净的播放界面，不会过期） */
   async renderNotePlayer(src, el) {

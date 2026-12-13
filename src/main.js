@@ -9651,6 +9651,7 @@ const SUBSYS_TOOLS = {
   frameHash, frameHashDistance, brightMaskXor, fmtTime, slug, splitSummary,
   isRealPlayUrl, douyinTitleFromDesc, ASR_BRIDGE_B64, LIVE_PROCS, cp,
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
+  PLAY_CACHE_SOFT,
 };
 Object.assign(VideoNoteStudio.prototype,
   require("./asr.js")(SUBSYS_TOOLS),
