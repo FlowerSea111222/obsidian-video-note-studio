@@ -150,32 +150,13 @@ class VideoPlayerView extends ItemView {
     // 兼容旧笔记：面板数据不存在时，从笔记里解析
     if (!data && noteFile) {
       const md = await this.app.vault.read(noteFile);
-      const pick = (name) => {
-        const re = new RegExp(`##\\s*${name}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`);
-        const m = md.match(re);
-        return m ? m[1].trim() : "";
-      };
-      const overview = pick("概要");
-      const rows = (text) => {
-        const out = [];
-        for (const line of String(text || "").split(/\r?\n/)) {
-          const m = line.match(/^\s*>?\s*[-*+]\s*\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*(.*)$/);
-          if (!m) continue;
-          const p = m[1].split(":").map((x) => parseInt(x, 10));
-          if (p.some((x) => !Number.isFinite(x))) continue;
-          const sec = p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
-          const txt = m[2].replace(/^\([^)]*\)\s*/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*/g, "").trim();
-          if (txt) out.push([sec, txt]);
-        }
-        return out;
-      };
-      let transcript = rows(pick("时间戳"));
-      // 抖音收藏笔记：逐字稿写在 callout 里；没有逐字稿时用要点里的时间戳
-      if (!transcript.length) transcript = rows(md.split(/\r?\n/).filter((l) => /^\s*>/.test(l)).join("\n"));
-      if (!transcript.length) transcript = rows(pick("要点"));
+      // 解析逻辑抽到 panelDataFromNote（可单测），这里只做兜底编排
+      const parsed = panelDataFromNote(md);
+      const overview = parsed.overview;
+      let transcript = parsed.transcript;
       // 只有旧笔记才有「## 章节」；新笔记的层级信息在「## 要点」里，而 要点 上面已经当时间戳读了，
       // 再拿来当章节就会在面板里出现两遍同样的行
-      const outline = rows(pick("章节"));
+      const outline = parsed.outline;
       if (overview || transcript.length || outline.length) data = { overview, outline, transcript };
     }
     // 旧面板数据里没有章节大纲：从笔记正文的「## 章节」补一份

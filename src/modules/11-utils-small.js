@@ -381,3 +381,64 @@ function asrErrorText(raw) {
   if (!pick) return "本地转录失败（详情见诊断日志）";
   return pick.length > 160 ? pick.slice(0, 160) + "…" : pick;
 }
+
+/**
+ * 收藏卡片墙的筛选/排序（从 50-gallery 的 visibleItems 抽出来，行为逐字未变）。
+ * opts: { query, filter, sort, index }，index 是「已生成笔记」的 id→路径表。
+ */
+function filterFavItems(items, opts) {
+  const o = opts || {};
+  const query = String(o.query || "").trim().toLowerCase();
+  const filter = String(o.filter || "");
+  const sort = String(o.sort || "default");
+  const done = o.index || {};
+  let list = (items || []).slice();
+  if (query) {
+    list = list.filter((it) => `${it.desc || ""} ${it.author || ""}`.toLowerCase().includes(query));
+  }
+  if (filter === "new") list = list.filter((it) => !done[it.id]);
+  if (filter === "done") list = list.filter((it) => !!done[it.id]);
+  if (filter === "video") list = list.filter((it) => it.type !== "image");
+  if (filter === "image") list = list.filter((it) => it.type === "image");
+  if (sort === "digg") list.sort((a, b) => (b.digg || 0) - (a.digg || 0));
+  if (sort === "dur") list.sort((a, b) => (b.dur || 0) - (a.dur || 0));
+  return list;
+}
+
+/** 从笔记正文里取某个 \"## 小节\" 的内容（旧笔记没有 panels 缓存时用） */
+function pickNoteSection(md, name) {
+  const re = new RegExp("##\\s*" + name + "\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)");
+  const m = String(md || "").match(re);
+  return m ? m[1].trim() : "";
+}
+
+/** 把「- [01:23] 文案」「> [01:23] 文案」这类行解析成 [秒, 文本] */
+function parseStampRows(text) {
+  const out = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const m = line.match(/^\s*>?\s*[-*+]\s*\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*(.*)$/);
+    if (!m) continue;
+    const p = m[1].split(":").map((x) => parseInt(x, 10));
+    if (p.some((x) => !Number.isFinite(x))) continue;
+    const sec = p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+    const txt = m[2].replace(/^\([^)]*\)\s*/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*/g, "").trim();
+    if (txt) out.push([sec, txt]);
+  }
+  return out;
+}
+
+/**
+ * 旧笔记兜底：没有 .vns/panels 缓存时，从笔记正文里还原面板要用的三段
+ * （概要 / 时间戳（优先「## 时间戳」→ 引用块 → 「## 要点」）/ 章节大纲）。
+ */
+function panelDataFromNote(md) {
+  const text = String(md || "");
+  const overview = pickNoteSection(text, "概要");
+  let transcript = parseStampRows(pickNoteSection(text, "时间戳"));
+  if (!transcript.length) {
+    transcript = parseStampRows(text.split(/\r?\n/).filter((l) => /^\s*>/.test(l)).join("\n"));
+  }
+  if (!transcript.length) transcript = parseStampRows(pickNoteSection(text, "要点"));
+  const outline = parseStampRows(pickNoteSection(text, "章节"));
+  return { overview, transcript, outline };
+}

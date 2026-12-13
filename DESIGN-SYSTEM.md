@@ -1946,3 +1946,13 @@ class MyModal extends Modal {
 - 比例：行为 69 → 88，契约 372 → 370。**没有为了凑比例删有效断言**——删掉的 5 条都是「同一事实已被行为测试真跑覆盖」的存在性/取值正则，保留的是 wiring 与结构性约束。
 - 守卫：tests/smoke.cjs 断言「行为测试 ≥ 85 条」，防止回退。
 - 判定标准补一条：**源码正则只守「接线与不可运行时断言的结构」，凡是能真调用的（纯函数、假 vault 可覆盖的类方法）必须进 behavior.cjs**。
+
+### 第十三轮补充二（1.9.7：视图层纯逻辑抽取）
+
+用户要求「继续做视图层可测化，但不要动已经调好的 UI」。做法：**只把纯逻辑从视图方法里搬出来，DOM 结构与文案一行不动**。
+
+- `50-gallery.visibleItems()` → `filterFavItems(items, { query, filter, sort, index })`：搜索、已生成/未生成、视频/图文、点赞/时长排序，逐字搬运；视图方法只剩一行调用。
+- `70-player-favs.loadSummaryPanel()` 的旧笔记兜底解析 → `pickNoteSection` / `parseStampRows` / `panelDataFromNote`：保留原有优先级（`## 时间戳` → 引用块逐字稿 → `## 要点`），章节仍单独给。
+- 契约迁移：`favCategoryDir`、`parseVtt`、`douyinTitleFromDesc` 的真调用已在 behavior，删除 6 条重复契约断言；补 `biliQualityLabel`。
+- 验证方式：全量测试 + 真机冒烟（设置页 5 分区、收藏墙能开、PDF 引擎、无异常）；**用户可见的 UI 未变**。
+- 经验：抽视图逻辑时先确认「测试能否覆盖原语义」（例：callout 里的时间戳行必须带列表符号，`> - [mm:ss] x`，裸 `> [mm:ss] x` 本来就不被解析）。

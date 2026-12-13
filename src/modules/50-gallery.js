@@ -674,17 +674,8 @@ class DouyinFavGalleryModal extends Modal {
   }
 
   visibleItems() {
-    let list = this.items.slice();
-    if (this.query) {
-      list = list.filter((it) => `${it.desc || ""} ${it.author || ""}`.toLowerCase().includes(this.query));
-    }
-    if (this.filter === "new") list = list.filter((it) => !this.index[it.id]);
-    if (this.filter === "done") list = list.filter((it) => !!this.index[it.id]);
-    if (this.filter === "video") list = list.filter((it) => it.type !== "image");
-    if (this.filter === "image") list = list.filter((it) => it.type === "image");
-    if (this.sort === "digg") list.sort((a, b) => (b.digg || 0) - (a.digg || 0));
-    if (this.sort === "dur") list.sort((a, b) => (b.dur || 0) - (a.dur || 0));
-    return list;
+    // 逻辑抽到 filterFavItems（可单测），这里只把视图状态传进去，行为逐字未变
+    return filterFavItems(this.items, { query: this.query, filter: this.filter, sort: this.sort, index: this.index });
   }
 
   renderGrid() {

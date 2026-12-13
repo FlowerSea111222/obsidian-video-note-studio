@@ -1050,6 +1050,87 @@ it("hasLlm / douyinCookieInfo：模型可用性与 Cookie 描述", () => {
 });
 
 
+it("filterFavItems：搜索/筛选/排序与视图原逻辑一致", () => {
+  const f = has("filterFavItems");
+  const items = [
+    { id: "a", desc: "量化策略 入门", author: "李工", type: "video", digg: 10, dur: 60 },
+    { id: "b", desc: "前端 CSS 技巧", author: "王工", type: "image", digg: 99, dur: 5 },
+    { id: "c", desc: "深度学习 论文", author: "李工", type: "video", digg: 50, dur: 600 },
+  ];
+  const index = { c: "Clippings/c.md" };
+  const ids = (arr) => arr.map((x) => x.id).join(",");
+  // 无查询/无筛选：原顺序
+  assert.strictEqual(ids(f(items, {})), "a,b,c");
+  // 搜索命中简介或作者（大小写不敏感）
+  assert.strictEqual(ids(f(items, { query: "李工" })), "a,c");
+  assert.strictEqual(ids(f(items, { query: "css" })), "b");
+  assert.strictEqual(ids(f(items, { query: "不存在" })), "");
+  // 已生成 / 未生成
+  assert.strictEqual(ids(f(items, { filter: "done", index })), "c");
+  assert.strictEqual(ids(f(items, { filter: "new", index })), "a,b");
+  // 视频 / 图文
+  assert.strictEqual(ids(f(items, { filter: "video" })), "a,c");
+  assert.strictEqual(ids(f(items, { filter: "image" })), "b");
+  // 排序
+  assert.strictEqual(ids(f(items, { sort: "digg" })), "b,c,a");
+  assert.strictEqual(ids(f(items, { sort: "dur" })), "c,a,b");
+  // 不改原数组
+  assert.strictEqual(ids(items), "a,b,c");
+  eq(f(null, {}), []);
+});
+
+it("pickNoteSection / parseStampRows：从旧笔记里还原时间戳行", () => {
+  const pick = has("pickNoteSection");
+  const rows = has("parseStampRows");
+  const md = [
+    "# 标题", "## 概要", "一句话概要", "", "## 时间戳", "- [00:35] 甲", "- [01:15] [乙](obsidian://x)", "## 要点", "- [02:00] 丙",
+  ].join("\n");
+  assert.strictEqual(pick(md, "概要"), "一句话概要");
+  assert.strictEqual(pick(md, "时间戳").indexOf("- [00:35] 甲"), 0);
+  assert.strictEqual(pick(md, "不存在"), "");
+  eq(rows("- [00:35] 甲\n- [01:15] 乙"), [[35, "甲"], [75, "乙"]]);
+  // 引用块里的时间戳（抖音收藏笔记的逐字稿）
+  eq(rows("> - [00:10] 引用行"), [[10, "引用行"]]);
+  // 链接被剥成文字、**粗体**去掉、括号前缀去掉
+  eq(rows("- [00:05] (补) [点我](https://x) **重点**"), [[5, "点我 重点"]]);
+  // 非时间戳行直接忽略
+  eq(rows("普通段落\n- 没有时间的列表"), []);
+});
+
+it("panelDataFromNote：优先「时间戳」→ 引用块 → 「要点」，章节单独给", () => {
+  const f = has("panelDataFromNote");
+  const md1 = ["## 概要", "总览", "## 时间戳", "- [00:10] 甲"].join("\n");
+  eq(f(md1).transcript, [[10, "甲"]]);
+  eq(f(md1).overview, "总览");
+  // 没有「## 时间戳」但有引用块（逐字稿 callout）
+  const md2 = "## 概要\n总览\n\n> - [00:20] 引用里的字幕\n";
+  eq(f(md2).transcript, [[20, "引用里的字幕"]]);
+  // 只有「## 要点」时用要点里的时间戳
+  const md3 = "## 要点\n- [00:30] 要点时间戳\n";
+  eq(f(md3).transcript, [[30, "要点时间戳"]]);
+  // 章节大纲单独解析
+  const md4 = "## 章节\n- [01:00] 第一章\n";
+  eq(f(md4).outline, [[60, "第一章"]]);
+  // 空笔记
+  eq(f(""), { overview: "", transcript: [], outline: [] });
+});
+
+it("douyinTitleFromDesc：跳过链接行、去话题，太短/全是链接返回空", () => {
+  const f = has("douyinTitleFromDesc");
+  const title = f("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion");
+  assert.strictEqual(title, "用 VS Code 加任意 Agent 做剪辑");
+  assert.strictEqual(f("https://a.b/c\n短"), "");
+  assert.strictEqual(f(""), "");
+  assert.ok(f("这是一个足够长的标题用来测试 #话题").indexOf("#") < 0);
+});
+
+it("biliQualityLabel：常见 qn 有中文名，未知值有兜底", () => {
+  const f = has("biliQualityLabel");
+  assert.ok(/1080/.test(f(80)), f(80));
+  assert.ok(/720/.test(f(64)), f(64));
+  assert.ok(f(9999).length > 0);
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {

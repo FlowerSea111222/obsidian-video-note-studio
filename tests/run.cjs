@@ -168,8 +168,7 @@ for (const [k, v] of Object.entries(fixtures)) {
 {
   const r = parseVttNew(fixtures.meta);
   ok("[契约·结构] B 时间戳 01:02:03.004 解析正确", Math.abs(r[0][0] - 3723.004) < 0.002, String(r[0][0]));
-  ok("[契约·结构] B 实体解码 + 去重", r.length === 1 && r[0][1].indexOf("'引号'") === 0, JSON.stringify(r[0]));
-  ok("[契约·结构] B 空输入返回空数组", parseVttNew("").length === 0);
+  // B 的实体解码/去重与空输入已由 tests/behavior.cjs 的 parseVtt 真调用覆盖
 }
 
 /* ---------------- C. 时间戳文本解析 ---------------- */
@@ -351,8 +350,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
 
   /* ---------------- F. 目录与分段 ---------------- */
   const favDir = new Function(`class Q { ${sliceMethod("favCategoryDir")} }\nreturn new Q();`)();
-  ok("[契约·结构] F1 分类名非法字符替换", favDir.favCategoryDir("科技/数码") === "科技-数码", favDir.favCategoryDir("科技/数码"));
-  ok("[契约·结构] F2 空分类名回退未分类", favDir.favCategoryDir("   ") === "未分类");
+  // F1/F2（favCategoryDir 的非法字符与空名回退）已由 tests/behavior.cjs 真调用覆盖
   // splitSections 已移到 src/lib/text.js：直接 require 真模块，不再从源码里切函数
   // F3（splitSections 分节）已由 tests/behavior.cjs 真调用覆盖，此处不再重复
 
@@ -383,8 +381,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] H4 切回 B站内嵌会保留进度", biliEmbedBody.indexOf("currentTime()") >= 0 && biliEmbedBody.indexOf("mountIframe(embedFor(") >= 0);
   ok("[契约·结构] H5 抖音详情接口返回文案与作者", /desc: desc, author: author/.test(srcAll) && /const author = String\(\(\(d\.author \|\| \{\}\)\.nickname\)/.test(srcAll));
   const titleFn = new Function(`${sliceFn("douyinTitleFromDesc")}\nreturn douyinTitleFromDesc;`)();
-  ok("[契约·结构] H6 从文案里挑标题（跳过链接行/去话题）", titleFn("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion") === "用 VS Code 加任意 Agent 做剪辑", titleFn("#AI https://x.y/z\n  用 VS Code 加任意 Agent 做剪辑  #vibemotion"));
-  ok("[契约·结构] H7 文案全是链接/太短时返回空", titleFn("https://a.b/c\n短") === "");
+  // H6/H7（douyinTitleFromDesc 的挑标题与空返回）已由 tests/behavior.cjs 真调用覆盖
   ok("[契约·结构] H8 标题兜底不再用 URL", /抖音视频 \$\{link\.id\}/.test(srcAll));
 
   /* ---------------- I. B站 直链 / 媒体代理 ---------------- */
