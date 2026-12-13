@@ -926,7 +926,8 @@ display() {
       new Notice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);
     };
     // 使用习惯统计：原来塞在「笔记与目录」分区，和目录/播放器混在一起，挪到这里
-    sub("help", "使用习惯统计", "", { fold: true });
+    // 里面只有一个开关 + 一个按钮，不值得折叠（1.8.17 起直接平铺）
+    sub("help", "使用习惯统计", "");
     toggle("help", "记录使用习惯", "habitEnabled", "");
     const habitModel = s.magpieEnabled
       ? `${s.magpieModel || "auto/deepseek-v4.1-flash"}（magpie 路由）`
