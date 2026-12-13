@@ -746,28 +746,8 @@ display() {
     toggle("asr", "用本地 OCR 读画面文字", "localOcr",
       "字幕转写 + 读画面笔记都走它，0 token；关掉则这两条路都不通");
     text("asr", "读画面最多几帧", "visualOcrFrames", "按画面变化抽帧，6–60；越多覆盖越全、越慢", "24");
-    new Setting(sec("asr")).setName("本地 OCR 环境")
-      .setDesc("安装 OCR 依赖（约 60–80 MB）")
-      .addButton((b) => b.setButtonText("检测").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          this.plugin._localOcrOk = undefined;
-          const ok = await this.plugin.localOcrReady();
-          new Notice(ok ? "本地 OCR 可用：字幕转写与画面笔记都不花 token" : "本地 OCR 不可用：点旁边的「安装」后这两条路才能用", 10000);
-        } finally { b.setDisabled(false); }
-      }))
-      .addButton((b) => b.setButtonText("安装").setCta().onClick(async () => {
-        b.setDisabled(true);
-        const n = new Notice("正在安装 rapidocr-onnxruntime…（约 1 分钟）", 0);
-        try {
-          await this.plugin.installOcrDeps();
-          this.plugin._localOcrOk = undefined;
-          const ok = await this.plugin.localOcrReady();
-          new Notice(ok ? "装好了：字幕转写改用本地 OCR，不花 token" : "装完了但导入失败，看控制台日志", 10000);
-        } catch (e) {
-          new Notice(`安装失败：${(e && e.message) || e}`, 12000);
-        } finally { try { n.hide(); } catch (e) { /* ignore */ } b.setDisabled(false); }
-      }));
+    // 「本地 OCR 环境」原来单独占一行，现在并进上面「环境体检与安装」面板的「本地 OCR（rapidocr）」行：
+    // 检测/安装和 Python、faster-whisper、yt-dlp 放在一起，用户在一处看全部依赖状态
     new Setting(sec("asr")).setName("测试本地转录").setDesc("检查 Python 与转录依赖")
       .addButton((b) => b.setButtonText("运行测试").onClick(async () => {
         b.setDisabled(true);

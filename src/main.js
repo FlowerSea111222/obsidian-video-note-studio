@@ -3393,6 +3393,13 @@ class VideoNoteStudio extends Plugin {
     push("opencc", "opencc（简繁统一）", !!(st && st.opencc),
       st ? depText(st.opencc) : "未检测", { desc: "简繁统一（Python 包）", action: "installDeps" });
 
+    // 2b) 本地 OCR（rapidocr）：画面文字与字幕 OCR 都走它，0 token
+    let ocrOk = false;
+    try { ocrOk = await this.localOcrReady(); } catch (e) { ocrOk = false; }
+    push("localocr", "本地 OCR（rapidocr）", ocrOk,
+      ocrOk ? "已安装：画面文字与字幕 OCR 都走本地，0 token" : "未安装：字幕 OCR 与画面文字两条路都用不了（约 60–80 MB）",
+      { desc: "画面文字 / 字幕 OCR，0 token" });
+
     // 3) Whisper 语音模型
     const model = String(this.settings.asrModel || "small").trim() || "small";
     const hasModel = this.localModelDirReady(model) || this.hfCachedModel(model);

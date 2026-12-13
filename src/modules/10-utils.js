@@ -642,6 +642,16 @@ function renderEnvPanel(plugin, host, foldContent) {
           await rerender();
         });
       }
+      if (row.id === "localocr" && (!row.ok || failed)) {
+        mkAct("安装", true, async () => {
+          const n = new Notice("正在安装 rapidocr-onnxruntime…（约 1 分钟）", 0);
+          try {
+            await plugin.installOcrDeps();
+            plugin._localOcrOk = undefined;
+          } finally { try { n.hide(); } catch (e) { /* ignore */ } }
+          await rerender();
+        });
+      }
       if (row.id === "llm" && !row.ok) mkAct("去配置", true, () => plugin.openSettingsTo("api"));
       if (row.id === "python" && !row.ok) mkAct("填 Python 路径", false, () => plugin.openSettingsTo("asr"));
       if (row.id === "accounts" && !row.ok) {

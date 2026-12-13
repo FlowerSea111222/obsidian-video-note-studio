@@ -705,6 +705,23 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /new VnsWelcomeModal\(this\.app, this\)\.open\(\)/.test(src)
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
     && /cmd\("vns-onboarding", "(?:常用 · )?三步开始用/.test(src));
+  /* ---------------- R45 本地 OCR 并进「环境体检与安装」（1.8.15） ---------------- */
+  ok("R45 环境体检里有「本地 OCR（rapidocr）」这一行",
+    /"localocr", "本地 OCR（rapidocr）", ocrOk/.test(srcAll)
+    && /ocrOk = await this\.localOcrReady\(\)/.test(srcAll));
+  ok("R45 这一行能就地安装依赖（装完清缓存重测）",
+    /row\.id === "localocr" && \(!row\.ok \|\| failed\)/.test(srcAll)
+    && /await plugin\.installOcrDeps\(\)/.test(srcAll)
+    && /plugin\._localOcrOk = undefined/.test(srcAll));
+  ok("R45 设置页不再有独立的「本地 OCR 环境」行（已并入体检面板）",
+    !/setName\("本地 OCR 环境"\)/.test(srcAll)
+    && /「本地 OCR 环境」原来单独占一行，现在并进上面「环境体检与安装」面板/.test(srcAll));
+  ok("R45 画面文字分组的开关与帧数仍在原处",
+    /toggle\("asr", "用本地 OCR 读画面文字", "localOcr"/.test(srcAll)
+    && /text\("asr", "读画面最多几帧", "visualOcrFrames"/.test(srcAll));
+  ok("R45 报错文案指向新位置（环境体检与安装 → 本地 OCR）",
+    /环境体检与安装 → 本地 OCR 行点「安装」/.test(srcAll));
+
   /* ---------------- R43 画面文字：只走本地 OCR（1.8.14 砍掉视觉模型） ---------------- */
   ok("R43 视觉模型读画面整段移除：常量 / 开关 / 费用确认框都不在了",
     !/visualNoteEnabled/.test(srcAll)
@@ -715,7 +732,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && !/async describeFrame|async readSubtitleFrame/.test(srcAll));
   ok("R43 画面笔记只认本地 OCR：没装 OCR 就报错，绝不按帧计费",
     /async generateVisualNote\(link, opts\) \{/.test(srcAll)
-    && /本地 OCR 没就绪：设置 → 转录与环境 → 画面文字（OCR）里装一下/.test(srcAll)
+    && /本地 OCR 没就绪：设置 → 转录与环境 → (画面文字（OCR）里装一下|环境体检与安装 → 本地 OCR 行点「安装」)/.test(srcAll)
     && /await this\.ocrFrameTimeline\(frames, report\)/.test(srcAll)
     && /finishFrameTextNote\(link, opts, rows, 1280\)/.test(srcAll)
     && !/confirmVisualBudget|visualCostEstimate/.test(srcAll));

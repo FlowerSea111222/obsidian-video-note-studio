@@ -524,7 +524,7 @@ module.exports = function build(h) {
     const dur = Number(link.duration) || await this.probeMediaDuration(src);
     if (!dur) throw new Error("拿不到时长，读画面文字需要时长才能抽帧");
     if (!(await this.localOcrReady().catch(() => false))) {
-      throw new Error("本地 OCR 没就绪：设置 → 转录与环境 → 画面文字（OCR）里装一下（约 60–80 MB，之后不花 token）");
+      throw new Error("本地 OCR 没就绪：设置 → 转录与环境 → 环境体检与安装 → 本地 OCR 行点「安装」（约 60–80 MB，之后不花 token）");
     }
     const report = this.progressReporter(opts);
     const want = Math.max(6, Math.min(60, Number(this.settings.visualOcrFrames) || 24));

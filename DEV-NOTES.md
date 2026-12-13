@@ -1129,6 +1129,16 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 
 ---
 
+## 43. 本地 OCR 归位：从独立行并进环境体检面板（1.8.15）
+
+**用户说的**："本地ocr环境"移动到"环境体检与安装"里面吧。
+
+**改法**：`collectEnvStatus()` 增加一行 `localocr`（`localOcrReady()` 的真实结果），`renderEnvPanel()` 给这行接上「安装」动作（`installOcrDeps()` → 清 `_localOcrOk` → 重测）；设置页那行 `new Setting(sec("asr")).setName("本地 OCR 环境")` 删掉，注释写明去向；`src/visual.js` 里「没就绪」的报错文案同步指向新入口。
+
+**为什么**：环境体检面板本来就是「所有外部依赖 + 就地安装」的唯一入口，OCR 是同一类东西；单独一行只有两个按钮，还和别的依赖隔着半屏。
+
+**注意**：`SETTINGS.md` 由 `tools/gen-settings-doc.mjs` 生成，改设置项后要重新生成，否则文档与界面不一致。
+
 ## 42. 发布 tag 必须指向「bump 版本的那次提交」（1.8.13 收尾）
 
 **发现**：remote 上 `1.8.1` → `4d771c6`（其实是 1.8.0 的提交）、`1.8.2` → `1730426`（其实是 1.8.1 的提交），整条标签往前错了一位。原因很朴素：先 `git tag` 再 bump 版本号提交，tag 就落在上一个版本的最后一个提交上。
