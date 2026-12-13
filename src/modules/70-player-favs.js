@@ -2455,7 +2455,7 @@ class VideoPlayerView extends ItemView {
     for (const q of qualities) {
       const item = menu.createDiv({
         cls: `vns-quality-item menu-item ${q.qn === currentQn ? "is-current" : ""} ${q.available === false ? "is-locked" : ""}`,
-        text: q.available === false ? `${q.label} （需登录/会员）` : q.label,
+        text: qualityItemText(q),
       });
       item.addEventListener("click", () => {
         if (q.available === false) { vnsNotice(`「${q.label}」需要登录对应账号或更高权限`, 5000); return; }
@@ -2504,15 +2504,11 @@ class VideoPlayerView extends ItemView {
       this._progBar = this.statusEl.createDiv({ cls: "vns-prog" });
       this._progFill = this._progBar.createDiv({ cls: "vns-prog-fill" });
     }
-    const secs = Math.floor((Date.now() - p.start) / 1000);
-    const parts = [p.title, p.stage];
-    if (p.total > 0) parts.push(`${Math.min(p.done, p.total)}/${p.total}`);
-    parts.push(`已用 ${fmtTime(secs)}`);
-    this._progText.setText(parts.join(" · "));
+    this._progText.setText(progressLabel(p, Date.now()));
     this.statusEl.removeClass("is-empty");
     this.statusEl.setAttribute("aria-busy", "true");
     if (p.total > 0) {
-      const pct = Math.max(0, Math.min(100, (p.done / p.total) * 100));
+      const pct = progressPercent(p.done, p.total) || 0;
       this._progBar.removeClass("is-indeterminate");
       this._progFill.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
       this._progBar.setAttribute("role", "progressbar");
@@ -2543,11 +2539,11 @@ class VideoPlayerView extends ItemView {
     if (!this.videoEl || !this.progFill) return;
     const dur = this.videoEl.duration || this.link && this.link.duration || 0;
     const cur = this.videoEl.currentTime || 0;
-    const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+    const pct = seekPercent(cur, dur);
     this.progFill.style.width = `${pct}%`;
     if (this.progTrack) {
       this.progTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
-      this.progTrack.setAttribute("aria-valuetext", `${fmtTime(cur)} / ${fmtTime(dur)}`);
+      this.progTrack.setAttribute("aria-valuetext", clockLabel(cur, dur));
     }
     try {
       if (this.videoEl.buffered && this.videoEl.buffered.length) {
@@ -2556,7 +2552,7 @@ class VideoPlayerView extends ItemView {
       }
     } catch (e) { /* ignore */ }
     if (this.ctlTime) {
-      this.ctlTime.setText(`${fmtTime(cur)} / ${dur && !isNaN(dur) ? fmtTime(dur) : "0:00"}`);
+      this.ctlTime.setText(clockLabel(cur, dur));
     }
   }
 

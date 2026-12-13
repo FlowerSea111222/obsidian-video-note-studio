@@ -1956,3 +1956,11 @@ class MyModal extends Modal {
 - 契约迁移：`favCategoryDir`、`parseVtt`、`douyinTitleFromDesc` 的真调用已在 behavior，删除 6 条重复契约断言；补 `biliQualityLabel`。
 - 验证方式：全量测试 + 真机冒烟（设置页 5 分区、收藏墙能开、PDF 引擎、无异常）；**用户可见的 UI 未变**。
 - 经验：抽视图逻辑时先确认「测试能否覆盖原语义」（例：callout 里的时间戳行必须带列表符号，`> - [mm:ss] x`，裸 `> [mm:ss] x` 本来就不被解析）。
+
+### 第十三轮补充三（1.9.8：播放器状态机 + 设置迁移）
+
+继续按「只抽逻辑、不动 UI」推进视图层：
+
+- 播放器：`progressLabel` / `progressPercent` / `clockLabel` / `seekPercent` / `qualityItemText` 从 `paintProgress / renderProgress / showQualityMenu` 里抽出，输出逐字一致（行为测试断言具体字符串）。
+- 设置：`DEFAULT_SETTINGS` 与 `migrateSettingsSchema` 暴露给测试；用假 `loadData` 真跑 `loadSettings()`，验证 biliNative 迁移、废弃键清理、旧目录名归一、pdfEmbedded 迁移与落盘。这替代了 3 条「源码里有这行字符串」的契约断言。
+- 边界修复：`progressLabel(p, 0)` 原来把 0 当「没传」，回退到 `Date.now()`，会显示「已用 499215:46:22」；改用 `Number.isFinite` 判断。这类 bug 只有真调用才抓得到，正是这一系列迁移的意义。

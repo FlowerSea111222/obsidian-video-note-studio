@@ -107,7 +107,7 @@ try {
   const behaviorCount = (behaviorSrc.match(/^it(?:Async)?\(/gm) || []).length;
   const contractSrc = fs.readFileSync(path.join(ROOT, "tests", "run.cjs"), "utf8");
   const contractCount = (contractSrc.match(/^\s{2,4}ok\(/gm) || []).length;
-  ok(`行为测试不少于 85 条（当前 ${behaviorCount}；契约 ${contractCount}）`, behaviorCount >= 85, String(behaviorCount));
+  ok(`行为测试不少于 95 条（当前 ${behaviorCount}；契约 ${contractCount}）`, behaviorCount >= 95, String(behaviorCount));
 }
 
 /* ---------- 5. 行为测试依赖的导出没被删 ---------- */

@@ -1131,6 +1131,79 @@ it("biliQualityLabel：常见 qn 有中文名，未知值有兜底", () => {
   assert.ok(f(9999).length > 0);
 });
 
+it("progressLabel：标题·阶段·done/total·已用，没有总量时不显示比例", () => {
+  const f = has("progressLabel");
+  assert.strictEqual(f({ title: "生成笔记", stage: "找字幕", done: 2, total: 5, start: 0 }, 65000),
+    "生成笔记 · 找字幕 · 2/5 · 已用 1:05");
+  // 没有总量（不知道总步数）→ 不出现 x/y
+  assert.strictEqual(f({ title: "转录", stage: "下载中", start: 0 }, 3000), "转录 · 下载中 · 已用 0:03");
+  // done 超过 total 时按 total 显示；负数按 0
+  assert.strictEqual(f({ title: "t", stage: "s", done: 9, total: 5, start: 0 }, 0), "t · s · 5/5 · 已用 0:00");
+  // 缺省字段的兜底
+  assert.strictEqual(f({}, 0), "生成笔记 · 准备中 · 已用 0:00");
+  assert.strictEqual(f(null, 0), "生成笔记 · 准备中 · 已用 0:00");
+});
+
+it("progressPercent / seekPercent：0–100 夹紧，没有总量/时长时返回 null 或 0", () => {
+  const pct = has("progressPercent");
+  assert.strictEqual(pct(2, 5), 40);
+  assert.strictEqual(pct(0, 5), 0);
+  assert.strictEqual(pct(9, 5), 100);
+  assert.strictEqual(pct(-3, 5), 0);
+  assert.strictEqual(pct(2, 0), null);
+  assert.strictEqual(pct(2, null), null);
+  const seek = has("seekPercent");
+  assert.strictEqual(seek(60, 120), 50);
+  assert.strictEqual(seek(300, 120), 100);
+  assert.strictEqual(seek(5, 0), 0);
+  assert.strictEqual(seek(NaN, NaN), 0);
+});
+
+it("clockLabel：mm:ss / 时长未知按 0:00", () => {
+  const f = has("clockLabel");
+  assert.strictEqual(f(12, 220), "0:12 / 3:40");
+  assert.strictEqual(f(0, NaN), "0:00 / 0:00");
+  assert.strictEqual(f(3661, 7200), "1:01:01 / 2:00:00");
+  assert.strictEqual(f(null, null), "0:00 / 0:00");
+});
+
+it("qualityItemText：不可用档位补一句「需登录/会员」", () => {
+  const f = has("qualityItemText");
+  assert.strictEqual(f({ label: "1080P", available: false }), "1080P （需登录/会员）");
+  assert.strictEqual(f({ label: "720P" }), "720P");
+  assert.strictEqual(f({ label: "4K", available: true }), "4K");
+  assert.strictEqual(f(null), "");
+});
+
+itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真的跑一遍", async () => {
+  const { makeInstance, internals: I } = require("./harness.cjs").loadPlugin();
+  // 1) 默认值
+  eq(I.DEFAULT_SETTINGS.noteLen, "standard");
+  eq(I.DEFAULT_SETTINGS.noteTemp, 0.25);
+  eq(I.DEFAULT_SETTINGS.noteMode, "auto");
+  eq(I.DEFAULT_SETTINGS.biliNative, true);
+  eq(I.DEFAULT_SETTINGS.favLightTranscribe, true);
+  eq(I.DEFAULT_SETTINGS.asrModel, "small");
+
+  // 2) 迁移：老配置 biliNative=false + 残留键 + 旧收藏目录名
+  const inst = makeInstance();
+  let saved = 0;
+  inst.loadData = async () => ({
+    biliNative: false, favAttachFolder: "抖音收藏/附件", biliNativeQn: 80,
+    favFolder: "抖音收藏", pdfEmbedded: false, llmApiKey: "sk-plain",
+  });
+  inst.saveSettings = async () => { saved += 1; };
+  inst.app = { vault: { adapter: {} }, workspace: {} };
+  await inst.loadSettings();
+  eq(inst.settings.biliNative, true, "老配置没迁移到原生播放器");
+  eq(inst.settings.biliNativeMigrated, true);
+  eq(inst.settings.favFolder, "", "旧默认收藏目录「抖音收藏」应视为未设置");
+  eq(inst.settings.pdfEmbedded, true, "老配置应关闭内置 PDF 迁移改成开启");
+  eq("favAttachFolder" in inst.settings, false, "废弃键 favAttachFolder 没删");
+  eq("biliNativeQn" in inst.settings, false, "废弃键 biliNativeQn 没删");
+  assert.ok(saved >= 1, "迁移后应该落盘");
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {

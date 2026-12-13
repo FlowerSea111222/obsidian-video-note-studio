@@ -442,3 +442,46 @@ function panelDataFromNote(md) {
   const outline = parseStampRows(pickNoteSection(text, "章节"));
   return { overview, transcript, outline };
 }
+
+/** 生成笔记进度行：标题 · 阶段 · done/total（有总量时） · 已用 mm:ss */
+function progressLabel(p, now) {
+  const prog = p || {};
+  const start = Number(prog.start) || 0;
+  // now 传 0 是合法的（表示「从 0 开始算」），不能用 || Date.now()
+  const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const secs = Math.max(0, Math.floor((nowMs - start) / 1000));
+  const parts = [String(prog.title || "生成笔记"), String(prog.stage || "准备中")];
+  const total = Math.max(0, Math.floor(Number(prog.total) || 0));
+  const done = Math.max(0, Math.floor(Number(prog.done) || 0));
+  if (total > 0) parts.push(`${Math.min(done, total)}/${total}`);
+  parts.push(`已用 ${fmtTime(secs)}`);
+  return parts.join(" · ");
+}
+
+/** 进度百分比（0–100）；没有总量时返回 null（调用方画不确定态进度条） */
+function progressPercent(done, total) {
+  const t = Math.floor(Number(total) || 0);
+  if (t <= 0) return null;
+  const d = Math.floor(Number(done) || 0);
+  return Math.max(0, Math.min(100, (d / t) * 100));
+}
+
+/** 播放器时间：`0:12 / 3:40`，时长未知按 0:00 */
+function clockLabel(cur, dur) {
+  const d = Number(dur);
+  return `${fmtTime(cur || 0)} / ${d && !Number.isNaN(d) ? fmtTime(d) : "0:00"}`;
+}
+
+/** 进度条宽度百分比（0–100）；时长未知为 0 */
+function seekPercent(cur, dur) {
+  const d = Number(dur) || 0;
+  if (d <= 0) return 0;
+  return Math.max(0, Math.min(100, ((Number(cur) || 0) / d) * 100));
+}
+
+/** 画质菜单项文字：不可用档位加一句说明 */
+function qualityItemText(q) {
+  const item = q || {};
+  const label = String(item.label || "");
+  return item.available === false ? `${label} （需登录/会员）` : label;
+}

@@ -10054,6 +10054,9 @@ module.exports.__internals = {
   parseVtt, epubChapterTitle, biliPartLabel, tsLink, seekUrl, embedFor,
   // 视图层抽出来的纯逻辑（筛选/排序、旧笔记面板解析）
   filterFavItems, pickNoteSection, parseStampRows, panelDataFromNote, biliQualityLabel, douyinTitleFromDesc,
+  // 播放器状态机纯函数 + 设置默认值（1.9.8）
+  progressLabel, progressPercent, clockLabel, seekPercent, qualityItemText,
+  DEFAULT_SETTINGS, migrateSettingsSchema,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
   noteMaxTokens, noteTemperature, budgetMaterial, materialBlocks, scoreMaterialBlock, collapseRepeats,

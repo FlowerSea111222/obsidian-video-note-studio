@@ -213,8 +213,8 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.9.7` |
-| 必需分发文件 | 4045.9 KB（`main.js` 581.1 KB + `styles.css` 121.4 KB + `pdfjs.pack` 3.27 MB） |
+| 版本 | `1.9.8` |
+| 必需分发文件 | 4046.6 KB（`main.js` 581.7 KB + `styles.css` 121.4 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.23 MB（另含 `hls.light.min.js`） |
 | 设置项 | 93 个 |
 | 命令面板条目 | 32 条 |
@@ -222,6 +222,14 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.9.8（2026-12-13）播放器状态机与设置迁移也变成真测试
+
+- **播放器状态机抽纯函数**：`progressLabel`（标题 · 阶段 · done/total · 已用）、`progressPercent` / `seekPercent`（0–100 夹紧，无总量/时长返回 null 或 0）、`clockLabel`（`0:12 / 3:40`，时长未知按 0:00）、`qualityItemText`（不可用档位补「需登录/会员」）。视图只负责把状态传进去，DOM 与文案未变
+- **设置默认值与老配置迁移改成真跑**：导出 `DEFAULT_SETTINGS` / `migrateSettingsSchema`，用假 `loadData` 驱动 `loadSettings()` 验证 `biliNative` 迁移、废弃键（`favAttachFolder` / `biliNativeQn`）清理、旧收藏目录「抖音收藏」视为未设置、`pdfEmbedded` 强制开启、迁移后落盘
+- **契约再迁移 3 条**：H1/H2（`biliNative` 默认与迁移）、N16b 的 `noteMode` 默认、R31 的长度/温度默认值，改为 behavior 里的真调用；契约侧只留「设置项文案 / token 档位映射」这类结构性断言
+- **守卫上调**：行为测试下限 85 → 95 条（当前 98，契约 363）
+- 顺手修 `progressLabel` 的一个边界：传入 `now = 0` 会被当成「没传」而回退到当前时间（导致「已用 499215:46:22」这类荒唐值）
 
 ### 1.9.7（2026-12-13）视图层逻辑抽纯函数（界面没动）
 

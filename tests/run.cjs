@@ -373,8 +373,9 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] G B站链接识别不受影响", biliLink.kind === "bilibili" && biliLink.page === 2, biliLink.kind + "/" + biliLink.page);
 
   /* ---------------- H. 三类入口统一播放器 + 标题兜底 ---------------- */
-  ok("[契约·结构] H1 B站 原生播放器默认开启", /biliNative: true,/.test(srcAll) && /setName\("B站使用原生播放器"\)/.test(srcAll));
-  ok("[契约·结构] H2 老配置迁移到原生播放器", /biliNativeMigrated/.test(srcAll) && /this\.settings\.biliNative = true;/.test(srcAll));
+  // H1/H2（biliNative 默认与老配置迁移）已由 tests/behavior.cjs 的 loadSettings 真调用覆盖；
+  // 这里只守「设置里那行文案还在」
+  ok("[契约·结构] H1 B站 原生播放器设置项仍在", /setName\("B站使用原生播放器"\)/.test(srcAll));
   const biliBody = sliceMethod("loadBilibili");
   ok("[契约·结构] H3 B站 原生播放器带「B站原页」按钮", biliBody.indexOf("B站原页") >= 0 && biliBody.indexOf("switchToBiliEmbed") >= 0);
   const biliEmbedBody = sliceMethod("switchToBiliEmbed");
@@ -1237,8 +1238,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /ap\.add_argument\("--serve", action="store_true"/.test(pySrc)
       && /def get_model\(name, want, cache=None\)/.test(pySrc));
     ok("[契约·结构] N16b 生成方式固定自动判断：下拉撤下设置页，管线仍按 auto 走",
-      /noteMode: "auto"/.test(srcAll)
-      && !/selectSetting\("note", "生成方式", "noteMode"/.test(srcAll)
+      // noteMode 默认值已由 behavior.cjs 覆盖，这里只守「设置页不再给下拉」
+      !/selectSetting\("note", "生成方式", "noteMode"/.test(srcAll)
       && /if \(mode === "visual" && isVideo\)/.test(srcAll));
     ok("[契约·结构] N16c 抖音收藏单条生成可兜底到画面笔记（批量不动）",
       /favSmartRoute: false/.test(srcAll)
@@ -1447,9 +1448,9 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
 
   /* ---------------- R31 1.8.2：长度三档 / 温度可调 / 缺小节补一次 ---------------- */
   {
-    ok("R31 长度与温度的默认值就是老行为（standard / 0.25）",
-      src.includes('noteLen: "standard"') && src.includes("noteTemp: 0.25")
-      && src.includes('const map = { short: 2500, standard: 6000, deep: 9000 };'));
+    // 默认值已由 behavior.cjs 直接断言 DEFAULT_SETTINGS；这里只守 token 档位映射
+    ok("R31 长度档位的 token 映射（2500 / 6000 / 9000）",
+      src.includes('const map = { short: 2500, standard: 6000, deep: 9000 };'));
     ok("R31 生成时用设置里的上限和温度，不再写死 6000/0.25",
       src.includes("maxTokens: noteMaxTokens(this.settings)")
       && src.includes("temperature: noteTemperature(this.settings)"));
