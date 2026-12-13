@@ -273,7 +273,12 @@ function canonicalUrl(raw) {
     // 只留下能定位视频的参数，其余（t/spm/share_* 等）全部丢掉
     const keep = new Set(["v", "bvid", "aid", "p", "modal_id", "list"]);
     const kept = [];
-    for (const [k, v] of u.searchParams) if (keep.has(k)) kept.push([k, v]);
+    for (const [k, v] of u.searchParams) {
+      if (!keep.has(k)) continue;
+      // B 站分集：p=1 与没有 p 是同一个视频，归一化掉，否则同一集会有两个索引键
+      if (k === "p" && String(v) === "1") continue;
+      kept.push([k, v]);
+    }
     u.search = "";
     for (const [k, v] of kept) u.searchParams.append(k, v);
     let out = u.toString();

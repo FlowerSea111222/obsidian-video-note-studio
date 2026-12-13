@@ -427,19 +427,23 @@ module.exports = function build(h) {
       summary = `> 字幕笔记合成失败：${(e && e.message) || e}`;
     }
     const md = this.buildNote(link, meta, { summary, transcript });
-    const targetDir = normalizePath(
-      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
-    );
-    await ensureFolder(this.app, targetDir);
-    const path = uniquePath(this.app, targetDir, slug(meta.title));
-    const file = await this.app.vault.create(path, md);
+    // 与「生成笔记」同一个写法：已有笔记默认打开；重新生成只换自动区段（③）
+    const written = await this.writeAutoNote(link, meta, md, {
+      folder: opts && opts.folder,
+      force: !!(opts && opts.force),
+      dedupe: !(opts && opts.folder),
+    });
+    const path = written.path;
+    const file = written.file;
     this.rememberNote(link.url, path);
     await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript, source: "字幕识别" });
     if (opts.player instanceof VideoPlayerView) {
       opts.player.notePath = path;
       opts.player.loadSummaryPanel().catch(() => {});
     }
-    vnsNotice(`已生成字幕笔记：${path}（${transcript.length} 句）`, 6000);
+    vnsNotice(written.mode === "opened"
+      ? `已有字幕笔记，已打开：${path}`
+      : `已生成字幕笔记：${path}（${transcript.length} 句）`, 6000);
     return file;
   },
 
@@ -462,19 +466,23 @@ module.exports = function build(h) {
       description: link.description || "",
     };
     const md = this.buildNote(link, meta, { summary, transcript });
-    const targetDir = normalizePath(
-      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
-    );
-    await ensureFolder(this.app, targetDir);
-    const path = uniquePath(this.app, targetDir, slug(meta.title));
-    const file = await this.app.vault.create(path, md);
+    // 同上：画面文字笔记也走去重 / 原地更新（③）
+    const written = await this.writeAutoNote(link, meta, md, {
+      folder: opts && opts.folder,
+      force: !!(opts && opts.force),
+      dedupe: !(opts && opts.folder),
+    });
+    const path = written.path;
+    const file = written.file;
     this.rememberNote(link.url, path);
     await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript, source: "画面文字（本地OCR）" });
     if (opts.player instanceof VideoPlayerView) {
       opts.player.notePath = path;
       opts.player.loadSummaryPanel().catch(() => {});
     }
-    vnsNotice(`已生成画面文字笔记：${path}（${transcript.length} 段，未花 token）`, 7000);
+    vnsNotice(written.mode === "opened"
+      ? `已有画面文字笔记，已打开：${path}`
+      : `已生成画面文字笔记：${path}（${transcript.length} 段，未花 token）`, 7000);
     return file;
   },
 

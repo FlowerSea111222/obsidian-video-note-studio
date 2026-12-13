@@ -3525,10 +3525,119 @@ class VideoNoteStudio extends Plugin {
 
   /** 播放器下方面板的数据（概要 + 时间戳）存放在隐藏目录 .vns/panels */
   panelCacheDir() { return ".vns/panels"; }
+  /** 分集字幕（WebVTT）单独放 .vns/subs：键与 panels/ 同一套，但内容不是 JSON，混在一起不好清理 */
+  subsCacheDir() { return ".vns/subs"; }
+  /** 笔记备份目录：每次覆盖前把旧版本整篇存一份，出错能捞回来 */
+  backupDir() { return ".vns/backup"; }
 
   panelKey(link) {
-    const raw = (link && (link.id || link.url)) || "x";
-    return String(raw).replace(/[^0-9A-Za-z_-]/g, "_").slice(0, 100);
+    return linkCacheKey(link);   // B 站第 2 集起带 -p{n}，各集的概要 / 逐字稿互不串
+  }
+
+  subtitleVttPath(link) { return `${this.subsCacheDir()}/${subtitleFileName(link)}`; }
+
+  /** 字幕文件给 <track src> 用的 URL（app:// 形式；vault 相对路径浏览器不认） */
+  subtitleVttUrl(link) {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!adapter || typeof adapter.getResourcePath !== "function") return "";
+      return adapter.getResourcePath(this.subtitleVttPath(link));
+    } catch (e) { return ""; }
+  }
+
+  async readSubtitleVtt(link) {
+    try {
+      const adapter = this.app.vault.adapter;
+      const path = this.subtitleVttPath(link);
+      if (!(await adapter.exists(path))) return "";
+      return await adapter.read(path);
+    } catch (e) { return ""; }
+  }
+
+  /** 播放器「字幕」按钮用：没有就抓一次（走 yt-dlp，抓到即落盘），返回 vtt 路径或空串 */
+  async ensureSubtitleVtt(link) {
+    const exist = await this.readSubtitleVtt(link).catch(() => "");
+    if (exist) return this.subtitleVttPath(link);
+    if (!["bilibili", "youtube"].includes(link && link.kind)) return "";
+    const tr = await this.fetchTranscript(link).catch(() => []);
+    if (!tr || !tr.length) return "";
+    const again = await this.readSubtitleVtt(link).catch(() => "");
+    return again ? this.subtitleVttPath(link) : "";
+  }
+
+  /** 把平台字幕（原始 WebVTT）落盘：分集各自一份，复看 / 切集都能直接挂字幕轨 */
+  async saveSubtitleVtt(link, raw) {
+    const text = String(raw || "");
+    if (!text.trim() || text.indexOf("WEBVTT") < 0) return "";
+    try {
+      const adapter = this.app.vault.adapter;
+      const dir = this.subsCacheDir();
+      if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+      const path = this.subtitleVttPath(link);
+      const prev = (await adapter.exists(path)) ? await adapter.read(path) : "";
+      if (prev !== text) await adapter.write(path, text);
+      if (!this._subsPruneAt || Date.now() - this._subsPruneAt > 10 * 60 * 1000) {
+        this._subsPruneAt = Date.now();
+        this.pruneSubs().catch(() => {});
+      }
+      return path;
+    } catch (e) {
+      console.debug("[vns] 字幕落盘失败", e && e.message);
+      return "";
+    }
+  }
+
+  /** 字幕缓存只保留最近 300 份，别无限长 */
+  async pruneSubs(keep = 300) {
+    try {
+      const adapter = this.app.vault.adapter;
+      const dir = this.subsCacheDir();
+      if (!(await adapter.exists(dir))) return;
+      const listing = await adapter.list(dir);
+      const files = (listing && listing.files) || [];
+      if (files.length <= keep) return;
+      const withTime = [];
+      for (const f of files) {
+        try {
+          const st = await adapter.stat(f);
+          withTime.push({ f, t: (st && st.mtime) || 0 });
+        } catch (e) { /* ignore */ }
+      }
+      withTime.sort((a, b) => a.t - b.t);
+      for (const old of withTime.slice(0, Math.max(0, withTime.length - keep))) {
+        try { await adapter.remove(old.f); } catch (e) { /* ignore */ }
+      }
+    } catch (e) { /* 清理失败不影响主流程 */ }
+  }
+
+  /** 覆盖前备份整篇旧笔记到 .vns/backup/<时间戳>/；只留最近 20 批 */
+  async backupNote(path, text) {
+    try {
+      const adapter = this.app.vault.adapter;
+      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+      const dir = `${this.backupDir()}/${stamp}`;
+      if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+      const name = String(path || "note.md").split("/").pop();
+      await adapter.write(`${dir}/${name}`, String(text || ""));
+      this.pruneBackups().catch(() => {});
+      return `${dir}/${name}`;
+    } catch (e) {
+      console.debug("[vns] 备份失败", e && e.message);
+      return "";
+    }
+  }
+
+  async pruneBackups(keep = 20) {
+    try {
+      const adapter = this.app.vault.adapter;
+      const root = this.backupDir();
+      if (!(await adapter.exists(root))) return;
+      const listing = await adapter.list(root);
+      const dirs = ((listing && listing.folders) || []).slice().sort();
+      for (const d of dirs.slice(0, Math.max(0, dirs.length - keep))) {
+        try { await adapter.rmdir(d, true); } catch (e) { /* ignore */ }
+      }
+    } catch (e) { /* 清理失败不影响主流程 */ }
   }
 
   async savePanelData(link, data) {
@@ -8500,16 +8609,96 @@ class VideoNoteStudio extends Plugin {
   /* ---------- B站 直链播放 ---------- */
 
   /**
+   * B 站分集列表（分 P / 合集）：一集 = 一个 cid。
+   * 30 分钟内复用内存结果：切集、切回上一集都不必重新请求。
+   */
+  async biliPageList(link) {
+    const bvid = link && link.id;
+    if (!bvid) return [];
+    const cache = this._biliPages || (this._biliPages = new Map());
+    const hit = cache.get(bvid);
+    if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.list;
+    try {
+      const j = await this.requestJson(`https://api.bilibili.com/x/player/pagelist?bvid=${bvid}`, this.biliHeaders());
+      const list = (j && j.code === 0 && Array.isArray(j.data) ? j.data : [])
+        .map((p) => ({
+          page: Math.max(1, Number(p.page) || 1),
+          cid: String(p.cid || ""),
+          part: String(p.part || "").trim(),
+          duration: Number(p.duration) || 0,
+        }))
+        .filter((p) => p.cid);
+      cache.set(bvid, { at: Date.now(), list });
+      if (link) {
+        link.pages = list;
+        const cur = list.find((p) => p.page === (Math.max(1, Number(link.page) || 1)));
+        if (cur && cur.part) link.partTitle = cur.part;
+      }
+      return list;
+    } catch (e) {
+      console.debug("[vns] 分集列表获取失败", e && e.message);
+      return [];
+    }
+  }
+
+  /**
+   * 统一的「写笔记」入口（③ 去重 / 原地更新）：
+   *  - 默认：同一链接已有笔记就直接打开，不再生成第二份（video 笔记、画面笔记、字幕笔记都走这里）
+   *  - opts.force：原地更新，只替换 <!-- vns:auto --> 区段，覆盖前把旧版本备份到 .vns/backup
+   *  - opts.dedupe === false：批量任务（收藏夹按目录落盘）保持原来的「每次新建」，不改变既有行为
+   * 返回 { file, path, mode }，mode ∈ created / updated / inserted / opened
+   */
+  async writeAutoNote(link, meta, md, opts) {
+    opts = opts || {};
+    const url = link && link.url;
+    const dedupe = opts.dedupe !== false;
+    const targetDir = normalizePath(
+      String(opts.folder || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
+    );
+    const hit = dedupe && url ? this.lookupNote(url) : "";
+    const hitFile = hit ? this.app.vault.getAbstractFileByPath(hit) : null;
+    if (hitFile instanceof TFile && !opts.force) {
+      vnsNotice(`已有笔记，已打开：${hit}`, 5000);
+      try { await this.app.workspace.getLeaf("tab").openFile(hitFile); } catch (e) { /* 打不开也不影响 */ }
+      return { file: hitFile, path: hit, mode: "opened" };
+    }
+    if (hitFile instanceof TFile && opts.force) {
+      const before = await this.app.vault.read(hitFile);
+      await this.backupNote(hit, before);
+      const region = autoRegionOf(md);
+      const merged = mergeAutoRegion(before, region ? `${AUTO_MARK_START}${region.inner}${AUTO_MARK_END}` : md);
+      if (merged.text !== before) await this.app.vault.modify(hitFile, merged.text);
+      return { file: hitFile, path: hit, mode: merged.mode === "insert" ? "inserted" : "updated" };
+    }
+    await ensureFolder(this.app, targetDir);
+    const path = uniquePath(this.app, targetDir, slug(meta.title));
+    const file = await this.app.vault.create(path, md);
+    return { file, path, mode: "created" };
+  }
+
+  /**
    * 通过 playurl API 解析 B站 视频直链。
    * 优先 DASH（画质最高，音视频分离），拿不到时退回 durl 单文件 MP4。
+   * 分集：cid 必须按 link.page 从 pagelist 取，不能再用 view 接口的 data.cid（那永远是第 1 集）。
    */
   async resolveBiliStream(link, preferQn) {
-    const cid = link.cid || await (async () => {
-      const j = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?bvid=${link.id}`, this.biliHeaders());
-      return j && j.data ? j.data.cid : null;
-    })();
+    const page = Math.max(1, Math.floor(Number(link && link.page) || 1));
+    let cid = link.cid || "";
+    if (!cid) {
+      if (page > 1) {
+        const pages = await this.biliPageList(link);
+        const hit = pages.find((p) => p.page === page);
+        if (hit) { cid = hit.cid; link.partTitle = hit.part || link.partTitle || ""; }
+      }
+      if (!cid) {
+        if (page > 1) throw new Error(`拿不到第 ${page} 集的 cid（分集列表没取到，稍后重试或换「B站原页」）`);
+        const j = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?bvid=${link.id}`, this.biliHeaders());
+        cid = j && j.data ? j.data.cid : null;
+      }
+    }
     if (!cid) throw new Error("拿不到 cid，无法解析直链");
     link.cid = cid;
+    link.page = page;
 
     const qn = preferQn || 80;
     const buildUrl = (fnval, useQn) =>
@@ -8556,6 +8745,7 @@ class VideoNoteStudio extends Plugin {
         accept: acq,
         current: dash.quality,
         duration: dash.duration || 0,
+        page, pages: Array.isArray(link.pages) && link.pages.length && typeof link.pages[0] === "object" ? link.pages : [],
       };
     }
 
@@ -8572,6 +8762,7 @@ class VideoNoteStudio extends Plugin {
       accept: j2.data.accept_quality || [],
       current: j2.data.quality,
       duration: durl.reduce((s, d) => s + (d.length || 0), 0),
+      page, pages: Array.isArray(link.pages) && link.pages.length && typeof link.pages[0] === "object" ? link.pages : [],
     };
   }
 
@@ -8614,12 +8805,18 @@ class VideoNoteStudio extends Plugin {
         if (link.mediaUrl) return []; // 抖音没有平台字幕，直链在 localTranscript 里直接转录
         if (this.douyinCookieHeader()) args.push("--add-header", `Cookie: ${this.douyinCookieHeader()}`);
       }
-      args.push("-o", pathApi.join(tmp, "sub.%(ext)s"), link.url);
+      // B 站分集：yt-dlp 靠 URL 上的 p 参数区分集数，链接里没带就补上
+      const subTarget = (link.kind === "bilibili" && (Number(link.page) || 1) > 1 && !/[?&]p=/.test(String(link.url)))
+        ? `${link.url}${String(link.url).includes("?") ? "&" : "?"}p=${Number(link.page)}`
+        : link.url;
+      args.push("-o", pathApi.join(tmp, "sub.%(ext)s"), subTarget);
       // 必须给超时：yt-dlp 在网络卡住时会一直挂着，调用方（生成笔记）就会永远等下去
       await runProcess(this.ytDlpCmd(), args, tmp, 90 * 1000);
       const files = fs.readdirSync(tmp).filter((f) => f.endsWith(".vtt"));
       if (!files.length) return [];
       const raw = fs.readFileSync(pathApi.join(tmp, files[0]), "utf8");
+      // 平台字幕原文落盘：分集各存一份，播放器可以直接把 vtt 挂成字幕轨
+      await this.saveSubtitleVtt(link, raw).catch(() => "");
       return mergeLines(parseVtt(raw));
     } catch (e) {
       console.debug("[vns] 字幕获取失败", e.message);
@@ -8845,6 +9042,24 @@ class VideoNoteStudio extends Plugin {
     }
     vnsNotice(`解析 ${link.kind} 链接…`);
 
+    // ③ 去重：同一链接已有笔记就直接打开，不再生成第二份。
+    // 批量任务（B站收藏夹按目录落盘）有自己的去重与目标目录，保持原行为不动。
+    const dedupeOk = !(opts && (opts.folder || opts.from));
+    if (dedupeOk && !opts.force) {
+      const hit = this.lookupNote(link.url || url);
+      const hitFile = hit ? this.app.vault.getAbstractFileByPath(hit) : null;
+      if (hitFile instanceof TFile) {
+        vnsNotice(`已有笔记，已打开：${hit}`, 5000);
+        try { await this.app.workspace.getLeaf("tab").openFile(hitFile); } catch (e) { /* 打开失败也不影响已有笔记 */ }
+        if (opts.player instanceof VideoPlayerView) {
+          opts.player.notePath = hit;
+          opts.player.loadSummaryPanel().catch(() => {});
+        }
+        this.rememberNote(link.url || url, hit);
+        return hitFile;
+      }
+    }
+
     // 抖音：没有播放直链就没法转录音频，先抓一次
     if (link.kind === "douyin") {
       const fromPlayer = opts.player && opts.player.link && opts.player.link.kind === "douyin"
@@ -8969,14 +9184,24 @@ class VideoNoteStudio extends Plugin {
     }
 
     report({ stage: "写入笔记" });
-    const md = this.buildNote(link, meta, { transcript, article, summary });
+    // 分集：一集一篇笔记，第 2 集起标题带 P{n}（文件名、frontmatter 都能区分）
+    const page = link.kind === "bilibili" ? Math.max(1, Math.floor(Number(link.page) || 1)) : 1;
+    const noteTitle = pageScopedTitle(meta.title, page);
+    if (page > 1 && link.partTitle) meta.partTitle = link.partTitle;
+    const md = this.buildNote(link, Object.assign({}, meta, { title: noteTitle }), { transcript, article, summary });
     // opts.folder：调用方指定落盘目录（B站收藏夹按「<收藏目录>/B站收藏/<夹名>」分类）
-    const targetDir = normalizePath(
-      String((opts && opts.folder) || this.settings.inboxFolder || "").replace(/^\/+|\/+$/g, "") || "Clippings"
-    );
-    await ensureFolder(this.app, targetDir);
-    const path = uniquePath(this.app, targetDir, slug(meta.title));
-    const file = await this.app.vault.create(path, md);
+    const written = await this.writeAutoNote(link, { title: noteTitle }, md, {
+      folder: opts && opts.folder,
+      force: !!(opts && opts.force),
+      dedupe: dedupeOk,
+    });
+    const path = written.path;
+    const file = written.file;
+    if (written.mode === "inserted") {
+      vnsNotice(`旧笔记没有自动区段标记：新内容写在上方，原有正文整段保留（${path}）`, 8000);
+    } else if (written.mode === "updated") {
+      vnsNotice(`已原地更新，标记外的手写内容保留：${path}`, 8000);
+    }
     // 设置里开了「自动翻译为中文」：笔记落盘后在后台补一份译文
     this.maybeAutoTranslateNote(file).catch(() => {});
     this.rememberNote(url, path);
@@ -9064,7 +9289,7 @@ class VideoNoteStudio extends Plugin {
       const burned = src
         ? await this.probeBurnedSubtitles(src, srcDur).catch(() => false)
         : false;
-      if (burned) return this.generateSubtitleNote(link, { player, onProgress: report });
+      if (burned) return this.generateSubtitleNote(link, Object.assign({ player, onProgress: report }, extra || {}));
       throw new Error("这个视频没有音轨、画面里也没有读到字幕：生成不了笔记。"
         + "想再试一次，用命令面板（Ctrl+P）的「读画面文字」");
     }
@@ -9086,10 +9311,10 @@ class VideoNoteStudio extends Plugin {
     report({ stage: "看画面里有没有字幕" });
     if (await this.probeBurnedSubtitles(src, dur)) {
       report({ stage: "字幕烧在画面里，改抄字幕" });
-      return this.generateSubtitleNote(link, { player, onProgress: report });
+      return this.generateSubtitleNote(link, Object.assign({ player, onProgress: report }, extra || {}));
     }
     report({ stage: "改读画面" });
-    return this.generateVisualNote(link, { player, onProgress: report });
+    return this.generateVisualNote(link, Object.assign({ player, onProgress: report }, extra || {}));
   }
 
 
@@ -9185,7 +9410,8 @@ class VideoNoteStudio extends Plugin {
       }
       body.push("");
     }
-    return fm.join("\n") + body.join("\n");
+    // 插件生成的正文整体包在标记里：重新生成时只替换这段，用户在下面手写的内容一行不动
+    return fm.join("\n") + wrapAutoBlock(body.join("\n")) + "\n";
   }
 
   /* ---------- Canvas ---------- */
@@ -9209,7 +9435,7 @@ class VideoNoteStudio extends Plugin {
       if (fallback) bullets.push(fallback);
     }
     const summary = summarySection ? clean(summarySection[1]).slice(0, 700) : "";
-    const nid = () => `n${Math.random().toString(36).slice(2, 10)}`;
+    const nid = () => `${CANVAS_PLUGIN_PREFIX}${Math.random().toString(36).slice(2, 10)}`;
     const nodes = [];
     const edges = [];
     const nodeHeight = (text) => Math.min(420, Math.max(108, Math.ceil(String(text).length / 22) * 20 + 48));
@@ -9227,8 +9453,24 @@ class VideoNoteStudio extends Plugin {
       y += node.height + 32;
     }
     await ensureFolder(this.app, folder);
+    // ③ Canvas 复用：同名画布已存在就在原文件上更新——只换插件节点，用户自己拖上去的节点与坐标保留。
+    // 以前每次 uniquePath 都会造「…-拆解 1.canvas」，笔记里的链接还指着旧的那份。
+    const basePath = normalizePath(`${folder}/${slug(title)}-拆解.canvas`);
+    const existed = this.app.vault.getAbstractFileByPath(basePath);
+    if (existed instanceof TFile) {
+      const prevText = await this.app.vault.read(existed);
+      let prev = null;
+      try { prev = JSON.parse(prevText); } catch (e) { prev = null; }
+      const mine = mergeCanvas(prev, nodes, edges);
+      const keptUser = (prev && Array.isArray(prev.nodes) ? prev.nodes.filter((n) => !isPluginCanvasNode(n)).length : 0);
+      await this.app.vault.modify(existed, JSON.stringify(mine, null, 2));
+      vnsNotice(keptUser
+        ? `已更新 Canvas（保留你加的 ${keptUser} 个节点）：${basePath}`
+        : `已更新 Canvas：${basePath}`, 6000);
+      return basePath;
+    }
     const path = uniquePath(this.app, folder, `${slug(title)}-拆解`).replace(/\.md$/, ".canvas");
-    await this.app.vault.create(path, JSON.stringify({ nodes, edges }, null, 2));
+    await this.app.vault.create(path, JSON.stringify(mergeCanvas(null, nodes, edges), null, 2));
     vnsNotice(`已生成 Canvas：${path}`, 6000);
     return path;
   }
@@ -9673,6 +9915,12 @@ module.exports.__internals = {
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),
   noteMaxTokens, noteTemperature, budgetMaterial, materialBlocks, scoreMaterialBlock, collapseRepeats,
   noticeHead, isOcrImageName, favCapHint,
+  // 分集标识 / 笔记原地更新 / Canvas 复用（src/modules/12-note-merge.js）
+  linkCacheKey, subtitleFileName, pageScopedTitle, frontmatterEnd,
+  wrapAutoBlock, autoRegionOf, mergeAutoRegion, stripAutoRegion, isPluginCanvasNode, mergeCanvas,
+  AUTO_MARK_START, AUTO_MARK_END, CANVAS_PLUGIN_PREFIX,
+  // 链接归一化（分集 p 参数）也给测试用
+  canonicalUrl, detectLink,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

@@ -936,3 +936,20 @@ class MyModal extends Modal {
 - **归属规则不变**：`mountPlatformFold()` 造的展开区仍是条目行的兄弟节点（紧跟其后），行内 `flex` 不会把展开区拉到右边；`setOpen` 的 `is-open` / `aria-expanded` / 箭头旋转逻辑未改。
 - **测试**：`tests/settings-render.cjs` 增加一条源码断言「展开区统一收到卡片末尾（liftFoldsToBottom）」，并要求它排在 `this._rendered = true` 之前，防止以后有人在末尾插入新 DOM 把它挤到前面。
 - **删掉「显示高级选项」总开关（1.8.14）**：它只做一件事——`foldEl.open = advOn()` 把所有 `<details>` 预展开；用户判断「用户自己点击展开就可以了」，于是删掉整块 `Setting`、`ADV_KEY` / `advOn()` 与 `.vns-adv-master` 死类（该 class 从来没有 CSS 规则），`foldEl.open` 固定为 `false`。`tests/run.cjs` 的 R33 改成反向守卫：全仓不得再出现 `ADV_KEY` / `advOn(` / `setName("显示高级选项")`。
+### 第十一轮（1.9.3：B 站选集 + 分集字幕 + 笔记原地更新）
+
+用户要求把 PR #1 里真正缺的三块自己实现完整（第 4 块「内容目录归组」放弃）。两处先说清取舍，再动手：
+
+- **字幕放哪**：`.vns/subs/<bvid>[-pN].vtt` —— 与 `panels/` 用同一个 `linkCacheKey`（第 1 集沿用 `bvid`，第 2 集起带 `-pN`），所以「一集一份」是白送的；单独目录是因为 `panels/` 全是 JSON 且有按 `.json` 的清理逻辑，vtt 混进去会互相碍事。字幕另有 300 份的 LRU 清理。
+- **Canvas 怎么复用**：**在同一张 `…-拆解.canvas` 上更新**，而不是「新建但不改 note 链接」。理由：旧做法每次 `uniquePath` 会造 `…-拆解 1.canvas`，note 里的 `[[…]]` 还指着第一份，用户的节点散在多个白板里——「保留用户在画布上的东西」只有在同一个文件上更新才成立。插件节点 id 统一 `vns-auto-` 前缀，合并时只换这些；插件一列整体挪到用户节点左侧（`min(user.x) - 420`），避免叠在一起。
+
+实现要点：
+
+- **分集**：`biliPageList()` 走 `x/player/pagelist?bvid=`，30 分钟内存缓存；`resolveBiliStream()` 的 cid 改为「按 `link.page` 从 pagelist 取」，第 2 集起取不到就直接报错，绝不回退成 P1（以前 `view` 接口的 `data.cid` 永远是第 1 集，`?p=2` 被静默丢掉）。`canonicalUrl` 把 `p=1` 归一化掉，`p≥2` 保留。
+- **一集一篇笔记**：`pageScopedTitle()` 给第 2 集起补 `P{n}`；`panelKey`、字幕文件名、笔记索引都按 (bvid, p) 分开。
+- **字幕**：`fetchTranscript()` 抓到平台字幕后 `saveSubtitleVtt()` 落盘；播放器 `syncSubtitleTrack()` 用 `getResourcePath` 挂 `<track kind="subtitles">`，`toggleSubtitles()` 负责开关与「没有就抓一次」。
+- **写笔记统一入口**：`writeAutoNote(link, meta, md, opts)`——`dedupe` 默认开（已有就打开并提示），`force` 走 `mergeAutoRegion()` 只替换 `<!-- vns:auto:start/end -->` 区段、`backupNote()` 先备份到 `.vns/backup/<时间戳>/`（留最近 20 批）。批量收藏夹（`opts.folder` / `from: "bili-fav"`）显式 `dedupe: false`，行为完全不变。
+- **旧笔记没有标记**：`mergeAutoRegion()` 走 `insert`——在 frontmatter 之后插入新块，原正文整段留在下方，并提示用户。不猜哪段是插件写的，避免误删手写内容。
+- **坑：`link.pages` 有两个来源**。`fetchMeta()` 会把 `meta.pages`（给笔记用的「1. xxx」字符串数组）通过 `Object.assign(link, meta)` 写进链接对象，而分集列表需要的是 `{page, cid, part}` 对象。播放器一律以 `biliPageList()` 的结果为准（30 分钟缓存），`resolveBiliStream()` 向外也只透传对象数组——否则选集下拉会渲染成 `Pundefined`。
+- **生成笔记按钮**：有笔记时变「重新生成笔记」（`updateNoteBtn()`），点下去就是 `force` 路径；纯函数与写盘行为都在 `tests/behavior.cjs`（假 vault 真跑：重复导入不建第二个文件、force 后手写段落仍在、备份里有旧版本）。
+

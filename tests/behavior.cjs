@@ -6,6 +6,8 @@ const { loadPlugin } = require("./harness.cjs");
 const { internals, makeInstance, log } = loadPlugin();
 let pass = 0;
 const fails = [];
+const asyncJobs = [];
+function itAsync(name, fn) { asyncJobs.push({ name, fn }); }
 function it(name, fn) {
   try { fn(); pass += 1; console.log(`PASS ${name}`); }
   catch (e) { fails.push(`${name} | ${e.message}`); console.log(`FAIL ${name} | ${e.message}`); }
@@ -273,8 +275,6 @@ it("抽帧策略：短视频选批量，长视频选逐帧（成本模型不同�
   assert.strictEqual(estimateFrameStrategy(600, 5, 120).useBatch, false);
 });
 
-console.log(`\n${pass} passed / ${fails.length} failed  （行为测试）`);
-if (fails.length) { console.log("失败项:\n" + fails.join("\n")); process.exit(1); }
 
 /* ---------------- 1.8.2 笔记长度 / 温度 ---------------- */
 it("noteMaxTokens：默认 6000，三档映射正确，非法值回默认", () => {
@@ -457,3 +457,235 @@ it("favCapHint：只有页面兜底且没取全才提示", () => {
   assert.strictEqual(favCapHint(false, "tap", 120, 0), "");
   assert.strictEqual(favCapHint(true, "tap", 0, 0), "");
 });
+
+/* ---------------- ① B站分集：链接归一化 / 缓存键 / 标题 ---------------- */
+it("canonicalUrl：p=1 与没有 p 归一成同一个键，p=2 保留", () => {
+  const canonicalUrl = has("canonicalUrl");
+  const a = canonicalUrl("https://www.bilibili.com/video/BV1abc123?p=1&spm_id_from=333.999");
+  const b = canonicalUrl("https://www.bilibili.com/video/BV1abc123");
+  assert.strictEqual(a, b, `p=1 没被归一化：${a} vs ${b}`);
+  const p2 = canonicalUrl("https://www.bilibili.com/video/BV1abc123?p=2&t=30");
+  assert.ok(/[?&]p=2/.test(p2), `p=2 丢了：${p2}`);
+  assert.ok(p2 !== b, "第 2 集与第 1 集必须是两个键");
+  assert.ok(!/[?&]t=/.test(p2), "t 参数应被丢掉");
+});
+
+it("detectLink：B站链接解析出 page", () => {
+  const detectLink = has("detectLink");
+  eq(detectLink("https://www.bilibili.com/video/BV1xx411c7mD?p=3").page, 3);
+  eq(detectLink("https://www.bilibili.com/video/BV1xx411c7mD").page, 1);
+});
+
+it("linkCacheKey：第 1 集沿用旧键，第 2 集起带 -p{n}", () => {
+  const linkCacheKey = has("linkCacheKey");
+  assert.strictEqual(linkCacheKey({ kind: "bilibili", id: "BV1xx411c7mD", page: 1 }), "BV1xx411c7mD");
+  assert.strictEqual(linkCacheKey({ kind: "bilibili", id: "BV1xx411c7mD", page: 2 }), "BV1xx411c7mD-p2");
+  assert.strictEqual(linkCacheKey({ kind: "bilibili", id: "BV1xx411c7mD", page: 12 }), "BV1xx411c7mD-p12");
+  // 非 B站不受分集影响
+  assert.strictEqual(linkCacheKey({ kind: "douyin", id: "7713097583358496019", page: 5 }), "7713097583358496019");
+  // 超长 id 截断后仍然互不相同
+  const longId = "x".repeat(120);
+  assert.ok(linkCacheKey({ kind: "bilibili", id: longId, page: 2 }).endsWith("-p2"));
+});
+
+it("subtitleFileName：字幕文件名与缓存键一一对应（分集隔离）", () => {
+  const subtitleFileName = has("subtitleFileName");
+  assert.strictEqual(subtitleFileName({ kind: "bilibili", id: "BV1a", page: 1 }), "BV1a.vtt");
+  assert.strictEqual(subtitleFileName({ kind: "bilibili", id: "BV1a", page: 4 }), "BV1a-p4.vtt");
+});
+
+it("pageScopedTitle：第 2 集起标题带 P{n}", () => {
+  const pageScopedTitle = has("pageScopedTitle");
+  assert.strictEqual(pageScopedTitle("线性代数", 1), "线性代数");
+  assert.strictEqual(pageScopedTitle("线性代数", 3), "线性代数 P3");
+  assert.strictEqual(pageScopedTitle("  ", 2), " P2");
+  assert.strictEqual(pageScopedTitle("课", 0), "课");
+});
+
+/* ---------------- ③ 笔记原地更新：只换自动区段 ---------------- */
+const NOTE_WITH_HANDWRITE = [
+  "---",
+  "title: 测试笔记",
+  "source: https://www.bilibili.com/video/BV1a?p=2",
+  "tags:",
+  "  - videos",
+  "---",
+  "",
+  "<!-- vns:auto:start -->",
+  "## 要点",
+  "- 旧要点",
+  "<!-- vns:auto:end -->",
+  "",
+  "## 我的笔记",
+  "",
+  "这段是手写的，重新生成时不能动。",
+  "",
+].join("\n");
+
+it("mergeAutoRegion：替换只动标记区段，手写段落原样保留", () => {
+  const mergeAutoRegion = has("mergeAutoRegion");
+  const block = "<!-- vns:auto:start -->\n## 要点\n- 新要点\n<!-- vns:auto:end -->";
+  const out = mergeAutoRegion(NOTE_WITH_HANDWRITE, block);
+  assert.strictEqual(out.mode, "replace");
+  assert.ok(out.text.includes("- 新要点"), "新内容没写进去");
+  assert.ok(!out.text.includes("- 旧要点"), "旧自动内容没被替换");
+  assert.ok(out.text.includes("这段是手写的，重新生成时不能动。"), "手写段落丢了");
+  // frontmatter 也不能动
+  assert.ok(out.text.startsWith("---\ntitle: 测试笔记"), "frontmatter 被改了");
+  // 重复替换结果稳定（幂等）
+  assert.strictEqual(mergeAutoRegion(out.text, block).text, out.text);
+});
+
+it("mergeAutoRegion：旧笔记没有标记时插入新块、原正文整段保留", () => {
+  const mergeAutoRegion = has("mergeAutoRegion");
+  const legacy = "---\ntitle: 老笔记\n---\n\n# 老标题\n\n以前手写的内容。\n";
+  const block = "<!-- vns:auto:start -->\n## 要点\n- 新\n<!-- vns:auto:end -->";
+  const out = mergeAutoRegion(legacy, block);
+  assert.strictEqual(out.mode, "insert");
+  assert.ok(out.text.indexOf(block) > out.text.indexOf("title: 老笔记"), "新块应插在 frontmatter 之后");
+  assert.ok(out.text.includes("以前手写的内容。"), "旧正文被吞了");
+  assert.ok(out.text.startsWith("---\ntitle: 老笔记"), "frontmatter 被改了");
+});
+
+it("mergeAutoRegion：空文件走 create", () => {
+  const mergeAutoRegion = has("mergeAutoRegion");
+  const block = "<!-- vns:auto:start -->\nA\n<!-- vns:auto:end -->";
+  eq(mergeAutoRegion("", block), { text: block, mode: "create" });
+  eq(mergeAutoRegion("   \n\n", block), { text: block, mode: "create" });
+});
+
+it("wrapAutoBlock：不会重复套娃；autoRegionOf 能取出区段", () => {
+  const wrapAutoBlock = has("wrapAutoBlock");
+  const autoRegionOf = has("autoRegionOf");
+  const once = wrapAutoBlock("正文");
+  assert.ok(once.startsWith("<!-- vns:auto:start -->"));
+  assert.strictEqual(wrapAutoBlock(once), once);
+  const region = autoRegionOf("前\n" + once + "\n后");
+  assert.ok(region && region.inner.includes("正文"));
+  assert.strictEqual(autoRegionOf("没有标记"), null);
+});
+
+it("stripAutoRegion：剥掉自动区段后只剩手写内容", () => {
+  const stripAutoRegion = has("stripAutoRegion");
+  const out = stripAutoRegion(NOTE_WITH_HANDWRITE);
+  assert.ok(!out.includes("- 旧要点"));
+  assert.ok(out.includes("这段是手写的"));
+});
+
+/* ---------------- ③ Canvas 复用：保留用户节点 ---------------- */
+it("mergeCanvas：只换插件节点，用户节点与坐标保留", () => {
+  const mergeCanvas = has("mergeCanvas");
+  const existing = {
+    nodes: [
+      { id: "vns-auto-old1", type: "text", text: "旧插件节点", x: 0, y: 0, width: 320, height: 120 },
+      { id: "user-1", type: "text", text: "我加的", x: 600, y: 40, width: 260, height: 100 },
+    ],
+    edges: [
+      { id: "vns-auto-e1", fromNode: "vns-auto-old1", toNode: "user-1" },
+      { id: "user-e1", fromNode: "user-1", toNode: "user-1" },
+    ],
+  };
+  const pluginNodes = [{ id: "vns-auto-new1", type: "text", text: "新插件节点", x: 0, y: 0, width: 320, height: 120 }];
+  const pluginEdges = [{ id: "vns-auto-ne1", fromNode: "vns-auto-new1", toNode: "vns-auto-new1" }];
+  const out = mergeCanvas(existing, pluginNodes, pluginEdges);
+  const ids = out.nodes.map((n) => n.id);
+  assert.ok(ids.includes("user-1"), "用户节点丢了");
+  assert.ok(ids.includes("vns-auto-new1"), "新插件节点没写进去");
+  assert.ok(!ids.includes("vns-auto-old1"), "旧插件节点没被替换");
+  assert.strictEqual(out.nodes.find((n) => n.id === "user-1").x, 600, "用户节点坐标被改了");
+  // 插件列挪到用户节点左侧，避免叠在一起
+  assert.ok(out.nodes.find((n) => n.id === "vns-auto-new1").x < 600 - 300);
+  // 连线同样只换插件的
+  const eids = out.edges.map((e) => e.id);
+  assert.ok(eids.includes("user-e1") && eids.includes("vns-auto-ne1") && !eids.includes("vns-auto-e1"));
+});
+
+it("mergeCanvas：空画布时插件节点保持原布局", () => {
+  const mergeCanvas = has("mergeCanvas");
+  const out = mergeCanvas(null, [{ id: "vns-auto-a", x: 0, y: 10 }], []);
+  eq(out.nodes.map((n) => n.x), [0]);
+  eq(out.nodes.map((n) => n.y), [10]);
+});
+
+/* ---------------- ③ 写笔记入口（writeAutoNote）真调用：假 vault 跑一遍 ---------------- */
+itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更新且手写段落保留", async () => {
+  const { internals: I, makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
+  const TFile = obsidianStub.TFile;
+  const files = new Map();
+  const mkFile = (p) => Object.assign(new TFile(), { path: p, extension: "md", basename: p.split("/").pop().replace(/\.md$/, "") });
+  const vault = {
+    adapter: {
+      async exists(p) { return files.has(p) || [...files.keys()].some((k) => k.startsWith(p + "/")); },
+      async mkdir() {},
+      async write(p, t) { files.set(p, t); },
+      async read(p) { return files.get(p) || ""; },
+      async remove(p) { files.delete(p); },
+      async list(p) {
+        const prefix = p + "/";
+        return { files: [...files.keys()].filter((k) => k.startsWith(prefix) && !k.slice(prefix.length).includes("/")), folders: [] };
+      },
+      async stat() { return { mtime: Date.now() }; },
+      getResourcePath: (p) => `app://local/${p}`,
+    },
+    getAbstractFileByPath(p) { return files.has(p) ? mkFile(p) : null; },
+    async create(p, t) { files.set(p, t); return mkFile(p); },
+    async read(f) { return files.get(f.path) || ""; },
+    async modify(f, t) { files.set(f.path, t); },
+    async createFolder() {},
+    getMarkdownFiles() { return []; },
+  };
+  const opened = [];
+  const inst = makeInstance();
+  inst.app = {
+    vault,
+    workspace: { getLeaf: () => ({ openFile: async (f) => opened.push(f.path) }) },
+    metadataCache: { getFileCache: () => null },
+  };
+  inst.noteIndex = new Map();
+  inst.settings.inboxFolder = "Clippings";
+
+  const link = { kind: "bilibili", id: "BV1test", page: 1, url: "https://www.bilibili.com/video/BV1test" };
+  const md = [
+    "---", "title: 测试视频", "source: https://www.bilibili.com/video/BV1test", "---", "",
+    "<!-- vns:auto:start -->", "## 要点", "- 第一版", "<!-- vns:auto:end -->", "",
+  ].join("\n");
+
+  // 1) 第一次：正常新建
+  const a = await inst.writeAutoNote(link, { title: "测试视频" }, md, {});
+  assert.strictEqual(a.mode, "created");
+  inst.rememberNote(link.url, a.path);
+  assert.strictEqual(files.size, 1, "第一次应该只有一个文件");
+
+  // 2) 再生成一次（不 force）：打开已有，不新建
+  const b = await inst.writeAutoNote(link, { title: "测试视频" }, md, {});
+  assert.strictEqual(b.mode, "opened");
+  assert.strictEqual(b.path, a.path);
+  assert.strictEqual(files.size, 1, "重复导入又造了一个文件");
+  assert.deepStrictEqual(opened, [a.path], "没有打开已有笔记");
+
+  // 3) 用户手写一段，再 force 重新生成
+  const hand = "\n## 我的笔记\n\n手写内容不能丢。\n";
+  files.set(a.path, files.get(a.path) + hand);
+  const md2 = md.replace("- 第一版", "- 第二版");
+  const c = await inst.writeAutoNote(link, { title: "测试视频" }, md2, { force: true });
+  assert.strictEqual(c.mode, "updated");
+  assert.strictEqual(c.path, a.path, "原地更新不应该换路径");
+  const after = files.get(a.path);
+  assert.ok(after.includes("- 第二版"), "自动区段没更新");
+  assert.ok(!after.includes("- 第一版"), "旧自动内容还在");
+  assert.ok(after.includes("手写内容不能丢。"), "手写段落丢了");
+  assert.strictEqual(files.size, 2, "多出来的应该是备份文件（.vns/backup/…）");
+  const backup = [...files.keys()].find((k) => k.startsWith(".vns/backup/"));
+  assert.ok(backup, "覆盖前没有备份");
+  assert.ok(files.get(backup).includes("- 第一版"), "备份里应是旧版本");
+});
+
+/* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
+(async () => {
+  for (const job of asyncJobs) {
+    try { await job.fn(); pass += 1; console.log(`PASS ${job.name}`); }
+    catch (e) { fails.push(`${job.name} | ${e.message}`); console.log(`FAIL ${job.name} | ${e.message}`); }
+  }
+  console.log(`\n${pass} passed / ${fails.length} failed  （行为测试）`);
+  if (fails.length) { console.log("失败项:\n" + fails.join("\n")); process.exit(1); }
+})();

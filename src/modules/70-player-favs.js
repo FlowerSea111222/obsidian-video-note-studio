@@ -116,8 +116,24 @@ class VideoPlayerView extends ItemView {
     this.stage.createDiv({ cls: "vns-empty", text });
   }
 
+  /** 「生成笔记」按钮跟着状态变：已有笔记时显示「重新生成笔记」（点下去走原地更新） */
+  updateNoteBtn() {
+    if (!this.noteBtn) return;
+    let has = false;
+    try {
+      has = !!(this.notePath || (this.link && this.plugin.lookupNote(this.link.url)));
+    } catch (e) { has = !!this.notePath; }
+    const label = this.noteBtn.querySelector && this.noteBtn.querySelector(".vns-btn-label");
+    const text = has ? "重新生成笔记" : "生成笔记";
+    if (label && label.textContent !== text) label.setText(text);
+    this.noteBtn.title = has
+      ? "已有笔记：只更新自动区段，手写内容保留（覆盖前会备份）"
+      : "转录 / 字幕 → AI 笔记";
+  }
+
   /** 读取笔记并解析出「概要 / 要点」两段 */
   async loadSummaryPanel() {
+    this.updateNoteBtn();
     if (!this.summaryPanel) return;
     this.summaryPanel.empty();
     if (!this.link) {
@@ -1304,6 +1320,15 @@ class VideoPlayerView extends ItemView {
       const stream = await this.plugin.resolveBiliStream(link);
       this.biliStream = stream;
       this.setStatus("已解析直链，正在加载…");
+      // 分集（分 P / 合集）：列表来自 pagelist。注意 link.pages 可能被 fetchMeta 写成分集名字符串
+      // （meta.pages 是给人看的「1. xxx」），所以这里一律以 biliPageList 的对象列表为准（30 分钟缓存，不重复请求）
+      const pages = await this.plugin.biliPageList(link);
+      this.biliParts = pages || [];
+      const partOpts = {
+        parts: this.biliParts,
+        currentPage: Math.max(1, Number(link.page) || 1),
+        onPickPage: (p) => this.switchBiliPage(p),
+      };
       const extraButtons = [{
         label: "B站原页",
         title: "切到 B站内嵌播放器（可看弹幕、评论）",
@@ -1314,25 +1339,25 @@ class VideoPlayerView extends ItemView {
         if (!pick.videoUrl) throw new Error("DASH 没有可用视频流");
         const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
         const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
-        this.mountNativePlayer(vUrl, {
+        this.mountNativePlayer(vUrl, Object.assign({
           startAt,
           title: link.title,
           audioSrc: aUrl,
           qualities: stream.qualities,
           currentQn: pick.qn,
           extraButtons,
-        });
+        }, partOpts));
       } else {
         const first = stream.durl[0];
         if (!first || !first.url) throw new Error("没有可用播放地址");
         const dUrl = await this.plugin.mediaProxyUrl(first.url);
-        this.mountNativePlayer(dUrl, {
+        this.mountNativePlayer(dUrl, Object.assign({
           startAt,
           title: link.title,
           qualities: stream.qualities,
           currentQn: stream.current,
           extraButtons,
-        });
+        }, partOpts));
       }
       this.setStatus("就绪");
     } catch (e) {
@@ -1379,6 +1404,11 @@ class VideoPlayerView extends ItemView {
     this.hideQualityMenu();
     const current = this.videoEl ? this.videoEl.currentTime : this.lastKnownTime;
     const wasPlaying = this.videoEl ? !this.videoEl.paused : false;
+    const partOpts = {
+      parts: this.biliParts || [],
+      currentPage: Math.max(1, Number(this.link.page) || 1),
+      onPickPage: (p) => this.switchBiliPage(p),
+    };
     try {
       const stream = await this.plugin.resolveBiliStream(this.link, qn);
       this.biliStream = stream;
@@ -1387,27 +1417,60 @@ class VideoPlayerView extends ItemView {
         if (!pick.videoUrl) throw new Error(`${biliQualityLabel(qn)} 没有可用流`);
         const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
         const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
-        this.mountNativePlayer(vUrl, {
+        this.mountNativePlayer(vUrl, Object.assign({
           startAt: current,
           title: this.link.title,
           audioSrc: aUrl,
           qualities: stream.qualities,
           currentQn: pick.qn,
           autoplay: wasPlaying,
-        });
+        }, partOpts));
       } else {
-        this.mountNativePlayer(stream.durl[0].url, {
+        this.mountNativePlayer(stream.durl[0].url, Object.assign({
           startAt: current,
           title: this.link.title,
           qualities: stream.qualities,
           currentQn: stream.current,
           autoplay: wasPlaying,
-        });
+        }, partOpts));
       }
       this.setStatus(`已切换到 ${biliQualityLabel(qn)}`);
     } catch (e) {
       vnsNotice(`切换画质失败：${e.message}`, 6000);
     }
+  }
+
+  /**
+   * 切换 B站 分集（分 P / 合集）。
+   * 一集 = 一个 cid + 一个 p 参数：链接、缓存键、面板概要、字幕文件都按集分开。
+   */
+  async switchBiliPage(page) {
+    if (!this.link || this.link.kind !== "bilibili") return;
+    const next = Math.max(1, Math.floor(Number(page) || 1));
+    const cur = Math.max(1, Number(this.link.page) || 1);
+    if (next === cur) return;
+    this.link.page = next;
+    this.link.cid = "";           // cid 按集不同，必须清空后重新解析
+    this.link.partTitle = "";
+    const part = (this.biliParts || []).find((p) => p.page === next);
+    if (part && part.part) this.link.partTitle = part.part;
+    // 地址栏同步成 ?p=n：复制链接、重开播放器都还是这一集
+    try {
+      const u = new URL(this.link.url);
+      if (next > 1) u.searchParams.set("p", String(next));
+      else u.searchParams.delete("p");
+      this.link.url = u.toString();
+      if (this.urlInput) this.urlInput.value = this.link.url;
+    } catch (e) { /* 不是标准 URL 就只改 page */ }
+    this.detachSubtitleTrack();
+    this.setStatus(`切到第 ${next} 集${part && part.part ? `：${part.part}` : ""}…`);
+    await this.loadBilibili(this.link, 0);
+    // 换集后绑定到该集自己的笔记（没有就清空，生成时会新建这一篇）
+    const bound = this.plugin.lookupNote(this.link.url);
+    this.notePath = bound || "";
+    this.updateNoteBtn();
+    this.loadSummaryPanel().catch(() => {});
+    vnsNotice(`已切到第 ${next} 集${part && part.part ? `：${part.part}` : ""}`, 4000);
   }
 
   /** 内嵌 webview 播放：抖音、以及 iframe 常被 X-Frame-Options / 反嵌脚本挡住的普通网页 */
@@ -2035,6 +2098,25 @@ class VideoPlayerView extends ItemView {
     if (opts.qualities && opts.qualities.length) {
       this.qualityBtn = mkBtn(row, "vns-ctl-quality", biliQualityLabel(opts.currentQn) || "画质", "切换画质", () => this.showQualityMenu(opts.qualities, opts.currentQn));
     }
+    // 分集（分 P / 合集）：多集时才出现；切换按新 cid 重新解析直链
+    if (opts.parts && opts.parts.length > 1) {
+      const sel = row.createEl("select", { cls: "dropdown vns-ctl-parts" });
+      sel.title = "切换分集（分 P / 合集）";
+      for (const p of opts.parts) {
+        const label = `P${p.page}${p.part ? ` ${p.part}` : ""}${p.duration ? ` · ${fmtTime(p.duration)}` : ""}`;
+        const opt = sel.createEl("option", { value: String(p.page), text: label });
+        if (p.page === (Math.max(1, Number(opts.currentPage) || 1))) opt.selected = true;
+      }
+      sel.addEventListener("change", () => {
+        const v = Math.max(1, Math.floor(Number(sel.value) || 1));
+        if (typeof opts.onPickPage === "function") opts.onPickPage(v);
+      });
+      this.partsSelect = sel;
+    }
+    // 字幕：分集字幕落盘后挂成 <track>；还没有就点一下抓一次
+    if (this.link && ["bilibili", "youtube"].includes(this.link.kind)) {
+      this.subBtn = mkBtn(row, "vns-ctl-sub", "字幕", "显示 / 隐藏字幕（没有就先抓一次）", () => this.toggleSubtitles());
+    }
     // 附加按钮（如抖音「原页」）
     if (opts.extraButtons && opts.extraButtons.length) {
       for (const eb of opts.extraButtons) {
@@ -2188,6 +2270,61 @@ class VideoPlayerView extends ItemView {
     this.timer = setInterval(() => this.tick(), 500);
     this.renderProgress();
     this.updateClock();
+    // 分集字幕：已经落盘的直接挂成字幕轨（没有就等用户点「字幕」时再抓）
+    this.syncSubtitleTrack().catch(() => {});
+  }
+
+  /** 挂字幕轨：优先用 .vns/subs 里已落盘的 vtt，避免每次开都重新抓一遍 */
+  async syncSubtitleTrack() {
+    this.detachSubtitleTrack();
+    if (!this.videoEl || !this.link) return;
+    if (!["bilibili", "youtube"].includes(this.link.kind)) return;
+    const vtt = await this.plugin.readSubtitleVtt(this.link).catch(() => "");
+    if (!vtt) { if (this.subBtn) this.subBtn.setText("字幕"); return; }
+    const src = this.plugin.subtitleVttUrl(this.link);
+    if (!src) { if (this.subBtn) this.subBtn.setText("字幕"); return; }
+    const track = this.videoEl.createEl("track", {
+      attr: { kind: "subtitles", label: "平台字幕", srclang: "zh", src },
+    });
+    track.setAttribute("default", "");
+    this.subTrack = track;
+    setTimeout(() => {
+      try {
+        const tt = this.videoEl && this.videoEl.textTracks && this.videoEl.textTracks[0];
+        if (tt) tt.mode = "showing";
+      } catch (e) { /* ignore */ }
+      if (this.subBtn) this.subBtn.setText("字幕 ✓");
+    }, 0);
+  }
+
+  detachSubtitleTrack() {
+    if (this.subTrack && this.subTrack.parentElement) {
+      try { this.subTrack.parentElement.removeChild(this.subTrack); } catch (e) { /* ignore */ }
+    }
+    this.subTrack = null;
+  }
+
+  /** 字幕开关：没有字幕轨就先抓一次（抓到的 vtt 按集落盘，下次直接挂） */
+  async toggleSubtitles() {
+    if (!this.link || !this.videoEl) return;
+    if (!this.subTrack) {
+      this.setStatus("抓取字幕…");
+      const path = await this.plugin.ensureSubtitleVtt(this.link).catch(() => "");
+      if (!path) {
+        this.setStatus("就绪");
+        vnsNotice("这个视频没有可用的平台字幕（画面里烧着字的可以用命令面板的「字幕转写」）", 8000);
+        return;
+      }
+      await this.syncSubtitleTrack();
+      this.setStatus("字幕已挂载");
+      return;
+    }
+    try {
+      const tt = this.videoEl.textTracks && this.videoEl.textTracks[0];
+      if (!tt) return;
+      tt.mode = tt.mode === "showing" ? "hidden" : "showing";
+      if (this.subBtn) this.subBtn.setText(tt.mode === "showing" ? "字幕 ✓" : "字幕");
+    } catch (e) { /* ignore */ }
   }
 
   destroyPlayerChrome() {
@@ -2534,9 +2671,14 @@ class VideoPlayerView extends ItemView {
       });
       if (file && file.path) {
         this.notePath = file.path;
+        this.updateNoteBtn();
         this.endProgress(`笔记生成好了：${file.path}`);
         await this.plugin.stampNoteCost(file.path, startedAt, tot0);
         vnsNotice(`笔记生成好了：${file.path}\n（本次用时写在笔记顶部）`, 7000);
+      } else if (file) {
+        // 已有笔记：importLink 直接打开了它，没有新建
+        this.updateNoteBtn();
+        this.endProgress(`已有笔记：${this.notePath || ""}`);
       } else {
         this.endProgress("没能生成笔记：先确认链接能打开、抖音已登录，再试一次");
       }
@@ -2551,12 +2693,15 @@ class VideoPlayerView extends ItemView {
     }
   }
 
-  /** 转录 / AI 笔记（默认那条路） */
+  /** 转录 / AI 笔记（默认那条路）。已有笔记时按钮变成「重新生成笔记」，走原地更新 */
   async runGenerateNote() {
     const url = this.link ? this.link.url : this.urlInput && this.urlInput.value;
     if (!url || !String(url).trim()) { vnsNotice("先加载一个视频，或粘贴一个链接", 5000); return; }
-    return this._runNoteJob("生成笔记", (onProgress) =>
-      this.plugin.generateNoteAuto(this.link, url, this, onProgress));
+    const existing = this.notePath || (this.link ? this.plugin.lookupNote(url) : "");
+    const force = !!existing;
+    if (force) vnsNotice("已有笔记：这次只更新自动区段，你手写的内容会保留", 6000);
+    return this._runNoteJob(force ? "重新生成笔记" : "生成笔记", (onProgress) =>
+      this.plugin.generateNoteAuto(this.link, url, this, onProgress, force ? { force: true } : null));
   }
 
   /** 读画面文字：没有音轨 / 转录失败的视频，用关键帧 + 本地 OCR（0 token） */

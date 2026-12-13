@@ -386,6 +386,22 @@ body {
   border: 1px solid rgba(255,255,255,0.26);
   border-radius: var(--vns-radius-s);
 }
+/* B站分集下拉：与倍速/画质同一档视觉，窄屏时最多显示 190px 再省略 */
+.vns-root .vns-ctl-parts {
+  font-size: 11px;
+  max-width: 190px;
+  padding: 2px 6px;
+  border: 1px solid rgba(255,255,255,0.26);
+  border-radius: var(--vns-radius-s);
+  background: rgba(0,0,0,0.45);
+  color: #fff;
+  flex: 0 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.vns-root .vns-ctl-parts:focus-visible { outline: 2px solid rgba(255,255,255,0.75); outline-offset: 2px; }
+/* 字幕开关：挂了字幕轨时文字变成「字幕 ✓」 */
+.vns-root .vns-ctl-sub { font-size: 11px; padding: 2px 6px; border: 1px solid rgba(255,255,255,0.26); }
 /* 音量：B站风格白色竖向轨道，悬浮在 🔊 按钮正上方（rotate -90 实现，absolute 不占布局）
    线条 3px、圆点 8px，精致克制；webview 控制条（vns-wv-ctl）同款类名一并生效 */
 .vns-ctl-vol { position: relative; display: flex; align-items: center; }

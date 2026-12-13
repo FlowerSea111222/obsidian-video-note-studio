@@ -1086,7 +1086,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] N12k 三种生成共用同一个外壳（按钮禁用 + 进度 + 收尾还原）",
       /async _runNoteJob\(title, run\) \{/.test(srcAll)
       && /runGenerateNote\(\)/.test(srcAll)
-      && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress\)/.test(srcAll)
+      && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress, force \? \{ force: true \} : null\)/.test(srcAll)
       && /this\.plugin\.generateVisualNote\(this\.link, \{ player: this, onProgress \}\)/.test(srcAll)
       && /this\.plugin\.generateSubtitleNote\(this\.link, \{ player: this, onProgress \}\)/.test(srcAll));
     ok("[契约·结构] N12l 进度接进 importLink 的各个阶段",
@@ -1107,7 +1107,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       // 无音轨改成「只抄画面字幕（本地 OCR），抄不到就报错」，不再自动走画面笔记
       && /if \(!hasAudio\) \{[\s\S]{0,900}?report\(\{ stage: "没有音轨，先看画面里有没有字幕" \}\);/.test(srcAll)
       && /probeBurnedSubtitles\(src, srcDur\)/.test(srcAll)
-      && /generateSubtitleNote\(link, \{ player, onProgress: report \}\)/.test(srcAll)
+      && /generateSubtitleNote\(link, Object\.assign\(\{ player, onProgress: report \}, extra \|\| \{\}\)\)/.test(srcAll)
       && /throw new Error\("这个视频没有音轨、画面里也没有读到字幕/.test(srcAll)
       && !/report\(\{ stage: "没有音轨，改读画面" \}\);/.test(srcAll)
       && /transcript: subs, noteSource: "平台字幕" \}/.test(srcAll)
@@ -1118,7 +1118,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /Array\.isArray\(opts\.transcript\) && opts\.transcript\.length/.test(srcAll));
     ok("[契约·结构] N12o 自动挑路时不再重复跑转录（importLink 接受现成 transcript）",
       /transcript = opts\.transcript;/.test(srcAll)
-      && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress\)/.test(srcAll));
+      && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress, force \? \{ force: true \} : null\)/.test(srcAll));
 
     /* 健壮性：外部进程超时 / 限流退避 / 缓存上限 / 凭据加密 */
     ok("[契约·结构] N13a yt-dlp 抓字幕有超时（不然网络卡住会永久挂起）",
@@ -1471,6 +1471,39 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       src.includes('"笔记长度"') && src.includes('"笔记温度"')
       && src.includes("setLimits(0, 1, 0.05)"));
   }
+
+﻿  /* ---------------- R37 B站分集 / 字幕落盘 / 笔记原地更新（1.9.3） ---------------- */
+  ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P1",
+    /async biliPageList\(link\)/.test(src)
+    && /x\/player\/pagelist\?bvid=/.test(src)
+    && /const pages = await this\.biliPageList\(link\);/.test(src)
+    && /拿不到第 \$\{page\} 集的 cid/.test(src));
+  ok("[契约·结构] R37 分集缓存键隔离：panels 与字幕共用 linkCacheKey",
+    /panelKey\(link\) \{\s*return linkCacheKey\(link\)/.test(src)
+    && /subtitleVttPath\(link\) \{\s*return `\$\{this\.subsCacheDir\(\)\}\/\$\{subtitleFileName\(link\)\}`; \}/.test(src)
+    && /function linkCacheKey\(link\)/.test(src));
+  ok("[契约·结构] R37 平台字幕落成 WebVTT 并挂成字幕轨",
+    /await this\.saveSubtitleVtt\(link, raw\)/.test(src)
+    && /async ensureSubtitleVtt\(link\)/.test(src)
+    && /attr: \{ kind: "subtitles"/.test(src)
+    && /toggleSubtitles\(\)/.test(src));
+  ok("[契约·结构] R37 播放器选集下拉 + 切集重解析",
+    /dropdown vns-ctl-parts/.test(src)
+    && /async switchBiliPage\(page\)/.test(src)
+    && /this\.link\.cid = "";/.test(src)
+    && /onPickPage/.test(src));
+  ok("[契约·结构] R37 笔记去重 / 原地更新 / 覆盖前备份",
+    /async writeAutoNote\(link, meta, md, opts\)/.test(src)
+    && /已有笔记，已打开/.test(src)
+    && /mergeAutoRegion\(before,/.test(src)
+    && /await this\.backupNote\(hit, before\)/.test(src)
+    && /wrapAutoBlock\(body\.join/.test(src));
+  ok("[契约·结构] R37 Canvas 复用同名文件：只换插件节点，保留用户节点",
+    /const basePath = normalizePath\(`\$\{folder\}\/\$\{slug\(title\)\}-拆解\.canvas`\)/.test(src)
+    && /mergeCanvas\(prev, nodes, edges\)/.test(src)
+    && /CANVAS_PLUGIN_PREFIX/.test(src));
+  ok("[契约·结构] R37 已有笔记时按钮变「重新生成笔记」",
+    /updateNoteBtn\(\) \{/.test(src) && /重新生成笔记/.test(src));
 
   /* ---------------- 断言分类守卫 ---------------- */
   {
