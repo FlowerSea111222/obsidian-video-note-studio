@@ -101,6 +101,15 @@ try {
   ok("pdfjs.pack 可解包（gzip+tar）", false, String(e.message || e).slice(0, 120));
 }
 
+/* ---------- 4.5 行为测试规模守卫：防止「只加契约、不加行为」回退 ---------- */
+{
+  const behaviorSrc = fs.readFileSync(path.join(ROOT, "tests", "behavior.cjs"), "utf8");
+  const behaviorCount = (behaviorSrc.match(/^it(?:Async)?\(/gm) || []).length;
+  const contractSrc = fs.readFileSync(path.join(ROOT, "tests", "run.cjs"), "utf8");
+  const contractCount = (contractSrc.match(/^\s{2,4}ok\(/gm) || []).length;
+  ok(`行为测试不少于 85 条（当前 ${behaviorCount}；契约 ${contractCount}）`, behaviorCount >= 85, String(behaviorCount));
+}
+
 /* ---------- 5. 行为测试依赖的导出没被删 ---------- */
 for (const key of ["splitSections", "splitSummary", "parseVtt", "canonicalUrl", "detectLink", "linkCacheKey", "favCountLabel", "asrErrorText", "epubChapterTitle"]) {
   ok("__internals 导出 " + key, typeof internals[key] === "function" || typeof internals[key] === "string");

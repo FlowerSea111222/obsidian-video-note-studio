@@ -213,7 +213,7 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.9.5` |
+| 版本 | `1.9.6` |
 | 必需分发文件 | 4045.5 KB（`main.js` 580.7 KB + `styles.css` 121.4 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.23 MB（另含 `hls.light.min.js`） |
 | 设置项 | 93 个 |
@@ -222,6 +222,13 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.9.6（2026-12-13）行为测试扩容：把「正则守着的」改成「真跑一遍」
+
+- **行为测试 69 → 88**：补了 mergeLines / hashString / headingOf / glossaryTerms / correctTranscriptTerms / parseVtt / scoreMaterialBlock / collapseRepeats / frontmatterEnd 等纯函数真调用，以及 buildNote / buildFavNote / makeCanvas / progressKey / panelKey / subtitleVttPath / favNoteDir / coverUrlFor / favNum / favTitle / favCategoryDir / favCoverUrl / hasLlm / douyinCookieInfo 等类方法（用假 vault 真落盘）
+- **契约瘦身**：删掉 5 条已被行为测试覆盖的源码正则断言（favNoteDir、scoreMaterialBlock、collapseRepeats 的存在性，panelKey/subtitleVttPath 的取值，buildFavNote 的标记），这类断言以后只守「接线」不守「取值」
+- **回归守卫**：tests/smoke.cjs 增加「行为测试不少于 85 条」的下限，防止以后只加契约不加行为
+- 顺手把 headingOf(null) 从返回字符串 "null" 修正为空串（标题兜底时不会再出现字面 null）
 
 ### 1.9.5（2026-12-13）把「证明它能用」补上
 

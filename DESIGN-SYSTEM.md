@@ -1937,3 +1937,12 @@ class MyModal extends Modal {
 - **契约瘦身原则**：源码正则只守「结构性约束」（例如「全仓只有 vnsNotice 里还直接 new Notice」），纯函数行为一律进 `tests/behavior.cjs` 真调用。本轮把 `biliPartLabel`（分集下拉标签）从播放器里抽成纯函数并补测试，`tsLink / seekUrl / embedFor` 也补了真调用；删掉 1 条已被行为测试覆盖的正则断言。
 - **依赖自检与引导**：环境体检的 `pdfjs` 行以前恒为绿（写死「已内嵌进 main.js」），现在真查 `pluginAbsDir()/pdfjs.pack` 与 `pdfjs/.ready`；新增 `checkDependencies()`、`_maybeSelfCheckDeps()`（启动后 3 天一次、静默，缺件时给「设置 → 转录与环境 → 环境体检与安装」这一步）、命令「检查依赖与环境」、以及 `repairPdfjs()`（删掉解开的 `pdfjs/` 按包重解，环境面板里是「修复引擎」按钮）。
 - **README 事实块**：`tools/gen-readme-facts.mjs` 从 `manifest.json` 与构建产物算版本 / 必需分发体积 / 完整体积 / 设置项数 / 命令数 / 测试套件数，写进 `<!-- vns:facts:start/end -->`；`npm test` 用 `--check` 守漂移，`npm run facts` 更新。以前 README 里「视觉模型」「3.7 MB 内嵌 pdf.js」这类错就是这样漂出来的。
+
+### 第十三轮补充（1.9.6：行为测试扩容）
+
+用户指出「行为测试仍少于契约测试」。这一轮不删结构性约束，只做两件事：**把已经被正则守着的关键函数改成真调用**（纯函数 + 类方法，用 `tests/harness.cjs` 的 `makeInstance` + 假 vault 真落盘），**再删掉因此重复的正则断言**。
+
+- 新增真调用：mergeLines（合并规则与短句例外）、hashString（稳定性/差异）、headingOf（符号清洗与截断）、glossaryTerms（分隔/过滤/去重/封顶）、correctTranscriptTerms（≥4 字容忍一处错字）、parseVtt（真实 VTT 文本）、scoreMaterialBlock（正文块 > 广告块）、collapseRepeats（空行分隔且 >20 字才折叠）、frontmatterEnd、buildNote（frontmatter + 自动区段 + 模板小节 + 平台标签）、buildFavNote、makeCanvas（复用 + 用户节点保留）、progressKey / panelKey / subtitleVttPath / favNoteDir、coverUrlFor、favNum / favTitle / favCategoryDir / favCoverUrl / hasLlm / douyinCookieInfo。
+- 比例：行为 69 → 88，契约 372 → 370。**没有为了凑比例删有效断言**——删掉的 5 条都是「同一事实已被行为测试真跑覆盖」的存在性/取值正则，保留的是 wiring 与结构性约束。
+- 守卫：tests/smoke.cjs 断言「行为测试 ≥ 85 条」，防止回退。
+- 判定标准补一条：**源码正则只守「接线与不可运行时断言的结构」，凡是能真调用的（纯函数、假 vault 可覆盖的类方法）必须进 behavior.cjs**。

@@ -771,6 +771,285 @@ it("embedFor：B站按分集拼 page，YouTube 走 t 参数", () => {
   assert.ok(y.indexOf("youtube.com/embed/abc1234defg") > 0 && y.indexOf("start=65") > 0, y);
 });
 
+
+/* ---------------- 行为扩容：纯函数（原先只被源码正则守过） ---------------- */
+it("mergeLines：同一句被切开的行会合并，句末/过长/相隔太远不合并", () => {
+  const f = has("mergeLines");
+  // 短行、间隔 2s → 合并成一行
+  const merged = f([[0, "前半句"], [2, "后半句"]]);
+  assert.strictEqual(merged.length, 1);
+  assert.ok(merged[0][1].indexOf("前半句") === 0 && merged[0][1].indexOf("后半句") > 0, merged[0][1]);
+  // 上一行已经以句号结尾且够长（≥24 字）→ 不合并
+  const longDone = "这是一句已经完整结束的话，而且它足够长，超过二十四个字，所以不该被并到下一句里去。";
+  const done = f([[0, longDone], [1, "下一句"]]);
+  assert.strictEqual(done.length, 2, JSON.stringify(done));
+  // 短句即使有句号也会被并（minChars 规则）
+  assert.strictEqual(f([[0, "短句。"], [1, "接上"]]).length, 1);
+  // 间隔超过 maxGap → 不合并
+  assert.strictEqual(f([[0, "甲"], [30, "乙"]]).length, 2);
+  // 空输入
+  eq(f([]), []);
+});
+
+it("hashString：同输入稳定、不同输入不同且是十六进制串", () => {
+  const f = has("hashString");
+  const a = f("linear-algebra-p3");
+  assert.strictEqual(a, f("linear-algebra-p3"));
+  assert.notStrictEqual(a, f("linear-algebra-p4"));
+  assert.ok(/^[0-9a-f]+$/.test(a), a);
+  assert.notStrictEqual(f(""), f("a"));
+});
+
+it("headingOf：去掉标题里不该出现的符号并截断", () => {
+  const f = has("headingOf");
+  assert.strictEqual(f("[要点] | 尾巴"), "要点  尾巴");
+  assert.strictEqual(f("# 标题").trim(), "标题");
+  assert.ok(f("字".repeat(120)).length <= 60);
+  assert.strictEqual(f(null), "");
+});
+
+it("glossaryTerms：按分隔符切、滤掉过短过长、去重、封顶 80", () => {
+  const f = has("glossaryTerms");
+  eq(f("神经网络、Transformer; RAG\n大模型"), ["神经网络", "Transformer", "RAG", "大模型"]);
+  eq(f("a,ab,abc,ab"), ["ab", "abc"]);              // 单个字符丢掉，重复去掉
+  eq(f("A,a"), []);                                 // 单字符被长度过滤掉
+  eq(f("Alpha,alpha,ALPHA"), ["Alpha"]);            // 大小写去重
+  const many = Array.from({ length: 120 }, (_, i) => "术语" + i).join("、");
+  assert.strictEqual(f(many).length, 80);
+  eq(f(""), []);
+});
+
+it("correctTranscriptTerms：≥4 字术语容忍一处错字，短术语只认同形", () => {
+  const f = has("correctTranscriptTerms");
+  const segs = [[0, "深度学系很重要"], [5, "李木讲过"]];
+  const fixed = f(segs, "深度学习、李木");
+  eq(fixed, [[0, "深度学习很重要"], [5, "李木讲过"]]);
+  // 没有术语表时原样返回
+  eq(f([[0, "随便一句话"]], ""), [[0, "随便一句话"]]);
+});
+
+it("parseVtt：真 VTT 文本 → [秒, 文本]，跳过头部/序号/标签、解码实体", () => {
+  const f = has("parseVtt");
+  const vtt = [
+    "WEBVTT", "", "NOTE 这是注释", "",
+    "1", "00:00:01.500 --> 00:00:03.000", "<c.yellow>第一句</c> &amp; 实体", "",
+    "00:01:02.000 --> 00:01:04.000", "第二句", "",
+  ].join("\n");
+  const rows = f(vtt);
+  eq(rows, [[1.5, "第一句 & 实体"], [62, "第二句"]]);
+  eq(f(""), []);
+});
+
+it("scoreMaterialBlock：开场/结论/含数字与问句的块，比广告样板块更值得留", () => {
+  const f = has("scoreMaterialBlock");
+  const good = f({ index: 0, total: 10, text: "今天我们讨论三个问题：为什么长视频会被截断？第一，成本；第二，上下文。数据显示 60% 的成本来自重复转录。" });
+  const ad = f({ index: 5, total: 10, text: "点赞关注不迷路，我们下期再见，商务合作请联系邮箱。" });
+  assert.ok(good > ad, "good=" + good + " ad=" + ad);
+});
+
+it("collapseRepeats：空行分隔且 >20 字的重复段只留一次，短行不参与折叠", () => {
+  const f = has("collapseRepeats");
+  const longPara = "这是一段很长很长的话，长度肯定超过二十个字符，所以属于会被折叠的那种段落。";
+  const out = f([longPara, "", longPara, "", "收尾段落。"].join("\n"));
+  assert.strictEqual(out.split("\n\n").length, 2, JSON.stringify(out));
+  assert.strictEqual((out.match(/这是一段很长很长的话/g) || []).length, 1, out);
+  // 短行（时间戳/列表符号这种）不参与折叠
+  assert.strictEqual(f("短\n\n短"), "短\n\n短");
+});
+
+/* ---------------- 行为扩容：类方法（假 vault 真跑） ---------------- */
+it("frontmatterEnd / 自动区段常量 / isPluginCanvasNode：契约常量与边界", () => {
+  const fe = has("frontmatterEnd");
+  const fm = "---\ntitle: x\n---\n\n正文";
+  const at = fe(fm);
+  assert.strictEqual(at, 17, String(at));
+  assert.strictEqual(fm.slice(at).trim(), "正文");
+  assert.strictEqual(fe("没有 frontmatter"), 0);
+  const I = require("./harness.cjs").loadPlugin().internals;
+  assert.strictEqual(I.AUTO_MARK_START, "<!-- vns:auto:start -->");
+  assert.strictEqual(I.AUTO_MARK_END, "<!-- vns:auto:end -->");
+  assert.strictEqual(I.CANVAS_PLUGIN_PREFIX, "vns-auto-");
+  const isP = has("isPluginCanvasNode");
+  assert.strictEqual(isP({ id: "vns-auto-x" }), true);
+  assert.strictEqual(isP({ id: "user-1" }), false);
+  assert.strictEqual(isP(null), false);
+});
+
+/* 造一个最小可用假 vault（供笔记 / 画布类方法真跑） */
+function fakeVaultInstance() {
+  const { makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
+  const TFile = obsidianStub.TFile;
+  const files = new Map();
+  const dirs = new Set();
+  const mkFile = (p2) => Object.assign(new TFile(), {
+    path: p2, extension: p2.split(".").pop(), basename: p2.split("/").pop().replace(/\.[^.]+$/, ""), name: p2.split("/").pop(),
+  });
+  const vault = {
+    adapter: {
+      async exists(p2) { return files.has(p2) || dirs.has(p2); },
+      async mkdir(p2) { dirs.add(p2); },
+      async write(p2, t) { files.set(p2, t); },
+      async read(p2) { return files.get(p2) || ""; },
+      async remove(p2) { files.delete(p2); },
+      async list(p2) {
+        const pre = p2 + "/";
+        return { files: [...files.keys()].filter((k) => k.startsWith(pre) && !k.slice(pre.length).includes("/")), folders: [...dirs].filter((d) => d.startsWith(pre) && !d.slice(pre.length).includes("/")) };
+      },
+      async stat() { return { mtime: Date.now() }; },
+      getResourcePath: (p2) => "app://local/" + p2,
+    },
+    getAbstractFileByPath(p2) { return files.has(p2) ? mkFile(p2) : null; },
+    async create(p2, t) { files.set(p2, t); return mkFile(p2); },
+    async read(f) { return files.get(f.path) || ""; },
+    async modify(f, t) { files.set(f.path, t); },
+    async createFolder(p2) { dirs.add(p2); },
+    getMarkdownFiles() { return [...files.keys()].map(mkFile); },
+  };
+  const inst = makeInstance();
+  inst.app = { vault, workspace: { getLeaf: () => ({ openFile: async () => {} }) }, metadataCache: { getFileCache: () => null } };
+  inst.noteIndex = new Map();
+  inst.settings.inboxFolder = "Clippings";
+  inst.settings.canvasFolder = "Canvas";
+  return { inst, files, dirs, TFile };
+}
+
+it("buildNote：frontmatter + 自动区段 + 模板小节 + 平台标签，一次真调用全验", () => {
+  const { inst } = fakeVaultInstance();
+  const link = { kind: "bilibili", id: "BV1xx411c7mD", page: 2, url: "https://www.bilibili.com/video/BV1xx411c7mD?p=2" };
+  const md = inst.buildNote(link, { title: "线性代数 P2", author: "某 UP" }, {
+    summary: "## 要点\n- 内积的定义\n\n## 标签\n线性代数, 向量",
+    transcript: [],
+  });
+  assert.ok(md.startsWith("---\ntitle:"), md.slice(0, 40));
+  assert.ok(md.indexOf("source:") > 0 && md.indexOf("BV1xx411c7mD") > 0);
+  assert.ok(md.indexOf("<!-- vns:auto:start -->") > 0 && md.indexOf("<!-- vns:auto:end -->") > 0);
+  assert.ok(md.indexOf("## 要点") > 0 && md.indexOf("内积的定义") > 0, "模板小节丢了");
+  assert.ok(md.indexOf("## 标签") < 0, "标签不该作为正文小节重复");
+  assert.ok(/tags:[\s\S]*videos/.test(md), "自动标签丢了");
+  assert.ok(md.indexOf("B站") > 0, "平台标签丢了");
+});
+
+it("buildFavNote：收藏笔记也带自动区段与 douyin_id/话题标签", () => {
+  const { inst } = fakeVaultInstance();
+  const item = { id: "7713097583358496019", type: "video", author: "李工", desc: "从零搭建量化策略 #python #量化" };
+  const md = inst.buildFavNote(item, { title: "从零搭建量化策略", transcript: [], summary: "" });
+  assert.ok(md.indexOf('douyin_id: "7713097583358496019"') > 0, md.slice(0, 120));
+  assert.ok(md.indexOf("<!-- vns:auto:start -->") > 0);
+  assert.ok(/tags:[\s\S]*douyin/.test(md));
+  assert.ok(md.indexOf("python") > 0, "简介里的话题没进标签");
+});
+
+itAsync("makeCanvas：复用同名画布，只换插件节点、用户节点与坐标保留", () => {
+  const { inst, files } = fakeVaultInstance();
+  const title = "测试视频";
+  const md1 = "## 要点\n- 甲\n- 乙\n";
+  return (async () => {
+    const p1 = await inst.makeCanvas(title, md1, "Canvas");
+    assert.strictEqual(p1, "Canvas/测试视频-拆解.canvas");
+    const j1 = JSON.parse(files.get(p1));
+    assert.ok(j1.nodes.length >= 3);
+    assert.ok(j1.nodes.every((n) => String(n.id).startsWith("vns-auto-")));
+    // 用户拖一个节点进去
+    j1.nodes.push({ id: "user-1", type: "text", text: "我加的", x: 900, y: 10, width: 200, height: 80 });
+    files.set(p1, JSON.stringify(j1));
+    const p2 = await inst.makeCanvas(title, md1.replace("- 甲", "- 丙"), "Canvas");
+    assert.strictEqual(p2, p1, "没有复用同一张画布");
+    const j2 = JSON.parse(files.get(p2));
+    assert.ok(j2.nodes.some((n) => n.id === "user-1"), "用户节点丢了");
+    assert.strictEqual(j2.nodes.find((n) => n.id === "user-1").x, 900, "用户节点坐标被改");
+    assert.ok(j2.nodes.some((n) => JSON.stringify(n.text || "").indexOf("丙") >= 0), "新内容没写进去");
+  })();
+});
+
+it("progressKey / panelKey / subtitleVttPath / favNoteDir：键与目录规则", () => {
+  const { inst } = fakeVaultInstance();
+  // 进度键：URL 归一化（p=1 去掉）、本地文件小写
+  assert.strictEqual(inst.progressKey({ kind: "bilibili", url: "https://www.bilibili.com/video/BV1xx411c7mD?p=1&t=9" }),
+    "https://www.bilibili.com/video/BV1xx411c7mD");
+  assert.strictEqual(inst.progressKey({ kind: "file", path: "D:\\Media\\A.mp4" }), "d:\\media\\a.mp4");
+  assert.strictEqual(inst.progressKey(null), "");
+  // 面板键与字幕路径：第 2 集带 -p2
+  const p1 = { kind: "bilibili", id: "BV1xx411c7mD", page: 1 };
+  const p2 = { kind: "bilibili", id: "BV1xx411c7mD", page: 2 };
+  assert.strictEqual(inst.panelKey(p1), "BV1xx411c7mD");
+  assert.strictEqual(inst.panelKey(p2), "BV1xx411c7mD-p2");
+  assert.strictEqual(inst.subtitleVttPath(p2), ".vns/subs/BV1xx411c7mD-p2.vtt");
+  // 收藏目录：默认夹落到收件箱，命名夹走 favCategoryDir
+  assert.strictEqual(inst.favNoteDir(""), "Clippings");
+  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "Clippings");
+  assert.ok(inst.favNoteDir("量化策略").indexOf("量化策略") >= 0, inst.favNoteDir("量化策略"));
+});
+
+it("coverUrlFor：只有已缓存到库内的封面才给 app:// 地址（远程 URL 一律不返回）", () => {
+  const { inst, files } = fakeVaultInstance();
+  files.set(".vns/covers/111.jpg", "x");
+  inst._coverIndex = { map: { 111: { p: ".vns/covers/111.jpg" }, 222: { p: ".vns/covers/222.jpg" } } };
+  assert.strictEqual(inst.coverUrlFor("111"), "app://local/.vns/covers/111.jpg");
+  assert.strictEqual(inst.coverUrlFor("222"), "", "文件不存在时不能给地址");
+  assert.strictEqual(inst.coverUrlFor(""), "");
+  assert.strictEqual(inst.coverUrlFor(null), "");
+});
+
+
+it("favNum：万 / 亿 缩写，边界与非法值", () => {
+  const { makeInstance } = require("./harness.cjs").loadPlugin();
+  const inst = makeInstance();
+  assert.strictEqual(inst.favNum(999), "999");
+  assert.strictEqual(inst.favNum(9999), "9999");
+  assert.strictEqual(inst.favNum(10000), "1.0万");
+  assert.strictEqual(inst.favNum(123456), "12.3万");
+  assert.strictEqual(inst.favNum(100000000), "1.0亿");
+  assert.strictEqual(inst.favNum("25000"), "2.5万");
+  assert.strictEqual(inst.favNum(null), "0");
+  assert.strictEqual(inst.favNum("abc"), "0");
+});
+
+it("favTitle：从简介首行取标题，去话题/@/时长标记，超长在句读处截断", () => {
+  const { makeInstance } = require("./harness.cjs").loadPlugin();
+  const inst = makeInstance();
+  assert.strictEqual(inst.favTitle({ desc: "从零搭建量化策略：数据预处理 #python @某人" }), "从零搭建量化策略：数据预处理");
+  assert.strictEqual(inst.favTitle({ desc: "第一行是标题\n第二行是正文" }), "第一行是标题");
+  assert.strictEqual(inst.favTitle({ desc: "" }), "抖音");   // 空简介 → 兜底名（无 id 时只剩「抖音」）
+  // 标题里的「[xxxR]」这种时长标记要去掉
+  assert.ok(inst.favTitle({ desc: "这个视频讲了什么[01:23R] 后面还有" }).indexOf("R]") < 0);
+});
+
+it("favCategoryDir：非法字符换短横线、去首尾点号、空名回退未分类", () => {
+  const { makeInstance } = require("./harness.cjs").loadPlugin();
+  const inst = makeInstance();
+  assert.strictEqual(inst.favCategoryDir("量化/策略:入门"), "量化-策略-入门");
+  assert.strictEqual(inst.favCategoryDir("  ..名称..  "), "名称");
+  assert.strictEqual(inst.favCategoryDir(""), "未分类");
+  assert.strictEqual(inst.favCategoryDir("a|b<c>"), "a-b-c");
+  assert.ok(inst.favCategoryDir("长".repeat(120)).length <= 60);
+});
+
+it("favCoverUrl：远程封面统一升到 https，取不到时为空", () => {
+  const { makeInstance } = require("./harness.cjs").loadPlugin();
+  const inst = makeInstance();
+  assert.strictEqual(inst.favCoverUrl({ cover: "http://x.com/a.jpg" }), "https://x.com/a.jpg");
+  assert.strictEqual(inst.favCoverUrl({ coverUrl: "https://x.com/b.jpg" }), "https://x.com/b.jpg");
+  assert.strictEqual(inst.favCoverUrl({ video: { cover: "https://y/1.jpg" } }), "https://y/1.jpg");
+  assert.strictEqual(inst.favCoverUrl({}), "");
+  assert.strictEqual(inst.favCoverUrl(null), "");
+});
+
+it("hasLlm / douyinCookieInfo：模型可用性与 Cookie 描述", () => {
+  const { makeInstance } = require("./harness.cjs").loadPlugin();
+  const a = makeInstance();
+  assert.strictEqual(a.hasLlm(), false);
+  const b = makeInstance({ magpieEnabled: true });
+  assert.strictEqual(b.hasLlm(), true);
+  const c = makeInstance({ llmApiKey: "sk-x" });
+  assert.strictEqual(c.hasLlm(), true);
+
+  const d = makeInstance({ douyinCookieHeader: "" });
+  assert.ok(d.douyinCookieInfo().indexOf("还没有 Cookie") === 0);
+  const e = makeInstance({ douyinCookieHeader: "a=b; " + "c=d; ".repeat(300), douyinCookieAt: Date.now() });
+  assert.ok(/KB/.test(e.douyinCookieInfo()), e.douyinCookieInfo());
+});
+
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {

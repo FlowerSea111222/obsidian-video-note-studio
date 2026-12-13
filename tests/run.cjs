@@ -831,10 +831,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /cmd\("strip-douyin-titles"/.test(src));
 
   /* ---------------- R25 收藏笔记落盘目录：夹名 / 默认进收件夹 ---------------- */
-  ok("R25 收藏笔记按「收藏夹同名目录」落盘",
-    /favNoteDir\(catName\) \{/.test(src)
-    && /const folder = this\.favNoteDir\(catName\);/.test(src)
-    && !/const folder = parent \? normalizePath\(`\$\{parent\}\/\$\{cat\}`\) : cat;/.test(src));
+  // favNoteDir 的落盘规则已由 tests/behavior.cjs 真调用覆盖（默认夹 → 收件夹、命名夹 → 子目录）
   ok("R25 默认收藏夹/未分类/全部收藏统一进收件夹（默认 Clippings）",
     /\/\^\(未分类\|默认收藏夹\|全部收藏\|默认\|收藏夹\|全部\)\$\//.test(src)
     && /this\.settings\.inboxFolder \|\| "Clippings"/.test(src)
@@ -1403,7 +1400,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   /* ---------------- R34 按结构选段（1.8.5） ---------------- */
   ok("R34 有结构识别与块打分（标题 / 时间戳 / 结论 / 口水话）",
     /function materialBlocks\(text\)/.test(src)
-    && /function scoreMaterialBlock\(b\)/.test(src)
     && /if \(b\.kind === "head"\) sc \+= 6/.test(src)
     && /点赞\|关注\|订阅\|转发\|三连\|小黄车\|评论区\|弹幕/.test(src));
   ok("R34 结构选段按分数挑、按原序输出并插省略标记",
@@ -1415,8 +1411,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /const headLen = Math\.floor\(max \* 0\.15\)/.test(src)
     && /strategy: \(blocks\.length >= 4 && structural\) \? "structure" : "uniform"/.test(src));
   ok("R34 头尾保真段里的连续重复口播会折叠",
-    /function collapseRepeats\(segment\)/.test(src)
-    && /const head = collapseRepeats\(s\.slice\(0, headLen\)\)/.test(src));
+    /const head = collapseRepeats\(s\.slice\(0, headLen\)\)/.test(src));
   ok("R34 生成日志写明用了哪种选段",
     /结构选段（保留 \$\{cut\.kept\}\/\$\{cut\.total\} 块）/.test(src)
     && /无结构，头尾保真 \+ 中段抽样/.test(src));
@@ -1475,10 +1470,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /x\/player\/pagelist\?bvid=/.test(src)
     && /const pages = await this\.biliPageList\(link\);/.test(src)
     && /拿不到第 \$\{page\} 集的 cid/.test(src));
+  // 分集键的真实取值（panelKey / subtitleVttPath）已由 behavior.cjs 断言，这里只守 wiring
   ok("[契约·结构] R37 分集缓存键隔离：panels 与字幕共用 linkCacheKey",
     /panelKey\(link\) \{\s*return linkCacheKey\(link\)/.test(src)
-    && /subtitleVttPath\(link\) \{\s*return `\$\{this\.subsCacheDir\(\)\}\/\$\{subtitleFileName\(link\)\}`; \}/.test(src)
-    && /function linkCacheKey\(link\)/.test(src));
+    && /subtitleVttPath\(link\) \{\s*return `\$\{this\.subsCacheDir\(\)\}\/\$\{subtitleFileName\(link\)\}`; \}/.test(src));
   ok("[契约·结构] R37 平台字幕落成 WebVTT 并挂成字幕轨",
     /await this\.saveSubtitleVtt\(link, raw\)/.test(src)
     && /async ensureSubtitleVtt\(link\)/.test(src)
@@ -1520,9 +1515,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && !/\$\{this\.items\.length\} 条\$\{this\.total/.test(src));
 
   /* ---------------- R41 收藏笔记：标记 + 去重 + 原地更新（1.9.4） ---------------- */
-  ok("[契约·结构] R41 收藏笔记正文也包自动区段标记",
-    /buildFavNote\(item, extra\) \{/.test(src)
-    && /return fm\.join\("\\n"\) \+ wrapAutoBlock\(body\.join\("\\n"\)\) \+ "\\n";/.test(src));
+  // 收藏笔记的自动区段/标签已由 behavior.cjs 真调用验证（buildFavNote）
   ok("[契约·结构] R41 收藏批量走统一写入口（dedupe + force）",
     /const written = await this\.writeAutoNote\(/.test(src)
     && /dedupe: true, force: !!\(opts && opts\.force\)/.test(src)

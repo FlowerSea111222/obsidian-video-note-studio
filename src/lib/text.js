@@ -97,7 +97,7 @@ function cleanSubtitleLine(text) {
   return s.replace(/\s+/g, " ").trim().slice(0, 160);
 }
 
-function headingOf(name) { return String(name).replace(/[#\[\]|]/g, "").slice(0, 60); }
+function headingOf(name) { return String(name == null ? "" : name).replace(/[#\[\]|]/g, "").slice(0, 60); }
 
 module.exports = {
   pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
