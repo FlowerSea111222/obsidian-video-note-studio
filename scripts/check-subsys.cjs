@@ -147,6 +147,8 @@ function checkModule(modRel, { tools, defined, sources }) {
 }
 
 function run({ quiet } = {}) {
+  // 老版本自检在 process.exit 前没删临时文件，这里清一下历史残留
+  try { fs.unlinkSync(path.join(ROOT, ".tmp-subsys-fixture.js")); } catch (e) { /* 没有就算了 */ }
   const mainSrc = fs.readFileSync(path.join(ROOT, "src/main.js"), "utf8");
   const libDir = path.join(ROOT, "src", "lib");
   const sources = [
@@ -186,19 +188,21 @@ if (require.main === module) {
     };`;
     const tmp = path.join(ROOT, ".tmp-subsys-fixture.js");
     fs.writeFileSync(tmp, fake);
+    let violations = [];
     try {
-      const violations = checkModule(".tmp-subsys-fixture.js", { tools, defined, sources: [fake] });
-      const caught = violations.some((v) => v.name === "vnsNotice");
-      const noFalsePositive = !violations.some((v) => v.name === "ensureFolder" || v.name === "favCountLabel");
-      if (caught && noFalsePositive) {
-        console.log("PASS 自检：漏注入的 vnsNotice 被抓到，带 this 的调用没误报");
-        process.exit(0);
-      }
-      console.error("FAIL 自检：caught=" + caught + " noFalsePositive=" + noFalsePositive, JSON.stringify(violations));
-      process.exit(1);
+      violations = checkModule(".tmp-subsys-fixture.js", { tools, defined, sources: [fake] });
     } finally {
+      // 注意：不能在这个 try 里 process.exit——finally 会来不及跑，临时文件就留下了
       try { fs.unlinkSync(tmp); } catch (e) { /* ignore */ }
     }
+    const caught = violations.some((v) => v.name === "vnsNotice");
+    const noFalsePositive = !violations.some((v) => v.name === "ensureFolder" || v.name === "favCountLabel");
+    if (caught && noFalsePositive) {
+      console.log("PASS 自检：漏注入的 vnsNotice 被抓到，带 this 的调用没误报");
+      process.exit(0);
+    }
+    console.error("FAIL 自检：caught=" + caught + " noFalsePositive=" + noFalsePositive, JSON.stringify(violations));
+    process.exit(1);
   }
   const violations = run();
   process.exit(violations.length ? 1 : 0);
