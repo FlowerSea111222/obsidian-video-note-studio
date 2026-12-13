@@ -1265,3 +1265,5 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - 原因：`renderNotePlayer` 原来在 `src/main.js` 里直接引用模块级常量 `PLAY_CACHE_SOFT`，抽到 `src/douyin-page.js` 后它只能从 toolbox 拿；我本地只跑了 `npm test` 并用 `grep` 过滤输出，**没有检查退出码**，所以红着就发布了。
 - 修法：`src/douyin-page.js` 的工厂参数解构补 `PLAY_CACHE_SOFT`，`SUBSYS_TOOLS` 里也补一项。
 - 教训：`npm test | grep ...` 永远拿不到真实退出码；发布前要么看 `echo $?`，要么直接看最后一行是否 `passed / 0 failed` 且无 `❌`。
+
+- 处置：1.9.1 的 GitHub Release 与 tag 已删除（`DELETE /releases/<id>` 返回 204；tag 本地 `git tag -d` + 远端 `git push origin :refs/tags/1.9.1`），对外只保留 1.9.2。
