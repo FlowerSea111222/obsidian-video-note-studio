@@ -1259,6 +1259,20 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - 坑：`tools/extract-mixin.cjs` 的目标路径是相对 `src/` 的，写 `src/douyin-page.js` 会变成 `src/src/…`；直接写 `douyin-page.js`。
 - 测试：**360 + 33 + 7 + 15**（新增 5 条契约 + 3 条真实行为：`noticeHead` / `isOcrImageName` / `favCapHint`）。
 
+## 45. 安全加固（1.9.13）
+
+- 背景：用户要求审查全部代码找隐患，列出清单后回复「修」，修复了其中第 1–4 项，另加固了网盘 HLS 代理。
+- B站 Cookie 加密：`src/main.js` 新增 `SECRET_OBJECT_FIELDS`（目前只有 `biliCookies`）和 `secretFromPlain` / `secretToPlain`。对象字段先序列化成 JSON 再加密；读回时解密失败给空对象。老明文在下次 `saveSettings` 时自动迁移，迁移状态记在 `secretStatus.migrated`。
+- 外链：`src/modules/10-utils.js` 新增 `safeExternalUrl` 和 `openExternalSafe`，全仓库只剩这一处 `openExternal(` 调用。
+- 正文清洗：`extractMainHtml` 的移除选择器加上 `base,math,template`，图片 `src` 的过滤改为 `(javascript|data):`。
+- 阅读器：`src/modules/70-player-favs.js` 里 `shadow.replaceChildren` 失败时直接抛错，不再回退成 `innerHTML`。
+- 代理：`src/douyin-page.js` 的 `/hls/put` 请求体超过 1 MB 返回 413；`/hls?u=` 上游响应超过 64 MB 时断开并返回 502。
+- 测试：新增 SEC1 / SEC2 / SEC3 三条契约和代理 S19；`tests/smoke.cjs` 的「纯源码字符串断言」预算从 158 提到 160。
+- 坑 1：用正则去匹配源码里的正则字面量，转义很容易写错。SEC2 的断言反复失败，最后改成 `srcAll.includes("/^(https?|mailto):$/i.test(u.protocol)")`。以后遇到同类情况直接用字符串包含。
+- 坑 2：验证「加密是否生效」时，Obsidian 实际没有重启成功，白查了约 20 分钟。在这个 MSYS 环境里 `taskkill //IM Obsidian.exe /F` 会报 `Invalid argument/option` 且不会结束进程，要写 `MSYS_NO_PATHCONV=1 taskkill /IM Obsidian.exe /F`；启动要带调试端口，用 `powershell -NoProfile -Command "Start-Process -FilePath 'D:\obsidian\Obsidian.exe' -ArgumentList '--remote-debugging-port=9222'"`。怀疑逻辑之前，先确认新代码已经加载。
+- 验证：`data.json` 里的 `biliCookies` 已是 `vns_enc_v1:` 开头的密文（长度 539），文件里搜不到 `SESSDATA`；内存里仍是完整的 5 个键。
+- 改了源码后要跑 `npm run facts` 重新生成 README 事实块，否则 `gen-readme-facts --check` 会失败。
+
 ## 44. CI 抓到的 mixin 缺口（1.9.2）
 
 - 现象：1.9.1 push 后 GitHub Actions 的 `Run tests` 失败，日志最后是 `❌ 用到但没传进 toolbox（1个）: PLAY_CACHE_SOFT`，出错步骤是 `node tools/check-mixin.cjs douyin-page.js`。
