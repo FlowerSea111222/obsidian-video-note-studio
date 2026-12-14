@@ -1,0 +1,435 @@
+// 设置页行为测试（不启动 Obsidian、不改 UI）：真正驱动 VnsSettingTab.display()，
+// 然后点它绑定的 onChange / onClick，看 settings 与 DOM 状态怎么变。
+// 运行：node tests/settings-behavior.cjs
+//
+// 和 settings-render.cjs 的分工：那边只看「画出来的行对不对」；
+// 这里看「改一个开关 / 点一个按钮之后发生什么」——分区跳转、折叠记忆、密钥不回显、两步确认。
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const { readLogicalSource } = require("./logical-src.cjs");
+
+const src = readLogicalSource().src;
+
+/* ---------------- 和 settings-render.cjs 同款的桩（这里多记几样：toggle 的 class、details 的 open） ---------------- */
+function sliceClass(name) {
+  const re = new RegExp(`^class ${name} extends [^{]+\\{`, "m");
+  const m = re.exec(src);
+  if (!m) return "";
+  const open = src.indexOf("{", m.index);
+  let d = 0;
+  for (let j = open; j < src.length; j += 1) {
+    if (src[j] === "{") d += 1;
+    else if (src[j] === "}") { d -= 1; if (!d) return src.slice(m.index, j + 1); }
+  }
+  return "";
+}
+const clsSrc = sliceClass("VnsSettingTab");
+if (!clsSrc) { console.error("VnsSettingTab 未找到"); process.exit(1); }
+
+function makeEl(tag) {
+  const el = {
+    tagName: tag, children: [], style: {}, dataset: {}, attrs: {},
+    _cls: new Set(),
+    classList: {
+      add: (...c) => c.forEach((x) => el._cls.add(x)),
+      remove: (...c) => c.forEach((x) => el._cls.delete(x)),
+      toggle: (c, force) => { const on = force === undefined ? !el._cls.has(c) : !!force; if (on) el._cls.add(c); else el._cls.delete(c); return on; },
+      contains: (c) => el._cls.has(c),
+    },
+    empty() { el.children.length = 0; },
+    setText(t) { el.text = t; return el; },
+    setAttr() { return el; },
+    addClass(...c) { c.forEach((x) => el._cls.add(x)); return el; },
+    removeClass(...c) { c.forEach((x) => el._cls.delete(x)); return el; },
+    toggleClass(c, f) { el.classList.toggle(c, f); return el; },
+    createEl(t, o) {
+      const c = makeEl(t);
+      if (o) { if (o.text !== undefined) c.text = o.text; if (o.cls) String(o.cls).split(/\s+/).forEach((x) => x && c._cls.add(x)); if (o.attr) Object.assign(c.attrs, o.attr); }
+      c.parentElement = el;
+      el.children.push(c);
+      return c;
+    },
+    createDiv(o) { return el.createEl("div", o); },
+    createSpan(o) { return el.createEl("span", o); },
+    appendChild(c) { el.children.push(c); c.parentElement = el; return c; },
+    insertAdjacentElement(pos, node) {
+      const i = el.children.indexOf(el._anchorForInsert || el.children.find((k) => k === node._afterEl));
+      el.children.push(node); node.parentElement = el; return node;
+    },
+    // 源码里密钥行的「保存 / 清除」是原生 <button> 用 addEventListener 绑的；桩里把回调记下来供测试触发
+    addEventListener(type, fn) { (el.listeners = el.listeners || {})[type] = fn; },
+    removeEventListener() {},
+    setAttribute(k, v) { el.attrs[k] = v; return el; },
+    removeAttribute(k) { delete el.attrs[k]; },
+    getAttribute: (k) => (k in el.attrs ? el.attrs[k] : null),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    scrollIntoView() { el._scrolledIntoView = (el._scrolledIntoView || 0) + 1; },
+    get scrollHeight() { return 0; },
+    get clientHeight() { return 0; },
+    scrollTop: 0,
+  };
+  return el;
+}
+
+/** 深度优先找第一个满足条件的元素 */
+function findEl(root, pred) {
+  if (pred(root)) return root;
+  for (const c of root.children) { const r = findEl(c, pred); if (r) return r; }
+  return null;
+}
+function findAll(root, pred, out = []) {
+  if (pred(root)) out.push(root);
+  for (const c of root.children) findAll(c, pred, out);
+  return out;
+}
+
+const settingsSeen = [];
+class Setting {
+  constructor(container) {
+    this.container = container;
+    this.controlEl = makeEl("div");
+    this.descEl = makeEl("div");
+    this.name = ""; this.buttons = []; this.texts = []; this.toggles = []; this.dropdowns = []; this.textAreas = [];
+    settingsSeen.push(this);
+  }
+  setName(n) { this.name = n; return this; }
+  setDesc(d) { this.desc = d; return this; }
+  setClass() { return this; }
+  setCta() { return this; }
+  setDisabled() { return this; }
+  setButtonText(t) { this.buttonText = t; return this; }
+  setPlaceholder(p) { this.placeholder = p; return this; }
+  setValue(v) { this.value = v; return this; }
+  setLimit() { return this; }
+  addButton(cb) {
+    const b = { buttonText: "", setButtonText(t) { b.buttonText = t; return b; }, setCta() { return b; }, setDisabled() { return b; }, setWarning() { return b; }, onClick(fn) { b.click = fn; return b; } };
+    this.buttons.push(b); cb(b); return this;
+  }
+  addText(cb) { const t = { setValue(v) { t.value = v; return t; }, setPlaceholder() { return t; }, onChange(fn) { t.onChange = fn; return t; } }; this.texts.push(t); cb(t); return this; }
+  addToggle(cb) { const t = { setValue(v) { t.value = v; return t; }, onChange(fn) { t.onChange = fn; return t; } }; this.toggles.push(t); cb(t); return this; }
+  addDropdown(cb) { const d = { addOption() { return d; }, addOptions() { return d; }, setValue() { return d; }, onChange(fn) { d.onChange = fn; return d; } }; this.dropdowns.push(d); cb(d); return this; }
+  addSlider(cb) { const t = { setLimits() { return t; }, setValue(v) { t.value = v; return t; }, setDynamicTooltip() { return t; }, onChange(fn) { t.onChange = fn; return t; } }; (this.sliders = this.sliders || []).push(t); cb(t); return this; }
+  addTextArea(cb) { const t = { setPlaceholder() { return t; }, setValue(v) { t.value = v; return t; }, onChange(fn) { t.onChange = fn; return t; }, inputEl: makeEl("textarea") }; this.textAreas.push(t); cb(t); return this; }
+  addExtraButton(cb) { const b = { setIcon() { return b; }, setTooltip() { return b; }, onClick(fn) { b.click = fn; return b; } }; cb(b); return this; }
+}
+class PluginSettingTab { constructor(app, plugin) { this.app = app; this.plugin = plugin; this.containerEl = makeEl("div"); } }
+const notices = [];
+const Notice = class { constructor(m) { this.msg = m; notices.push(m); } hide() {} };
+const vnsNotice = (m) => notices.push(String(m));
+const chat = async () => "通了";
+
+const settings = {
+  magpieEnabled: true, magpieBaseUrl: "http://127.0.0.1:3425/v1", magpieModel: "auto/deepseek-v4.1-flash",
+  llmBaseUrl: "https://api.deepseek.com/v1", llmApiKey: "", llmModel: "deepseek-chat",
+  asrEnabled: true, asrModel: "large-v3", asrDevice: "auto", asrProofread: true, asrGlossary: "", asrProofreadModel: "",
+  pythonPath: "python", ytDlpPath: "yt-dlp", modelDir: "", deepNotes: true, noteModel: "", favMode: "light",
+  playerSplit: "split", inboxFolder: "Clippings", canvasFolder: "Canvas", ocrFolder: "Clippings/OCR", bookFolder: "Books",
+  habits: { counters: {}, events: [] }, favFolder: "", timestampMode: "link", autoSummarize: true,
+};
+let saved = 0;
+/** 记录每次落盘的快照：密钥是否加密要到 saveSettings 的产物里看，不能只看 settings 本身 */
+const savedSnapshots = [];
+const pluginBase = {
+  settings,
+  manifest: { version: "1.9.10", id: "video-note-studio" },
+  localModelDir: () => "C:\\Users\\x\\.vns\\models\\faster-whisper-large-v3",
+  localModelDirReady: () => true,
+  hfCachedModel: () => false,
+  modelDirBytes: () => 3.1e9,
+  modelStatusText: () => "当前模型 large-v3：已下载并启用（2956 MB）",
+  loadFavIndex: async () => ({}),
+  // 真实现会把 SECRET_FIELDS 加密后写盘；这里按同样规则模拟，测试只看「写出去的是不是密文」
+  saveSettings: async () => {
+    saved += 1;
+    const data = Object.assign({}, settings);
+    if (settings.llmApiKey && safeAvailable) data.llmApiKey = "enc:" + Buffer.from(settings.llmApiKey).toString("base64");
+    if (settings.llmApiKey && !safeAvailable) delete data.llmApiKey;
+    savedSnapshots.push(data);
+  },
+  testBridge: async () => "ok",
+  installAsrDeps: async () => "ok",
+  fetchMagpieModels: async () => ["auto/deepseek-v4.1-flash"],
+  openFavSync: () => {},
+  magpieModels: ["auto/deepseek-v4.1-flash"],
+  hasBiliLogin: () => false,
+  hasLlm: () => true,
+  douyinCookieHeader: () => "",
+  douyinCookieInfo: () => "",
+};
+const plugin = new Proxy(pluginBase, { get(t, k) { return k in t ? t[k] : () => undefined; } });
+
+const WHISPER_MODELS = eval(src.match(/const WHISPER_MODELS = (\[[\s\S]*?\]);/)[1]);
+const WHISPER_DEVICES = eval(src.match(/const WHISPER_DEVICES = (\[[\s\S]*?\]);/)[1]);
+const WHISPER_LANGS = eval(src.match(/const WHISPER_LANGS = (\[[\s\S]*?\]);/)[1]);
+const promptTpl = (n) => fs.readFileSync(path.join(__dirname, "..", "prompts", n + ".md"), "utf8").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+
+// 密钥存取：桩里记录「加密了吗」。真实现走 Electron safeStorage；这里只看有没有经过 encrypt/decrypt
+const secretLog = [];
+let safeAvailable = true;
+const getSafeStorage = () => (safeAvailable ? {
+  encryptString: (s) => { secretLog.push(["enc", s]); return Buffer.from("enc:" + s).toString("base64"); },
+  decryptString: (b) => { secretLog.push(["dec", String(b)]); return Buffer.from(b, "base64").toString("utf8").replace(/^enc:/, ""); },
+  isEncryptionAvailable: () => true,
+} : null);
+
+const factory = new Function(
+  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "vnsNotice",
+  `${clsSrc}
+;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
+;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
+var renderEnvPanel = renderEnvPanel; var vnsNotice = vnsNotice; var PDFJS_NPM_TARBALL = "pdfjs-dist/-/pdfjs-dist-6.5.438.tgz";
+return VnsSettingTab;`,
+);
+const Tab = factory(PluginSettingTab, Setting, Notice, chat, class {}, makeEl, () => {}, getSafeStorage, WHISPER_MODELS, WHISPER_DEVICES, WHISPER_LANGS,
+  (plugin, host, foldContent) => { host.createDiv({ cls: "vns-env" }); if (foldContent) for (const b of Object.values(foldContent)) b(host); },
+  { dump: () => "", clear() {} }, vnsNotice);
+
+function freshTab() {
+  settingsSeen.length = 0;
+  notices.length = 0;
+  const tab = new Tab({ vault: {} }, plugin);
+  tab.containerEl = makeEl("div");
+  return tab;
+}
+const byName = (n) => settingsSeen.filter((s) => s.name === n)[0];
+const names = () => settingsSeen.map((s) => s.name);
+
+let pass = 0; const fails = [];
+function it(name, fn) {
+  try { fn(); pass += 1; console.log(`PASS ${name}`); }
+  catch (e) { fails.push(`${name} | ${e.message}`); console.log(`FAIL ${name} | ${e.message}`); }
+}
+const asyncJobs = [];
+function itAsync(name, fn) { asyncJobs.push({ name, fn }); }
+
+/* ---------------- 1. 分区路由 ---------------- */
+it("五个分区都画出来了，id 与顺序固定", () => {
+  const tab = freshTab();
+  tab.display();
+  const secs = findAll(tab.containerEl, (e) => e._cls.has("vns-set-section")).map((e) => e.dataset.sec);
+  assert.deepStrictEqual(secs, ["note", "play", "asr", "api", "help"]);
+});
+
+it("旧分区 id 经别名映射到新分区（basic→note、video→play、env→asr、fav→play）", () => {
+  const cases = [["basic", "note"], ["gen", "note"], ["video", "play"], ["reader", "play"], ["env", "asr"], ["whisper", "asr"], ["fav", "play"], ["support", "help"]];
+  for (const [from, to] of cases) {
+    const tab = freshTab();
+    tab.setSection(from);
+    assert.strictEqual(tab._setSec, to, `${from} 应映射到 ${to}`);
+    const target = findEl(tab.containerEl, (e) => e.dataset.sec === to && e._cls.has("vns-set-section"));
+    assert.ok(target, `分区 ${to} 应该存在`);
+  }
+});
+
+it("不认识的分区 id 回落到「笔记」", () => {
+  const tab = freshTab();
+  tab.setSection("不存在的分区");
+  assert.strictEqual(tab._setSec, "note");
+});
+
+it("setSection('play') 会把 B站条目展开（「去登录 B站」跳过来的路径）", () => {
+  const tab = freshTab();
+  tab.setSection("play");
+  const bili = byName("B站登录情况");
+  assert.ok(bili, "要有 B站登录情况这一行");
+  const fold = findEl(tab.containerEl, (e) => e._cls.has("vns-platform-fold"));
+  assert.ok(fold, "B站条目下要有展开区");
+  assert.strictEqual(fold.style.display, "", "跳过来时展开区应该是打开的");
+  assert.ok(tab._platformOpen && tab._platformOpen.bili === true, "展开状态要被记住");
+});
+
+/* ---------------- 2. 折叠状态跨重画保留 ---------------- */
+it("平台展开区：点箭头打开 → 改任何设置触发重画 → 仍然是打开的", () => {
+  const tab = freshTab();
+  tab.display();
+  const bili = byName("B站登录情况");
+  const btn = bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn"));
+  assert.ok(btn, "B站行右侧要有展开箭头");
+  assert.strictEqual(bili.controlEl.children.some((c) => c._cls.has("vns-platform-fold-btn")), true);
+
+  const foldBefore = findEl(tab.containerEl, (e) => e._cls.has("vns-platform-fold"));
+  assert.strictEqual(foldBefore.style.display, "none", "默认收起");
+
+  btn.onclick();
+  assert.strictEqual(foldBefore.style.display, "", "点一下打开");
+
+  // 模拟改一个开关：大多数 onChange 会调 this.display()
+  tab.display();
+  const foldAfter = findEl(tab.containerEl, (e) => e._cls.has("vns-platform-fold"));
+  assert.ok(foldAfter, "重画后展开区还在");
+  assert.strictEqual(foldAfter.style.display, "", "重画后仍然是打开的（用户刚展开的区不该收回去）");
+  assert.strictEqual(bili.controlEl.children.length >= 1, true);
+});
+
+it("hide()（离开设置页）后展开状态清零", () => {
+  const tab = freshTab();
+  tab.display();
+  const bili = byName("B站登录情况");
+  bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn")).onclick();
+  assert.strictEqual(tab._platformOpen.bili, true);
+  tab.hide();
+  assert.strictEqual(tab._platformOpen, null);
+  assert.strictEqual(tab._rendered, false);
+});
+
+it("展开箭头有 role=button / tabIndex / aria-expanded，键盘 Enter 与空格都能触发", () => {
+  const tab = freshTab();
+  tab.display();
+  const bili = byName("B站登录情况");
+  const btn = bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn"));
+  assert.strictEqual(btn.attrs.role, "button");
+  assert.strictEqual(btn.tabIndex, 0);
+  assert.strictEqual(btn.attrs["aria-expanded"], "false");
+  let prevented = 0;
+  btn.onkeydown({ key: "Enter", preventDefault() { prevented += 1; } });
+  assert.strictEqual(prevented, 1, "Enter 要 preventDefault");
+  assert.strictEqual(btn.attrs["aria-expanded"], "true");
+  assert.ok(/收起/.test(btn.attrs["aria-label"]));
+  btn.onkeydown({ key: " ", preventDefault() { prevented += 1; } });
+  assert.strictEqual(btn.attrs["aria-expanded"], "false", "空格再按一次收起");
+  btn.onkeydown({ key: "a", preventDefault() { prevented += 1; } });
+  assert.strictEqual(prevented, 2, "其它键不响应");
+});
+
+/* ---------------- 3. 改一个文本设置 ---------------- */
+itAsync("改「笔记温度」滑块会写进 settings.noteTemp（取两位小数）并落盘", async () => {
+  const tab = freshTab();
+  tab.display();
+  // 收件箱目录行按用户要求已去掉输入框，改测一个仍带滑块的数值项
+  const row = byName("笔记温度");
+  assert.ok(row, "要有「笔记温度」这一行");
+  const t = row.sliders[0];
+  assert.ok(t && t.onChange, "笔记温度应是滑块");
+  saved = 0;
+  await t.onChange(0.73333);
+  assert.strictEqual(settings.noteTemp, 0.73, "要取两位小数");
+  assert.ok(saved >= 1, "saveSettings 要被调用");
+});
+
+itAsync("改 noteModel 文本会写进 settings", async () => {
+  const tab = freshTab();
+  tab.display();
+  const row = settingsSeen.find((s) => s.texts.length && /生成模型|笔记模型|模型名/.test(s.name));
+  if (!row) return;   // 不同 magpie 配置下这行文案可能不同，没画出来就不测
+  saved = 0;
+  await row.texts[0].onChange("gpt-4o");
+  assert.ok(Object.values(settings).includes("gpt-4o") || saved >= 1, "新值要写进 settings 或触发保存");
+});
+
+/* ---------------- 4. 密钥不回显 ---------------- */
+// API Key 行只在「直连模型服务」路由下才画（magpie 路由不需要 Key），所以这组用 magpieEnabled=false
+function freshDirectTab() {
+  const prev = settings.magpieEnabled;
+  settings.magpieEnabled = false;
+  const tab = freshTab();
+  tab.display();
+  settings.magpieEnabled = prev;
+  return tab;
+}
+it("API Key 行是密码框 + 保存/清除两个按钮，不显示明文", () => {
+  const tab = freshDirectTab();
+  const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
+  assert.ok(keyRow, "要有 API Key 行");
+  assert.strictEqual(keyRow.texts.length, 0, "不能用普通文本框（会回显明文）");
+  const row = keyRow.controlEl.children.find((c) => c._cls.has("vns-secret-row"));
+  assert.ok(row, "要有 vns-secret-row");
+  const input = row.children.find((c) => c.tagName === "input");
+  assert.strictEqual(input.attrs.type, "password");
+  assert.ok(/留空表示不修改/.test(input.attrs.placeholder));
+  const btns = row.children.filter((c) => c.tagName === "button").map((c) => c.text);
+  assert.deepStrictEqual(btns, ["保存", "清除"]);
+  const state = keyRow.descEl.children.find((c) => c._cls.has("vns-secret-state"));
+  assert.strictEqual(state.text, "未设置");
+});
+
+itAsync("粘贴 Key 点保存 → 加密落盘 → 输入框清空 → 状态变成「已保存」", async () => {
+  const tab = freshDirectTab();
+  const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
+  const row = keyRow.controlEl.children.find((c) => c._cls.has("vns-secret-row"));
+  const input = row.children.find((c) => c.tagName === "input");
+  const saveBtn = row.children.filter((c) => c.tagName === "button")[0];
+  input.value = "sk-test-123";
+  secretLog.length = 0;
+  savedSnapshots.length = 0;
+  await saveBtn.listeners.click();
+  assert.strictEqual(settings.llmApiKey, "sk-test-123", "内存里是明文（真实现也如此：加密发生在落盘时）");
+  const written = savedSnapshots[savedSnapshots.length - 1];
+  assert.ok(written, "要触发一次落盘");
+  assert.ok(!/sk-test-123/.test(String(written.llmApiKey)), "写出去的必须是密文，实际：" + written.llmApiKey);
+  assert.ok(/^enc:/.test(String(written.llmApiKey)), "密文要有可识别的前缀（真实现是 base64 密文）");
+  assert.strictEqual(input.value, "", "保存后输入框要清空");
+  // 重画后状态行要反映「已保存」
+  settings.magpieEnabled = false;
+  try { tab.display(); } finally { settings.magpieEnabled = true; }
+  const keyRow2 = settingsSeen.filter((s) => /API Key/.test(s.name)).slice(-1)[0];
+  const state = keyRow2.descEl.children.find((c) => c._cls.has("vns-secret-state"));
+  assert.ok(/已保存/.test(state.text), "状态应变成已保存，实际：" + state.text);
+});
+
+itAsync("钥匙串不可用时：直接拒绝保存并说明原因，Key 不进 settings 也不落盘", async () => {
+  safeAvailable = false;
+  try {
+    settings.llmApiKey = "";
+    const tab = freshDirectTab();
+    const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
+    const row = keyRow.controlEl.children.find((c) => c._cls.has("vns-secret-row"));
+    const input = row.children.find((c) => c.tagName === "input");
+    const saveBtn = row.children.filter((c) => c.tagName === "button")[0];
+    input.value = "sk-plain";
+    savedSnapshots.length = 0;
+    await saveBtn.listeners.click();
+    assert.strictEqual(settings.llmApiKey, "", "钥匙串不可用时不能把明文放进 settings");
+    assert.strictEqual(savedSnapshots.length, 0, "也不该触发落盘");
+    assert.strictEqual(input.value, "sk-plain", "输入框内容保留，方便用户去修好环境后再存");
+    assert.ok(notices.some((m) => /拿不到系统钥匙串/.test(m)), "要明确告诉用户为什么没保存");
+  } finally { safeAvailable = true; settings.llmApiKey = ""; }
+});
+
+itAsync("点「清除」会删掉已存的 Key", async () => {
+  settings.llmApiKey = "enc:something";
+  const tab = freshDirectTab();
+  const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
+  const row = keyRow.controlEl.children.find((c) => c._cls.has("vns-secret-row"));
+  const clearBtn = row.children.filter((c) => c.tagName === "button")[1];
+  await clearBtn.listeners.click();
+  assert.ok(!settings.llmApiKey, "清除后 settings 里不应再有 Key");
+});
+
+/* ---------------- 5. 两步确认 ---------------- */
+itAsync("「清空使用习惯」要点两次：第一次只变色提示，3 秒内再点才真清", async () => {
+  settings.habits = { counters: { a: 3 }, events: [] };
+  const tab = freshTab();
+  tab.display();
+  const row = byName("清空使用习惯");
+  assert.ok(row, "要有清空使用习惯这一行");
+  const btn = row.buttons[0];
+  await btn.click();
+  assert.strictEqual(btn.buttonText, "再点一次确认", "第一次点应进入确认态");
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(settings.habits)), { counters: { a: 3 }, events: [] }, "第一次点不能真清");
+  await btn.click();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(settings.habits)), { counters: {}, events: [] }, "第二次点才清");
+  assert.strictEqual(btn.buttonText, "清空", "清完按钮文字要恢复");
+  assert.ok(notices.some((m) => /习惯已清空/.test(m)), "要有通知");
+});
+
+/* ---------------- 6. 折叠块（<details>）默认收起 ---------------- */
+it("低频项的 <details> 折叠块默认是收起的", () => {
+  const tab = freshTab();
+  tab.display();
+  const folds = findAll(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-set-fold"));
+  assert.ok(folds.length >= 1, "至少要有一个折叠块");
+  for (const f of folds) assert.strictEqual(f.open, false, `折叠块「${(f.children[0] && f.children[0].text) || ""}」应默认收起`);
+});
+
+/* ---------------- 跑异步 ---------------- */
+(async () => {
+  for (const j of asyncJobs) {
+    try { await j.fn(); pass += 1; console.log(`PASS ${j.name}`); }
+    catch (e) { fails.push(`${j.name} | ${e.message}`); console.log(`FAIL ${j.name} | ${e.message}`); }
+  }
+  console.log(`\n${pass} passed / ${fails.length} failed  （设置页行为测试）`);
+  for (const f of fails) console.log("失败项:\n" + f);
+  process.exit(fails.length ? 1 : 0);
+})();

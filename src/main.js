@@ -10059,6 +10059,7 @@ module.exports.__internals = {
   progressLabel, progressPercent, clockLabel, seekPercent, qualityItemText,
   PLAY_RATES, nextPlayRate, rateText, clampVolume, clampSeek, muteIconName, panelPruneCount,
   progressSeed, progressView, progressReset, playerMsgText, // PROGRESS_EXPORTS_MARK
+  chat, // NETWORK_EXPORTS_MARK：联网链路行为测试（tests/network.cjs）直调模型接口
   DEFAULT_SETTINGS, migrateSettingsSchema,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),

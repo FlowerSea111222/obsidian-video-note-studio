@@ -51,6 +51,8 @@ function loadPlugin(opts = {}) {
   const artifact = path.join(ROOT, opts.artifact || "main.js");
   const src = fs.readFileSync(artifact, "utf8");
   const obsidianStub = makeObsidianStub();
+  // 让测试能拦截网络：opts.requestUrl 存在就替换掉桩里的 requestUrl（obsidian.requestUrl 是产物唯一的出网口）
+  if (opts.requestUrl) obsidianStub.requestUrl = opts.requestUrl;
   const sandbox = {
     require: (id) => {
       if (id === "obsidian") return obsidianStub;

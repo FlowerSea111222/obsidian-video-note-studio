@@ -725,14 +725,19 @@ async function pickMagpieModel(base) {
 
 function addTokenUsage(settings, tag, usage, model) {
   if (!usage || typeof usage !== "object") return;
-  const u = settings.tokenUsage || (settings.tokenUsage = { total: { input: 0, cached: 0, output: 0, calls: 0 }, byTag: {}, byModel: {} });
+  const blank = () => ({ input: 0, cached: 0, output: 0, calls: 0 });
+  const u = settings.tokenUsage || (settings.tokenUsage = { total: blank(), byTag: {}, byModel: {} });
+  // 旧版本 / 手改过的 data.json 里账本可能缺字段，缺了就补，别让一次统计把整次生成炸掉
+  if (!u.total || typeof u.total !== "object") u.total = blank();
+  if (!u.byTag || typeof u.byTag !== "object") u.byTag = {};
+  if (!u.byModel || typeof u.byModel !== "object") u.byModel = {};
   const inp = Number(usage.prompt_tokens) || 0;
   const out = Number(usage.completion_tokens) || 0;
   const cached = Number(usage.prompt_cache_hit_tokens ?? (usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens)) || 0;
   const add = (o) => { o.input += inp; o.cached += cached; o.output += out; o.calls += 1; };
   add(u.total);
-  add(u.byTag[tag] || (u.byTag[tag] = { input: 0, cached: 0, output: 0, calls: 0 }));
-  add(u.byModel[model] || (u.byModel[model] = { input: 0, cached: 0, output: 0, calls: 0 }));
+  add(u.byTag[tag] || (u.byTag[tag] = blank()));
+  add(u.byModel[model] || (u.byModel[model] = blank()));
   // 账本随设置落盘；2 秒内连续调用合并成一次写盘
   if (!ACTIVE_PLUGIN) return;
   clearTimeout(ACTIVE_PLUGIN._usageTimer);
@@ -833,7 +838,8 @@ async function chat(settings, messages, opts = {}) {
     // ① 限流 / 网关抖动：等一会儿原样重试一次。分段提炼并发 3 批时最容易撞 429，
     //    不重试的话整段会直接失败，用户看到的是「摘要生成失败」
     if (/模型接口 (429|500|502|503|504)\b/.test(msg)) {
-      const wait = 1500 + Math.floor(Math.random() * 1500);
+      // opts.retryWaitMs 只给测试用（默认仍是 1.5–3 秒随机）
+      const wait = opts.retryWaitMs != null ? Number(opts.retryWaitMs) : 1500 + Math.floor(Math.random() * 1500);
       console.debug("[vns] 模型接口限流/抖动，", wait, "ms 后重试一次");
       await new Promise((r) => setTimeout(r, wait));
       try { return await call(model); } catch (e0) { /* 继续往下兜底 */ }
