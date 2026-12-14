@@ -608,6 +608,25 @@ it("mergeCanvas：空画布时插件节点保持原布局", () => {
 });
 
 /* ---------------- ③ 写笔记入口（writeAutoNote）真调用：假 vault 跑一遍 ---------------- */
+itAsync("B 站合集元数据保留跨 BVID 的分集链接", async () => {
+  const inst = makeInstance();
+  inst.biliHeaders = () => ({});
+  inst.requestJson = async () => ({ data: {
+    title: "合集",
+    pages: [{ page: 1, part: "第一讲" }, { page: 2, part: "第二讲" }],
+    ugc_season: { sections: [{ episodes: [
+      { bvid: "BV1firstpart", title: "单稿分 P" },
+      { bvid: "BV1otherpart", title: "第三讲", page: { page: 2 } },
+    ] }] },
+  } });
+  const { biliEpisodes } = await inst.fetchMeta({ kind: "bilibili", id: "BV1firstpart", page: 1 });
+  eq(biliEpisodes.map((episode) => episode.url), [
+    "https://www.bilibili.com/video/BV1firstpart",
+    "https://www.bilibili.com/video/BV1firstpart?p=2",
+    "https://www.bilibili.com/video/BV1otherpart?p=2",
+  ]);
+});
+
 itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更新且手写段落保留", async () => {
   const { internals: I, makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
   const TFile = obsidianStub.TFile;

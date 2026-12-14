@@ -8684,6 +8684,7 @@ class VideoNoteStudio extends Plugin {
         meta.duration = d.duration || 0;
         meta.published = d.pubdate ? new Date(d.pubdate * 1000).toISOString().slice(0, 10) : "";
         meta.description = d.desc || "";
+        meta.biliEpisodes = biliEpisodes(d, link.id);
         if (link.page > 1 && d.pages && d.pages[link.page - 1]) {
           meta.extra = d.pages[link.page - 1].part || "";
         }
@@ -9155,6 +9156,34 @@ class VideoNoteStudio extends Plugin {
   }
 
   /* ---------- 贴链接 → 笔记 ---------- */
+  chooseBiliEpisode(link, episodes) {
+    return new Promise((resolve) => {
+      const modal = new Modal(this.app);
+      let selected = null;
+      modal.onOpen = () => {
+        modal.setTitle("选择要生成笔记的分集");
+        const label = modal.contentEl.createEl("label", { cls: "vns-bili-episodes" });
+        label.createSpan({ text: "选集" });
+        const select = label.createEl("select", { cls: "dropdown" });
+        fillBiliEpisodeSelect(select, episodes, link);
+        const buttons = modal.contentEl.createDiv({ cls: "modal-button-container" });
+        const confirm = buttons.createEl("button", {
+          cls: "mod-cta", text: "生成笔记", attr: { type: "button" },
+        });
+        confirm.onclick = () => {
+          selected = select.value;
+          modal.close();
+        };
+        select.focus();
+      };
+      modal.onClose = () => {
+        modal.contentEl.empty();
+        resolve(selected);
+      };
+      modal.open();
+    });
+  }
+
   async importLinkPrompt() { new UrlModal(this.app, (u) => this.importLinkAuto(u)).open(); }
 
   /**
@@ -9168,7 +9197,14 @@ class VideoNoteStudio extends Plugin {
     if (link.kind === "short") {
       try { link = await this.resolveShortLink(url); } catch (e) { return this.importLink(url); }
     }
-    if (link.kind !== "douyin") link.url = url;
+    if (link.kind === "bilibili") {
+      const episodes = (await this.fetchMeta(link)).biliEpisodes || [];
+      if (episodes.length > 1) {
+        const selected = await this.chooseBiliEpisode(link, episodes);
+        if (!selected) return null;
+        link = detectLink(selected);
+      }
+    }
     return this.generateNoteAuto(link, link.url || url, null, null);
   }
 
