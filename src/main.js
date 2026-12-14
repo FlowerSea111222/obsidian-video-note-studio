@@ -3185,6 +3185,9 @@ class VideoNoteStudio extends Plugin {
     const custom = String(this.settings.ytDlpPath || "").trim();
     const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch (e) { return false; } };
     if (custom && (custom.indexOf("/") >= 0 || custom.indexOf("\\") >= 0)) return custom;
+    const venv = this.asrVenv().bin;
+    const installed = nodePath.join(nodePath.dirname(venv), process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
+    if (isFile(installed)) return installed;
     const cands = [];
     for (const py of this.pythonCandidates()) {
       if (!py || py === "py" || py === "python3" || py === "python") continue;

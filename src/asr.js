@@ -20,34 +20,83 @@ module.exports = function build(h) {
    * pip 安装转录依赖。gpu=true 时装 CUDA 运行库（可选，约 1 GB）。
    * 默认先走官方源，失败再用清华镜像重试一次。
    */
+  asrVenv() {
+    const custom = String(this.settings.pythonPath || "").trim();
+    const suffix = custom && custom !== "python" && custom !== "python3"
+      ? "-" + require("crypto").createHash("sha256").update(custom).digest("hex").slice(0, 12)
+      : "";
+    const dir = nodePath.join(nodeOs.homedir(), ".vns", "python" + suffix);
+    const bin = process.platform === "win32"
+      ? nodePath.join(dir, "Scripts", "python.exe") : nodePath.join(dir, "bin", "python");
+    return { dir, bin };
+  },
+
   async installAsrDeps(gpu, opts) {
+    // 设置页可能从多个按钮进入，按次执行，避免同时写同一环境。
+    const previous = this._asrInstall;
+    const install = (async () => {
+      if (previous) await previous.catch(() => {});
+      try {
+        return await this.installAsrPackages(gpu, opts);
+      } finally {
+        this._asrDepsCheck = null;
+        this._ytDlpCheck = null;
+      }
+    })();
+    this._asrInstall = install;
+    try { return await install; }
+    finally { if (this._asrInstall === install) this._asrInstall = null; }
+  },
+
+  async installAsrPackages(gpu, opts) {
+    const env = this.asrProcessEnv();
+    const { dir, bin } = this.asrVenv();
+    const ytOnly = !!opts?.ytDlpOnly;
     const pkgs = gpu
       ? ["nvidia-cublas-cu12", "nvidia-cudnn-cu12", "nvidia-cuda-nvrtc-cu12"]
-      : ((opts && opts.ytDlpOnly) ? ["yt-dlp"] : ["faster-whisper", "opencc-python-reimplemented", "yt-dlp"]);
-    const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
-    let lastErr = null;
-    for (const bin of this.pythonCandidates()) {
+      : ytOnly ? ["yt-dlp"] : ["faster-whisper", "opencc-python-reimplemented", "yt-dlp"];
+    const probe = ["-c", "import sys; assert sys.version_info >= (3, 11); print(sys.executable)"];
+    const pipCheck = ["-m", "pip", "--version"];
+    let ready = false;
+    let venvError = "";
+    for (const candidate of [bin, ...this.pythonCandidates()]) {
+      let executable;
+      try { executable = (await runProcess(candidate, probe, nodeOs.tmpdir(), 8000, env)).trim(); }
+      catch (e) { continue; }
       try {
-        try {
-          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", ...pkgs], undefined, 20 * 60 * 1000);
-        } catch (e) {
-          lastErr = e;
-          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "-i", mirror, ...pkgs], undefined, 20 * 60 * 1000);
+        if (candidate !== bin) {
+          await runProcess(executable, ["-m", "venv", dir], nodeOs.tmpdir(), 120000, env);
         }
-      } catch (e) {
-        lastErr = e;
-        if (/ENOENT|无法运行|not found|不是内部或外部命令/i.test(String((e && e.message) || e))) continue;
+        await runProcess(bin, pipCheck, nodeOs.tmpdir(), 15000, env);
+        ready = true;
         break;
-      }
+      } catch (e) { venvError = e.message; }
     }
-    throw lastErr || new Error("没找到可用的 Python，请先在设置里填对「Python 路径」");
+    if (!ready) {
+      throw new Error(venvError ? `创建 Python 虚拟环境失败：${venvError}`
+        : "未找到 Python 3.11 或更新版本，请先安装 Python，或在设置中指定解释器路径");
+    }
+
+    const cwd = nodeOs.tmpdir();
+    const pipArgs = ["-m", "pip", "install", "--upgrade", "--disable-pip-version-check", "--no-input"];
+    const timeout = 20 * 60 * 1000;
+    try {
+      await runProcess(bin, [...pipArgs, "-i", "https://pypi.org/simple", ...pkgs], cwd, timeout, env);
+    } catch (e) {
+      await runProcess(bin, [...pipArgs, "-i", "https://pypi.tuna.tsinghua.edu.cn/simple", ...pkgs], cwd, timeout, env);
+    }
+    if (!gpu) {
+      const version = (await runProcess(bin, ["-m", "yt_dlp", "--version"], cwd, 15000, env)).trim();
+      if (!ytOnly) await runProcess(bin, ["-c", "import faster_whisper, opencc"], cwd, 60000, env);
+      return `yt-dlp ${version} 已安装`;
+    }
   },
 
   /** 装本地 OCR（rapidocr-onnxruntime）：字幕转写用它就不花 token */
   async installOcrDeps() {
     const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
     let lastErr = null;
-    for (const bin of this.pythonCandidates()) {
+    for (const bin of this.asrPythonCandidates()) {
       try {
         this._localOcrOk = undefined;   // 装完重新探测
         try {
@@ -65,8 +114,27 @@ module.exports = function build(h) {
     throw lastErr || new Error("没找到可用的 Python，请先在设置里填对「Python 路径」");
   },
 
+  asrProcessEnv() {
+    const env = { ...process.env };
+    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") || "PATH";
+    const extra = process.platform === "win32" ? [] : [
+      "/opt/homebrew/bin", "/usr/local/bin", nodePath.join(nodeOs.homedir(), ".local", "bin"),
+    ];
+    const paths = [env[pathKey], ...extra].filter(Boolean);
+    env[pathKey] = paths.join(nodePath.delimiter);
+    return env;
+  },
+
+  asrPythonCandidates() {
+    const { bin } = this.asrVenv();
+    return [...(nodeFs.existsSync(bin) ? [bin] : []), ...this.pythonCandidates()];
+  },
+
   pythonCandidates() {
-    const list = [this.settings.pythonPath, "python", "python3", "py"];
+    const custom = String(this.settings.pythonPath || "").trim();
+    const list = [custom === "python" ? "" : custom, "python3"];
+    if (process.platform === "darwin") list.push("/opt/homebrew/bin/python3", "/usr/local/bin/python3");
+    list.push("python", "py");
     try {
       const fs = nodeFs;
       const roots = [
@@ -88,7 +156,7 @@ module.exports = function build(h) {
 
   async testBridge() {
     if (!cp) return "当前环境起不了外部进程（仅桌面版）";
-    for (const bin of this.pythonCandidates()) {
+    for (const bin of this.asrPythonCandidates()) {
       try {
         const out = await runProcess(bin,
           ["-c", "import sys,faster_whisper,opencc;print('ok python',sys.version.split()[0],'faster-whisper',faster_whisper.__version__,'OpenCC 就绪')"],
@@ -106,7 +174,7 @@ module.exports = function build(h) {
     if (this._asrWorker && !this._asrWorker.dead) return this._asrWorker;
     if (!cp || !nodeFs) return null;
     if (this.settings.asrWorker === false) return null;
-    const bin = (this.pythonCandidates() || [])[0];
+    const bin = this.asrPythonCandidates()[0];
     if (!bin) return null;
     const script = this.ensureBridgeFile() || this.bridgePath;
     const useFile = !!(script && nodeFs.existsSync(script));
@@ -272,7 +340,7 @@ module.exports = function build(h) {
       console.debug("[vns] 常驻 worker 报错，改用一次性进程", viaWorker.error);
     }
 
-    for (const bin of this.pythonCandidates()) {
+    for (const bin of this.asrPythonCandidates()) {
       try {
         const bridgeArgs = hasFile ? [script] : ["-c", embeddedSource];
         bridgeArgs.push(
@@ -399,7 +467,7 @@ module.exports = function build(h) {
     if (this._localOcrOk !== undefined) return this._localOcrOk;
     this._localOcrOk = false;
     if (!cp) return false;
-    for (const bin of this.pythonCandidates()) {
+    for (const bin of this.asrPythonCandidates()) {
       try {
         await runProcess(bin, ["-c", "import rapidocr_onnxruntime"], undefined, 25000);
         this._localOcrOk = true;
@@ -446,7 +514,7 @@ module.exports = function build(h) {
     const workDir = hasFile ? nodePath.dirname(script) : nodeOs.tmpdir();
     const args = (hasFile ? [script] : ["-c", embeddedSource]).concat(["--ocr", "--images"], paths);
     let out = "";
-    for (const bin of this.pythonCandidates()) {
+    for (const bin of this.asrPythonCandidates()) {
       try { out = await runProcess(bin, args, workDir, 20 * 60 * 1000); break; } catch (e) {
         console.debug("[vns] 本地 OCR 失败", bin, (e && e.message) || e);
       }

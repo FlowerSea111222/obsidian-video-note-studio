@@ -867,12 +867,12 @@ async function chat(settings, messages, opts = {}) {
   }
 }
 
-function runProcess(bin, args, cwd, timeoutMs) {  return new Promise((resolve, reject) => {
+function runProcess(bin, args, cwd, timeoutMs, env) {  return new Promise((resolve, reject) => {
     if (!cp) return reject(new Error("当前环境不能启动外部进程（仅桌面版支持）"));
     let out = "";
     let err = "";
     let timer = null;
-    const p = cp.spawn(bin, args, { cwd, windowsHide: true });
+    const p = cp.spawn(bin, args, { cwd, windowsHide: true, env });
     LIVE_PROCS.add(p);
     const done = () => { LIVE_PROCS.delete(p); if (timer) clearTimeout(timer); };
     if (timeoutMs) {
