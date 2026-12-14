@@ -205,7 +205,7 @@ const voiceBlock = (() => {
     const j = src.indexOf("\n  /* ----------", i + marker.length);
     return j < 0 ? undefined : j;
   })());
-  const fromAsr = ["installAsrDeps", "installOcrDeps", "pythonCandidates", "testBridge"]
+  const fromAsr = ["installAsrDeps", "installAsrPackages", "asrVenv", "asrProcessEnv", "asrPythonCandidates", "installOcrDeps", "pythonCandidates", "testBridge"]
     .map((n) => sliceFromText(ASR_SRC, n)).filter(Boolean).join("\n");
   return `${mainPart}\n${fromAsr}`;
 })();
@@ -300,10 +300,13 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
 
   runProcessLog.length = 0;
   t.pythonCandidates = () => ["python"];
-  runProcessImpl = async () => { throw new Error("network down"); };
-  let mirrorOk = false;
-  try { await t.installAsrDeps(false); } catch (e) { mirrorOk = true; }
-  const depArgs = runProcessLog.length >= 2 ? runProcessLog[1][1].join(" ") : "";
+  t.asrVenv = () => ({ dir: path.join(tmpRoot, "venv"), bin: path.join(tmpRoot, "venv", "python") });
+  runProcessImpl = async (_bin, args) => {
+    if (args.includes("https://pypi.org/simple")) throw new Error("network down");
+    return args[0] === "-c" ? "python" : "ok";
+  };
+  await t.installAsrDeps(false);
+  const depArgs = runProcessLog.find(([, args]) => args.includes("https://pypi.tuna.tsinghua.edu.cn/simple"))?.[1].join(" ") || "";
   ok("[契约·结构] D15 依赖安装官方源失败后走镜像", depArgs.indexOf("tuna.tsinghua") >= 0, depArgs);
   ok("[契约·结构] D16 依赖包含 faster-whisper / opencc / yt-dlp", /faster-whisper/.test(depArgs) && /opencc/.test(depArgs) && /yt-dlp/.test(depArgs), depArgs);
 
