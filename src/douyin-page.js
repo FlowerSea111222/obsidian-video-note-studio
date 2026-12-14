@@ -617,7 +617,8 @@ module.exports = function build(h) {
     const fsMod = nodeFs;
     const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
     const allowed = /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net|douyinvod\.com|bytecdn\.cn|byteimg\.com|douyinpic\.com|ibytedtos\.com|amemv\.com|snssdk\.com|douyin\.com|pcs\.baidu\.com|baidupcs\.com|pan\.baidu\.com)$/i;
-    const refererFor = (host) => (/bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com"
+    const biliEdge = /^(?:[\w-]+\.edge\.mountaintoys\.cn|txl\d+\.nexitech\.cn)$/i;
+    const refererFor = (host) => (biliEdge.test(host) || /bilibili|bilivideo|hdslb|akamaized|szbdyd/i.test(host) ? "https://www.bilibili.com"
       : /baidu/i.test(host) ? "https://pan.baidu.com"
       : "https://www.douyin.com");
     this._localAllowed = this._localAllowed || new Set();
@@ -656,6 +657,38 @@ module.exports = function build(h) {
       upReq.setTimeout(30000, () => upReq.destroy(new Error("upstream timeout")));
       upReq.end();
     });
+    const cdnTarget = (raw, base) => {
+      try {
+        const url = new URL(raw, base);
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port) return null;
+        return allowed.test(url.hostname) || biliEdge.test(url.hostname) ? url : null;
+      } catch (e) { return null; }
+    };
+    const requestMedia = (t, range, ref, signal) => new Promise((resolve, reject) => {
+      const mod = t.protocol === "http:" ? httpMod : httpsMod;
+      const headers = { "User-Agent": UA, Referer: ref + "/", Origin: ref, Accept: "*/*" };
+      if (range) headers.Range = range;
+      const upReq = mod.request({
+        protocol: t.protocol, hostname: t.hostname, port: t.port || undefined,
+        path: t.pathname + t.search, method: "GET", headers, signal,
+      }, (upRes) => resolve(upRes));
+      upReq.on("error", reject);
+      upReq.setTimeout(30000, () => upReq.destroy(new Error("upstream timeout")));
+      upReq.end();
+    });
+    const followMedia = async (target, range, signal) => {
+      const ref = refererFor(target.hostname);
+      for (let hops = 0; hops <= 4; hops += 1) {
+        const response = await requestMedia(target, range, ref, signal);
+        if (![301, 302, 303, 307, 308].includes(response.statusCode)) return response;
+        const next = response.headers.location && cdnTarget(response.headers.location, target);
+        response.destroy();
+        if (!next || (target.protocol === "https:" && next.protocol !== "https:")) break;
+        target = next;
+      }
+      return null;
+    };
+    const preferredMedia = new Map();
     const server = httpMod.createServer(async (req, res) => {
       try {
         // 1) 只收 GET/HEAD
@@ -731,7 +764,7 @@ module.exports = function build(h) {
         // 百度给的播放地址是 m3u8（分片在 baidupcs CDN 上，签名自带有效期），
         // 浏览器直连会被 CORS 挡、也带不了 Cookie，所以统一从这里代取；
         // 播放列表里的每个地址改写成再走一次本服务，hls.js 就只需连本机。
-        const hlsTarget = u.searchParams.get("u");
+        const hlsTarget = u.pathname === "/hls" ? u.searchParams.get("u") : "";
         if (hlsTarget) {
           let th = null;
           try { th = new URL(hlsTarget); } catch (e) { deny(res, 400, "bad u"); return; }
@@ -802,11 +835,39 @@ module.exports = function build(h) {
         }
 
         // ---- 远端 CDN ----
-        const target = u.searchParams.get("u") || "";
-        if (!target) { deny(res, 400, "missing u"); return; }
-        const t = new URL(target);
-        if (!allowed.test(t.hostname)) { deny(res, 403, "host not allowed"); return; }
-        const up = await upstream(target, req.headers.range);
+        const candidates = [...new Set(u.searchParams.getAll("u").slice(0, 6))]
+          .map((url) => cdnTarget(url)).filter(Boolean);
+        if (!u.searchParams.get("u")) { deny(res, 400, "missing u"); return; }
+        if (!candidates.length) { deny(res, 403, "host not allowed"); return; }
+        const preferred = preferredMedia.get(u.search);
+        const preferredIndex = candidates.findIndex((url) => url.href === preferred);
+        if (preferredIndex > 0) candidates.unshift(...candidates.splice(preferredIndex, 1));
+        const active = new AbortController();
+        res.once("close", () => active.abort());
+        let up = null;
+        let invalidRange = "";
+        for (const target of candidates) {
+          try {
+            const response = await followMedia(target, req.headers.range, active.signal);
+            if (!response) continue;
+            const type = String(response.headers["content-type"] || "");
+            if ([200, 206].includes(response.statusCode) && !/^(?:text\/|application\/(?:json|xml|problem\+json))/i.test(type)) {
+              up = response;
+              preferredMedia.set(u.search, target.href);
+              if (preferredMedia.size > 128) preferredMedia.delete(preferredMedia.keys().next().value);
+              break;
+            }
+            if (response.statusCode === 416) invalidRange ||= response.headers["content-range"] || "";
+            response.destroy();
+          } catch (e) {
+            if (active.signal.aborted) return;
+          }
+        }
+        if (!up) {
+          if (invalidRange) { res.writeHead(416, { "Content-Range": invalidRange, ...cors }); res.end(); }
+          else deny(res, 502, "CDN media unavailable");
+          return;
+        }
         const out = {
           "Content-Type": up.headers["content-type"] || "video/mp4",
           "Accept-Ranges": "bytes",
@@ -816,9 +877,9 @@ module.exports = function build(h) {
         if (up.headers["content-length"]) out["Content-Length"] = up.headers["content-length"];
         if (up.headers["content-range"]) out["Content-Range"] = up.headers["content-range"];
         res.writeHead(up.statusCode || 200, out);
-        up.pipe(res);
         up.on("error", () => { try { res.destroy(); } catch (e) { /* ignore */ } });
-        res.on("close", () => { try { up.destroy(); } catch (e) { /* ignore */ } });
+        if (req.method === "HEAD") { up.destroy(); res.end(); return; }
+        up.pipe(res);
       } catch (e) {
         deny(res, 502, "proxy error");
       }

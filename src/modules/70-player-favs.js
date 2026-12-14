@@ -1325,8 +1325,8 @@ class VideoPlayerView extends ItemView {
       if (stream.mode === "dash") {
         const pick = this.plugin.pickDashStream(stream, stream.current);
         if (!pick.videoUrl) throw new Error("DASH 没有可用视频流");
-        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
-        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
+        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl, pick.videoBackups);
+        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl, pick.audioBackups) : "";
         this.mountNativePlayer(vUrl, Object.assign({
           startAt,
           title: link.title,
@@ -1338,7 +1338,7 @@ class VideoPlayerView extends ItemView {
       } else {
         const first = stream.durl[0];
         if (!first || !first.url) throw new Error("没有可用播放地址");
-        const dUrl = await this.plugin.mediaProxyUrl(first.url);
+        const dUrl = await this.plugin.mediaProxyUrl(first.url, first.backupUrl || first.backup_url);
         this.mountNativePlayer(dUrl, Object.assign({
           startAt,
           title: link.title,
@@ -1403,8 +1403,8 @@ class VideoPlayerView extends ItemView {
       if (stream.mode === "dash") {
         const pick = this.plugin.pickDashStream(stream, qn);
         if (!pick.videoUrl) throw new Error(`${biliQualityLabel(qn)} 没有可用流`);
-        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl);
-        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl) : "";
+        const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl, pick.videoBackups);
+        const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl, pick.audioBackups) : "";
         this.mountNativePlayer(vUrl, Object.assign({
           startAt: current,
           title: this.link.title,
