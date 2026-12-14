@@ -177,6 +177,27 @@ function absUrl(u, base) {
   try { return new URL(s, base).href; } catch (e) { return s; }
 }
 
+/** 打开外链前先过一遍协议：第三方页面里的 file: / 自定义协议不能交给系统执行 */
+function safeExternalUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    return /^(https?|mailto):$/i.test(u.protocol) ? u.href : "";
+  } catch (e) { return ""; }
+}
+
+/** 链接点击：只放行 http / https / mailto，其余一律忽略（不交给系统） */
+function openExternalSafe(raw) {
+  const url = safeExternalUrl(raw);
+  if (!url) return false;
+  try {
+    const el = require("electron");
+    if (el && el.shell && typeof el.shell.openExternal === "function") { el.shell.openExternal(url); return true; }
+  } catch (e) { /* 退到 window.open */ }
+  try { window.open(url, "_blank"); return true; } catch (e) { return false; }
+}
+
 function extractMainHtml(html, baseUrl) {
   const raw = String(html || "");
   if (!raw.trim()) return "";
@@ -213,7 +234,7 @@ function extractMainHtml(html, baseUrl) {
   try { Array.from(clone.querySelectorAll(JUNK_SELECTOR)).forEach((n) => { try { n.remove(); } catch (e2) { /* ignore */ } }); } catch (e) { /* ignore */ }
   // 结构性标签一律去掉，避免外部页面影响 Obsidian 自身的样式与行为
   try {
-    Array.from(clone.querySelectorAll("script,style,noscript,iframe,object,embed,link,meta,form,input,textarea,select,button,svg,video,audio,canvas"))
+    Array.from(clone.querySelectorAll("script,style,noscript,iframe,object,embed,link,meta,base,form,input,textarea,select,button,svg,video,audio,canvas,math,template"))
       .forEach((n) => { try { n.remove(); } catch (e2) { /* ignore */ } });
   } catch (e) { /* ignore */ }
   // 属性清洗：去事件、去 javascript:、补绝对地址
@@ -232,7 +253,7 @@ function extractMainHtml(html, baseUrl) {
       }
       const src = el.getAttribute && el.getAttribute("src");
       if (src) {
-        if (/^\s*javascript:/i.test(src)) el.removeAttribute("src");
+        if (/^\s*(javascript|data):/i.test(src)) el.removeAttribute("src");
         else el.setAttribute("src", absUrl(src, baseUrl));
       }
       // 内联样式一律剥掉：站点常带 position:fixed 的透明遮罩或 height:100vh;overflow:hidden 的容器，

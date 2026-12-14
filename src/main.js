@@ -2496,7 +2496,20 @@ const VTT_TAG = /<[^>]+>/g;
 // ---------------------------------------------------------------------------
 const SECRET_PREFIX = "vns_enc_v1:";
 // 落盘前要加密的字段：API Key 与抖音 Cookie 都是凭据，明文写进 data.json 等于摊在磁盘上
-const SECRET_FIELDS = ["llmApiKey", "douyinCookieHeader"];
+// biliCookies 是对象：存盘时整体序列化成 JSON 再加密，读回时再解析
+const SECRET_FIELDS = ["llmApiKey", "douyinCookieHeader", "biliCookies"];
+const SECRET_OBJECT_FIELDS = new Set(["biliCookies"]);
+// 解密后的值还原成原来的类型（对象字段解析 JSON，解析不了就当空对象）
+function secretFromPlain(field, plain) {
+  if (!SECRET_OBJECT_FIELDS.has(field)) return plain;
+  try { const v = JSON.parse(plain); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; }
+}
+// 加密前的值转成字符串（对象字段序列化成 JSON；空对象当「没有值」）
+function secretToPlain(field, value) {
+  if (!SECRET_OBJECT_FIELDS.has(field)) return value;
+  if (!value || typeof value !== "object" || !Object.keys(value).length) return "";
+  return JSON.stringify(value);
+}
 // 只有 API Key 在「拿不到系统钥匙串」时宁可不落盘；Cookie 丢了登录态更烦，退化成明文
 const SECRET_DROP_IF_UNSAFE = new Set(["llmApiKey"]);
 
@@ -3222,11 +3235,11 @@ class VideoNoteStudio extends Plugin {
     this.secretStatus = { available: !!getSafeStorage(), migrated: false, failed: false };
     for (const f of SECRET_FIELDS) {
       const v = this.settings[f];
-      if (!v) continue;
+      if (!v || (SECRET_OBJECT_FIELDS.has(f) && !Object.keys(v).length)) continue;
       if (isEncryptedSecret(v)) {
         const plain = decryptSecret(v);
-        if (plain === null) { this.settings[f] = ""; this.secretStatus.failed = true; }
-        else this.settings[f] = plain;
+        if (plain === null) { this.settings[f] = SECRET_OBJECT_FIELDS.has(f) ? {} : ""; this.secretStatus.failed = true; }
+        else this.settings[f] = secretFromPlain(f, plain);
       } else {
         this.secretStatus.migrated = true;   // 明文：内存留着用，落盘时加密
       }
@@ -3264,9 +3277,10 @@ class VideoNoteStudio extends Plugin {
     const data = Object.assign({}, this.settings);
     for (const f of SECRET_FIELDS) {
       const v = this.settings[f];
-      if (!v) { data[f] = ""; continue; }
-      if (isEncryptedSecret(v)) { data[f] = v; continue; }
-      const enc = encryptSecret(v);
+      const plain = secretToPlain(f, v);
+      if (!plain) { data[f] = SECRET_OBJECT_FIELDS.has(f) ? {} : ""; continue; }
+      if (!SECRET_OBJECT_FIELDS.has(f) && isEncryptedSecret(v)) { data[f] = v; continue; }
+      const enc = encryptSecret(plain);
       if (!enc) {
         if (this.secretStatus) this.secretStatus.available = false;
         if (SECRET_DROP_IF_UNSAFE.has(f)) {

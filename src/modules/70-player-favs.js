@@ -1216,7 +1216,7 @@ class VideoPlayerView extends ItemView {
       vnsNotice(`抖音直链取不到${(r && r.err) ? `（${r.err}）` : ""}，可到浏览器里看`, 8000);
       this.showEmpty("抖音直链没取到：先在抖音里登录一次再试，或直接到浏览器打开这条视频。");
       const openBtn = this.stage.createEl("button", { cls: "vns-empty-btn", text: "在浏览器打开" });
-      openBtn.addEventListener("click", () => { try { window.open(link.url); } catch (e) { /* ignore */ } });
+      openBtn.addEventListener("click", () => openExternalSafe(link.url));
       return;
     }
     this.mountNativePlayer(this.douyinUrls[0], {
@@ -1659,19 +1659,16 @@ class VideoPlayerView extends ItemView {
       const host = document.createElement("article");
       host.className = "vns-doc-host";
       host.innerHTML = clean;
-      try { shadow.replaceChildren(styleEl, host); } catch (e) { wrap.innerHTML = clean; }
+      try { shadow.replaceChildren(styleEl, host); } catch (e) {
+        // Shadow DOM 挂不上就当提取失败：clean 是第三方 HTML，不能直接塞进 Obsidian 主文档
+        throw new Error("阅读器容器不可用");
+      }
       // 链接走系统浏览器
       const links = (shadow.querySelectorAll ? shadow : wrap).querySelectorAll("a[href]");
       links.forEach((a) => {
         a.addEventListener("click", (ev) => {
           ev.preventDefault();
-          const h = a.getAttribute("href");
-          if (!h) return;
-          try {
-            const el = require("electron");
-            if (el && el.shell && typeof el.shell.openExternal === "function") { el.shell.openExternal(h); return; }
-          } catch (e) { /* 退到 window.open */ }
-          try { window.open(h, "_blank"); } catch (e) { /* ignore */ }
+          openExternalSafe(a.getAttribute("href"));
         });
       });
       this.setStatus(textLen >= 200 ? `正文 ${textLen} 字` : `正文较短（${textLen} 字），可能被登录墙截断`);

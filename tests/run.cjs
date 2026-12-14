@@ -615,7 +615,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /name\.startsWith\("on"\)/.test(srcAll)
     && src.includes("(javascript|data)")
     && /absUrl\(src, baseUrl\)/.test(srcAll)
-    && /script,style,noscript,iframe,object,embed,link,meta,form/.test(srcAll));
+    && /script,style,noscript,iframe,object,embed,link,meta,base,form/.test(srcAll));
   ok("[契约·结构] S11 抽不到正文时回退原网页而不是留白", /没能只提取正文，已回退到原网页/.test(srcAll)
     && /this\.mountWebview\(link, 0\)/.test(srcAll));
   ok("[契约·结构] S12 点笔记里的 source 在右侧分栏打开文章阅读视图", /async openArticleReader\(url, opts\)/.test(srcAll)
@@ -657,8 +657,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /require\("electron"\)/.test(srcAll) && /safeStorage/.test(srcAll) && /remote\.safeStorage/.test(srcAll) &&
     /拿不到系统钥匙串/.test(srcAll));
   ok("[契约·结构] R13 保存设置时对密钥字段加密（不落明文）",
-    /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader"\]/.test(srcAll) &&
-    /const enc = encryptSecret\(v\)/.test(srcAll) && /delete data\[f\]/.test(srcAll));
+    /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader", "biliCookies"\]/.test(srcAll) &&
+    /const enc = encryptSecret\(plain\)/.test(srcAll) && /delete data\[f\]/.test(srcAll));
   ok("[契约·结构] R13 加载设置时解密，并把旧明文迁移成密文",
     /decryptSecret\(v\)/.test(srcAll) && /migrated = true/.test(srcAll) && /if \(this\.secretStatus\.migrated\)/.test(srcAll));
   ok("[契约·结构] R13 API Key 不再用明文输入框渲染",
@@ -1082,9 +1082,25 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] N13c 笔记请求默认超时 180s（6000 token 在慢模型上 120s 不够）",
       /const timeoutMs = opts\.timeoutMs \|\| 180000;/.test(srcAll));
     ok("[契约·结构] N13e 抖音 Cookie 和 API Key 一样加密落盘",
-      /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader"\];/.test(srcAll)
+      /const SECRET_FIELDS = \["llmApiKey", "douyinCookieHeader", "biliCookies"\];/.test(srcAll)
       && /const SECRET_DROP_IF_UNSAFE = new Set\(\["llmApiKey"\]\);/.test(srcAll)
       && /data\[f\] = v;\n\s+console\.debug\("\[vns\] 拿不到系统钥匙串，Cookie 以明文落盘"/.test(srcAll));
+
+  /* ---------------- 安全加固（2026-12-14 审查后） ---------------- */
+  ok("SEC1 B站 Cookie 整体序列化后加密，读回时还原成对象",
+    /const SECRET_OBJECT_FIELDS = new Set\(\["biliCookies"\]\)/.test(srcAll)
+    && /function secretFromPlain\(field, plain\)/.test(srcAll)
+    && /function secretToPlain\(field, value\)/.test(srcAll)
+    && /else this\.settings\[f\] = secretFromPlain\(f, plain\);/.test(srcAll)
+    && /const enc = encryptSecret\(plain\);/.test(srcAll));
+  ok("SEC2 外链只放行 http / https / mailto",
+    srcAll.includes("/^(https?|mailto):$/i.test(u.protocol)")
+    && (srcAll.match(/openExternal\(/g) || []).length === 1
+    && srcAll.includes("openExternalSafe(a.getAttribute(\"href\"))"));
+  ok("SEC3 正文清洗：去 base/math/template，图片 src 拒 data:",
+    /link,meta,base,form,input,textarea,select,button,svg,video,audio,canvas,math,template"/.test(srcAll)
+    && /\(javascript\|data\):\/i\.test\(src\)/.test(srcAll)
+    && !/wrap\.innerHTML = clean;/.test(srcAll));
     ok("[契约·结构] N13f 抽帧步长会拉大以覆盖整段（长视频不再只抽到前几分钟）",
       /const step = Math\.max\(wantStep, \(Number\(dur\) \|\| 0\) \/ maxFrames\);/.test(srcAll)
       && /const wantStep = Math\.max\(0\.6, Math\.min\(4, Number\(opts\.step\)/.test(srcAll)

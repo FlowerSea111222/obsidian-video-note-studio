@@ -737,7 +737,12 @@ module.exports = function build(h) {
         if (req.method === "POST" && u.pathname === "/hls/put") {
           if (u.searchParams.get("t") !== TOKEN) { deny(res, 403, "bad token"); return; }
           const chunks = [];
-          for await (const c of req) chunks.push(c);
+          let got = 0;
+          for await (const c of req) {
+            got += c.length;
+            if (got > 1024 * 1024) { deny(res, 413, "playlist too large"); return; }
+            chunks.push(c);
+          }
           let payload = null;
           try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (e) { payload = null; }
           if (!payload || typeof payload.text !== "string" || payload.text.indexOf("#EXTM3U") !== 0) { deny(res, 400, "bad playlist"); return; }
@@ -772,7 +777,12 @@ module.exports = function build(h) {
           const cookie = /baidu/i.test(th.hostname) ? await this.baiduCookieHeader() : "";
           const upRes = await upstream(hlsTarget, req.headers.range, cookie);
           const chunks = [];
-          for await (const c of upRes) chunks.push(c);
+          let got = 0;
+          for await (const c of upRes) {
+            got += c.length;
+            if (got > 64 * 1024 * 1024) { upRes.destroy(); deny(res, 502, "upstream too large"); return; }
+            chunks.push(c);
+          }
           const body = Buffer.concat(chunks);
           const out = { "Cache-Control": "no-store", ...cors };
           if (body.slice(0, 7).toString("utf8") === "#EXTM3U") {

@@ -123,6 +123,15 @@ function get(port, pathAndQuery, headers) {
   })) === 405);
 
   ok("S11 /pdfjs 无令牌段 → 403", (await get(port, "/pdfjs/pdf.min.mjs")) === 403);
+
+  ok("S19 /hls/put 请求体超过 1 MB → 413", (await new Promise((resolve) => {
+    const body = Buffer.alloc(1024 * 1024 + 16, 0x61);
+    const req = http.request({ host: "127.0.0.1", port, path: "/hls/put?t=" + token, method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": body.length } },
+      (res) => { res.resume(); res.on("end", () => resolve(res.statusCode)); });
+    req.on("error", () => resolve(0));
+    req.end(body);
+  })) === 413);
   ok("S12 /pdfjs 编码穿越 → 404", (await get(port, "/pdfjs/" + token + "/..%2f..%2fsrc/main.js")) === 404);
   ok("S12b /pdfjs 裸穿越不会拿到源码", (await get(port, "/pdfjs/" + token + "/../../src/main.js")) >= 400);
 
