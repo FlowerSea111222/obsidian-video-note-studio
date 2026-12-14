@@ -608,6 +608,21 @@ it("mergeCanvas：空画布时插件节点保持原布局", () => {
 });
 
 /* ---------------- ③ 写笔记入口（writeAutoNote）真调用：假 vault 跑一遍 ---------------- */
+itAsync("目录命名由简介和 UP 主评论补全，并忽略观众置顶评论", async () => {
+  const inst = makeInstance();
+  inst.hasLlm = () => false;
+  inst.biliHeaders = () => ({});
+  inst.requestJson = async () => ({
+    code: 0,
+    data: {
+      top: { upper: { mid: 42, content: { message: "教材：《其他教材》第9版" } } },
+      replies: [{ mid: 7, content: { message: "教材：《运筹学》第3版，由陈明主讲。" } }],
+    },
+  });
+  const course = await inst.courseWithUploaderComments({ name: "运筹学", aid: 123, uploaderId: 7, uploader: "雨迹" });
+  assert.strictEqual(await inst.suggestCourseFolderName(course), "《运筹学》（第3版） · 陈明");
+});
+
 itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更新且手写段落保留", async () => {
   const { internals: I, makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
   const TFile = obsidianStub.TFile;
@@ -651,7 +666,13 @@ itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更�
   ].join("\n");
 
   // 1) 第一次：正常新建
-  const a = await inst.writeAutoNote(link, { title: "测试视频" }, md, {});
+  const course = { name: "运筹学（期末速通）", uploader: "雨迹_数学系专业课", basename: "P01 第一讲" };
+  const [a, concurrent] = await Promise.all([
+    inst.writeAutoNote(link, { title: "测试视频", course }, md, {}),
+    inst.writeAutoNote({ ...link, url: link.url + "/?p=1&spm_id_from=share" }, { title: "测试视频", course }, md, {}),
+  ]);
+  assert.strictEqual(a.path, "Clippings/运筹学（期末速通） · 雨迹/P01 第一讲.md");
+  assert.strictEqual(concurrent.path, a.path);
   assert.strictEqual(a.mode, "created");
   inst.rememberNote(link.url, a.path);
   assert.strictEqual(files.size, 1, "第一次应该只有一个文件");

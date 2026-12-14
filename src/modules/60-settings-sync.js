@@ -366,6 +366,7 @@ display() {
     // 收件箱行同样只留箭头；语义都在 aria-label（展开更多目录 / 收起更多目录）里
     if (typeof inboxCtl.insertBefore === "function" && inboxCtl.firstChild) inboxCtl.insertBefore(inboxBtn, inboxCtl.firstChild);
     mount = inboxFold;   // 后续目录项挂进折叠区
+    text("note", "内容主目录", "contentRoot", "视频笔记与关联资源归档位置", "Clippings");
     text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
     text("note", "OCR 目录", "ocrFolder", "", "Clippings/OCR");
     text("note", "拆书目录", "bookFolder", "", "Books");

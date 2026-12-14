@@ -3,6 +3,7 @@ const obsidian = require("obsidian");
 const { createDiv } = obsidian;
 const {
   Plugin, ItemView, WorkspaceLeaf, Notice, PluginSettingTab, Setting, Modal,
+  getFrontMatterInfo, parseYaml,
   FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer, setIcon, Platform,
 } = obsidian;
 

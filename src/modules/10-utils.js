@@ -266,6 +266,8 @@ function platformOf(link) {
 function canonicalUrl(raw) {
   const s = String(raw || "").trim();
   if (!s) return "";
+  const link = detectLink(s);
+  if (link.kind === "bilibili" && link.id) return biliVideoUrl(link.id, link.page);
   try {
     const u = new URL(s);
     u.hash = "";
