@@ -45,8 +45,78 @@ const body = [
   "- `hls.light.min.js`（可选）：老内核播放网盘 HLS 的退路；新版 Obsidian 自带 HLS，不放也能用",
 ].join("\n").trim();
 
+// 用法：node tools/release-github.mjs [--sha <提交>] [--skip-ci] [--ci-timeout 分钟]
+const argv = process.argv.slice(2);
+const argOf = (name, fallback) => {
+  const i = argv.indexOf(name);
+  return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : fallback;
+};
+const skipCi = argv.includes("--skip-ci");
+const ciTimeoutMin = Number(argOf("--ci-timeout", "15")) || 15;
+const wantSha = argOf("--sha", "");
+
 const head = await api(`/git/ref/heads/main`);
-const commitSha = head.object.sha;
+let commitSha = wantSha || head.object.sha;
+// /actions/runs?head_sha= 只认完整 40 位 sha，短 sha 会静默返回空列表（门禁就永远等不到）
+if (!/^[0-9a-f]{40}$/i.test(commitSha)) {
+  const full = await api(`/commits/${commitSha}`);
+  commitSha = full.sha;
+}
+if (wantSha) console.log(`用指定提交发版：${commitSha.slice(0, 8)}（不是 main 头）`);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * CI 门禁：等这个提交的 GitHub Actions 跑完，全绿才发 Release。
+ *
+ * 为什么要有：1.9.5~1.9.9 期间 CI 一直是红的（README 事实块被 CRLF 检出算歪），
+ * 但发版脚本照发不误——「CI 红着也能发版」比没有 CI 更糟，会让人习惯性忽略红灯。
+ */
+async function waitForCI(sha) {
+  if (skipCi) { console.log("--skip-ci：跳过 CI 门禁（确定要发就发）"); return; }
+
+  let hasWorkflow = true;
+  try {
+    const wf = await api("/actions/workflows");
+    hasWorkflow = (wf.total_count || 0) > 0;
+  } catch (e) {
+    if (/403|404/.test(e.message)) hasWorkflow = false;
+    else throw e;
+  }
+  if (!hasWorkflow) { console.log("仓库没配 GitHub Actions，跳过 CI 门禁"); return; }
+
+  const startedAt = Date.now();
+  const deadline = startedAt + ciTimeoutMin * 60 * 1000;
+  let told = false;
+  while (Date.now() < deadline) {
+    const runs = await api(`/actions/runs?head_sha=${sha}&per_page=20`);
+    const mine = (runs.workflow_runs || []).filter((r) => r.head_sha === sha);
+    if (mine.length) {
+      const running = mine.filter((r) => r.status !== "completed");
+      if (running.length) {
+        if (!told) {
+          console.log(`等 CI：${running.map((r) => `#${r.run_number}`).join("、")} 还在跑…`);
+          told = true;
+        }
+        await sleep(12000);
+        continue;
+      }
+      const bad = mine.filter((r) => r.conclusion !== "success" && r.conclusion !== "skipped" && r.conclusion !== "neutral");
+      if (bad.length) {
+        throw new Error(
+          `CI 没过，先修再发：\n` +
+            bad.map((r) => `  #${r.run_number} ${r.name} → ${r.conclusion}\n  ${r.html_url}`).join("\n") +
+            `\n\n确实要绕过就加 --skip-ci。`,
+        );
+      }
+      console.log(`CI 通过：${mine.map((r) => `#${r.run_number} ${r.name}`).join("、")}`);
+      return;
+    }
+    if (!told) { console.log(`等 CI 启动（提交 ${sha.slice(0, 8)}）…`); told = true; }
+    await sleep(8000);
+  }
+  throw new Error(`等了 ${ciTimeoutMin} 分钟 CI 还没跑完：https://github.com/${OWNER}/${REPO}/actions?query=${sha}`);
+}
 
 // 0) versions.json 必须已经有这个版本，否则 Obsidian 装不上「这个版本要 Obsidian 多新」的信息
 {
@@ -64,6 +134,9 @@ const commitSha = head.object.sha;
     );
   }
 }
+
+// 0.5) CI 门禁：本次提交的 Actions 必须全绿
+await waitForCI(commitSha);
 
 // 1) tag（幂等）
 try {

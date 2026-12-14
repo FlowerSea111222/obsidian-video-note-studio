@@ -170,9 +170,12 @@ yt-dlp 下音频 → ffmpeg 解成 16 kHz PCM → faster-whisper 逐段识别 �
 ```bash
 npm install          # 只需一次（devDependency: esbuild）
 npm run build        # src/main.js → main.js（压缩 + 产物自检）
-npm test             # 264 项离线断言 + 真行为测试 + 三文件独立加载 + 设置页渲染
+npm test             # 357 项契约 + 104 条行为 + 冒烟 / 抽帧 / proxy / 加载 / 渲染
 node deploy.mjs      # 同步到本机 Obsidian vault（用 OBSIDIAN_VAULT 覆盖路径）
+npm run release      # build → test → 版本清单 → 推 main → 等 CI 绿 → 打 tag 发 Release
 ```
+
+`npm run release` 是一条**带门禁**的链路：推完 main 会轮询这次提交的 GitHub Actions，只有全绿才创建 tag 与 Release（红灯时打印失败的 run 链接并退出，提交已经上去了但不会发版）。确实要绕过用 `node tools/release-github.mjs --skip-ci`，想给指定的历史提交补发版用 `--sha <提交>`。
 
 社区分发需要 `main.js` / `manifest.json` / `styles.css`，外加 PDF 引擎包 `pdfjs.pack`（可选 `hls.light.min.js`）：二维码库与转录脚本（`asr_bridge.py`）内嵌在 `main.js` 里，运行时不需要额外的包外文件（`tests/dist-load.cjs` 每次都会验一遍引擎包能解开且校验通过）。
 
