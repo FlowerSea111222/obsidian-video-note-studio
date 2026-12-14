@@ -18,11 +18,32 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const START = "<!-- vns:facts:start -->";
 const END = "<!-- vns:facts:end -->";
 
-const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
+// 体积只精确到 1 KB：README 记的是「大概多大」，而构建产物在不同检出环境（CRLF/LF）下
+// 会有几十字节差异，卡到 0.1 KB 会让 CI 在 Windows 上永远红灯（1.9.5～1.9.9 就是这么红的）。
+const kb = (n) => `${Math.round(n / 1024)} KB`;
 const mb = (n) => `${(n / 1024 / 1024).toFixed(2)} MB`;
+
+/** 行尾归一：CI 的 Windows 检出可能是 CRLF，比较前统一成 LF */
+const normalizeEol = (s) => String(s).replace(/\r\n/g, "\n");
 
 function countMatches(text, re) {
   return (text.match(re) || []).length;
+}
+
+/**
+ * 按「LF 行尾」算字节数。
+ *
+ * 为什么要这么绕：README 里的体积是提交进仓库的事实，而 Windows 上的 CI 曾经用
+ * core.autocrlf 检出（每个换行多 1 字节），styles.css 这种几千行的文本会凭空多 3 KB，
+ * 于是同一份代码在 CI 上算出来的数字和提交时的数字不一样，1.9.5～1.9.9 的 CI 因此全红。
+ * 仓库已经用 .gitattributes 固定 LF，这里再加一层：即使有人在 CRLF 工作区跑，
+ * 算出来的也是仓库里的规范大小。
+ */
+function textSize(p) {
+  const buf = readFileSync(p);
+  const s = buf.toString("utf8");
+  if (s.indexOf("\r\n") < 0) return buf.length;
+  return Buffer.byteLength(s.replace(/\r\n/g, "\n"), "utf8");
 }
 
 /** 从源码/产物算出 README 事实块里要写的所有数字 */
@@ -38,7 +59,7 @@ export function buildFacts() {
     ["hls.light.min.js", "老内核 HLS 退路（可选）"],
   ].map(([f, note]) => {
     const p = join(ROOT, f);
-    const size = existsSync(p) ? statSync(p).size : 0;
+    const size = existsSync(p) ? textSize(p) : 0;
     return { file: f, note, size, text: size ? (size >= 1024 * 1024 ? mb(size) : kb(size)) : "（未构建）" };
   });
   const required = artifacts.filter((a) => a.file !== "hls.light.min.js").reduce((n, a) => n + a.size, 0);
@@ -113,14 +134,15 @@ if (isMain) {
     const i = readme.indexOf(START);
     const j = readme.indexOf(END);
     const current = i >= 0 && j > i ? readme.slice(i, j + END.length) : "";
-    if (current === block) {
+    if (normalizeEol(current) === normalizeEol(block)) {
       console.log("PASS README 事实块与代码/产物一致");
       process.exit(0);
     }
     console.error("FAIL README 事实块过期：跑 `npm run facts` 重新生成");
     process.exit(1);
   }
-  const next = applyFacts(readme, block);
+  // 写的时候顺手把整份 README 的行尾统一成 LF（CRLF 检出下不然会混两种行尾）
+  const next = applyFacts(normalizeEol(readme), block);
   if (next !== readme) {
     writeFileSync(p, next);
     console.log("README 事实块已更新");
