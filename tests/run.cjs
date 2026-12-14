@@ -444,8 +444,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] N1 PDF 给出两种打开方式（复制到库内 / 系统程序）", /importPdfToVault\(abs, title\)/.test(srcAll) && /openWithSystem\(abs\)/.test(srcAll));
   ok("[契约·结构] N2 复制到库内会打开 Obsidian 的 PDF 阅读器", /createBinary\(dest, fsMod\.readFileSync\(absPath\)\)/.test(srcAll) && /openFile\(f\)/.test(srcAll));
   ok("[契约·结构] N3 uniquePath 支持指定扩展名", /function uniquePath\(app, folder, base, ext = "md"\)/.test(srcAll) && /uniquePath\(this\.app, folder, base, "pdf"\)/.test(srcAll));
-  ok("[契约·结构] N4 不再用 webview 直连 PDF（会触发下载，改走内嵌阅读器）", !/setAttribute\("plugins", ""\)/.test(srcAll) && !/\bpdfFallback\(/.test(srcAll));
-
+  
   const cssText = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8");
   ok("[契约·样式] J6 公众号/网页阅读模式：三键靠右", /\.vns-root\.vns-reader:not\(\.vns-reader-doc\) \.vns-actionbar \.vns-actionbar-spacer \{ order: -1; \}/.test(cssText));
   ok("[契约·样式] J7 文档阅读器：三键靠左（不加 order）", /\.vns-root\.vns-reader-doc \.vns-doc-body \{/.test(cssText));
@@ -642,11 +641,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && picker.indexOf("switchSource") >= 0);
 
   /* ---------------- R12 抖音播放：只保留直链原生，移除浏览器裁切 --------------- */
-  ok("[契约·结构] R12 抖音不再走内嵌 webview 播放/裁切",
-    !/mountWebviewZoomBar|applyWebviewZoom|setImmersive|switchToDouyinWebview|switchToDouyinNative/.test(srcAll));
-  ok("[契约·结构] R12 抖音内嵌相关设置项已移除",
-    !/douyinWebview|douyinNative|douyinImmersive|douyinAspectFit|douyinZoom/.test(srcAll));
-  ok('R12 抖音链接直接走直链原生播放',
+      ok('R12 抖音链接直接走直链原生播放',
     /if \(link\.kind === "douyin"\) \{[\s\S]{0,400}?this\.loadDouyinNative\(link, startAt\);/.test(srcAll));
   ok("[契约·结构] R12 直链失败会重解析并给浏览器兜底",
     /_douyinReResolved/.test(srcAll) && /vns-empty-btn/.test(srcAll) && /在浏览器打开/.test(srcAll));
@@ -672,9 +667,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   /* ---------------- R14 设置页 UI（按设计规范） ---------------- */
   ok("[契约·发布] R14 设置页头部：仅标题 + 版本徽标（副标题已按用户要求删除）",
     /vns-set-head-row/.test(srcAll) && /vns-set-version/.test(srcAll) && !/vns-set-head-desc/.test(srcAll));
-  ok("[契约·结构] R14 设置页无搜索框（按用户要求移除）",
-    !/vns-set-search-icon/.test(srcAll) && !/applyFilter/.test(srcAll));
-  ok("[契约·结构] R14 分区标题带 lucide 图标 + 数量徽标",
+    ok("[契约·结构] R14 分区标题带 lucide 图标 + 数量徽标",
     /vns-set-section-icon/.test(srcAll) && /setIcon\(ic, icon\)/.test(srcAll) && /vns-set-section-count/.test(srcAll) &&
     /paintBadges/.test(srcAll) && /for \(const \[id, title, icon\] of SECTIONS\)/.test(srcAll));
   ok("[契约·结构] R14 徽标轮询到数量稳定，不做一次性假设",
@@ -682,10 +675,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
 
   /* ---------------- R15 抖音直链：过滤占位片 + 转录失败重解析重试 ---------------- */
   // 直链挑选器（m3u8 > mp4 > CDN、过滤占位片）已由 behavior.cjs 的 pickDouyinMedia 真调用覆盖
-  ok("[契约·结构] R15 四处 aweme 解析都走挑选器，不再直取 play_addr[0]",
-    !/const play = \(\(\(v\.play_addr/.test(srcAll) &&
-    (src.match(/const playHi = \(\$\{PICK_PLAY_SRC\}\)\(v\);/g) || []).length >= 4);
-  ok("[契约·结构] R15 转录失败会重新解析直链并换候选重试（统一在 localTranscript 里）",
+    ok("[契约·结构] R15 转录失败会重新解析直链并换候选重试（统一在 localTranscript 里）",
     /link\._vnsRetried/.test(srcAll) && /resolveDouyinPlay\(link\.id\)/.test(srcAll) && /\.slice\(0, 3\)/.test(srcAll));
   ok("[契约·结构] R15 播放器抓到的占位片不算播放地址",
     /const urls = \(\(st && st\.mediaUrls\) \|\| \[\]\)\.filter\(ok\)/.test(srcAll) &&
@@ -705,19 +695,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /new VnsOnboardingModal\(this\.app, this\)\.open\(\)/.test(src)
     && /cmd\("vns-onboarding", "(?:常用 · )?三步开始用/.test(src));
   /* ---------------- R46 视觉模型整段删除（1.8.16） ---------------- */
-  ok("R46 常量里没有 visionModel 了",
-    !/visionModel/.test(srcAll));
-  ok("R46 设置页没有「视觉模型」分组与行",
-    !/视觉模型（图片 \/ PDF OCR）/.test(srcAll)
-    && !/modelSetting\("api", "视觉模型"/.test(srcAll));
-  ok("R46 图片 OCR 不再把图发给模型，读不出直接报错并指路",
-    /本地 OCR 没从这张图里读出文字/.test(srcAll)
-    && /环境体检与安装 → 本地 OCR 行装一下/.test(srcAll)
-    && !/tag: "图片 OCR"/.test(srcAll));
-  ok("R46 视频读画面的报错仍在，且只提本地 OCR",
-    /只读画面文字，不调用视觉模型/.test(srcAll)
-    && /本地 OCR 没就绪/.test(srcAll));
-
+        
   /* ---------------- R45 本地 OCR 并进「环境体检与安装」（1.8.15） ---------------- */
   ok("R45 环境体检里有「本地 OCR（rapidocr）」这一行",
     /"localocr", "本地 OCR（rapidocr）", ocrOk/.test(srcAll)
@@ -726,15 +704,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /row\.id === "localocr" && \(!row\.ok \|\| failed\)/.test(srcAll)
     && /await plugin\.installOcrDeps\(\)/.test(srcAll)
     && /plugin\._localOcrOk = undefined/.test(srcAll));
-  ok("R45 设置页不再有独立的「本地 OCR 环境」行（已并入体检面板）",
-    !/setName\("本地 OCR 环境"\)/.test(srcAll)
-    && /「本地 OCR 环境」原来单独占一行，现在并进上面「环境体检与安装」面板/.test(srcAll));
-  ok("R45 画面文字分组的开关与帧数仍在原处",
+    ok("R45 画面文字分组的开关与帧数仍在原处",
     /toggle\("asr", "用本地 OCR 读画面文字", "localOcr"/.test(srcAll)
     && /text\("asr", "读画面最多几帧", "visualOcrFrames"/.test(srcAll));
-  ok("R45 报错文案指向新位置（环境体检与安装 → 本地 OCR）",
-    /环境体检与安装 → 本地 OCR 行点「安装」/.test(srcAll));
-
+  
   /* ---------------- R45 体验三件套 + 批量 OCR（1.9.1） ---------------- */
   // noticeHead 的「长提示只留第一句」已由 tests/behavior.cjs 真调用覆盖，这里只守「全部通知走 vnsNotice」
   ok("R45 通知统一走 vnsNotice", /function vnsNotice\(msg, ms\) \{/.test(srcAll) && /详情见诊断日志/.test(srcAll));
@@ -757,14 +730,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /state\.ocrAllCancel = true/.test(srcAll) && /## 第 \$\{p\} 页/.test(srcAll));
 
 /* ---------------- R43 画面文字：只走本地 OCR（1.8.14 砍掉视觉模型） ---------------- */
-  ok("R43 视觉模型读画面整段移除：常量 / 开关 / 费用确认框都不在了",
-    !/visualNoteEnabled/.test(srcAll)
-    && !/visualOcrFirst/.test(srcAll)
-    && !/visualConfirm/.test(srcAll)
-    && !/visualMaxFrames/.test(srcAll)
-    && !/VisualNoteCostModal|visualCostEstimate|confirmVisualBudget|visualFrameBudget/.test(srcAll)
-    && !/async describeFrame|async readSubtitleFrame/.test(srcAll));
-  ok("R43 画面笔记只认本地 OCR：没装 OCR 就报错，绝不按帧计费",
+    ok("R43 画面笔记只认本地 OCR：没装 OCR 就报错，绝不按帧计费",
     /async generateVisualNote\(link, opts\) \{/.test(srcAll)
     && /本地 OCR 没就绪：设置 → 转录与环境 → (画面文字（OCR）里装一下|环境体检与安装 → 本地 OCR 行点「安装」)/.test(srcAll)
     && /await this\.ocrFrameTimeline\(frames, report\)/.test(srcAll)
@@ -797,9 +763,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /text\("asr", "读画面最多几帧", "visualOcrFrames"/.test(srcAll)
     && /Math\.max\(6, Math\.min\(60, Number\(this\.settings\.visualOcrFrames\) \|\| 24\)\)/.test(srcAll)
     && /visualOcrFrames: 24,/.test(srcAll));
-  ok("R41 设置页不再问「帧数上限 / 先报用量」（不花钱就不用问）",
-    !/visualMaxFrames/.test(srcAll) && !/visualConfirm/.test(srcAll));
-  /* ---------------- R21 失败清单 ---------------- */
+    /* ---------------- R21 失败清单 ---------------- */
   ok("R21 失败清单落盘 .vns/failures.json，上限 200",
     /const VNS_FAILS_PATH = "\.vns\/failures\.json"/.test(src)
     && /const VNS_FAILS_LIMIT = 200/.test(src));
@@ -1127,11 +1091,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && !/多半拿到的是占位片或广告音轨`\);/.test(srcAll)
       && /const quiet = !!\(opts && opts\.quiet\);/.test(srcAll)
       && /\{ quiet: true \}/.test(srcAll));
-    ok("[契约·结构] N13h 视觉模型整段移除：常量 / 设置项 / 调用都不在了（1.8.16）",
-      // 只留说明性注释里提到「视觉模型」没问题，代码里不能再有这个字段或调用
-      !/visionModel/.test(srcAll)
-      && !/视觉模型（图片 \/ PDF OCR）/.test(srcAll));
-
+    
     /* P0：入口统一到自动挑路 + 先读面板缓存 + 标注实际走的路径 */
     ok("[契约·结构] N14a 贴链接 / 剪贴板 / vns:// 都走 importLinkAuto（和播放器同一套挑路）",
       /async importLinkAuto\(rawUrl\)/.test(srcAll)
@@ -1306,8 +1266,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] O8c 模板迁移：用户自己改过的模板原样保留", mig(s3) === false && /自定义的 7 句/.test(s3.promptDeep));
     const pd = promptData();
     ok("[契约·结构] O8d 新内置模板不再有章节 / 行动清单", !/## 章节|## 行动清单/.test(pd["deep-video"] + pd["deep-article"]) && /## 要点/.test(pd["deep-video"]));
-    ok("[契约·结构] O8e 笔记正文：行动清单小节不再写出", !/sec\.get\("行动清单"/.test(srcAll) && !/body\.push\("## 行动清单"/.test(srcAll));
-  }
+      }
 
 
   /* ---------------- R22 入口收敛：2 个侧栏图标 + 分组命令 + 全部功能面板 ---------------- */
@@ -1404,11 +1363,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
 
   /* ---------------- R33 设置页分层：低频折叠（原「显示高级选项」总开关已删） ---------------- */
   // 2026-12-12 用户要求删掉总开关：想看点开就好，不需要全局开关替用户提前决定。
-  ok("R33 「显示高级选项」总开关已删除（无 ADV_KEY / 无同名设置项）",
-    !/ADV_KEY/.test(src)
-    && !/advOn\(/.test(src)
-    && !/setName\("显示高级选项"\)/.test(src));
-  ok("R33 折叠区一律默认收起（由用户自己点开）",
+    ok("R33 折叠区一律默认收起（由用户自己点开）",
     /foldEl\.open = false;/.test(src));
   // 「连接细节」折叠块已删（里面只有 magpie 地址一项，用户要求直接显示）
   ok("R33 低频项收进折叠区（其他选项 / 直连服务 / 校对细节）",

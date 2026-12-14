@@ -10058,6 +10058,7 @@ module.exports.__internals = {
   // 播放器状态机纯函数 + 设置默认值（1.9.8）
   progressLabel, progressPercent, clockLabel, seekPercent, qualityItemText,
   PLAY_RATES, nextPlayRate, rateText, clampVolume, clampSeek, muteIconName, panelPruneCount,
+  progressSeed, progressView, progressReset, playerMsgText, // PROGRESS_EXPORTS_MARK
   DEFAULT_SETTINGS, migrateSettingsSchema,
   // plainPoints 是类方法（不依赖 this），这里包一层方便测试直接调
   plainPoints: (text) => VideoNoteStudio.prototype.plainPoints.call({}, text),

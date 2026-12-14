@@ -533,3 +533,43 @@ function panelPruneCount(count, cap, keep) {
   if (n <= limit) return 0;
   return Math.max(0, n - keepN);
 }
+
+/** 进度开始时的初始状态（beginProgress 的纯数据部分） */
+function progressSeed(title, now) {
+  return { title: title || "生成笔记", stage: "准备中", done: 0, total: 0, start: Number(now) || Date.now() };
+}
+
+/**
+ * 进度条要写进 DOM 的状态。
+ * 有总量 → 确定进度（scaleX + aria-valuenow）；没总量 → 不确定态（去掉 valuenow）。
+ */
+function progressView(p, now) {
+  const prog = p || progressSeed("", now);
+  const total = Number(prog.total) || 0;
+  const done = Number(prog.done) || 0;
+  const view = {
+    text: progressLabel(prog, now),
+    busy: "true",
+    indeterminate: !(total > 0),
+    fill: "",
+    aria: { role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" },
+  };
+  if (!view.indeterminate) {
+    const pct = progressPercent(done, total) || 0;
+    view.fill = `scaleX(${(pct / 100).toFixed(4)})`;
+    view.aria["aria-valuenow"] = String(Math.round(pct));
+  }
+  return view;
+}
+
+/** 进度结束后状态行恢复成什么样（回到普通一行文字） */
+function progressReset(text) {
+  return { text: String(text || ""), busy: "false" };
+}
+
+/** 播放器提示条文案（加载失败 / 播放失败 / 透传） */
+function playerMsgText(kind, detail) {
+  if (kind === "load") return "视频加载失败（直链可能已过期），点此重试";
+  if (kind === "play") return `播放失败：${detail || "未知错误"}`;
+  return String(detail || "");
+}

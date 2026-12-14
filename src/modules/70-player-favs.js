@@ -1801,7 +1801,7 @@ class VideoPlayerView extends ItemView {
     // 倍速：百度/抖音页面的播放器只认 guest 里的 playbackRate，按钮改了它就等于换了统一播放器的倍速
     const savedRate = Number(this.plugin.settings.playRate) || 1;
     this.wvRate = savedRate;
-    this.wvRateBtn = mk(savedRate.toFixed(savedRate % 1 === 0 ? 1 : 2) + "x", "播放速度", () => this.cycleWvRate());
+    this.wvRateBtn = mk(rateText(savedRate), "播放速度", () => this.cycleWvRate());
     this.wvStateTimer = setInterval(() => this.syncWebviewState(), 800);
     this.bindWebviewKeys();
   }
@@ -1952,7 +1952,7 @@ class VideoPlayerView extends ItemView {
   applyWvRate(next) {
     const r = Math.min(4, Math.max(0.25, Number(next) || 1));
     this.wvRate = r;
-    if (this.wvRateBtn) this.wvRateBtn.setText(`${r.toFixed(r % 1 === 0 ? 1 : 2)}x`);
+    if (this.wvRateBtn) this.wvRateBtn.setText(rateText(r));
     this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) v.playbackRate = ${r}; return 1; })()`);
     // 百度网盘这类页面会把 playbackRate 钉死在 1（自己的 ratechange 立刻重置，反打也压不住），
     // 所以回读一次：没生效就把按钮改回实际值并说明，别让按钮骗人
@@ -1962,17 +1962,15 @@ class VideoPlayerView extends ItemView {
       const real = Number(raw);
       if (!Number.isFinite(real) || Math.abs(real - r) < 0.01) return;
       this.wvRate = real;
-      if (this.wvRateBtn) this.wvRateBtn.setText(`${real.toFixed(real % 1 === 0 ? 1 : 2)}x`);
+      if (this.wvRateBtn) this.wvRateBtn.setText(rateText(real));
       this.plugin.settings.playRate = real;
       vnsNotice("这个页面的播放器锁死了倍速，改不动（百度网盘就是这样）");
     }, 700);
   }
 
   cycleWvRate() {
-    const rates = [1, 1.25, 1.5, 2, 0.75];
-    const cur = Number(this.wvRate) || 1;
-    const idx = rates.findIndex((r) => Math.abs(r - cur) < 0.01);
-    this.applyWvRate(rates[(idx + 1) % rates.length]);
+    // 档位表只有 PLAY_RATES 一份（nextPlayRate 兜底），别再复制一遍
+    this.applyWvRate(nextPlayRate(this.wvRate));
     this.plugin.settings.playRate = this.wvRate;
     try { this.plugin.saveSettings(); } catch (e) { /* ignore */ }
   }
@@ -2167,7 +2165,7 @@ class VideoPlayerView extends ItemView {
           );
         } catch (e2) { /* ignore */ }
       }
-      this.showPlayerMsg("视频加载失败（直链可能已过期），点此重试", () => {
+      this.showPlayerMsg(playerMsgText("load"), () => {
         if (this.link && this.link.kind === "bilibili") this.loadBilibili(this.link, this.currentTime());
         else this.mountNativePlayer(videoSrc, opts);
       });
@@ -2357,7 +2355,7 @@ class VideoPlayerView extends ItemView {
     if (this.webviewEl) { this.webviewTogglePlay(); return; }
     if (!this.videoEl) return;
     const willPlay = this.videoEl.paused;
-    if (willPlay) this.videoEl.play().catch((e) => this.showPlayerMsg(`播放失败：${e.message}`));
+    if (willPlay) this.videoEl.play().catch((e) => this.showPlayerMsg(playerMsgText("play", e && e.message)));
     else this.videoEl.pause();
     this.pulsePlayIcon(willPlay);
   }
@@ -2476,7 +2474,7 @@ class VideoPlayerView extends ItemView {
 
   /* ---------- 生成进度：状态行里显示「阶段 + 进度条 + 已用时」 ---------- */
   beginProgress(title) {
-    this._prog = { title: title || "生成笔记", stage: "准备中", done: 0, total: 0, start: Date.now() };
+    this._prog = progressSeed(title, Date.now());
     if (!this._progTimer) this._progTimer = setInterval(() => this.paintProgress(), 500);
     // 秒表每半秒变一次：别让读屏跟着念，结束后恢复
     if (this.statusEl) this.statusEl.setAttribute("aria-live", "off");
@@ -2501,35 +2499,29 @@ class VideoPlayerView extends ItemView {
       this._progBar = this.statusEl.createDiv({ cls: "vns-prog" });
       this._progFill = this._progBar.createDiv({ cls: "vns-prog-fill" });
     }
-    this._progText.setText(progressLabel(p, Date.now()));
+    // 该写什么由 progressView 决定，这里只负责落到 DOM 上
+    const view = progressView(p, Date.now());
+    this._progText.setText(view.text);
     this.statusEl.removeClass("is-empty");
-    this.statusEl.setAttribute("aria-busy", "true");
-    if (p.total > 0) {
-      const pct = progressPercent(p.done, p.total) || 0;
-      this._progBar.removeClass("is-indeterminate");
-      this._progFill.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
-      this._progBar.setAttribute("role", "progressbar");
-      this._progBar.setAttribute("aria-valuemin", "0");
-      this._progBar.setAttribute("aria-valuemax", "100");
-      this._progBar.setAttribute("aria-valuenow", String(Math.round(pct)));
-    } else {
-      this._progBar.addClass("is-indeterminate");
-      this._progFill.style.transform = "";
-      this._progBar.setAttribute("role", "progressbar");
-      this._progBar.removeAttribute("aria-valuenow");
-    }
+    this.statusEl.setAttribute("aria-busy", view.busy);
+    if (view.indeterminate) this._progBar.addClass("is-indeterminate");
+    else this._progBar.removeClass("is-indeterminate");
+    this._progFill.style.transform = view.fill;
+    for (const [k, v] of Object.entries(view.aria)) this._progBar.setAttribute(k, v);
+    if (view.indeterminate) this._progBar.removeAttribute("aria-valuenow");
   }
 
   endProgress(text) {
     if (this._progTimer) { clearInterval(this._progTimer); this._progTimer = 0; }
     this._prog = null;
     this._progText = null; this._progBar = null; this._progFill = null;
+    const done = progressReset(text);
     if (this.statusEl) {
       this.statusEl.empty();
       this.statusEl.removeAttribute("aria-live");
-      this.statusEl.setAttribute("aria-busy", "false");
+      this.statusEl.setAttribute("aria-busy", done.busy);
     }
-    this.setStatus(text || "");
+    this.setStatus(done.text);
   }
 
   renderProgress() {

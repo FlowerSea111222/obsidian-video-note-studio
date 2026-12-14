@@ -1297,3 +1297,69 @@ it("classifyFailure：登录/抓不到/转录/模型四类认得出来，剩下�
   assert.deepStrictEqual(pick(f("模型接口 401")), { platform: "model", code: "api", degrade: false });
   assert.deepStrictEqual(pick(f("抖音接口返回空")), { platform: "douyin", code: "capture", degrade: true }, "只看出平台时兜底通用");
 });
+
+it("progressSeed / progressView / progressReset：进度条该写什么全由纯函数决定", () => {
+  const seed = has("progressSeed");
+  const s0 = seed(undefined, 1000);
+  assert.strictEqual(s0.title, "生成笔记", "没给标题时兜底");
+  assert.strictEqual(s0.stage, "准备中");
+  assert.strictEqual(s0.done, 0);
+  assert.strictEqual(s0.total, 0);
+  assert.strictEqual(s0.start, 1000);
+  assert.strictEqual(seed("生成笔记", 5).title, "生成笔记");
+
+  const view = has("progressView");
+  // 没有总量 → 不确定态：不写 aria-valuenow、不画 scaleX
+  const v0 = view({ title: "生成笔记", stage: "下载直链", done: 0, total: 0, start: 0 }, 65000);
+  assert.strictEqual(v0.indeterminate, true);
+  assert.strictEqual(v0.busy, "true");
+  assert.strictEqual(v0.fill, "");
+  assert.strictEqual(v0.aria.role, "progressbar");
+  assert.strictEqual(v0.aria["aria-valuemin"], "0");
+  assert.strictEqual(v0.aria["aria-valuemax"], "100");
+  assert.strictEqual(v0.aria["aria-valuenow"], undefined, "不确定态不能有 valuenow");
+  assert.strictEqual(v0.text, "生成笔记 · 下载直链 · 已用 1:05");
+
+  // 有总量 → 确定态：百分比取整、fill 用 scaleX
+  const v1 = view({ title: "生成笔记", stage: "抽帧", done: 4, total: 8, start: 0 }, 5000);
+  assert.strictEqual(v1.indeterminate, false);
+  assert.strictEqual(v1.aria["aria-valuenow"], "50");
+  assert.strictEqual(v1.fill, "scaleX(0.5000)");
+  assert.strictEqual(v1.text, "生成笔记 · 抽帧 · 4/8 · 已用 0:05");
+
+  // 超量（done > total）不产生 >100% 的进度
+  const v2 = view({ title: "x", stage: "写笔记", done: 9, total: 8, start: 0 }, 0);
+  assert.strictEqual(v2.aria["aria-valuenow"], "100");
+  assert.strictEqual(v2.fill, "scaleX(1.0000)");
+  assert.strictEqual(v2.text, "x · 写笔记 · 8/8 · 已用 0:00");
+
+  // 漏传对象也不能炸（paintProgress 在没有 _prog 时会直接返回，但纯函数自身要稳）
+  const v3 = view(null, 0);
+  assert.strictEqual(v3.indeterminate, true);
+  assert.strictEqual(typeof v3.text, "string");
+
+  const reset = has("progressReset");
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(reset(undefined))), { text: "", busy: "false" });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(reset("笔记生成好了：a.md"))), { text: "笔记生成好了：a.md", busy: "false" });
+});
+
+it("playerMsgText：加载失败 / 播放失败 / 透传三种文案", () => {
+  const f = has("playerMsgText");
+  assert.strictEqual(f("load"), "视频加载失败（直链可能已过期），点此重试");
+  assert.strictEqual(f("play", "NotAllowedError"), "播放失败：NotAllowedError");
+  assert.strictEqual(f("play"), "播放失败：未知错误", "没有 e.message 时不能出现 undefined");
+  assert.strictEqual(f("other", "自定义提示"), "自定义提示");
+  assert.strictEqual(f("other"), "");
+});
+
+it("倍速档位表只剩一份：PLAY_RATES 用在正文播放器和内嵌播放器上", () => {
+  const next = has("nextPlayRate");
+  const text = has("rateText");
+  // 内嵌（webview）播放器走同一个 nextPlayRate：0.75 → 1 → 1.25 → 1.5 → 2 → 0.75
+  let cur = 1;
+  const seen = [];
+  for (let i = 0; i < 6; i += 1) { cur = next(cur); seen.push(cur); }
+  eq(seen, [1.25, 1.5, 2, 0.75, 1, 1.25]);
+  // 1.5 显示成 1.50x 是历史行为（1.9.8 之前就是这样），这里只锁住「没被改成 1.5x」
+  eq(seen.map(text), ["1.25x", "1.50x", "2.0x", "0.75x", "1.0x", "1.25x"]);
+});

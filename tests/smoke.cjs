@@ -120,9 +120,9 @@ try {
     const executes = /new Function|await |require\(|sliceMethod\(|sliceFn\(|parseVttNew|\.length ===|=== \d/.test(b);
     return !executes && /\.test\(src(All)?\)/.test(b);
   });
-  // 2026-12-14 实测基线 174 条（多为 wiring / UI 文案 / 不可运行时断言的结构约束）。
+  // 2026-12-14 实测基线 158 条（多为 wiring / UI 文案 / 不可运行时断言的结构约束）。
   // 这个上限是「只许变少」的棘轮：每轮把能真跑的迁到 behavior.cjs 之后，把这里再下调。
-  ok(`纯源码字符串断言不超过 174 条（当前 ${pureSourceOnly.length}）`, pureSourceOnly.length <= 174, String(pureSourceOnly.length));
+  ok(`纯源码字符串断言不超过 158 条（当前 ${pureSourceOnly.length}）`, pureSourceOnly.length <= 158, String(pureSourceOnly.length));
 }
 /* ---------- 5. 行为测试依赖的导出没被删 ---------- */
 for (const key of ["splitSections", "splitSummary", "parseVtt", "canonicalUrl", "detectLink", "linkCacheKey", "favCountLabel", "asrErrorText", "epubChapterTitle"]) {

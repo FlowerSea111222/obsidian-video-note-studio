@@ -125,5 +125,49 @@ const EMOJI_RE = /[\u{1F300}-\u{1FAFF}]/u;   // 不含 ✓ ✕ 等符号：环�
   }
 }
 
+/* ---------- R9 已移除的功能 / 过时文案不得复活 ---------- */
+// 以前这些是契约里 12 条「源码里不该再有 X」的断言（同一个「视觉模型移除」被写了 4 遍）。
+// 现在收成一张表：删掉的功能/文案/类名，谁想悄悄加回来，这里会直接报错。
+// 加一条 = 加一行；确实要恢复某个功能，就先把它从表里删掉（那是一次有意识的决定）。
+const BANNED_REVIVED = [
+  [
+    /setAttribute\("plugins", ""\)|\bpdfFallback\(/,
+    "PDF 不再交给 webview 直连（会触发下载），一律走内置阅读器",
+  ],
+  [
+    /mountWebviewZoomBar|applyWebviewZoom|setImmersive|switchToDouyinWebview|switchToDouyinNative/,
+    "抖音 webview 的缩放/沉浸/切换播放器已移除（1.9.x 起原生播放器 + 直链）",
+  ],
+  [
+    /douyinWebview|douyinNative|douyinImmersive|douyinAspectFit|douyinZoom/,
+    "抖音内嵌播放的五个设置项已移除",
+  ],
+  [/vns-set-search-icon|applyFilter/, "设置页的搜索框与筛选逻辑已按用户要求移除"],
+  [/const play = \(\(\(v\.play_addr/, "aweme 直链一律走挑选器，禁止再直取 play_addr[0]"],
+  [
+    /visionModel|visualNoteEnabled|visualOcrFirst|visualConfirm|visualMaxFrames|visualFrameBudget|VisualNoteCostModal|visualCostEstimate|confirmVisualBudget/,
+    "视觉模型读画面整段移除（1.8.16 起改本地 OCR），常量/开关/费用确认框都不要再出现",
+  ],
+  // 只禁「界面上会显示」的那两处文案；注释里提历史（为什么删掉视觉模型）是必要的
+  [/视觉模型（图片 \/ PDF OCR）|modelSetting\("api", "视觉模型"/, "设置页不再有「视觉模型」分组与行（现在只有本地 OCR）"],
+  [/async describeFrame|async readSubtitleFrame/, "按视觉模型读帧的两个方法已删除"],
+  [/setName\("本地 OCR 环境"\)/, "本地 OCR 已并入「环境体检与安装」，不再单独占一行"],
+  [/sec\.get\("行动清单"|body\.push\("## 行动清单"/, "笔记正文不再写「行动清单」小节"],
+  [/ADV_KEY|advOn\(|setName\("显示高级选项"\)/, "「显示高级选项」总开关已删除"],
+];
+{
+  for (const [re, why] of BANNED_REVIVED) {
+    const cssHit = cssRaw.match(re);
+    if (cssHit) {
+      failAt("R9", "styles.css", lineOf(cssRaw, cssRaw.indexOf(cssHit[0])), `已移除的东西又回来了：${why}`);
+      continue;
+    }
+    const jsHit = jsRaw.match(re);
+    if (jsHit) {
+      failAt("R9", "src/*", 0, `已移除的东西又回来了：${why}（命中 ${String(jsHit[0]).slice(0, 40).replace(/\n/g, " ")}）`);
+    }
+  }
+}
+
 console.log(`${fail ? "FAIL" : "PASS"} lint:ui · ${fail} 处违规`);
 process.exit(fail ? 1 : 0);
