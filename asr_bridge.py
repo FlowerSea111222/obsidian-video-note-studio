@@ -37,7 +37,7 @@ def log(msg):
 
 
 def run_bytes(cmd, timeout=1800):
-    log("$ " + " ".join(cmd))
+    log("$ " + " ".join("Cookie: [redacted]" if arg.lower().startswith("cookie:") else arg for arg in cmd))
     return subprocess.run(cmd, capture_output=True, timeout=timeout)
 
 
