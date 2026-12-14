@@ -397,7 +397,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] I4 媒体代理只放行 CDN 域名", /const allowed = /.test(proxyBody) && /host not allowed/.test(proxyBody));
   ok("[契约·结构] I5 媒体代理透传 Range", /req\.headers\.range/.test(proxyBody) && /content-range/i.test(proxyBody));
   const loadBili = sliceMethod("loadBilibili");
-  ok("[契约·结构] I6 B站 原生播放走代理地址", loadBili.indexOf("mediaProxyUrl(pick.videoUrl)") >= 0 && loadBili.indexOf("mediaProxyUrl(first.url)") >= 0);
+  ok("[契约·结构] I6 B站 原生播放走代理地址", loadBili.indexOf("mediaProxyUrl(pick.videoUrl, pick.videoBackups)") >= 0 && loadBili.indexOf("mediaProxyUrl(first.url, first.backupUrl || first.backup_url)") >= 0);
   ok("[契约·结构] I7 音频轨也走代理", /aUrl = pick\.audioUrl \? await this\.plugin\.mediaProxyUrl/.test(loadBili));
 
   /* ---------------- J. 公众号阅读模式 ---------------- */
@@ -951,7 +951,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && lines[5].startsWith("#EXT-X-MEDIA:") && lines[5].includes("/hls?u=https%3A%2F%2Fyqall06"), lines[2] + " | " + lines[5]);
     ok("[契约·结构] N7d 注释和空行原样保留", lines[0] === "#EXTM3U" && lines[6] === "" && lines[7] === "#EXT-X-ENDLIST");
     ok("[契约·结构] N7e 播放列表走本机 /hls，且 hls.js 是懒加载的外部资源",
-      /const hlsTarget = u\.searchParams\.get\("u"\)/.test(srcAll)
+      /const hlsTarget = u\.pathname === "\/hls" \? u\.searchParams\.get\("u"\)/.test(srcAll)
       && /rewriteHlsPlaylist\(body\.toString\("utf8"\), hlsTarget/.test(srcAll)
       && /async ensureHlsJs\(\)/.test(srcAll)
       && /hls\.light\.min\.js/.test(srcAll));

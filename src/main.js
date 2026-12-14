@@ -8013,10 +8013,14 @@ class VideoNoteStudio extends Plugin {
 
 
   /** 把 CDN 地址换成走本机代理的地址 */
-  async mediaProxyUrl(raw) {
+  async mediaProxyUrl(raw, backups) {
     if (!raw) return "";
     const port = await this.ensureMediaProxy();
-    return "http://127.0.0.1:" + port + "/media?u=" + encodeURIComponent(raw) + "&t=" + this._proxyToken;
+    const query = new URLSearchParams({ u: raw, t: this._proxyToken });
+    for (const url of Array.isArray(backups) ? backups.slice(0, 5) : []) {
+      if (typeof url === "string" && url && url !== raw) query.append("u", url);
+    }
+    return "http://127.0.0.1:" + port + "/media?" + query;
   }
 
   /** 磁盘上的任意音视频文件 → 本机 http 地址（file:// 与 app://local/ 在 Obsidian 里都会被拦） */
@@ -8948,6 +8952,8 @@ class VideoNoteStudio extends Plugin {
     return {
       videoUrl: video ? (video.baseUrl || video.base_url) : "",
       audioUrl: audio ? (audio.baseUrl || audio.base_url) : "",
+      videoBackups: video?.backupUrl || video?.backup_url || [],
+      audioBackups: audio?.backupUrl || audio?.backup_url || [],
       width: video ? video.width : 0,
       height: video ? video.height : 0,
       qn: video ? video.id : 0,
