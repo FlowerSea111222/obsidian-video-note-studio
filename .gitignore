@@ -7,16 +7,12 @@ node_modules/
 _refs/
 _test/
 
-# 构建生成（pdf.js 打包资源，由 tools 脚本重新生成）
+# 构建生成（pdf.js 打包资源，由 tools 脚本重新生成；是打包 pdfjs.pack 前的中间文件）
 pdfjs-bundle.b64
 .obsidian/
 
-# 构建产物：PDF 引擎包，作为 Release 资产单独上传（社区安装只认三个文件，引擎按需下载）
-pdfjs.pack
-
-# 构建产物：main.js 由 `node build.mjs` 从 src/main.js 生成，
-# 通过 GitHub Release 资产分发（社区安装只认 Release 里的三个文件），不进仓库。
-main.js
+# 说明：根目录的 main.js / pdfjs.pack / styles.css / manifest.json 是**分发产物**，随发版同步到仓库根
+# （Obsidian 社区目录要求根目录与 Release 版本一致），不再忽略；它们由 `node build.mjs` 生成，不要手改。
 
 # 运行时产物：首次打开 PDF 时解出的 pdf.js 引擎（含校验信息），不进仓库
 pdfjs/

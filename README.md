@@ -6,7 +6,7 @@
 
 ## 体积与安全说明
 
-- **分发包约 4.2 MB，按需取**：`main.js` 约 576 KB（含转录脚本与二维码库）、`styles.css` / `manifest.json` 几 KB、`pdfjs.pack` 约 3.3 MB（PDF 引擎，社区安装时一起放插件目录，只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`）。HLS 退路是可选文件 `hls.light.min.js`（约 290 KB，新版 Obsidian 内核自带 HLS，删掉它也能放网盘视频，老内核才需要）。不用 `npm install`。
+- **分发包约 4.2 MB，按需取**：`main.js` 约 583 KB（含转录脚本与二维码库）、`styles.css` / `manifest.json` 几 KB、`pdfjs.pack` 约 3.3 MB（PDF 引擎，社区安装时一起放插件目录，只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`）。HLS 退路是可选文件 `hls.light.min.js`（约 290 KB，新版 Obsidian 内核自带 HLS，删掉它也能放网盘视频，老内核才需要）。不用 `npm install`。
 - **PDF 引擎按需落地并校验**：首次打开 PDF 时才把内嵌的 pdf.js 解到插件目录（`<插件目录>/pdfjs/`），解出后逐个做 **SHA-256 校验**，不匹配不加载；`pdfjs/` 随时可删，下次使用会重新解。
 - **本机媒体服务只监听 `127.0.0.1`**：B站 CDN 不给 `Referer` 就 403、而 `<video>` 带不了请求头，所以插件起一个仅绑定回环地址的媒体服务；**每次会话生成随机令牌**，播放地址必须带令牌才能取流，并**拒绝来自网页的跨域请求**；不对外网开放，卸载即关闭。
 
@@ -160,10 +160,10 @@ yt-dlp 下音频 → ffmpeg 解成 16 kHz PCM → faster-whisper 逐段识别 �
 
 ## 开发
 
-仓库里只收**源码与文档**，构建产物不进 Git（与 `.gitignore` 一致，社区安装走 Release 资产）：
+仓库里**源码与分发产物都在**：`src/` 是可读源码，根目录的 `main.js` / `styles.css` / `manifest.json` / `pdfjs.pack` 是 `node build.mjs` 的产物，随每次发版同步（Obsidian 社区目录要求仓库根目录与 Release 版本一致）：
 
 - `src/main.js` —— 可读源码，改这里；
-- `main.js` / `pdfjs.pack` —— `node build.mjs` 生成的产物（社区分发与 `deploy.mjs` 都用它），**不要手改，也不进仓库**。
+- `main.js` / `pdfjs.pack` —— `node build.mjs` 生成的产物（社区分发与 `deploy.mjs` 都用它），**不要手改**，发布脚本会自动同步。
 
 新电脑开工、环境重装、或想删掉目录重新拉取，按 **[SETUP.md](SETUP.md)** 一步步来。
 
@@ -217,7 +217,7 @@ MIT
 | 事实 | 数值 |
 |---|---|
 | 版本 | `1.9.11` |
-| 必需分发文件 | 4047 KB（`main.js` 583 KB + `styles.css` 121 KB + `pdfjs.pack` 3.27 MB） |
+| 必需分发文件 | 4048 KB（`main.js` 583 KB + `styles.css` 121 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.24 MB（另含 `hls.light.min.js`） |
 | 设置项 | 93 个 |
 | 命令面板条目 | 32 条 |

@@ -30,10 +30,11 @@ async function api(path, init = {}) {
   return json;
 }
 
-// .gitignore 里声明的构建产物 / 运行时产物，不进仓库（main.js、pdfjs.pack 走 Release 资产）
+// .gitignore 里声明的构建产物 / 运行时产物，不进仓库
 const SKIP_DIRS = new Set(["node_modules", ".git", "_refs", "_test", "pdfjs", ".vns", ".dsh-pilot"]);
-// 只跳过仓库根目录的三个构建产物；src/main.js 是源码，必须推
-const SKIP_ROOT = new Set(["main.js", "pdfjs.pack", "pdfjs-bundle.b64"]);
+// 根目录的 main.js / pdfjs.pack 是**分发产物**，要随发版同步到仓库根（社区目录要求根目录与版本一致；
+// 它们不在 .gitignore 里，但历史上被跳过过——现在显式允许）。只跳过 pdfjs-bundle.b64（中间文件）与 .p-pdf 临时脚本。
+const SKIP_ROOT = new Set(["pdfjs-bundle.b64"]);
 // .tmp- 是本地临时脚本（抓包 / 一次性验证），不进仓库
 const SKIP_RE = /(\.bak(-|$)|\.log$|\.DS_Store$|^\.smoke|\.p-pdf|^\.tmp-|^tools\/(verify-|diag-))/;
 

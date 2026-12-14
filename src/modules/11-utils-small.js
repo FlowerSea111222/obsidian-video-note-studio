@@ -573,3 +573,23 @@ function playerMsgText(kind, detail) {
   if (kind === "play") return `播放失败：${detail || "未知错误"}`;
   return String(detail || "");
 }
+
+/**
+ * 抖音收藏缓存只留最近刷新过的几个收藏夹（原地删除，返回删掉的键）。
+ * 每个收藏夹的页数据有十几到五十 KB，没有上限的话长期用下来缓存文件会一直涨。
+ * 按 at（最近刷新时间）从旧到新淘汰；没有 at 的当最旧。
+ */
+function pruneFavCacheSources(bySource, keep) {
+  const out = [];
+  if (!bySource || typeof bySource !== "object") return out;
+  const n = Math.max(0, Number(keep) || 0);
+  const keys = Object.keys(bySource);
+  if (keys.length <= n) return out;
+  const atOf = (k) => Number((bySource[k] && bySource[k].at) || 0);
+  keys.sort((a, b) => atOf(a) - atOf(b));
+  for (const k of keys.slice(0, keys.length - n)) {
+    delete bySource[k];
+    out.push(k);
+  }
+  return out;
+}

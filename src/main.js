@@ -5690,8 +5690,12 @@ class VideoNoteStudio extends Plugin {
     const cache = this.getFavCacheSync();
     if (part.folders) cache.folders = part.folders;
     if (part.source !== undefined && part.page) {
+      part.page.at = part.page.at || Date.now();
       cache.bySource[part.source] = part.page;
     }
+    // 每个收藏夹的页数据有十几到五十 KB，没有上限的话长期用下来 data.json 会无限长；
+    // 超过 10 个时按每页记录的 at（最近刷新时间）淘汰最旧的，打开时会重新拉。
+    pruneFavCacheSources(cache.bySource, 10);
     cache.v = 5;   // 必须是 5：loadFavCache 只认 v===5；v4 可能含 0.9.16 串夹写坏的条目
     cache.at = Date.now();
     this._favCache = cache;
@@ -10057,7 +10061,7 @@ module.exports.__internals = {
   filterFavItems, pickNoteSection, parseStampRows, panelDataFromNote, biliQualityLabel, douyinTitleFromDesc,
   // 播放器状态机纯函数 + 设置默认值（1.9.8）
   progressLabel, progressPercent, clockLabel, seekPercent, qualityItemText,
-  PLAY_RATES, nextPlayRate, rateText, clampVolume, clampSeek, muteIconName, panelPruneCount,
+  PLAY_RATES, nextPlayRate, rateText, clampVolume, clampSeek, muteIconName, panelPruneCount, pruneFavCacheSources,
   progressSeed, progressView, progressReset, playerMsgText, // PROGRESS_EXPORTS_MARK
   chat, // NETWORK_EXPORTS_MARK：联网链路行为测试（tests/network.cjs）直调模型接口
   DEFAULT_SETTINGS, migrateSettingsSchema,

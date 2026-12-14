@@ -2192,8 +2192,11 @@ class VideoPlayerView extends ItemView {
       if (isFinite(this.videoEl.duration)) this.seek(ratio * this.videoEl.duration);
     };
     this.progTrack.addEventListener("mousedown", (ev) => { dragging = true; seekFromEvent(ev); });
-    window.addEventListener("mousemove", (ev) => { if (dragging) seekFromEvent(ev); });
-    window.addEventListener("mouseup", () => { dragging = false; });
+    // 挂在 window 上的两个监听用具名函数，关掉播放器时 destroyPlayerChrome 能真正解绑
+    this._seekMove = (ev) => { if (dragging) seekFromEvent(ev); };
+    this._seekUp = () => { dragging = false; };
+    window.addEventListener("mousemove", this._seekMove);
+    window.addEventListener("mouseup", this._seekUp);
     // 键盘可达：进度条本质是 slider，Tab 能聚焦，左右键 ±5s、Home/End 跳首尾
     this.progTrack.tabIndex = 0;
     this.progTrack.setAttribute("role", "slider");
@@ -2328,6 +2331,8 @@ class VideoPlayerView extends ItemView {
       this._pdfState = null;
     }
     if (this._pdfResize) { try { window.removeEventListener("resize", this._pdfResize); } catch (e) {} this._pdfResize = null; }
+    if (this._seekMove) { try { window.removeEventListener("mousemove", this._seekMove); } catch (e) {} this._seekMove = null; }
+    if (this._seekUp) { try { window.removeEventListener("mouseup", this._seekUp); } catch (e) {} this._seekUp = null; }
     if (this._pdfSelCleanup) { try { this._pdfSelCleanup(); } catch (e) {} this._pdfSelCleanup = null; }
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     if (this.videoEl) { try { this.videoEl.pause(); } catch (e) { /* ignore */ } }

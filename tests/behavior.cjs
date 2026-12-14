@@ -1363,3 +1363,28 @@ it("倍速档位表只剩一份：PLAY_RATES 用在正文播放器和内嵌播�
   // 1.5 显示成 1.50x 是历史行为（1.9.8 之前就是这样），这里只锁住「没被改成 1.5x」
   eq(seen.map(text), ["1.25x", "1.50x", "2.0x", "0.75x", "1.0x", "1.25x"]);
 });
+
+it("pruneFavCacheSources：收藏夹缓存超过上限时淘汰最久没刷新的", () => {
+  const prune = has("pruneFavCacheSources");
+  // 不超上限：一个都不删
+  const a = { s1: { at: 1 }, s2: { at: 2 } };
+  eq(prune(a, 10), []);
+  eq(Object.keys(a), ["s1", "s2"]);
+  // 超上限：留 keep 个最新的，返回被删的键（从旧到新）
+  const b = { s1: { at: 10 }, s2: { at: 50 }, s3: { at: 30 }, s4: { at: 40 }, s5: { at: 20 } };
+  eq(prune(b, 2), ["s1", "s5", "s3"]);
+  eq(Object.keys(b), ["s2", "s4"]);
+  // 没有 at 的当最旧，最先被删
+  const c = { old: {}, fresh: { at: 99 } };
+  eq(prune(c, 1), ["old"]);
+  eq(Object.keys(c), ["fresh"]);
+  // 脏数据：keep=0 全删；空 / null / 非对象不炸
+  const d = { x: { at: 1 }, y: { at: 2 } };
+  eq(prune(d, 0), ["x", "y"]);
+  eq(Object.keys(d), []);
+  eq(prune({}, 5), []);
+  eq(prune(null, 5), []);
+  eq(prune("oops", 5), []);
+  // keep 非法（NaN）按 0 处理，不变成「全删」以外的怪行为
+  eq(prune({ p: { at: 1 } }, "abc"), ["p"]);
+});
