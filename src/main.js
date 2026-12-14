@@ -7337,16 +7337,36 @@ class VideoNoteStudio extends Plugin {
       () => this.pickLocalFileFromDisk(cb)).open();
   }
 
-  askTime(current, duration) {
-    return new Promise((resolve) => new TimeModal(this.app, current, duration, resolve).open());
+  askTime(current, duration, fullscreen) {
+    if (!fullscreen) return new Promise((resolve) => new TimeModal(this.app, current, duration, resolve).open());
+    return new Promise((resolve) => {
+      const doc = fullscreen.ownerDocument;
+      const dialog = fullscreen.createEl("dialog", { cls: "vns-timestamp-dialog", attr: { "aria-label": "打时间戳" } });
+      dialog.createEl("h3", { text: "打时间戳" });
+      let result = null;
+      const onFullscreenChange = () => {
+        if (doc.fullscreenElement !== fullscreen) dialog.close();
+      };
+      const description = TimeModal.renderFields(dialog, current, (stamp) => {
+        result = stamp;
+        dialog.close();
+      }, () => dialog.close());
+      dialog.addEventListener("close", () => {
+        doc.removeEventListener("fullscreenchange", onFullscreenChange);
+        dialog.remove();
+        resolve(result);
+      }, { once: true });
+      dialog.showModal();
+      doc.addEventListener("fullscreenchange", onFullscreenChange);
+      description.focus();
+    });
   }
 
   async insertIntoActiveNote(line, link) {
     let file = this.app.workspace.getActiveFile();
-    if (!file || file.extension !== "md") {
-      const path = link && this.lookupNote(link.url);
-      if (path) file = this.app.vault.getAbstractFileByPath(path);
-    }
+    const path = link && this.lookupNote(link.url);
+    if (path) file = this.app.vault.getAbstractFileByPath(path);
+    if (file?.extension !== "md") file = null;
     if (!file) {
       if (!link) throw new Error("没有可用笔记，先生成一篇");
       file = await this.importLink(link.url);
@@ -7520,9 +7540,9 @@ class VideoNoteStudio extends Plugin {
   async timestampToNote() {
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
     if (leaf && leaf.view instanceof VideoPlayerView) return leaf.view.captureTimestamp();
-    const sec = await this.askTime(0, 0);
-    if (sec === null) return;
-    await this.insertIntoActiveNote(`- [${fmtTime(sec)}]() `, null);
+    const stamp = await this.askTime(0, 0);
+    if (!stamp) return;
+    await this.insertIntoActiveNote(`- [${fmtTime(stamp.time)}]() ${stamp.description}`, null);
   }
 
   /* ---------- 元数据 / 转录 ---------- */

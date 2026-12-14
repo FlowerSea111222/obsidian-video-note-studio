@@ -2086,6 +2086,8 @@ class VideoPlayerView extends ItemView {
     // 截帧入笔记（图表/公式/画面靠文字记不下来）
     this.frameBtn = mkBtn(row, "vns-ctl-frame", "", "截取当前帧写入笔记", () => this.captureFrame());
     setCtlIcon(this.frameBtn, "camera");
+    const timestamp = mkBtn(row, "vns-ctl-timestamp", "", "打时间戳", () => this.captureTimestamp().catch((e) => this.plugin.fail(e)));
+    setCtlIcon(timestamp, "timer");
     // 画质
     if (opts.qualities && opts.qualities.length) {
       this.qualityBtn = mkBtn(row, "vns-ctl-quality", biliQualityLabel(opts.currentQn) || "画质", "切换画质", () => this.showQualityMenu(opts.qualities, opts.currentQn));
@@ -2622,11 +2624,15 @@ class VideoPlayerView extends ItemView {
 
   async captureTimestamp() {
     if (!this.link) { vnsNotice("先加载一个视频"); return; }
-    const t = await this.plugin.askTime(this.currentTime(), this.currentDuration());
-    if (t === null) return;
-    const url = tsLink(this.link, t, "inapp");
-    const line = `- [${fmtTime(t)}](${url}) `;
-    await this.plugin.insertIntoActiveNote(line, this.link);
+    const link = this.link;
+    const current = this.currentTime();
+    const fullscreen = this.stage?.ownerDocument.fullscreenElement;
+    const stamp = await this.plugin.askTime(current, this.currentDuration(), fullscreen);
+    if (!stamp) return;
+    const t = stamp.time;
+    const url = tsLink(link, t, "inapp");
+    const line = `- [${fmtTime(t)}](${url}) ${stamp.description}`;
+    await this.plugin.insertIntoActiveNote(line, link);
     this.plugin.recordHabit("timestamp");
     vnsNotice(`已插入时间戳 ${fmtTime(t)}`);
   }
