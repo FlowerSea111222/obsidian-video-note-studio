@@ -890,12 +890,21 @@ async function chat(settings, messages, opts = {}) {
   }
 }
 
+function externalProcessEnv() {
+  const env = { ...process.env };
+  if (process.platform === "win32") return env;
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") || "PATH";
+  env[pathKey] = [env[pathKey], "/opt/homebrew/bin", "/usr/local/bin", nodePath.join(nodeOs.homedir(), ".local", "bin")]
+    .filter(Boolean).join(nodePath.delimiter);
+  return env;
+}
+
 function runProcess(bin, args, cwd, timeoutMs, env) {  return new Promise((resolve, reject) => {
     if (!cp) return reject(new Error("当前环境不能启动外部进程（仅桌面版支持）"));
     let out = "";
     let err = "";
     let timer = null;
-    const p = cp.spawn(bin, args, { cwd, windowsHide: true, env });
+    const p = cp.spawn(bin, args, { cwd, windowsHide: true, env: env ?? externalProcessEnv() });
     LIVE_PROCS.add(p);
     const done = () => { LIVE_PROCS.delete(p); if (timer) clearTimeout(timer); };
     if (timeoutMs) {
@@ -911,7 +920,7 @@ function runProcess(bin, args, cwd, timeoutMs, env) {  return new Promise((resol
     p.on("close", (code) => {
       done();
       if (code === 0) resolve(out);
-      else reject(new Error((err || `退出码 ${code}`).trim().slice(-800)));
+      else reject(new Error((err || `退出码 ${code}`).replace(/Cookie:[^\r\n]*/gi, "Cookie: [已隐藏]").trim().slice(-800)));
     });
   });
 }
@@ -922,7 +931,7 @@ function runProcessBinary(bin, args, timeoutMs) {
     const bufs = [];
     let err = "";
     let timer = null;
-    const p = cp.spawn(bin, args, { windowsHide: true });
+    const p = cp.spawn(bin, args, { windowsHide: true, env: externalProcessEnv() });
     LIVE_PROCS.add(p);
     const done = () => { LIVE_PROCS.delete(p); if (timer) clearTimeout(timer); };
     if (timeoutMs) {
@@ -938,7 +947,7 @@ function runProcessBinary(bin, args, timeoutMs) {
     p.on("close", (code) => {
       done();
       if (code === 0) resolve(Buffer.concat(bufs));
-      else reject(new Error((err || `退出码 ${code}`).trim().slice(-800)));
+      else reject(new Error((err || `退出码 ${code}`).replace(/Cookie:[^\r\n]*/gi, "Cookie: [已隐藏]").trim().slice(-800)));
     });
   });
 }

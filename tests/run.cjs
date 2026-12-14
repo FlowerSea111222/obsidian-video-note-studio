@@ -205,7 +205,7 @@ const voiceBlock = (() => {
     const j = src.indexOf("\n  /* ----------", i + marker.length);
     return j < 0 ? undefined : j;
   })());
-  const fromAsr = ["installAsrDeps", "installAsrPackages", "asrVenv", "asrProcessEnv", "asrPythonCandidates", "installOcrDeps", "pythonCandidates", "testBridge"]
+  const fromAsr = ["installAsrDeps", "installAsrPackages", "asrVenv", "asrPythonCandidates", "installOcrDeps", "pythonCandidates", "testBridge"]
     .map((n) => sliceFromText(ASR_SRC, n)).filter(Boolean).join("\n");
   return `${mainPart}\n${fromAsr}`;
 })();
@@ -1056,7 +1056,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       /async generateNoteAuto\(link, url, player, onProgress, extra\)/.test(srcAll)
       && /const mode = String\(this\.settings\.noteMode \|\| "auto"\);/.test(srcAll)
       && /if \(mode === "transcript"\) return this\.importLink\(url, Object\.assign\(\{\}, base, \{ noteSource: "转录（手动指定）" \}\)\);/.test(srcAll)
-      && /const hasAudio = src \? await this\.hasAudioStream\(src\) : true;/.test(srcAll)
+      && /const hasAudio = player\?\.link === link && player\.audioEl \? true : src \? await this\.hasAudioStream\(src\) : true;/.test(srcAll)
       // 无音轨改成「只抄画面字幕（本地 OCR），抄不到就报错」，不再自动走画面笔记
       && /if \(!hasAudio\) \{[\s\S]{0,900}?report\(\{ stage: "没有音轨，先看画面里有没有字幕" \}\);/.test(srcAll)
       && /probeBurnedSubtitles\(src, srcDur\)/.test(srcAll)

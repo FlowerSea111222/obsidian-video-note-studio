@@ -3,7 +3,7 @@
 // 调用点一行都不用改。
 module.exports = function build(h) {
   const {
-    runProcess, runProcessBinary, mapLimit, chat,
+    runProcess, runProcessBinary, externalProcessEnv, mapLimit, chat,
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
@@ -49,7 +49,6 @@ module.exports = function build(h) {
   },
 
   async installAsrPackages(gpu, opts) {
-    const env = this.asrProcessEnv();
     const { dir, bin } = this.asrVenv();
     const ytOnly = !!opts?.ytDlpOnly;
     const pkgs = gpu
@@ -61,13 +60,13 @@ module.exports = function build(h) {
     let venvError = "";
     for (const candidate of [bin, ...this.pythonCandidates()]) {
       let executable;
-      try { executable = (await runProcess(candidate, probe, nodeOs.tmpdir(), 8000, env)).trim(); }
+      try { executable = (await runProcess(candidate, probe, nodeOs.tmpdir(), 8000)).trim(); }
       catch (e) { continue; }
       try {
         if (candidate !== bin) {
-          await runProcess(executable, ["-m", "venv", dir], nodeOs.tmpdir(), 120000, env);
+          await runProcess(executable, ["-m", "venv", dir], nodeOs.tmpdir(), 120000);
         }
-        await runProcess(bin, pipCheck, nodeOs.tmpdir(), 15000, env);
+        await runProcess(bin, pipCheck, nodeOs.tmpdir(), 15000);
         ready = true;
         break;
       } catch (e) { venvError = e.message; }
@@ -81,13 +80,13 @@ module.exports = function build(h) {
     const pipArgs = ["-m", "pip", "install", "--upgrade", "--disable-pip-version-check", "--no-input"];
     const timeout = 20 * 60 * 1000;
     try {
-      await runProcess(bin, [...pipArgs, "-i", "https://pypi.org/simple", ...pkgs], cwd, timeout, env);
+      await runProcess(bin, [...pipArgs, "-i", "https://pypi.org/simple", ...pkgs], cwd, timeout);
     } catch (e) {
-      await runProcess(bin, [...pipArgs, "-i", "https://pypi.tuna.tsinghua.edu.cn/simple", ...pkgs], cwd, timeout, env);
+      await runProcess(bin, [...pipArgs, "-i", "https://pypi.tuna.tsinghua.edu.cn/simple", ...pkgs], cwd, timeout);
     }
     if (!gpu) {
-      const version = (await runProcess(bin, ["-m", "yt_dlp", "--version"], cwd, 15000, env)).trim();
-      if (!ytOnly) await runProcess(bin, ["-c", "import faster_whisper, opencc"], cwd, 60000, env);
+      const version = (await runProcess(bin, ["-m", "yt_dlp", "--version"], cwd, 15000)).trim();
+      if (!ytOnly) await runProcess(bin, ["-c", "import faster_whisper, opencc"], cwd, 60000);
       return `yt-dlp ${version} 已安装`;
     }
   },
@@ -112,17 +111,6 @@ module.exports = function build(h) {
       }
     }
     throw lastErr || new Error("没找到可用的 Python，请先在设置里填对「Python 路径」");
-  },
-
-  asrProcessEnv() {
-    const env = { ...process.env };
-    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") || "PATH";
-    const extra = process.platform === "win32" ? [] : [
-      "/opt/homebrew/bin", "/usr/local/bin", nodePath.join(nodeOs.homedir(), ".local", "bin"),
-    ];
-    const paths = [env[pathKey], ...extra].filter(Boolean);
-    env[pathKey] = paths.join(nodePath.delimiter);
-    return env;
   },
 
   asrPythonCandidates() {
@@ -184,7 +172,7 @@ module.exports = function build(h) {
       : ["-c", Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8"), "--serve"];
     const cwd = useFile ? nodePath.dirname(script) : nodeOs.tmpdir();
     let proc = null;
-    try { proc = cp.spawn(bin, args, { cwd, windowsHide: true }); } catch (e) { return null; }
+    try { proc = cp.spawn(bin, args, { cwd, windowsHide: true, env: externalProcessEnv() }); } catch (e) { return null; }
     const w = { proc, buf: "", waiters: new Map(), seq: 0, dead: false };
     LIVE_PROCS.add(proc);
     proc.stdout.setEncoding("utf8");

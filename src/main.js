@@ -9860,7 +9860,7 @@ class VideoNoteStudio extends Plugin {
 
     report({ stage: "检查音轨" });
     const src = await this.visualMediaSource(link);
-    const hasAudio = src ? await this.hasAudioStream(src) : true;
+    const hasAudio = player?.link === link && player.audioEl ? true : src ? await this.hasAudioStream(src) : true;
 
     if (!hasAudio) {
       // 无音轨：只抄画面里的字幕（本地 OCR，0 token）。抄不到就直接报错，
@@ -10522,6 +10522,7 @@ class VideoNoteStudio extends Plugin {
 // 用工厂 + mixin 挂回原型：那 200 多个方法互相调 this.xxx，这样调用点一行都不用改。
 // toolbox 是它们用到的模块级工具；tools/check-mixin.cjs 会校验没有漏传。
 const SUBSYS_TOOLS = {
+  externalProcessEnv,
   runProcess, runProcessBinary, mapLimit, chat,
   cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
   frameHash, frameHashDistance, brightMaskXor, fmtTime, slug, splitSummary,
