@@ -1423,11 +1423,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     && /async ensureSubtitleVtt\(link\)/.test(src)
     && /attr: \{ kind: "subtitles"/.test(src)
     && /toggleSubtitles\(\)/.test(src));
-  ok("[契约·结构] R37 播放器选集下拉 + 切集重解析",
+  ok("[契约·结构] R37 控制栏选集使用完整分集链接",
     /dropdown vns-ctl-parts/.test(src)
-    && /async switchBiliPage\(page\)/.test(src)
-    && /this\.link\.cid = "";/.test(src)
-    && /onPickPage/.test(src));
+    && /row\.appendChild\(this.episodeSelect\)/.test(src)
+    && /this.load\(this.episodeSelect.value\)/.test(src)
+    && /fillBiliEpisodeSelect\(select, episodes, link\)/.test(src));
   ok("[契约·结构] R37 笔记去重 / 原地更新 / 覆盖前备份",
     /async writeAutoNote\(link, meta, md, opts\)/.test(src)
     && /已有笔记，已打开/.test(src)
