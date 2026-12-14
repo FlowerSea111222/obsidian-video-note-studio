@@ -27,8 +27,10 @@ module.exports = function build(h) {
     if (!b64) throw new Error("画布是空的，先让画面出图再截");
     const bytes = Buffer.from(b64, "base64");
     const title = (link && (link.title || link.id)) || "frame";
-    const root = String(this.settings.inboxFolder || "Clippings").replace(/^\/+|\/+$/g, "") || "Clippings";
-    const folder = normalizePath(`${root}/_frames`);
+    const bound = link?.url && this.lookupNote(link.url);
+    const note = bound && this.app.vault.getAbstractFileByPath(bound);
+    const root = note ? this.noteParentFolder(note) : this.videoNoteFolder();
+    const folder = normalizePath(`${root}/_附件`);
     await ensureFolder(this.app, folder);
     const stamp = fmtTime(t).replace(/[:]/g, "-");
     const path = uniquePath(this.app, folder, `${slug(title)} ${stamp}`, "png");

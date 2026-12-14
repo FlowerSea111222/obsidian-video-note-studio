@@ -2704,9 +2704,7 @@ class VideoPlayerView extends ItemView {
       let file = boundPath ? this.app.vault.getAbstractFileByPath(normalizePath(boundPath)) : null;
       if (!(file instanceof TFile)) file = await this.plugin.importLink(raw, { player: this });
       if (!(file instanceof TFile)) throw new Error("没有可用于拆解的笔记");
-      const markdown = await this.app.vault.read(file);
-      const canvasPath = await this.plugin.makeCanvas(file.basename, markdown, this.plugin.settings.canvasFolder);
-      await this.plugin.linkCanvasInNote(file, canvasPath);
+      const canvasPath = await this.plugin.ensureNoteCanvas(file, raw);
       const canvasFile = this.app.vault.getAbstractFileByPath(normalizePath(canvasPath));
       if (canvasFile instanceof TFile) await this.app.workspace.getLeaf("tab").openFile(canvasFile);
       this.setStatus("Canvas 已生成");
