@@ -164,28 +164,41 @@ class TimeModal extends Modal {
   constructor(app, current, duration, resolve) {
     super(app);
     this.current = current;
-    this.duration = duration;
     this.resolve = resolve;
     this.done = false;
   }
   onOpen() {
-    const { contentEl } = this;
-    contentEl.createEl("h3", { text: `打时间戳（当前 ${fmtTime(this.current)}）` });
-    const input = contentEl.createEl("input", { type: "text" });
-    input.style.width = "100%";
-    input.value = fmtTime(this.current);
-    input.focus();
-    input.select();
-    contentEl.createDiv({ cls: "vns-setting-note", text: "支持 90 / 1:30 / 1:02:03 三种写法" }).style.marginTop = "8px";
-    const err = contentEl.createDiv({ cls: "vns-setting-note is-error", attr: { role: "alert" } });
-    err.style.marginTop = "8px";
-    err.style.display = "none";
-    const row = contentEl.createDiv({ cls: "vns-dialog-actions" });
-    row.createEl("button", { cls: "mod-cta", text: "插入" }).addEventListener("click", () => this.finish(input.value));
-    row.createEl("button", { text: "取消" }).addEventListener("click", () => this.close());
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); this.finish(input.value); }
+    this.setTitle("打时间戳");
+    TimeModal.renderFields(this.contentEl, this.current, (stamp) => {
+      this.done = true;
+      this.close();
+      this.resolve(stamp);
+    }, () => this.close()).focus();
+  }
+  static renderFields(container, current, save, cancel) {
+    const form = container.createEl("form", { cls: "vns-timestamp-form" });
+    const timeLabel = form.createEl("label", { text: "时间" });
+    const input = timeLabel.createEl("input", { type: "text", attr: { required: "" } });
+    input.value = fmtTime(current);
+    const descLabel = form.createEl("label", { text: "描述（可选）" });
+    const description = descLabel.createEl("input", {
+      type: "text", attr: { placeholder: "例如：老师讲解第一种解法" },
     });
+    input.addEventListener("input", () => input.setCustomValidity(""));
+    const row = form.createDiv({ cls: "vns-dialog-actions" });
+    row.createEl("button", { text: "取消", attr: { type: "button" } }).addEventListener("click", cancel);
+    row.createEl("button", { cls: "mod-cta", text: "插入", attr: { type: "submit" } });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const time = TimeModal.parse(input.value);
+      if (Number.isNaN(time)) {
+        input.setCustomValidity("请输入秒数（90）、分:秒（1:30）或时:分:秒（1:02:03）");
+        input.reportValidity();
+        return;
+      }
+      save({ time, description: description.value.trim() });
+    });
+    return description;
   }
   /** 解析 90 / 1:30 / 1:02:03；非法返回 NaN（不再把 "abc" 悄悄变成 0:00） */
   static parse(value) {
@@ -196,22 +209,10 @@ class TimeModal extends Modal {
     return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2]
       : parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0];
   }
-  finish(value) {
-    const sec = TimeModal.parse(value);
-    const err = this.contentEl.querySelector(".vns-setting-note.is-error");
-    if (Number.isNaN(sec)) {
-      if (err) {
-        err.setText(`看不懂「${String(value).trim()}」：请输入秒数（90）、分:秒（1:30）或时:分:秒（1:02:03）`);
-        err.style.display = "";
-      }
-      return;
-    }
-    this.done = true;
-    this.close();
-    this.resolve(sec);
-  }
   onClose() { this.contentEl.empty(); if (!this.done) this.resolve(null); }
 }
+
+/* ============================ B站 扫码登录 ============================ */
 
 class BiliLoginModal extends Modal {
   constructor(app, plugin, onChange) {
