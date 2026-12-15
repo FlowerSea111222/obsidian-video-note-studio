@@ -1208,8 +1208,9 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 
 **坑**
 
-- `rapidocr-onnxruntime` 在清华镜像里没有，`--index-url https://pypi.org/simple` 装（14.9 MB，断流会续传）。
-- `localOcrReady()` 把结果缓存在插件实例上；装完 OCR 必须重载插件，否则一直是 false。
+- OCR 有两代包：`rapidocr`（2.x 起，模块名同包名）与 `rapidocr-onnxruntime`（1.x）。桥接脚本 `load_ocr()` 先试新版再退回旧版，返回值形态不同（新版是 `RapidOCROutput.boxes/txts/scores`，旧版是 `([[box, text, score], ...], elapse)` 元组），统一走 `ocr_frame_text()` 适配。装的时候先装新版，失败再退回旧版。
+- `rapidocr-onnxruntime` 在清华镜像里没有，`--index-url https://pypi.org/simple` 装（14.9 MB，断流会续传）；新版 `rapidocr` 约 27 MB（自带模型，运行时不联网）。
+- `localOcrReady()` 的结果缓存：`true` 长期有效，`false` 只信 60 秒；「环境体检与安装」的「重新检测」会清掉全部探测缓存，装完不必重启。
 - OCR 临时目录（`pathsOnly` 抽帧）由调用方删，`ocrFrameTimeline` 不删——忘了删会在 Temp 里堆目录。
 
 ## 39. 画面笔记成本保护（1.8.11）

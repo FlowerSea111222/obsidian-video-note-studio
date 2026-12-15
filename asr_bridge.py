@@ -250,21 +250,54 @@ def load_model(name, want):
     return m, "cpu", "int8"
 
 
-def ocr_dir(paths, lang="ch", engine=None):
+def load_ocr():
+    """加载本地 OCR 引擎，返回 (engine, 版本代次)。
+
+    两代包的模块名与返回值都不一样，这里统一收口：
+      - rapidocr（2.x 起，模块名就是 rapidocr）：返回 RapidOCROutput(boxes/txts/scores)
+      - rapidocr-onnxruntime（1.x）：返回 ([[box, text, score], ...], elapse)
+    新版优先：装了新版就用新版，只装了旧版就照旧走。
+    """
+    try:
+        from rapidocr import RapidOCR  # 2.x / 3.x
+        return RapidOCR(), 2
+    except Exception:
+        pass
+    try:
+        from rapidocr_onnxruntime import RapidOCR  # 1.x
+        return RapidOCR(), 1
+    except Exception as exc:
+        raise RuntimeError(
+            "没装本地 OCR。到插件设置 → 转录与环境 → 本地 OCR 点「安装」，"
+            "或 pip install rapidocr（新版）/ pip install rapidocr-onnxruntime（旧版）。") from exc
+
+
+def ocr_frame_text(engine, generation, path):
+    """读一张图，返回识别出的文本（两代返回值都归一成一句话）。"""
+    raw = engine(str(path))
+    if generation == 1:
+        res, _ = raw
+        return " ".join((x[1] or "").strip() for x in (res or []) if x and len(x) > 1).strip()
+    txts = getattr(raw, "txts", None)
+    if txts is not None:
+        return " ".join((t or "").strip() for t in txts).strip()
+    # 少数版本仍按 (res, elapse) 返回
+    if isinstance(raw, (list, tuple)) and len(raw) == 2 and isinstance(raw[0], (list, tuple)):
+        res = raw[0] or []
+        return " ".join((x[1] or "").strip() for x in res if x and len(x) > 1).strip()
+    return ""
+
+
+def ocr_dir(paths, lang="ch", engine=None, generation=None):
     """本地 OCR：把插件裁好的字幕条逐张读成文字（0 token，不联网）。
 
     paths: 形如 .../f-<秒*10>.png 的图片列表，文件名里的数字就是该帧时间。
     engine: 常驻模式里复用同一个 RapidOCR 实例（省掉每次约 15 秒的初始化）
+    generation: 引擎来自哪一代包（1=rapidocr-onnxruntime，2=rapidocr）
     """
     from pathlib import Path
     if engine is None:
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-        except Exception as exc:
-            raise RuntimeError(
-                "没装本地 OCR（rapidocr-onnxruntime）。到插件设置 → 转录与环境 → 本地字幕 OCR 点「安装」，"
-                "或 pip install rapidocr-onnxruntime。") from exc
-        engine = RapidOCR()
+        engine, generation = load_ocr()
     out = []
     files = [Path(p) for p in paths if p]
     if not files:
@@ -279,11 +312,10 @@ def ocr_dir(paths, lang="ch", engine=None):
         except Exception:
             t = float(idx)
         try:
-            res, _ = engine(str(f))
+            text = ocr_frame_text(engine, generation or 1, f)
         except Exception as exc:
             log(f"[ocr] {f.name} 识别失败：{exc}")
             continue
-        text = " ".join((x[1] or "").strip() for x in (res or []) if x and len(x) > 1).strip()
         if text:
             out.append([round(t, 2), text])
     return out
@@ -436,12 +468,13 @@ def serve():
     """
     model_cache = {}
     ocr_engine = [None]
+    ocr_gen = [0]
 
     def get_ocr():
+        """返回 (engine, generation)；只加载一次，两代包都认。"""
         if ocr_engine[0] is None:
-            from rapidocr_onnxruntime import RapidOCR
-            ocr_engine[0] = RapidOCR()
-        return ocr_engine[0]
+            ocr_engine[0], ocr_gen[0] = load_ocr()
+        return ocr_engine[0], ocr_gen[0]
 
     for raw in sys.stdin:
         line = raw.strip()
@@ -457,8 +490,9 @@ def serve():
             elif cmd == "ping":
                 out = {"ok": True, "models": list(model_cache.keys()), "ocr": ocr_engine[0] is not None}
             elif cmd == "ocr":
-                items = ocr_dir(req.get("images") or [], engine=get_ocr())
-                out = {"segments": items, "engine": "rapidocr", "count": len(items)}
+                ocr, gen = get_ocr()
+                items = ocr_dir(req.get("images") or [], engine=ocr, generation=gen)
+                out = {"segments": items, "engine": "rapidocr" if gen == 1 else "rapidocr2", "count": len(items)}
             elif cmd == "transcribe":
                 out = transcribe_job(req, model_cache)
             else:
@@ -497,8 +531,13 @@ def main():
     # OCR 模式：不需要下载、不需要模型，直接读插件裁好的图
     if args.ocr:
         try:
-            items = ocr_dir(args.images)
-            print(json.dumps({"segments": items, "engine": "rapidocr", "count": len(items)}, ensure_ascii=False))
+            engine, generation = load_ocr()
+            items = ocr_dir(args.images, engine=engine, generation=generation)
+            print(json.dumps({
+                "segments": items,
+                "engine": "rapidocr" if generation == 1 else "rapidocr2",
+                "count": len(items),
+            }, ensure_ascii=False))
             return 0
         except Exception as exc:
             print(json.dumps({"error": str(exc)}, ensure_ascii=False))

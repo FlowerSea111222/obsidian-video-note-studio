@@ -3379,21 +3379,23 @@ class VideoNoteStudio extends Plugin {
     const now = Date.now();
     if (this._asrDepsCheck && now - this._asrDepsCheck.at < 60 * 1000) return this._asrDepsCheck.res;
     const probe = "import json,importlib;r={}\nfor m in ('faster_whisper','opencc'):\n    try:\n        mod=importlib.import_module(m);r[m]=getattr(mod,'__version__','')or 'ok'\n    except Exception:\n        r[m]=None\nprint(json.dumps(r))";
-    let ret = null;
-    for (const bin of this.pythonCandidates()) {
+    // 候选顺序：插件自己的 venv 在最前（依赖就装在它里面），然后才是系统 Python。
+    // 以前这里只探 pythonCandidates()，于是「装有依赖的 venv」根本不在探测范围里，
+    // 用户点完安装、包确实装好了，面板却一直显示「未安装」。
+    const probed = [];
+    for (const bin of this.asrPythonCandidates()) {
       try {
         const out = await runProcess(bin, ["-c", probe], nodeOs.tmpdir(), 30000);
         let parsed = {};
         try { parsed = JSON.parse(String(out).trim().split(/\r?\n/).pop() || "{}"); } catch (e) { /* ignore */ }
-        ret = { ok: true, python: bin, fasterWhisper: parsed.faster_whisper || null, opencc: parsed.opencc || null };
-        break;
+        probed.push({ ok: true, python: bin, fasterWhisper: parsed.faster_whisper || null, opencc: parsed.opencc || null });
       } catch (e) {
-        if (/ENOENT|not found|cannot find|找不到|was not found|不是内部或外部命令/i.test(String((e && e.message) || e))) continue;
-        ret = { ok: false, python: bin, fasterWhisper: null, opencc: null, err: String((e && e.message) || e).slice(-200) };
-        break;
+        // 跑不起来就试下一个：Windows 商店的 python3 占位符会以 9009 退出，
+        // 以前这个退出码被当成致命错误直接 break，导致后面的真 python 永远轮不到。
+        probed.push({ ok: false, python: bin, fasterWhisper: null, opencc: null, err: String((e && e.message) || e).slice(-200) });
       }
     }
-    if (!ret) ret = { ok: false, python: null, fasterWhisper: null, opencc: null };
+    const ret = pickAsrDeps(probed) || { ok: false, python: null, fasterWhisper: null, opencc: null };
     this._asrDepsCheck = { at: now, res: ret };
     return ret;
   }
@@ -3407,17 +3409,25 @@ class VideoNoteStudio extends Plugin {
     const push = (id, name, ok, detail, extra) => rows.push({ id, name, ok: !!ok, detail: detail || "", ...(extra || {}) });
 
     // 1) Python
+    //    以前只看「能不能跑 -V」，3.9/3.10 也显示绿，可点「安装依赖」才报「需要 3.11 或更新」；
+    //    现在按同一个门槛判定，版本太旧直接说明原因。
     let py = null;
     let pyVer = "";
+    let pyOld = "";
+    let pyOldVer = "";
     for (const cand of this.pythonCandidates()) {
       try {
         const out = await runProcess(cand, ["-V"], undefined, 8000);
         const m = String(out).match(/Python\s+([\d.]+)/i);
-        if (m) { py = cand; pyVer = m[1]; break; }
+        if (!m) continue;
+        if (pythonVersionOk(m[1])) { py = cand; pyVer = m[1]; break; }
+        if (!pyOld) { pyOld = cand; pyOldVer = m[1]; }
       } catch (e) { /* 试下一个候选 */ }
     }
     push("python", "Python 解释器（转录需要）", !!py,
-      py ? `${py} · ${pyVer}` : "没找到可用的 Python（不影响播放/笔记，只影响本地转录）",
+      py ? `${py} · ${pyVer}`
+        : pyOld ? `${pyOld} · ${pyOldVer}（太旧：本地转录要 3.11 或更新，装个新版 Python 再点「重新检测」）`
+          : "没找到可用的 Python（不影响播放/笔记，只影响本地转录）",
       { desc: "本地转录要用（不影响播放与笔记）", action: py ? null : "pythonPath" });
 
     // 2) faster-whisper / opencc
@@ -10551,7 +10561,7 @@ module.exports.__internals = {
   filterFavItems, pickNoteSection, parseStampRows, panelDataFromNote, biliQualityLabel, douyinTitleFromDesc,
   // 播放器状态机纯函数 + 设置默认值（1.9.8）
   progressLabel, progressPercent, clockLabel, seekPercent, qualityItemText,
-  PLAY_RATES, nextPlayRate, rateText, clampVolume, clampSeek, muteIconName, panelPruneCount, pruneFavCacheSources,
+  PLAY_RATES, nextPlayRate, rateText, clampVolume, clampSeek, muteIconName, panelPruneCount, pruneFavCacheSources, pickAsrDeps, pythonVersionOk,
   progressSeed, progressView, progressReset, playerMsgText, // PROGRESS_EXPORTS_MARK
   chat, // NETWORK_EXPORTS_MARK：联网链路行为测试（tests/network.cjs）直调模型接口
   DEFAULT_SETTINGS, migrateSettingsSchema,

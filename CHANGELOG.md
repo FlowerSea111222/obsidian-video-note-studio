@@ -3,6 +3,14 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.9.15（2026-12-15）环境体检不再误报 + 本地 OCR 支持新版 rapidocr
+
+- **修「装了却显示未安装」**：环境体检里的 faster-whisper / opencc 以前只探系统 Python，不探插件自己的 venv（依赖其实装在 venv 里）；而且候选列表里 Windows 商店的 `python3` 占位符以退出码 9009 失败时会被当成致命错误提前 `break`，真正的 `python` 永远轮不到。现在 venv 排最前、每个候选都试一遍，谁真装了包就用谁
+- **Python 版本门槛对齐**：体检行以前只看「能不能跑 `-V`」，3.9 / 3.10 也显示绿，点「安装依赖」才报要 3.11；现在用同一个门槛判定，太旧直接写原因
+- **OCR 探测缓存 60 秒**：`localOcrReady()` 以前把 `false` 缓存整个会话，手动 pip install 后怎么点「重新检测」都不变；现在 `false` 只信 60 秒，「重新检测」会清掉全部探测缓存
+- **本地 OCR 支持新版 `rapidocr`**（2.x 起，模块名同包名）：桥接脚本新增 `load_ocr()` / `ocr_frame_text()`，先试新版再退回旧版 `rapidocr-onnxruntime`，并把两种返回值形态（`RapidOCROutput.boxes/txts/scores` 与 1.x 的元组）统一；安装按钮先装新版，失败退回旧版
+- 规模：契约 **344**，行为 **112**，联网链路 **16**，冒烟 33，抽帧 7，代理 20，设置页 15，`lint:ui` 0 违规
+
 ### 1.9.14（2026-12-15）把 1.9.13 发布之后合并的 FFmpeg 修复发出去
 
 - **macOS 上的 FFmpeg 转录与抽帧修复（PR #7，@webkong）**：Obsidian 从 Dock 启动时拿不到 shell 的 `PATH`，找不到 `/opt/homebrew/bin`、`/usr/local/bin` 里的 `ffmpeg` / `yt-dlp` / Python，导致本地转录和抽帧在这台机器上一直失败。现在启动外部进程时会把这几个目录补进 `PATH`（Windows 不受影响）

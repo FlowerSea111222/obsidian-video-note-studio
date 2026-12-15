@@ -593,3 +593,27 @@ function pruneFavCacheSources(bySource, keep) {
   }
   return out;
 }
+
+/**
+ * 从一串 Python 候选的探测结果里选出最终结论。
+ * 规则：谁真的装上了 faster-whisper / opencc 就用谁（venv 排在最前，所以优先）；
+ * 都没有时退回第一个能跑起来的解释器，再没有就报错——不再因为第一个候选是
+ * Windows 商店占位符（退出码 9009）就断定为「未安装」。
+ */
+function pickAsrDeps(list) {
+  const arr = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!arr.length) return null;
+  const withPkg = arr.find((x) => x.ok && (x.fasterWhisper || x.opencc));
+  if (withPkg) return withPkg;
+  const ran = arr.find((x) => x.ok);
+  return ran || arr[0];
+}
+
+/** 本地转录要求 Python ≥ 3.11（faster-whisper 与 asr_bridge.py 的语法/API 依赖） */
+function pythonVersionOk(ver) {
+  const m = String(ver || "").match(/^(\d+)\.(\d+)/);
+  if (!m) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major > 3 || (major === 3 && minor >= 11);
+}

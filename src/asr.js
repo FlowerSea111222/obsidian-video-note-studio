@@ -1,6 +1,25 @@
 // 由 tools/extract-mixin.mjs 从 src/main.js 抽出（2026-12-11）。
 // 这些方法只用 this 和传入的 h（模块级工具函数），所以用工厂 + mixin 挂回原型，
 // 调用点一行都不用改。
+
+/**
+ * 探测本地 OCR 是否可用：两代包都认。
+ * rapidocr（2.x 起，模块名就是 rapidocr）与 rapidocr-onnxruntime（1.x）导出的类同名，
+ * 装了哪一个都能跑；一个都没装时以退出码 1 结束，让 runProcess 判定为「未安装」。
+ */
+const OCR_PROBE = [
+  "import importlib, sys",
+  "for m in ('rapidocr', 'rapidocr_onnxruntime'):",
+  "    try:",
+  "        importlib.import_module(m)",
+  "        print(m)",
+  "        break",
+  "    except Exception:",
+  "        pass",
+  "else:",
+  "    sys.exit(1)",
+].join("\n");
+
 module.exports = function build(h) {
   const {
     runProcess, runProcessBinary, externalProcessEnv, mapLimit, chat,
@@ -91,18 +110,26 @@ module.exports = function build(h) {
     }
   },
 
-  /** 装本地 OCR（rapidocr-onnxruntime）：字幕转写用它就不花 token */
+  /**
+   * 装本地 OCR：先装新版 rapidocr，失败再退回旧版 rapidocr-onnxruntime。
+   * 两代包的模块名不同（rapidocr / rapidocr_onnxruntime），桥接脚本两个都认，所以装哪个都能跑。
+   */
   async installOcrDeps() {
     const mirror = "https://pypi.tuna.tsinghua.edu.cn/simple";
     let lastErr = null;
     for (const bin of this.asrPythonCandidates()) {
       try {
         this._localOcrOk = undefined;   // 装完重新探测
-        try {
-          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "rapidocr-onnxruntime"], undefined, 15 * 60 * 1000);
-        } catch (e) {
-          lastErr = e;
-          return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "-i", mirror, "rapidocr-onnxruntime"], undefined, 15 * 60 * 1000);
+        this._localOcrOkAt = 0;
+        for (const pkg of ["rapidocr", "rapidocr-onnxruntime"]) {
+          try {
+            return await runProcess(bin, ["-m", "pip", "install", "--upgrade", pkg], undefined, 15 * 60 * 1000);
+          } catch (e) {
+            lastErr = e;
+            try {
+              return await runProcess(bin, ["-m", "pip", "install", "--upgrade", "-i", mirror, pkg], undefined, 15 * 60 * 1000);
+            } catch (e2) { lastErr = e2; /* 换旧包再试 */ }
+          }
         }
       } catch (e) {
         lastErr = e;
@@ -452,12 +479,17 @@ module.exports = function build(h) {
 
   /** 本地 OCR 是否可用（第一次探一下，结果缓存；装不上就永远走视觉模型） */
   async localOcrReady() {
-    if (this._localOcrOk !== undefined) return this._localOcrOk;
+    // 缓存分两种：已装（true）就不必每次都起子进程；没装（false）只信 60 秒——
+    // 否则用户自己 pip install 或在「重新检测」之前探测过一次失败，整个会话都会显示未安装。
+    const cachedAt = Number(this._localOcrOkAt) || 0;
+    if (this._localOcrOk === true) return true;
+    if (this._localOcrOk === false && Date.now() - cachedAt < 60 * 1000) return false;
     this._localOcrOk = false;
+    this._localOcrOkAt = Date.now();
     if (!cp) return false;
     for (const bin of this.asrPythonCandidates()) {
       try {
-        await runProcess(bin, ["-c", "import rapidocr_onnxruntime"], undefined, 25000);
+        await runProcess(bin, ["-c", OCR_PROBE], undefined, 25000);
         this._localOcrOk = true;
         break;
       } catch (e) { /* 换下一个解释器 */ }

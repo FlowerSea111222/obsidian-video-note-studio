@@ -1174,7 +1174,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     /* P2：本地 OCR 抄字幕（0 token） */
     ok("[契约·结构] N15a 字幕转写只走本地 OCR（不再退回视觉模型）",
       /async localOcrReady\(\)/.test(srcAll)
-      && /import rapidocr_onnxruntime/.test(srcAll)
+      && /const OCR_PROBE = \[/.test(srcAll)
+      && /'rapidocr', 'rapidocr_onnxruntime'/.test(srcAll)
       && /async ocrSubtitleFrames\(src, dur, opts, onProgress\)/.test(srcAll)
       && /"--ocr", "--images"/.test(srcAll)
       && !/readSubtitleFrame/.test(srcAll)
@@ -1186,7 +1187,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       /localOcr: true/.test(srcAll)
       && /"用本地 OCR 读画面文字", "localOcr"/.test(srcAll)
       && /async installOcrDeps\(\)/.test(srcAll)
-      && /pip", "install", "--upgrade", "rapidocr-onnxruntime"/.test(srcAll));
+      && /\["rapidocr", "rapidocr-onnxruntime"\]/.test(srcAll));
     ok("[契约·结构] N15d 抽帧支持 pathsOnly（OCR 用，不转 base64、临时目录留给调用方删）",
       /frames\.push\(opts\.pathsOnly \? \{ t, path: png \}/.test(srcAll)
       && /if \(!opts\.pathsOnly\) \{/.test(srcAll));
@@ -1199,10 +1200,13 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /if \(parsed\.no_speech\) \{/.test(srcAll)
       && /只测到 \$\{speech\.toFixed\(1\)\}s 人声/.test(srcAll));
     ok("[契约·桥接] N16a2 桥接层支持本地 OCR 模式（--ocr / --images）与常驻模式（--serve）",
-      /def ocr_dir\(paths, lang="ch", engine=None\)/.test(pySrc)
+      /def ocr_dir\(paths, lang="ch", engine=None, generation=None\)/.test(pySrc)
       && /ap\.add_argument\("--ocr", action="store_true"/.test(pySrc)
       && /"--images", nargs="\*"/.test(pySrc)
       && /from rapidocr_onnxruntime import RapidOCR/.test(pySrc)
+      && /from rapidocr import RapidOCR/.test(pySrc)
+      && /def load_ocr\(\)/.test(pySrc)
+      && /def ocr_frame_text\(engine, generation, path\)/.test(pySrc)
       && /def serve\(\)/.test(pySrc)
       && /ap\.add_argument\("--serve", action="store_true"/.test(pySrc)
       && /def get_model\(name, want, cache=None\)/.test(pySrc));

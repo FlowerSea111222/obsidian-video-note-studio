@@ -1428,3 +1428,39 @@ it("pruneFavCacheSources：收藏夹缓存超过上限时淘汰最久没刷新�
   // keep 非法（NaN）按 0 处理，不变成「全删」以外的怪行为
   eq(prune({ p: { at: 1 } }, "abc"), ["p"]);
 });
+
+it("pickAsrDeps：跳过跑不起来的候选，优先用真装了包的那个解释器", () => {
+  const pick = has("pickAsrDeps");
+  // 真实事故现场：第一个候选是 Windows 商店的 python3 占位符（退出码 9009），
+  // 以前它会直接断定「未安装」，导致 venv 里装好的包看不见。
+  const rows = [
+    { ok: false, python: "python3", fasterWhisper: null, opencc: null, err: "退出码 9009" },
+    { ok: true, python: "python", fasterWhisper: null, opencc: null },
+    { ok: true, python: "C:\\Users\\x\\.vns\\python\\Scripts\\python.exe", fasterWhisper: "1.2.1", opencc: "ok" },
+  ];
+  eq(pick(rows).python, "C:\\Users\\x\\.vns\\python\\Scripts\\python.exe");
+  eq(pick(rows).fasterWhisper, "1.2.1");
+  // 只有一半装好也算装上（opencc 缺、faster-whisper 在）
+  eq(pick([{ ok: true, python: "a" }, { ok: true, python: "b", fasterWhisper: "1.0" }]).python, "b");
+  // 一个都没装但能跑：返回第一个跑得起来的，而不是报错
+  eq(pick([{ ok: false, python: "z", err: "x" }, { ok: true, python: "y" }]).python, "y");
+  // 全都跑不起来：返回第一条（带 err），供上层显示原因
+  eq(pick([{ ok: false, python: "z", err: "退出码 9009" }]).err, "退出码 9009");
+  // 空 / 非法输入不炸
+  eq(pick([]), null);
+  eq(pick(null), null);
+});
+
+it("pythonVersionOk：本地转录只认 3.11 及以上（3.10 不该显示绿）", () => {
+  const ok = has("pythonVersionOk");
+  eq(ok("3.12.10"), true);
+  eq(ok("3.11.0"), true);
+  eq(ok("3.11"), true);
+  eq(ok("4.0.1"), true);
+  eq(ok("3.10.11"), false);
+  eq(ok("3.9.13"), false);
+  eq(ok("2.7.18"), false);
+  eq(ok(""), false);
+  eq(ok("abc"), false);
+  eq(ok(null), false);
+});
