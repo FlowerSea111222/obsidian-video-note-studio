@@ -231,7 +231,7 @@ MIT
 | 事实 | 数值 |
 |---|---|
 | 版本 | `1.9.16` |
-| 必需分发文件 | 4034 KB（`main.js` 612 KB + `styles.css` 79 KB + `pdfjs.pack` 3.27 MB） |
+| 必需分发文件 | 4036 KB（`main.js` 612 KB + `styles.css` 79 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.22 MB（另含 `hls.light.min.js`） |
 | 设置项 | 93 个 |
 | 命令面板条目 | 32 条 |
@@ -251,6 +251,7 @@ MIT
 - **README**：新增 4 张真实截图、英文版 `README.en.md` 与 GitHub Issues 反馈入口；改正「Python 3.9+」→ 3.11+
 - **测试补盲**：新增 13 条行为测试，覆盖收藏选片弹窗（`pruneIndex` / `applyCache` / `visibleItems`）、B站登录 Cookie 解析、时间戳解析、语音模型弹窗、`biliEpisodes` / `biliCourse` / `transcriptVtt`、`swallow` / `requestUrlTimeout`、抖音页注入脚本；删掉 `13-course-archive.js` 里与 `13-bili-episodes.js` 重复的 `biliVideoUrl`
 - **清理**：删除无引用的 `tools/verify-113…123.mjs` 与 `tools/diag-summarize.mjs`
+- **修 CI 三平台漂移**：`pdfjs.pack` 的 tar 条目顺序以前随文件系统目录枚举顺序变化，Linux / macOS 重建出的包和 Windows 差几 KB，README 事实块校验在非 Windows 上必红；现在 `tools/build-pdfjs-bundle.mjs` 按文件名排序，三平台生成同一个包（3,425,812 B）
 - 规模：契约 **344**，行为 **125**，联网链路 **16**，冒烟 33，抽帧 7，代理 20，设置页 15，`lint:ui` 0 违规
 
 ### 1.9.15（2026-12-15）环境体检不再误报 + 本地 OCR 支持新版 rapidocr + B站切集状态修复
