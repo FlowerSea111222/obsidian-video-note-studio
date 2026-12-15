@@ -9643,10 +9643,9 @@ class VideoNoteStudio extends Plugin {
       if (hitFile instanceof TFile) {
         vnsNotice(`已有笔记，已打开：${hit}`, 5000);
         try { await this.app.workspace.getLeaf("tab").openFile(hitFile); } catch (e) { /* 打开失败也不影响已有笔记 */ }
-        if (opts.player instanceof VideoPlayerView) {
-          opts.player.notePath = hit;
-          opts.player.loadSummaryPanel().catch(() => {});
-        }
+          if (opts.player instanceof VideoPlayerView) {
+            opts.player.bindGeneratedNote(link, hit);
+          }
         this.rememberNote(link.url || url, hit);
         return hitFile;
       }
@@ -9809,11 +9808,9 @@ class VideoNoteStudio extends Plugin {
       source: String((opts && opts.noteSource) || "").trim(),
     });
 
-    if (opts.player instanceof VideoPlayerView) {
-      opts.player.notePath = path;
-      opts.player.link = opts.player.link || link;
-      opts.player.loadSummaryPanel().catch(() => {});
-    }
+      if (opts.player instanceof VideoPlayerView) {
+        opts.player.bindGeneratedNote(link, path);
+      }
     if (this.settings.autoCanvas) {
       try {
         await this.ensureNoteCanvas(file, link.url);
