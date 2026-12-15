@@ -135,18 +135,29 @@ class VideoPlayerView extends ItemView {
       : "转录 / 字幕 → AI 笔记";
   }
 
+  bindGeneratedNote(link, path) {
+    if (this.link && canonicalUrl(this.link.url) !== canonicalUrl(link.url)) return;
+    this.link ||= link;
+    this.notePath = path;
+    this.loadSummaryPanel().catch(() => {});
+    this.syncSubtitleTrack().catch(() => {});
+  }
+
   /** 读取笔记并解析出「概要 / 要点」两段 */
   async loadSummaryPanel() {
     this.updateNoteBtn();
     if (!this.summaryPanel) return;
+    const link = this.link;
+    const request = this._summaryRequest = Symbol();
     this.summaryPanel.empty();
-    if (!this.link) {
+    this._tsHighlighted = null;
+    if (!link) {
       this.summaryPanel.createDiv({ cls: "vns-summary-empty", text: "播放视频后，这里显示概要和时间戳" });
       return;
     }
-    let data = await this.plugin.loadPanelData(this.link);
+    const path = this.notePath || this.plugin.lookupNote(link.url);
+    let data = await this.plugin.loadPanelData(link);
     let noteFile = null;
-    const path = this.notePath || this.plugin.lookupNote(this.link.url);
     if (path) {
       const f = this.app.vault.getAbstractFileByPath(normalizePath(path));
       if (f instanceof TFile) noteFile = f;
@@ -175,6 +186,11 @@ class VideoPlayerView extends ItemView {
         console.debug("[vns] 章节回填失败", e && e.message);
       }
     }
+    if (!(data?.transcript || []).length) {
+      const transcript = parseVtt(await this.plugin.readSubtitleVtt(link));
+      if (transcript.length) data = { ...data, transcript };
+    }
+    if (this.link !== link || this._summaryRequest !== request) return;
     if (!data || (!data.overview && !(data.outline || []).length && !(data.transcript || []).length)) {
       this.summaryPanel.createDiv({
         cls: "vns-summary-empty",
@@ -222,9 +238,6 @@ class VideoPlayerView extends ItemView {
       }
     };
     // 带时间戳的内容统一放播放器下方：章节大纲 + 逐字稿，正文不再重复
-    this._tsRows = [];
-    if (this.summaryPanel) this.summaryPanel.querySelectorAll(".vns-ts-list").forEach((n) => n.remove());
-    this._tsHighlighted = null;   // 旧行已被移除，别持有游离节点
     drawRows("章节", data.outline, "outline");
     drawRows("时间戳", data.transcript, "transcript");
   }
@@ -315,6 +328,7 @@ class VideoPlayerView extends ItemView {
     this.webviewWarnEl = null;
 
     // 重置状态
+    this._loadRequest = null;
     this.link = null;
     if (this.episodeSelect) this.episodeSelect.hidden = true;
     this.notePath = null;
@@ -324,6 +338,7 @@ class VideoPlayerView extends ItemView {
     if (this.urlInput) this.urlInput.value = "";
     if (this.stage) this.showEmpty("粘贴链接或选择本地视频开始");
     this.updateMeta(null);
+    this.loadSummaryPanel().catch(() => {});
     this.updateClock();
     this.setStatus("已清除");
   }
@@ -331,6 +346,7 @@ class VideoPlayerView extends ItemView {
   async load(input, startAt, opts) {
     const raw = String(input || "").trim();
     if (!raw) return;
+    const request = this._loadRequest = Symbol();
     this._forceReader = !!(opts && opts.reader);
     this.plugin.recordHabit("player-load");
     let link = detectLink(raw);
@@ -357,7 +373,7 @@ class VideoPlayerView extends ItemView {
       }
     }
     await this.fillMeta(link);
-    this.attach(link, startAt);
+    if (this._loadRequest === request) this.attach(link, startAt);
   }
 
   /** 本地 Markdown / 纯文本：在播放器里按阅读模式渲染 */
@@ -1109,6 +1125,7 @@ class VideoPlayerView extends ItemView {
     this.iframeEl = null;
     this.setStatus("加载中…");
     this.updateMeta(link);
+    this.loadSummaryPanel().catch(() => {});
     this.hideQualityMenu();
 
     if (link.kind === "file") {
@@ -1116,7 +1133,6 @@ class VideoPlayerView extends ItemView {
       if (f instanceof TFile) {
         this.urlInput.value = f.path;
         this.mountNativePlayer(this.app.vault.getResourcePath(f), { startAt, title: link.title });
-        this.loadSummaryPanel().catch(() => {});
         return;
       }
       // 磁盘上的文件（不在 vault 里）：交给本机媒体服务
@@ -1144,7 +1160,6 @@ class VideoPlayerView extends ItemView {
         if (this.plugin.isBaiduShareUrl(link.url)) { this.tryNetdiskNative(link, startAt, "share"); return; }
       }
       this.mountWebview(link, startAt);
-      this.loadSummaryPanel().catch(() => {});
       return;
     }
 
@@ -1155,12 +1170,10 @@ class VideoPlayerView extends ItemView {
       if (this._forceReader || (this.plugin.settings.readerMode || "body") === "body") {
         this._forceReader = false;
         this.mountReaderBody(link);
-        this.loadSummaryPanel().catch(() => {});
         return;
       }
       if (this.plugin.settings.webviewPages !== false) {
         this.mountWebview(link, startAt);
-        this.loadSummaryPanel().catch(() => {});
         return;
       }
     }
@@ -1175,7 +1188,6 @@ class VideoPlayerView extends ItemView {
     if (link.kind === "direct") {
       this.urlInput.value = link.url;
       this.mountNativePlayer(link.url, { startAt, title: link.title });
-      this.loadSummaryPanel().catch(() => {});
       return;
     }
 
@@ -1188,7 +1200,6 @@ class VideoPlayerView extends ItemView {
     }
     this.mountIframe(src);
     this.setStatus("就绪");
-    this.loadSummaryPanel().catch(() => {});
   }
 
   /** 抖音：直链原生播放（0.9.9）；解析失败或用户点「抖音原页」时回退内嵌原页 */
@@ -1328,6 +1339,7 @@ class VideoPlayerView extends ItemView {
         if (!pick.videoUrl) throw new Error("DASH 没有可用视频流");
         const vUrl = await this.plugin.mediaProxyUrl(pick.videoUrl, pick.videoBackups);
         const aUrl = pick.audioUrl ? await this.plugin.mediaProxyUrl(pick.audioUrl, pick.audioBackups) : "";
+        if (this.link !== link) return;
         this.mountNativePlayer(vUrl, {
           startAt,
           title: link.title,
@@ -1340,6 +1352,7 @@ class VideoPlayerView extends ItemView {
         const first = stream.durl[0];
         if (!first || !first.url) throw new Error("没有可用播放地址");
         const dUrl = await this.plugin.mediaProxyUrl(first.url, first.backupUrl || first.backup_url);
+        if (this.link !== link) return;
         this.mountNativePlayer(dUrl, {
           startAt,
           title: link.title,
@@ -2236,20 +2249,23 @@ class VideoPlayerView extends ItemView {
   /** 挂字幕轨：优先用 .vns/subs 里已落盘的 vtt，避免每次开都重新抓一遍 */
   async syncSubtitleTrack() {
     this.detachSubtitleTrack();
-    if (!this.videoEl || !this.link) return;
-    if (!["bilibili", "youtube"].includes(this.link.kind)) return;
-    const vtt = await this.plugin.readSubtitleVtt(this.link).catch(() => "");
+    const { link, videoEl } = this;
+    const request = this._subtitleRequest = Symbol();
+    if (!videoEl || !link || !["bilibili", "youtube"].includes(link.kind)) return;
+    const vtt = await this.plugin.readSubtitleVtt(link).catch(() => "");
+    if (this.link !== link || this.videoEl !== videoEl || this._subtitleRequest !== request) return;
     if (!vtt) { if (this.subBtn) this.subBtn.setText("字幕"); return; }
-    const src = this.plugin.subtitleVttUrl(this.link);
+    const src = this.plugin.subtitleVttUrl(link);
     if (!src) { if (this.subBtn) this.subBtn.setText("字幕"); return; }
-    const track = this.videoEl.createEl("track", {
+    const track = videoEl.createEl("track", {
       attr: { kind: "subtitles", label: "平台字幕", srclang: "zh", src },
     });
     track.setAttribute("default", "");
     this.subTrack = track;
     setTimeout(() => {
+      if (this.subTrack !== track || this.videoEl !== videoEl) return;
       try {
-        const tt = this.videoEl && this.videoEl.textTracks && this.videoEl.textTracks[0];
+        const tt = videoEl.textTracks[0];
         if (tt) tt.mode = "showing";
       } catch (e) { /* ignore */ }
       if (this.subBtn) this.subBtn.setText("字幕 ✓");
@@ -2268,14 +2284,16 @@ class VideoPlayerView extends ItemView {
     if (!this.link || !this.videoEl) return;
     if (!this.subTrack) {
       this.setStatus("抓取字幕…");
-      const path = await this.plugin.ensureSubtitleVtt(this.link).catch(() => "");
+      const { link, videoEl } = this;
+      const path = await this.plugin.ensureSubtitleVtt(link).catch(() => "");
+      if (this.link !== link || this.videoEl !== videoEl) return;
       if (!path) {
         this.setStatus("就绪");
         vnsNotice("这个视频没有可用的平台字幕（画面里烧着字的可以用命令面板的「字幕转写」）", 8000);
         return;
       }
       await this.syncSubtitleTrack();
-      this.setStatus("字幕已挂载");
+      if (this.link === link && this.videoEl === videoEl) this.setStatus("字幕已挂载");
       return;
     }
     try {
@@ -2608,6 +2626,7 @@ class VideoPlayerView extends ItemView {
     this._genRunning = true;
     const btn = this.noteBtn;
     if (btn) btn.disabled = true;
+    const link = this.link;
     const startedAt = Date.now();
     const tot0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
     this.beginProgress(title);
@@ -2622,8 +2641,10 @@ class VideoPlayerView extends ItemView {
         this.plugin.setStatusBar(`${title}中 · ${stage}${pct}`);
       });
       if (file && file.path) {
-        this.notePath = file.path;
-        this.updateNoteBtn();
+        if (this.link === link || (!link && this.plugin.lookupNote(this.link?.url) === file.path)) {
+          this.notePath = file.path;
+          this.updateNoteBtn();
+        }
         this.endProgress(`笔记生成好了：${file.path}`);
         await this.plugin.stampNoteCost(file.path, startedAt, tot0);
         vnsNotice(`笔记生成好了：${file.path}\n（本次用时写在笔记顶部）`, 7000);

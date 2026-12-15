@@ -440,8 +440,7 @@ module.exports = function build(h) {
     this.rememberNote(link.url, path);
     await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript, source: "字幕识别" });
     if (opts.player instanceof VideoPlayerView) {
-      opts.player.notePath = path;
-      opts.player.loadSummaryPanel().catch(() => {});
+      opts.player.bindGeneratedNote(link, path);
     }
     vnsNotice(written.mode === "opened"
       ? `已有字幕笔记，已打开：${path}`
@@ -479,8 +478,7 @@ module.exports = function build(h) {
     this.rememberNote(link.url, path);
     await this.savePanelData(link, { title: meta.title, overview: splitSummary(summary).overview, transcript, source: "画面文字（本地OCR）" });
     if (opts.player instanceof VideoPlayerView) {
-      opts.player.notePath = path;
-      opts.player.loadSummaryPanel().catch(() => {});
+      opts.player.bindGeneratedNote(link, path);
     }
     vnsNotice(written.mode === "opened"
       ? `已有画面文字笔记，已打开：${path}`
