@@ -3054,7 +3054,7 @@ class VideoNoteStudio extends Plugin {
     const id = `Systran/faster-whisper-${name}`;
     const order = ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "vocabulary.json", "preprocessor_config.json"];
     try {
-      const r = await requestUrl({ url: `https://hf-mirror.com/api/models/${id}`, method: "GET", throw: false });
+      const r = await requestUrlTimeout({ url: `https://hf-mirror.com/api/models/${id}`, method: "GET", throw: false }, 15000);
       const j = (r && r.json) || {};
       const names = (j.siblings || []).map((x) => x && x.rfilename).filter((n) => n && n.indexOf("/") < 0);
       if (names.length) {
@@ -3062,7 +3062,7 @@ class VideoNoteStudio extends Plugin {
         const extra = names.filter((n) => picked.indexOf(n) < 0 && /\.(json|txt)$/.test(n));
         return picked.concat(extra);
       }
-    } catch (e) { /* 接口不通时用兜底清单，缺的文件按 404 跳过 */ }
+    } catch (e) { swallow("模型文件清单", e); /* 接口不通时用兜底清单，缺的文件按 404 跳过 */ }
     return ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "vocabulary.json", "preprocessor_config.json"];
   }
 
@@ -3683,7 +3683,7 @@ class VideoNoteStudio extends Plugin {
       const path = this.noteSubtitlePath(link) || this.subtitleVttPath(link);
       if (!(await adapter.exists(path))) return "";
       return await adapter.read(path);
-    } catch (e) { return ""; }
+    } catch (e) { swallow("读字幕 VTT", e); return ""; }
   }
 
   /** 播放器「字幕」按钮用：没有就抓一次（走 yt-dlp，抓到即落盘），返回 vtt 路径或空串 */
@@ -3816,7 +3816,7 @@ class VideoNoteStudio extends Plugin {
       const path = `${this.panelCacheDir()}/${this.panelKey(link)}.json`;
       if (!(await adapter.exists(path))) return null;
       return JSON.parse(await adapter.read(path));
-    } catch (e) { return null; }
+    } catch (e) { swallow("读面板缓存", e); return null; }
   }
 
   /** 从任意 href/文本里还原出视频 URL（兼容 obsidian://、相对链接、裸文本） */
@@ -5709,7 +5709,7 @@ class VideoNoteStudio extends Plugin {
         bySource: data.bySource && typeof data.bySource === "object" ? data.bySource : {},
         recent: Array.isArray(data.recent) ? data.recent.slice(0, 8) : []
       };
-    } catch (e) { return empty; }
+    } catch (e) { swallow("读收藏缓存", e); return empty; }
   }
 
   async saveFavCache(cache) {
@@ -5848,7 +5848,7 @@ class VideoNoteStudio extends Plugin {
       if (!(await ad.exists(p))) { this._coverIndex = { v: 1, map: {} }; return this._coverIndex; }
       const j = JSON.parse((await ad.read(p)) || "{}");
       this._coverIndex = { v: 1, map: (j && j.map && typeof j.map === "object") ? j.map : {} };
-    } catch (e) { this._coverIndex = { v: 1, map: {} }; }
+    } catch (e) { swallow("读封面索引", e); this._coverIndex = { v: 1, map: {} }; }
     return this._coverIndex;
   }
 
@@ -5860,7 +5860,7 @@ class VideoNoteStudio extends Plugin {
       const ad = this.app.vault.adapter;
       await this.ensureCacheDir(this.coverDirPath());
       await writeTextAtomic(ad, this.coverIndexPath(), JSON.stringify(this._coverIndex || { v: 1, map: {} }));
-    } catch (e) { /* ignore */ } finally {
+    } catch (e) { swallow("存封面索引", e); } finally {
       this._coverIdxSaving = false;
       if (this._coverIdxDirty) { this._coverIdxDirty = false; this.saveCoverIndex(); }
     }
@@ -5929,19 +5929,19 @@ class VideoNoteStudio extends Plugin {
     let bytes = null;
     for (const u of urls) {
       try {
-        const res = await requestUrl({
+        const res = await requestUrlTimeout({
           url: u, method: "GET", throw: false,
           headers: {
             "Referer": "https://www.douyin.com/",
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
           }
-        });
+        }, 20000);
         if (!res || res.status !== 200 || !res.arrayBuffer) continue;
         const buf = new Uint8Array(res.arrayBuffer);
         if (buf.length < 800) continue;
         bytes = buf;
         break;
-      } catch (e) { continue; }
+      } catch (e) { swallow("封面下载", e); continue; }
     }
     if (!bytes) return { ok: false, err: "fetch-failed" };
     const rel = normalizePath(this.coverDirPath() + "/" + id + "." + this.sniffImageExt(bytes));
@@ -7694,7 +7694,7 @@ class VideoNoteStudio extends Plugin {
 
   async fetchMagpieModels() {
     const base = (this.settings.magpieBaseUrl || "http://127.0.0.1:3425/v1").replace(/\/+$/, "");
-    const res = await requestUrl({ url: `${base}/models`, method: "GET", throw: false });
+    const res = await requestUrlTimeout({ url: `${base}/models`, method: "GET", throw: false }, 10000);
     if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
     const data = res.json || JSON.parse(res.text || "{}");
     return (data.data || []).map((m) => m.id).filter(Boolean).sort();
@@ -8334,14 +8334,14 @@ class VideoNoteStudio extends Plugin {
     this.shortCache = this.shortCache || new Map();
     if (this.shortCache.has(key)) return this.shortCache.get(key);
 
-    const res = await requestUrl({
+    const res = await requestUrlTimeout({
       url: key, method: "GET", throw: false,
       headers: {
         "User-Agent": VNS_UA_MOBILE,
         "Accept-Language": "zh-CN,zh;q=0.9",
         Referer: "https://www.douyin.com/",
       },
-    });
+    }, 12000);
     const html = res.text || "";
     const pick = (re) => { const m = html.match(re); return m ? decodeEnt(m[1]).trim() : ""; };
     const canonical = pick(/<link[^>]+rel=["']canonical["'][^>]*href=["']([^"']+)["']/i) ||
@@ -8410,10 +8410,10 @@ class VideoNoteStudio extends Plugin {
       console.debug("[vns] 抖音 yt-dlp 元数据失败", ytErr);
     }
     try {
-      const res = await requestUrl({
+      const res = await requestUrlTimeout({
         url: link.url, method: "GET", throw: false,
         headers: { "User-Agent": VNS_UA_MOBILE, Referer: "https://www.douyin.com/" },
-      });
+      }, 15000);
       const html = res.text || "";
       const pick = (re) => { const m = html.match(re); return m ? decodeEnt(m[1]).trim() : ""; };
       meta.title = pick(/<meta[^>]+property=["']og:title["'][^>]*content=["']([^"']+)/i) ||
@@ -8619,7 +8619,7 @@ class VideoNoteStudio extends Plugin {
 
   async requestJson(url, headers) {
     await hostThrottle(url);   // 同一主机最小间隔 350ms，批量时不会把接口打成刷子
-    const res = await requestUrl({ url, method: "GET", throw: false, headers: headers || {} });
+    const res = await requestUrlTimeout({ url, method: "GET", throw: false, headers: headers || {} }, 25000);
     const text = res.text || (res.json ? JSON.stringify(res.json) : "");
     if (res.status >= 400) throw new Error(`HTTP ${res.status} @ ${url.slice(0, 80)}: ${String(text).slice(0, 160)}`);
     try {
@@ -9605,9 +9605,9 @@ class VideoNoteStudio extends Plugin {
     const url = extractUrl(rawUrl);
     if (!url) return null;
     let link = detectLink(url);
-    if (link.kind === "short") {
-      try { link = await this.resolveShortLink(url); } catch (e) { return this.importLink(url); }
-    }
+      if (link.kind === "short") {
+        try { link = await this.resolveShortLink(url); } catch (e) { swallow("短链解析", e); return this.importLink(url); }
+      }
     if (link.kind === "bilibili") {
       const episodes = (await this.fetchMeta(link)).biliEpisodes || [];
       if (episodes.length > 1) {
@@ -10536,7 +10536,7 @@ const SUBSYS_TOOLS = {
   isRealPlayUrl, douyinTitleFromDesc, ASR_BRIDGE_B64, LIVE_PROCS, cp,
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
   // vnsNotice 必须在注入清单里：visual/asr 是独立模块，拿不到入口作用域的函数
-  vnsNotice, asrErrorText, setCtlIcon, PLAY_CACHE_SOFT,
+  vnsNotice, asrErrorText, setCtlIcon, PLAY_CACHE_SOFT, swallow, PICK_PLAY_SRC,
 };
 Object.assign(VideoNoteStudio.prototype,
   require("./asr.js")(SUBSYS_TOOLS),
@@ -10572,6 +10572,13 @@ module.exports.__internals = {
   AUTO_MARK_START, AUTO_MARK_END, CANVAS_PLUGIN_PREFIX,
   // 链接归一化（分集 p 参数）也给测试用
   canonicalUrl, detectLink,
+  // 网络超时 / 静默错误记录器（1.9.16）
+  requestUrlTimeout, swallow,
+  // 界面类：行为测试用桩对象直接调原型方法（收藏选片 / 弹窗）
+  DouyinFavGalleryModal, VoiceModelSetupModal, BiliLoginModal, TimeModal,
+  // 分集 / 课程归档纯函数（src/modules/13-*.js）
+  biliVideoUrl, biliEpisodes, biliCourse, validCourseFolderName, normalizeCourseEdition,
+  formatCourseFolderName, defaultCourseFolderName, transcriptVtt, courseNamingFields,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

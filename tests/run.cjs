@@ -213,10 +213,14 @@ const VOICE_MODEL_HINT = { tiny: 76, base: 145, small: 484, medium: 1530, "large
 let requestUrlImpl = async () => { throw new Error("offline"); };
 let runProcessImpl = async () => "ok";
 const runProcessLog = [];
-const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require", "nodeFs", "nodePath", "nodeOs", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
+const requestUrlTimeout = (o) => Promise.resolve(requestUrlImpl(o));
+const swallow = () => {};
+const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestUrlTimeout", "swallow", "require", "nodeFs", "nodePath", "nodeOs", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
   VOICE_MODEL_HINT,
   (o) => requestUrlImpl(o),
   (...a) => { runProcessLog.push(a); return runProcessImpl(...a); },
+  requestUrlTimeout,
+  swallow,
   require,
   // 源码已把 fs/path/os 提升为顶层常量，这里同步注入（原来注入的是 require）
   require("fs"),
@@ -407,7 +411,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
     ok("[契约·结构] J1b 网盘暂不走阅读模式（后续单独处理）", line.length > 0 && line.indexOf("netdisk") < 0 && line.indexOf('"web"') >= 0, line.slice(0, 80));
     ok("[契约·结构] J1c 抖音不走阅读模式（保留沉浸布局）", line.indexOf("douyin") < 0);
   }
-  const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'src', 'styles.css'), 'utf8');
   ok("[契约·结构] J2 阅读模式保留顶部输入栏，隐藏概要，底部按钮可用", !/\.vns-root\.vns-reader \.vns-toolbar \{ display: none; \}/.test(css) && /\.vns-root\.vns-reader \.vns-summary \{ display: none; \}/.test(css));
   ok("[契约·结构] J3 阅读模式让内容区撑满", /\.vns-root\.vns-reader \.vns-stage-wrap \{[\s\S]*?flex: 1 1 auto;/.test(css) && /\.vns-root\.vns-reader \.vns-stage\b[\s\S]*?height: 100%;/.test(css));
   ok("[契约·结构] J4 阅读模式保留打时间戳/生成笔记/生成 Canvas", (() => {
@@ -441,14 +445,14 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
   ok("[契约·结构] M4 PDF 有专门的打开流程", /showLocalPdf/.test(srcAll) && /openWithSystem/.test(srcAll));
   ok("[契约·结构] M5 类型分发：md/txt 走文档，pdf 走查看器，epub 提示拆书", /DOC_TEXT_EXT\.includes\(ext\)\) return this\.showLocalDoc/.test(srcAll) && /ext === "pdf"\) return this\.showLocalPdf/.test(srcAll) && /书籍转章节笔记/.test(srcAll));
   ok("[契约·结构] M6 库内 md 直接交给 Obsidian 打开", /this\.app\.workspace\.getLeaf\(false\)\.openFile\(sel\)/.test(srcAll));
-  ok("[契约·样式] M7 文档视图有样式", /\.vns-doc-body \{/.test(fs.readFileSync(path.join(ROOT, "styles.css"), "utf8")));
+  ok("[契约·样式] M7 文档视图有样式", /\.vns-doc-body \{/.test(fs.readFileSync(path.join(ROOT, "src", "styles.css"), "utf8")));
 
   /* ---------------- N. PDF / 文档打开方式 ---------------- */
   ok("[契约·结构] N1 PDF 给出两种打开方式（复制到库内 / 系统程序）", /importPdfToVault\(abs, title\)/.test(srcAll) && /openWithSystem\(abs\)/.test(srcAll));
   ok("[契约·结构] N2 复制到库内会打开 Obsidian 的 PDF 阅读器", /createBinary\(dest, fsMod\.readFileSync\(absPath\)\)/.test(srcAll) && /openFile\(f\)/.test(srcAll));
   ok("[契约·结构] N3 uniquePath 支持指定扩展名", /function uniquePath\(app, folder, base, ext = "md"\)/.test(srcAll) && /uniquePath\(this\.app, folder, base, "pdf"\)/.test(srcAll));
   
-  const cssText = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8");
+  const cssText = fs.readFileSync(path.join(ROOT, "src", "styles.css"), "utf8");
   ok("[契约·样式] J6 公众号/网页阅读模式：三键靠右", /\.vns-root\.vns-reader:not\(\.vns-reader-doc\) \.vns-actionbar \.vns-actionbar-spacer \{ order: -1; \}/.test(cssText));
   ok("[契约·样式] J7 文档阅读器：三键靠左（不加 order）", /\.vns-root\.vns-reader-doc \.vns-doc-body \{/.test(cssText));
   ok("[契约·结构] J8 文档视图带 reader-doc 变体，切走后会清掉", /addClass\("vns-reader-doc"\)/.test(srcAll) && /removeClass\("vns-reader-doc"\)/.test(srcAll));

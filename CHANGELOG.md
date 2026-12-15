@@ -3,6 +3,19 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.9.16（2026-12-15）修抖音收藏请求器装不上 + 网络超时兜底 + 样式产物压缩 + 文档/CI/测试补强
+
+- **修一个真 bug：抖音收藏夹的页面请求器装不上**（`PICK_PLAY_SRC is not defined`）：拆分 `douyin-page.js` 之后漏传了这个常量，`installDouyinApi()` 在真实运行时抛 ReferenceError（调用方 catch 后一直退回慢速路径）。现在把它接进子系统工具清单；新加的行为测试直接抓到了它
+- **网络请求统一超时**：新增 `requestUrlTimeout()`，9 处没有超时的 `requestUrl`（hf-mirror 模型清单、封面下载、magpie / 模型列表、短链解析、抖音元数据回退、抖音登录轮询、`requestJson`）套上 8–25 秒超时，网络半死时不再一直挂着
+- **静默失败进诊断日志**：新增 `swallow(tag, e)`，把字幕 / 面板 / 封面 / 收藏缓存读写、模型清单、magpie 模型列表、短链解析等以前完全无声的失败记进 `vnsLog` 环形缓冲
+- **样式压缩**：样式源码移到 `src/styles.css`，`node build.mjs` 用 esbuild 压成根目录 `styles.css`（122.0 KB → 78.6 KB）；`lint:ui` 与样式契约检查改读源码
+- **`deploy.mjs` 不再写死 `C:\Users\Administrator\…`**：默认 `~/Documents/Obsidian Vault`（存在才用），否则提示设置 `OBSIDIAN_VAULT`
+- **CI 扩到三平台**：`build + test` 矩阵从 windows 单平台扩到 windows / macOS / Linux
+- **README**：新增 4 张真实截图、英文版 `README.en.md` 与 GitHub Issues 反馈入口；改正「Python 3.9+」→ 3.11+
+- **测试补盲**：新增 13 条行为测试，覆盖收藏选片弹窗（`pruneIndex` / `applyCache` / `visibleItems`）、B站登录 Cookie 解析、时间戳解析、语音模型弹窗、`biliEpisodes` / `biliCourse` / `transcriptVtt`、`swallow` / `requestUrlTimeout`、抖音页注入脚本；删掉 `13-course-archive.js` 里与 `13-bili-episodes.js` 重复的 `biliVideoUrl`
+- **清理**：删除无引用的 `tools/verify-113…123.mjs` 与 `tools/diag-summarize.mjs`
+- 规模：契约 **344**，行为 **125**，联网链路 **16**，冒烟 33，抽帧 7，代理 20，设置页 15，`lint:ui` 0 违规
+
 ### 1.9.15（2026-12-15）环境体检不再误报 + 本地 OCR 支持新版 rapidocr
 
 - **修「装了却显示未安装」**：环境体检里的 faster-whisper / opencc 以前只探系统 Python，不探插件自己的 venv（依赖其实装在 venv 里）；而且候选列表里 Windows 商店的 `python3` 占位符以退出码 9009 失败时会被当成致命错误提前 `break`，真正的 `python` 永远轮不到。现在 venv 排最前、每个候选都试一遍，谁真装了包就用谁

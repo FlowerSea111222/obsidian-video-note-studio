@@ -28,6 +28,7 @@ module.exports = function build(h) {
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
     ensureFolder, uniquePath, normalizePath, Notice, vnsNotice, asrErrorText, splitSummary, douyinTitleFromDesc, VideoPlayerView
   } = h;
+  const { swallow } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
   void brightMaskXor; void fmtTime; void slug; void ASR_BRIDGE_B64; void LIVE_PROCS; void cp;
@@ -199,7 +200,7 @@ module.exports = function build(h) {
       : ["-c", Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8"), "--serve"];
     const cwd = useFile ? nodePath.dirname(script) : nodeOs.tmpdir();
     let proc = null;
-    try { proc = cp.spawn(bin, args, { cwd, windowsHide: true, env: externalProcessEnv() }); } catch (e) { return null; }
+    try { proc = cp.spawn(bin, args, { cwd, windowsHide: true, env: externalProcessEnv() }); } catch (e) { swallow("启动转录 worker", e); return null; }
     const w = { proc, buf: "", waiters: new Map(), seq: 0, dead: false };
     LIVE_PROCS.add(proc);
     proc.stdout.setEncoding("utf8");

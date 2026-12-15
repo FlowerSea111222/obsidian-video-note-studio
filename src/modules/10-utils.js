@@ -723,7 +723,7 @@ async function fetchLlmModels(settings) {
   if (settings.llmApiKey) headers.Authorization = `Bearer ${settings.llmApiKey}`;
   let res;
   try {
-    res = await requestUrl({ url: `${base}/models`, method: "GET", headers, throw: false });
+    res = await requestUrlTimeout({ url: `${base}/models`, method: "GET", headers, throw: false }, 15000);
   } catch (e) {
     throw new Error(`请求失败（${(e && e.message) || e}）`);
   }
@@ -740,7 +740,7 @@ async function fetchLlmModels(settings) {
 
 async function pickMagpieModel(base) {
   try {
-    const res = await requestUrl({ url: `${String(base || "").replace(/\/+$/, "")}/models`, method: "GET", throw: false });
+    const res = await requestUrlTimeout({ url: `${String(base || "").replace(/\/+$/, "")}/models`, method: "GET", throw: false }, 8000);
     if (!res || res.status >= 400) return "";
     let body = null;
     try { body = res.json || JSON.parse(res.text || "{}"); } catch (e) { return ""; }
@@ -748,7 +748,7 @@ async function pickMagpieModel(base) {
       .map((m) => (typeof m === "string" ? m : (m && m.id)))
       .filter(Boolean);
     return ids.find((id) => /deepseek-v4\.1-flash$/i.test(id)) || ids.find((id) => /deepseek/i.test(id)) || ids[0] || "";
-  } catch (e) { return ""; }
+  } catch (e) { swallow("magpie 模型列表", e); return ""; }
 }
 
 function addTokenUsage(settings, tag, usage, model) {

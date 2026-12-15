@@ -1302,6 +1302,185 @@ it("favNoteDir：指定父目录时仍挂在父目录下", () => {
   assert.strictEqual(inst.favNoteDir("量化策略"), "收藏归档/量化策略");
 });
 
+/* ---------------- 界面类 / 注入脚本：盲区模块的行为测试 ---------------- */
+
+it("收藏选片 pruneIndex：文件已不存在的完成记录会被清掉并回写索引", () => {
+  const G = internals.DouyinFavGalleryModal;
+  let saved = null;
+  const fake = {
+    index: { a: "notes/a.md", b: "notes/b.md" },
+    plugin: {
+      app: { vault: { getAbstractFileByPath: (p) => (p === "notes/a.md" ? { stat: {} } : null) } },
+      saveFavIndex: (idx) => { saved = idx; return Promise.resolve(); },
+    },
+  };
+  G.prototype.pruneIndex.call(fake);
+  eq(Object.keys(fake.index), ["a"]);
+  assert.ok(saved, "删了记录就要保存索引");
+  eq(Object.keys(saved), ["a"]);
+});
+
+it("收藏选片 applyCache：没选收藏夹不铺条目；选了就铺上并恢复游标 / 总数 / 缓存时间", () => {
+  const G = internals.DouyinFavGalleryModal;
+  const cache = {
+    folders: [{ id: "f1", name: "量化" }], at: 456,
+    bySource: { all: { items: [{ id: "x1", desc: "A" }, { id: "x2", desc: "B" }], cursor: 19, hasMore: false, total: 50, at: 123 } },
+  };
+  const a = { folders: [], picked: false, source: "all", items: [], byId: new Map(), cursor: 0, hasMore: true, total: 0, cachedAt: 0 };
+  G.prototype.applyCache.call(a, cache);
+  eq(a.folders.map((f) => f.id), ["f1"]);
+  eq(a.items, []);
+  a.picked = true;
+  G.prototype.applyCache.call(a, cache);
+  eq(a.items.map((x) => x.id), ["x1", "x2"]);
+  assert.strictEqual(a.byId.get("x1").desc, "A");
+  assert.strictEqual(a.cursor, 19);
+  assert.strictEqual(a.hasMore, false);
+  assert.strictEqual(a.total, 50);
+  assert.strictEqual(a.cachedAt, 123);
+});
+
+it("收藏选片 visibleItems：把视图状态交给 filterFavItems（搜索 / 排序生效）", () => {
+  const G = internals.DouyinFavGalleryModal;
+  const items = [
+    { id: "a", desc: "RAG 知识库", author: "张三", type: "video", digg: 1, dur: 10 },
+    { id: "b", desc: "Workflow", author: "李四", type: "video", digg: 9, dur: 20 },
+  ];
+  const view = (over) => Object.assign({ items, query: "", filter: "all", sort: "default", index: {} }, over || {});
+  eq(G.prototype.visibleItems.call(view({ query: "rag" })).map((x) => x.id), ["a"]);
+  eq(G.prototype.visibleItems.call(view({ sort: "digg" })).map((x) => x.id), ["b", "a"]);
+  eq(G.prototype.visibleItems.call(view({ filter: "done", index: { b: "Clippings/b.md" } })).map((x) => x.id), ["b"]);
+});
+
+it("BiliLoginModal.parseBiliCookies：query、hash、Set-Cookie 三种形态都解析，白名单外的忽略", () => {
+  const fn = internals.BiliLoginModal.prototype.parseBiliCookies;
+  const flat = (o) => JSON.parse(JSON.stringify(o));
+  eq(flat(fn.call({}, "https://passport.biligame.com/x/passport-login/web/crossDomain?SESSDATA=abc%2C123&DedeUserID=42&evil=1", [])),
+    { SESSDATA: "abc,123", DedeUserID: "42" });
+  eq(flat(fn.call({}, "https://www.bilibili.com/#SESSDATA=xyz&bili_jct=j1&x=2", [])), { SESSDATA: "xyz", bili_jct: "j1" });
+  eq(flat(fn.call({}, "", ["SESSDATA=aaa; Path=/; HttpOnly", "bili_jct=bbb; Domain=.bilibili.com", "other=1"])),
+    { SESSDATA: "aaa", bili_jct: "bbb" });
+  eq(flat(fn.call({}, null, null)), {});
+});
+
+it("TimeModal.parse：90 / 1:30 / 1:02:03 与非法输入", () => {
+  const P = internals.TimeModal.parse;
+  assert.strictEqual(P("90"), 90);
+  assert.strictEqual(P("1:30"), 90);
+  assert.strictEqual(P("1:02:03"), 3723);
+  assert.strictEqual(P(" 2:00 "), 120);
+  assert.ok(Number.isNaN(P("abc")));
+  assert.ok(Number.isNaN(P("1:60")));
+  assert.ok(Number.isNaN(P("")));
+  assert.ok(Number.isNaN(P(null)));
+  assert.ok(Number.isNaN(P("1:2:3:4")));
+});
+
+it("VoiceModelSetupModal.fmtMB：字节转 MB 保留一位小数", () => {
+  const f = internals.VoiceModelSetupModal.prototype.fmtMB;
+  assert.strictEqual(f.call({}, 0), "0.0 MB");
+  assert.strictEqual(f.call({}, 1048576), "1.0 MB");
+  assert.strictEqual(f.call({}, 1572864), "1.5 MB");
+  assert.strictEqual(f.call({}, "abc"), "NaN MB");
+});
+
+it("13-bili-episodes：biliEpisodes 过滤非法 bvid，选集链接带分 P 参数", () => {
+  const out = internals.biliEpisodes({
+    title: "T",
+    pages: [{ page: 1, part: "A" }],
+    ugc_season: { sections: [{ episodes: [
+      { bvid: "BV1xx411c7mD", title: "第一讲", page: { page: 1 } },
+      { bvid: "BV1yy411c7mD", title: "第二讲", page: { page: 2 } },
+      { bvid: "bad" },
+    ] }] },
+  }, "BV1xx411c7mD");
+  eq(out.map((x) => x.url), ["https://www.bilibili.com/video/BV1xx411c7mD", "https://www.bilibili.com/video/BV1yy411c7mD?p=2"]);
+  eq(out.map((x) => x.label), ["第一讲", "第二讲"]);
+  assert.strictEqual(internals.biliVideoUrl("BV1xx411c7mD", 1), "https://www.bilibili.com/video/BV1xx411c7mD");
+  assert.strictEqual(internals.biliVideoUrl("BV1xx411c7mD", 3), "https://www.bilibili.com/video/BV1xx411c7mD?p=3");
+});
+
+it("13-course-archive：biliCourse 解析老师 / 编号，validCourseFolderName 拦非法目录名", () => {
+  const data = {
+    title: "高等数学｜张宇老师", pages: [{ page: 1, part: "上" }, { page: 2, part: "下" }],
+    aid: 7, owner: { mid: 5, name: "UP主" }, desc: "简介",
+  };
+  eq(internals.biliCourse(data, { page: 2, part: "下" }), {
+    originalTitle: "高等数学｜张宇老师", description: "简介", aid: 7, uploaderId: 5, uploader: "UP主",
+    name: "高等数学", teacher: "张宇老师", page: 2, number: "02", label: "P2 下", basename: "P02 下",
+  });
+  assert.strictEqual(internals.biliCourse({ title: "T", pages: [{ page: 1 }] }, { page: 1 }), null);
+  const valid = internals.validCourseFolderName;
+  assert.strictEqual(valid("高等数学"), true);
+  assert.strictEqual(valid("a/b"), false);
+  assert.strictEqual(valid(".hidden"), false);
+  assert.strictEqual(valid("t "), false);
+  assert.strictEqual(valid("CON"), false);
+  assert.strictEqual(valid(""), false);
+  assert.strictEqual(valid("x".repeat(81)), false);
+  const ed = internals.normalizeCourseEdition;
+  assert.strictEqual(ed("第3版"), "第3版");
+  assert.strictEqual(ed("第三版"), "第3版");
+  assert.strictEqual(ed("2.5版"), "2.5版");
+  assert.strictEqual(ed("入门"), "");
+  assert.strictEqual(ed("第三版 精选"), "");
+});
+
+it("13-course-archive：transcriptVtt 生成 WEBVTT 并转义文本", () => {
+  const vtt = internals.transcriptVtt([[0, "你好 <世界> & 们"], [3.5, "第二句"]]);
+  assert.ok(vtt.startsWith("WEBVTT"));
+  assert.ok(vtt.includes("00:00:00.000 --> 00:00:03.500"));
+  assert.ok(vtt.includes("你好 &lt;世界&gt; &amp; 们"));
+  assert.ok(vtt.includes("00:00:03.500 --> 00:00:06.500"));
+  assert.ok(vtt.includes("第二句"));
+  eq(internals.transcriptVtt([]), "WEBVTT\n\n");
+});
+
+it("swallow：把被吞掉的错误记进诊断日志环形缓冲；空错误不记", () => {
+  const sw = has("swallow");
+  log.clear();
+  sw("测试标记", new Error("炸了"));
+  const recent = log.recent(5);
+  assert.ok(recent.some((r) => String(r.msg).includes("测试标记") && String(r.msg).includes("炸了")), JSON.stringify(recent));
+  const n = log.recent(5).length;
+  sw("空标记", null);
+  assert.strictEqual(log.recent(5).length, n, "没有错误时不记");
+});
+
+itAsync("requestUrlTimeout：正常返回、超时拒绝、底层报错原样冒泡", async () => {
+  const ok = await has("requestUrlTimeout")({ url: "https://example.invalid/x" }, 200);
+  assert.strictEqual(ok.status, 200);
+  const hang = require("./harness.cjs").loadPlugin({ requestUrl: () => new Promise(() => {}) });
+  const t0 = Date.now();
+  await assert.rejects(() => hang.internals.requestUrlTimeout({ url: "https://slow.invalid/long" }, 40), /请求超时/);
+  assert.ok(Date.now() - t0 < 1000, "应在超时时间附近就返回");
+  const boom = require("./harness.cjs").loadPlugin({ requestUrl: () => Promise.reject(new Error("net down")) });
+  await assert.rejects(() => boom.internals.requestUrlTimeout({ url: "https://x.invalid" }, 500), /net down/);
+});
+
+itAsync("douyin 注入：installDouyinTap 交出拦截脚本并原样回传结果，失败带 err", async () => {
+  const inst = makeInstance();
+  let got = "";
+  const ok = await inst.installDouyinTap({ executeJavaScript: async (js) => { got = js; return "installed"; } });
+  assert.strictEqual(ok, "installed");
+  assert.ok(got.includes("__vnsTap") && got.includes("aweme_list") && got.includes("collects_id"));
+  const bad = await inst.installDouyinTap({ executeJavaScript: async () => { throw new Error("boom"); } });
+  assert.strictEqual(bad, "err:boom");
+});
+
+itAsync("douyin 注入：installDouyinApi 解析 webview 返回的 JSON，坏 JSON / 异常都变成 ok:false", async () => {
+  const inst = makeInstance();
+  let got = "";
+  const good = await inst.installDouyinApi({ executeJavaScript: async (js) => { got = js; return JSON.stringify({ ok: true, installed: "installed" }); } });
+  assert.strictEqual(good.ok, true);
+  assert.ok(got.includes("__vnsApi") && got.includes("__vnsSignPoll"));
+  const bad = await inst.installDouyinApi({ executeJavaScript: async () => "not-json" });
+  assert.strictEqual(bad.ok, false);
+  const boom = await inst.installDouyinApi({ executeJavaScript: async () => { throw new Error("nope"); } });
+  assert.strictEqual(boom.ok, false);
+  assert.ok(/nope/.test(boom.err));
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {

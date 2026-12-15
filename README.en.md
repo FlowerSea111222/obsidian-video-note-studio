@@ -1,0 +1,64 @@
+# Video Note Studio
+
+Turn video and web links into searchable Obsidian notes. **One native player** for Bilibili (including multi-part videos, episode and collection pickers), Douyin, WeChat articles, web pages, Baidu Netdisk shares and local video files — with timestamps, platform subtitles (mounted as a real WebVTT track), local Whisper transcription, local OCR, AI notes, Canvas, book splitting, and a built-in PDF reader.
+
+> Desktop only (`isDesktopOnly: true`). The player lives in its own draggable Obsidian pane instead of being embedded in the note, so you can watch and write side by side. The player, the favorites gallery and Bilibili episode playback are all the same component.
+
+![Video Note Studio: note with bullet points on the left, native player with summary / timestamp panel on the right](docs/screenshots/main.png)
+
+**中文文档：** [README.md](README.md)（完整说明、设置与开发文档）
+
+## Features
+
+- **One player for every source.** Paste a link or pick a local file; Bilibili (episodes / collections, quality selection), Douyin (video page, share text, short links), WeChat articles, web pages, Baidu Netdisk shares and local media all play in the same player with a keyboard-friendly control bar (Space/K play, ←/→ ±5 s, ↑/↓ volume, M mute, F fullscreen), 0.75–2× speed, and auto-hiding controls.
+- **Turn a link into a note.** A single command resolves the link, picks the best route (platform subtitles → local Whisper → local OCR of burned-in subtitles or on-screen text), writes a note with `source / author / tags: clippings` frontmatter and keeps a timestamped outline. Re-generating updates only the plugin's auto region and preserves everything you wrote by hand.
+- **Local Whisper transcription** (no subtitles needed): faster-whisper (GPU + large-v3 supported), glossary terms, post-transcription proofreading, simplified Chinese output. Optional — everything else works without it.
+- **Local OCR** (rapidocr, 0 tokens): reads burned-in subtitles or on-screen text from video frames, and OCRs images / scanned PDF pages.
+- **AI notes** via any OpenAI-compatible API (or a local Magpie gateway): overview, timestamped key points, concepts, quotes, translation, proofreading, book/article notes. Long videos are summarized in chunks.
+- **Favorites workflows:** Douyin favorites and Bilibili favorite folders open as a cover-card gallery — filter, search, multi-select and batch-generate notes, with folder-based output.
+- **Built-in PDF reader:** pdf.js inside the plugin, select text and copy, `Ctrl+C`, copy page / whole document, OCR for scanned pages.
+- **Canvas & book splitting:** turn a note into a Canvas (reuses an existing canvas and keeps your own nodes), split epub / txt / md books into per-chapter notes.
+- **Usable out of the box for playback and link → note:** no Python, no model key, no extra installs required.
+
+| Player pane | Generated note |
+| --- | --- |
+| ![Player pane](docs/screenshots/player.png) | ![Generated note](docs/screenshots/note.png) |
+
+![Timestamp panel](docs/screenshots/timestamps.png)
+
+## Install
+
+**From Obsidian:** Settings → Community Plugins → Browse → search **Video Note Studio** → Install → Enable.
+
+**Manual:** copy `manifest.json`, `main.js` and `styles.css` (plus `pdfjs.pack` from the release assets — the PDF engine) into `<vault>/.obsidian/plugins/video-note-studio/`, then enable the plugin in Settings → Community Plugins. `hls.light.min.js` is optional (only needed for Baidu Netdisk HLS on older Obsidian builds).
+
+Optional setup, only when you need those features (Settings → Transcription & environment → Download center):
+
+1. **Local transcription:** Python 3.11+ and `faster-whisper` / `opencc` / `yt-dlp` (one-click pip install in settings), then download a Whisper model (`tiny` … `large-v3`).
+2. **Local OCR:** `rapidocr` (new) or `rapidocr-onnxruntime` (legacy) — one click, ~60–80 MB.
+3. **AI features:** an OpenAI-compatible Base URL + API key (or enable the local Magpie gateway) and run "Test model connection".
+
+## Security & privacy
+
+- **Local-only media proxy:** Bilibili/Douyin CDNs need a `Referer` header that `<video>` cannot send, so the plugin runs a tiny HTTP proxy bound to `127.0.0.1` only, with a per-session random token; cross-origin requests from web pages are rejected.
+- **PDF engine verified:** `pdfjs.pack` is unpacked on first PDF open into the plugin folder and every file is checked against an embedded SHA-256 manifest before loading.
+- **hls.js verified:** `hls.light.min.js` is also SHA-256 checked before it is evaluated.
+- **Secrets encrypted:** API keys and cookies are encrypted at rest with Electron `safeStorage` (DPAPI / Keychain / libsecret) when available; if the keychain is unavailable, API keys are kept in memory only.
+- **External links:** only `http`, `https` and `mailto` links are opened from notes and the reader.
+- **Web content sanitized:** scripts, styles, iframes, event-handler attributes and `javascript:` URLs are stripped before page content is rendered in the reader.
+
+## Documentation
+
+- [README.md](README.md) — full documentation (Chinese): every feature, settings, usage flows, limitations.
+- [SETUP.md](SETUP.md) — dev environment from scratch.
+- [SETTINGS.md](SETTINGS.md) — settings reference.
+- [CHANGELOG.md](CHANGELOG.md) — per-release notes.
+- [DEV-NOTES.md](DEV-NOTES.md) — architecture and development notes.
+
+## Feedback
+
+Please use [GitHub Issues](https://github.com/FlowerSea111222/obsidian-video-note-studio/issues); include your Obsidian version, plugin version and reproduction steps. The plugin's Settings → Support & feedback includes a "Copy diagnostics" button.
+
+## License
+
+MIT. Third-party assets keep their own licenses (`hls-js.LICENSE.txt`, `QRCODE-LICENSE.txt`).

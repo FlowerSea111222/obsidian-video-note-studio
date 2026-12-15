@@ -127,7 +127,3 @@ function transcriptVtt(rows) {
     return `${stamp(start)} --> ${stamp(finish)}\n${safeText}\n`;
   }).join("\n");
 }
-
-function biliVideoUrl(id, page) {
-  return `https://www.bilibili.com/video/${id}${page > 1 ? `?p=${page}` : ""}`;
-}

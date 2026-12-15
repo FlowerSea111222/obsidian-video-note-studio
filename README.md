@@ -4,9 +4,15 @@
 
 > 桌面版专用。播放器不嵌在笔记正文里，而是占用一个可拖动的独立窗格，方便和笔记并排查看。播放器、收藏夹选片、B站长视频，**用的是同一个组件**。
 
+**English** · [English README](README.en.md) — turns video and web links into searchable Obsidian notes: one native player (Bilibili / Douyin / WeChat / web / Baidu Netdisk / local files), platform subtitles, local Whisper transcription, local OCR, AI notes, Canvas, and a built-in PDF reader.
+
+![Video Note Studio：左侧笔记与要点，右侧原生播放器与概要 / 时间戳面板](docs/screenshots/main.png)
+
+**遇到问题 / 想提需求** → [GitHub Issues](https://github.com/FlowerSea111222/obsidian-video-note-studio/issues)（请附 Obsidian 版本、插件版本、复现步骤；设置 → 支持与反馈 里有「复制诊断信息」可直接粘上）。
+
 ## 体积与安全说明
 
-- **分发包约 4.2 MB，按需取**：`main.js` 约 583 KB（含转录脚本与二维码库）、`styles.css` / `manifest.json` 几 KB、`pdfjs.pack` 约 3.3 MB（PDF 引擎，社区安装时一起放插件目录，只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`）。HLS 退路是可选文件 `hls.light.min.js`（约 290 KB，新版 Obsidian 内核自带 HLS，删掉它也能放网盘视频，老内核才需要）。不用 `npm install`。
+- **分发包约 4.0 MB，按需取**：`main.js` 约 612 KB（含转录脚本与二维码库）、`styles.css` 约 79 KB（压缩后）、`manifest.json` 不到 1 KB、`pdfjs.pack` 约 3.3 MB（PDF 引擎，社区安装时一起放插件目录，只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`）。HLS 退路是可选文件 `hls.light.min.js`（约 290 KB，新版 Obsidian 内核自带 HLS，删掉它也能放网盘视频，老内核才需要）。不用 `npm install`。
 - **PDF 引擎按需落地并校验**：首次打开 PDF 时才把内嵌的 pdf.js 解到插件目录（`<插件目录>/pdfjs/`），解出后逐个做 **SHA-256 校验**，不匹配不加载；`pdfjs/` 随时可删，下次使用会重新解。
 - **本机媒体服务只监听 `127.0.0.1`**：B站 CDN 不给 `Referer` 就 403、而 `<video>` 带不了请求头，所以插件起一个仅绑定回环地址的媒体服务；**每次会话生成随机令牌**，播放地址必须带令牌才能取流，并**拒绝来自网页的跨域请求**；不对外网开放，卸载即关闭。
 
@@ -45,6 +51,14 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 | 使用习惯 | 自动统计命令频次，一条命令导出成笔记 |
 | 分享短链解析 | `v.douyin.com`、`b23.tv` 自动展开；整段分享文案也能抠出链接 |
 
+## 截图
+
+| 播放器窗格：概要 + 时间戳 | 生成的笔记（要点 / 概念 / 正文） |
+| --- | --- |
+| ![播放器窗格](docs/screenshots/player.png) | ![生成的笔记](docs/screenshots/note.png) |
+
+![播放器下方的概要 / 时间戳面板](docs/screenshots/timestamps.png)
+
 ## 安装（手动）
 
 1. 把 `manifest.json`、`main.js`、`styles.css` 放进 `你的vault/.obsidian/plugins/video-note-studio/`（社区市场安装可跳过）
@@ -68,7 +82,7 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 
 | 依赖 | 用途 | 是否必需 | 怎么装 |
 | --- | --- | --- | --- |
-| Python 3.9+ 与 `faster-whisper`、`opencc` | 本机语音转录 | 转录才需要 | 设置 →「Python 依赖」→「安装/更新」，自动 pip 安装 |
+| Python 3.11+ 与 `faster-whisper`、`opencc` | 本机语音转录 | 转录才需要 | 设置 →「Python 依赖」→「安装/更新」，自动 pip 安装 |
 | Whisper 模型文件（tiny…large-v3） | 转录权重，76 MB–3 GB | 转录才需要 | 设置 →「语音模型文件」→「下载模型」；不下载也行，首次转录自动联网拉取 |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 抓 B站/YouTube 字幕与音频 | 转录才需要 | 随「安装/更新」一起 pip 装；也可用设置里的「yt-dlp 路径」指向已有 exe |
 | OpenAI 兼容模型 API（或本机 magpie 网关） | 摘要 / 校对 / 翻译 / OCR / 拆书 | 摘要类功能需要 | 设置里填 Base URL + Key + 模型名，点「测试模型连接」验证 |
@@ -162,15 +176,15 @@ yt-dlp 下音频 → ffmpeg 解成 16 kHz PCM → faster-whisper 逐段识别 �
 
 仓库里**源码与分发产物都在**：`src/` 是可读源码，根目录的 `main.js` / `styles.css` / `manifest.json` / `pdfjs.pack` 是 `node build.mjs` 的产物，随每次发版同步（Obsidian 社区目录要求仓库根目录与 Release 版本一致）：
 
-- `src/main.js` —— 可读源码，改这里；
-- `main.js` / `pdfjs.pack` —— `node build.mjs` 生成的产物（社区分发与 `deploy.mjs` 都用它），**不要手改**，发布脚本会自动同步。
+- `src/main.js` / `src/styles.css` —— 可读源码，改这里；
+- `main.js` / `styles.css` / `pdfjs.pack` —— `node build.mjs` 生成的产物（社区分发与 `deploy.mjs` 都用它），**不要手改**，发布脚本会自动同步。
 
 新电脑开工、环境重装、或想删掉目录重新拉取，按 **[SETUP.md](SETUP.md)** 一步步来。
 
 ```bash
 npm install          # 只需一次（devDependency: esbuild）
-npm run build        # src/main.js → main.js（压缩 + 产物自检）
-npm test             # 357 项契约 + 104 条行为 + 冒烟 / 抽帧 / proxy / 加载 / 渲染
+npm run build        # src/main.js + src/styles.css → main.js + styles.css（压缩 + 产物自检）
+npm test             # 344 项契约 + 125 条行为 + 联网 / 冒烟 / 抽帧 / 代理 / 加载 / 渲染 / 设置页
 node deploy.mjs      # 同步到本机 Obsidian vault（用 OBSIDIAN_VAULT 覆盖路径）
 npm run release      # build → test → 版本清单 → 推 main → 等 CI 绿 → 打 tag 发 Release
 ```
@@ -181,13 +195,13 @@ npm run release      # build → test → 版本清单 → 推 main → 等 CI �
 
 ## UI 设计规范（改界面前必读）
 
-仓库根目录的 [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 是本插件 UI 的**唯一规范来源**。任何改动 `src/main.js` 界面层或 `styles.css` 的工作（含 AI 辅助开发）都必须先读它、按它执行，评审与验收以它为准。
+仓库根目录的 [`DESIGN-SYSTEM.md`](DESIGN-SYSTEM.md) 是本插件 UI 的**唯一规范来源**。任何改动 `src/main.js` 界面层或 `src/styles.css` 的工作（含 AI 辅助开发）都必须先读它、按它执行，评审与验收以它为准。
 
 规范里写了什么：
 
 - **0. 六条硬规则** —— 违反即视为改坏：只用 Obsidian 官方 token、不写死颜色（视频画面叠加层除外）、不引第三方 CSS 框架、按钮与图标规格统一、新增控件先查现成组件、改完必须同步更新文档；
-- **2. Token 体系** —— 插件自有 token 在 `styles.css` 第 0 节声明，取值一律来自 Obsidian 官方 `app.css`；含深/浅色实测值与「什么时候才该新增 token」；
-- **3–8. 组件、布局、命名** —— 按钮、输入框、图标、菜单、弹窗、卡片、列表行、空/加载/错误态、z-index、动效的既有做法，以及现有组件索引（`styles.css` 章节对照）；
+- **2. Token 体系** —— 插件自有 token 在 `src/styles.css` 第 0 节声明，取值一律来自 Obsidian 官方 `app.css`；含深/浅色实测值与「什么时候才该新增 token」；
+- **3–8. 组件、布局、命名** —— 按钮、输入框、图标、菜单、弹窗、卡片、列表行、空/加载/错误态、z-index、动效的既有做法，以及现有组件索引（`src/styles.css` 章节对照）；
 - **9. 新增功能实施手册** —— 新增设置项、按钮、视图、弹窗、卡片、图标、token、设置分区各自的分步做法与「别做什么」。
 
 落地要求：
@@ -216,15 +230,28 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.9.15` |
-| 必需分发文件 | 4076 KB（`main.js` 611 KB + `styles.css` 122 KB + `pdfjs.pack` 3.27 MB） |
-| 含可选文件的完整分发 | 4.26 MB（另含 `hls.light.min.js`） |
+| 版本 | `1.9.16` |
+| 必需分发文件 | 4034 KB（`main.js` 612 KB + `styles.css` 79 KB + `pdfjs.pack` 3.27 MB） |
+| 含可选文件的完整分发 | 4.22 MB（另含 `hls.light.min.js`） |
 | 设置项 | 93 个 |
 | 命令面板条目 | 32 条 |
 | 测试套件 | 10 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.9.16（2026-12-15）修抖音收藏请求器装不上 + 网络超时兜底 + 样式产物压缩 + 文档/CI/测试补强
+
+- **修一个真 bug：抖音收藏夹的页面请求器装不上**（`PICK_PLAY_SRC is not defined`）：拆分 `douyin-page.js` 之后漏传了这个常量，`installDouyinApi()` 在真实运行时抛 ReferenceError（调用方 catch 后一直退回慢速路径）。现在把它接进子系统工具清单；新加的行为测试直接抓到了它
+- **网络请求统一超时**：新增 `requestUrlTimeout()`，9 处没有超时的 `requestUrl`（hf-mirror 模型清单、封面下载、magpie / 模型列表、短链解析、抖音元数据回退、抖音登录轮询、`requestJson`）套上 8–25 秒超时，网络半死时不再一直挂着
+- **静默失败进诊断日志**：新增 `swallow(tag, e)`，把字幕 / 面板 / 封面 / 收藏缓存读写、模型清单、magpie 模型列表、短链解析等以前完全无声的失败记进 `vnsLog` 环形缓冲
+- **样式压缩**：样式源码移到 `src/styles.css`，`node build.mjs` 用 esbuild 压成根目录 `styles.css`（122.0 KB → 78.6 KB）；`lint:ui` 与样式契约检查改读源码
+- **`deploy.mjs` 不再写死 `C:\Users\Administrator\…`**：默认 `~/Documents/Obsidian Vault`（存在才用），否则提示设置 `OBSIDIAN_VAULT`
+- **CI 扩到三平台**：`build + test` 矩阵从 windows 单平台扩到 windows / macOS / Linux
+- **README**：新增 4 张真实截图、英文版 `README.en.md` 与 GitHub Issues 反馈入口；改正「Python 3.9+」→ 3.11+
+- **测试补盲**：新增 13 条行为测试，覆盖收藏选片弹窗（`pruneIndex` / `applyCache` / `visibleItems`）、B站登录 Cookie 解析、时间戳解析、语音模型弹窗、`biliEpisodes` / `biliCourse` / `transcriptVtt`、`swallow` / `requestUrlTimeout`、抖音页注入脚本；删掉 `13-course-archive.js` 里与 `13-bili-episodes.js` 重复的 `biliVideoUrl`
+- **清理**：删除无引用的 `tools/verify-113…123.mjs` 与 `tools/diag-summarize.mjs`
+- 规模：契约 **344**，行为 **125**，联网链路 **16**，冒烟 33，抽帧 7，代理 20，设置页 15，`lint:ui` 0 违规
 
 ### 1.9.15（2026-12-15）环境体检不再误报 + 本地 OCR 支持新版 rapidocr + B站切集状态修复
 

@@ -11,6 +11,38 @@ function raceTimeout(p, ms, fallback) {
   ]);
 }
 
+/**
+ * 带超时的 requestUrl：Obsidian 的 requestUrl 默认没有超时，网络半死时界面会一直挂着。
+ * 超时后按失败拒绝（底层请求由运行时自行结束），opts 与 requestUrl 相同，返回同样的结果对象。
+ */
+function requestUrlTimeout(opts, timeoutMs) {
+  const ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : 20000;
+  const label = String((opts && opts.url) || "").slice(0, 90);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`请求超时（${Math.round(ms / 1000)}s）：${label}`));
+    }, ms);
+    Promise.resolve().then(() => requestUrl(opts)).then(
+      (v) => { if (settled) return; settled = true; clearTimeout(timer); resolve(v); },
+      (e) => { if (settled) return; settled = true; clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
+/** 静默 catch 用的记录器：把被吞掉的错误写一条进诊断日志环形缓冲（不改流程、不改返回值） */
+function swallow(tag, e) {
+  try {
+    if (e === undefined || e === null) return;
+    const msg = (e && e.message) ? e.message : String(e);
+    if (vnsLog && typeof vnsLog.push === "function") {
+      vnsLog.push("warn", `${tag || "忽略"}：${String(msg).slice(0, 300)}`);
+    }
+  } catch (e2) { /* 记日志失败不能影响主流程 */ }
+}
+
 function escapeHtml(t) {
   return String(t || "")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")

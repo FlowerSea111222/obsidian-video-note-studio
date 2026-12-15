@@ -12,7 +12,8 @@ const fs = require("fs");
 const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
-const cssRaw = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8").replace(/\r\n/g, "\n");
+// 样式源码在 src/styles.css；根目录 styles.css 是 build.mjs 压出的产物（按源码做静态检查）
+const cssRaw = fs.readFileSync(path.join(ROOT, "src", "styles.css"), "utf8").replace(/\r\n/g, "\n");
 const { readLogicalSource } = require("../tests/logical-src.cjs");
 const jsRaw = readLogicalSource().src;
 

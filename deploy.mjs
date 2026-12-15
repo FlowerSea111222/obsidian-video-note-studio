@@ -9,16 +9,18 @@
  *   node deploy.mjs            # 复制到 Obsidian 插件目录
  *   node deploy.mjs --check    # 只做语法检查 + 校验文件齐全
  *
- * 说明：本项目没有构建步骤；main.js 就是产物；改完 main.js 后运行本脚本，
- * 再在 Obsidian 命令面板（Ctrl+P）搜「Reload app without saving」重载，
- * 或到 设置 → 第三方插件里关闭再启用本插件。
+ * vault 路径：优先取环境变量 OBSIDIAN_VAULT；没设时用 ~/Documents/Obsidian Vault（存在才用）。
+ * 说明：改完源码先 `npm run build`，再运行本脚本；然后在 Obsidian 命令面板（Ctrl+P）
+ * 搜「Reload app without saving」重载，或到 设置 → 第三方插件里关闭再启用本插件。
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const VAULT = process.env.OBSIDIAN_VAULT || 'C:\\Users\\Administrator\\Documents\\Obsidian Vault';
+const DEFAULT_VAULT = join(homedir(), 'Documents', 'Obsidian Vault');
+const VAULT = process.env.OBSIDIAN_VAULT || DEFAULT_VAULT;
 
 const manifest = JSON.parse(readFileSync(join(HERE, 'manifest.json'), 'utf8'));
 const PLUGIN_ID = manifest.id || 'video-note-studio';
@@ -41,6 +43,14 @@ if (process.argv.includes('--check')) {
   }
   console.log(`插件 id: ${PLUGIN_ID}  version: ${manifest.version}`);
   process.exit(0);
+}
+
+if (!process.env.OBSIDIAN_VAULT && !existsSync(VAULT)) {
+  console.error(`找不到 vault：${VAULT}`);
+  console.error('请设置环境变量 OBSIDIAN_VAULT 指向你的 Obsidian vault 目录，例如：');
+  console.error('  PowerShell: $env:OBSIDIAN_VAULT="D:\\MyVault"; node deploy.mjs');
+  console.error('  bash: OBSIDIAN_VAULT="$HOME/MyVault" node deploy.mjs');
+  process.exit(1);
 }
 
 mkdirSync(TARGET, { recursive: true });

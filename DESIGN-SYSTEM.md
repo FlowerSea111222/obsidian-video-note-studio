@@ -4,7 +4,7 @@
 > 而不是像另一个 App 塞进来的网页。
 >
 > 适用版本：v1.1.4 起（`src/main.js` + `styles.css` 结构）。
-> 配套文件：`styles.css`（样式，按章节编号组织）、`src/main.js`（界面层 DOM 构造）。
+> 配套文件：`src/styles.css`（样式源码，按章节编号组织；根目录 `styles.css` 是 `npm run build` 压出的产物，不要直接改）、`src/main.js`（界面层 DOM 构造）。
 
 **第一次改这个插件？按这个顺序读：**
 
@@ -47,8 +47,8 @@
 | --- | --- |
 | `src/main.js` | **源码**（可读，13700+ 行）。界面层都在这里改 |
 | `main.js` | 构建产物（esbuild 压缩，**不要手改**） |
-| `styles.css` | 样式，手写维护，**不参与构建** |
-| `build.mjs` | `src/main.js` → `main.js`，同时产出 `pdfjs.pack` |
+| `src/styles.css` | **样式源码**，手写维护；根目录 `styles.css` 是构建产物（不要手改） |
+| `build.mjs` | `src/main.js` → `main.js`（压缩）、`src/styles.css` → `styles.css`（压缩），同时产出 `pdfjs.pack` |
 | `deploy.mjs` | 同步到 vault（`node deploy.mjs` / `--check`） |
 | `tests/` | `npm test` = 单元（130）+ 代理（15）+ 产物加载 + 设置页渲染 |
 | `DESIGN-SYSTEM.md` | 本文件。**改 UI 前先读，改完记得回来更新** |
@@ -57,13 +57,13 @@
 
 ```bash
 npm install          # 首次需要（esbuild / pdfjs-dist）
-# 改 src/main.js 和/或 styles.css
-npm run build        # 重新生成 main.js（务必执行，否则改的是源码不生效）
+# 改 src/main.js 和/或 src/styles.css
+npm run build        # 重新生成 main.js 与 styles.css（务必执行，否则改的是源码不生效）
 npm test             # 必须全绿
 node deploy.mjs      # 同步到 vault，然后 Obsidian 里 Ctrl+R 重载
 ```
 
-> ⚠️ 只改 `styles.css` 也要 `node deploy.mjs`；只改 `src/main.js` 必须先 `npm run build`。
+> ⚠️ 改完 `src/main.js` 或 `src/styles.css` 都必须先 `npm run build`，再 `node deploy.mjs`。根目录的 `styles.css` 也一样要构建，不要直接改它。
 > `deploy.mjs` 里那句「本插件没有构建步骤」是旧注释，已经过时。
 
 ---

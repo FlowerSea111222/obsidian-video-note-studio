@@ -24,6 +24,9 @@ try {
 const SRC = "src/main.js";
 const MOD_DIR = "src/modules";
 const OUT = "main.js";
+// 样式：源码在 src/styles.css，构建压成根目录 styles.css（Obsidian 只认根目录这个文件名）
+const CSS_SRC = "src/styles.css";
+const CSS_OUT = "styles.css";
 const BUNDLE_FILE = "pdfjs-bundle.b64";
 const PACK_OUT = "pdfjs.pack";
 const MARK = '"__PDFJS_BUNDLE_B64__"';
@@ -191,6 +194,18 @@ smokeLoad(code, OUT);
 if (!EMBED) writeFileSync(PACK_OUT, pdfjsB64, "utf8");
 
 const kb = (n) => (n / 1024).toFixed(1);
+{
+  const cssSrc = readFileSync(CSS_SRC, "utf8");
+  const cssRes = await esbuild.transform(cssSrc, { loader: "css", minify: true, legalComments: "none" });
+  const cssCode = `/* Video Note Studio — UI（由 src/styles.css 压缩生成，改样式请改源文件） */\n${cssRes.code}`;
+  if (!cssCode.includes(".vns-root")) {
+    console.error("styles.css 构建产物校验失败：找不到 .vns-root");
+    process.exit(1);
+  }
+  writeFileSync(CSS_OUT, cssCode, "utf8");
+  console.log(`样式：${CSS_SRC} ${kb(statSync(CSS_SRC).size)} KB → ${CSS_OUT} ${kb(statSync(CSS_OUT).size)} KB`);
+}
+
 const after = statSync(OUT).size;
 console.log(
   `构建完成：${SRC} ${kb(statSync(SRC).size)} KB → ${OUT} ${kb(after)} KB（${fileCount} 个 PDF 文件清单，${EMBED ? "已内联引擎" : "引擎外置为 " + PACK_OUT + " " + kb(statSync(PACK_OUT).size) + " KB"}），${Date.now() - t0} ms`,

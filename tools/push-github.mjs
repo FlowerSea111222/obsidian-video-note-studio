@@ -2,7 +2,7 @@
 // 用法：
 //   node tools/push-github.mjs            # 只打印计划，不写远端
 //   node tools/push-github.mjs --apply    # 真正提交
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,6 +70,14 @@ for (const f of local) {
   if (!rsha) added.push({ ...f, buf, sha });
   else if (rsha !== sha) changed.push({ ...f, buf, sha });
 }
+// 本地删掉的已跟踪文件也同步删掉（git push 的语义；否则仓库会一直残留旧脚本）。
+// 忽略目录（node_modules/.vns/pdfjs 等）不动；磁盘上仍存在的文件（哪怕被本脚本跳过）也不删。
+const deletions = [];
+for (const p of remote.keys()) {
+  if (p.split("/").some((seg) => SKIP_DIRS.has(seg))) continue;
+  if (existsSync(join(ROOT, p))) continue;
+  deletions.push(p);
+}
 
 console.log(`分支 ${BRANCH} 当前提交 ${headSha.slice(0, 8)}`);
 console.log(`本地文件 ${local.length} 个，远端 blob ${remote.size} 个`);
@@ -77,12 +85,16 @@ console.log(`改动 ${changed.length} 个：`);
 for (const f of changed) console.log(`  M ${f.rel} (${f.buf.length} bytes)`);
 console.log(`新增 ${added.length} 个：`);
 for (const f of added) console.log(`  A ${f.rel} (${f.buf.length} bytes)`);
+if (deletions.length) {
+  console.log(`删除 ${deletions.length} 个：`);
+  for (const p of deletions) console.log(`  D ${p}`);
+}
 
 if (!APPLY) {
   console.log("\n（dry run，未写远端；加 --apply 真正提交）");
   process.exit(0);
 }
-if (!changed.length && !added.length) {
+if (!changed.length && !added.length && !deletions.length) {
   console.log("没有改动，跳过提交");
   process.exit(0);
 }
@@ -92,6 +104,7 @@ for (const f of [...changed, ...added]) {
   const blob = await api("/git/blobs", { method: "POST", body: JSON.stringify({ content: f.buf.toString("base64"), encoding: "base64" }) });
   entries.push({ path: f.rel, mode: "100644", type: "blob", sha: blob.sha });
 }
+for (const p of deletions) entries.push({ path: p, mode: "100644", type: "blob", sha: null });
 const tree = await api("/git/trees", { method: "POST", body: JSON.stringify({ base_tree: headSha, tree: entries }) });
 const version = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8")).version;
 // 提交信息按当前版本的更新日志生成，别再手写死（以前那串写死了，会跟着版本漂）

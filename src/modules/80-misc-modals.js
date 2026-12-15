@@ -319,7 +319,7 @@ class BiliLoginModal extends Modal {
   async poll(statusEl) {
     if (this.cancelled) return;
     const pollUrl = `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(this.qrcodeKey)}`;
-    const res = await requestUrl({ url: pollUrl, method: "GET", headers: this.plugin.biliHeaders(), throw: false });
+    const res = await requestUrlTimeout({ url: pollUrl, method: "GET", headers: this.plugin.biliHeaders(), throw: false }, 8000);
     let data;
     try { data = res.json || JSON.parse(res.text || "{}"); } catch (e) { data = {}; }
     if (this.cancelled) return;
