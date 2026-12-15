@@ -6,6 +6,7 @@ class VideoPlayerView extends ItemView {
     this.plugin = plugin;
     this.link = null;
     this.notePath = null;
+    this.noteJobs = new Map();
     this.videoEl = null;
     this.iframeEl = null;
     this.webviewEl = null;
@@ -123,6 +124,7 @@ class VideoPlayerView extends ItemView {
   /** 「生成笔记」按钮跟着状态变：已有笔记时显示「重新生成笔记」（点下去走原地更新） */
   updateNoteBtn() {
     if (!this.noteBtn) return;
+    this.noteBtn.disabled = this.noteJobs.has(this.noteJobKey());
     let has = false;
     try {
       has = !!(this.notePath || (this.link && this.plugin.lookupNote(this.link.url)));
@@ -2617,64 +2619,73 @@ class VideoPlayerView extends ItemView {
     vnsNotice(`已插入时间戳 ${fmtTime(t)}`);
   }
 
-  /**
-   * 三种「生成笔记」共用的外壳：按钮禁用（顺手修掉连点两次跑两遍的旧 bug）+ 状态行进度。
-   * run 收到 onProgress，把阶段推给状态行。
-   */
-  async _runNoteJob(title, run) {
-    if (this._genRunning) return;
-    this._genRunning = true;
-    const btn = this.noteBtn;
-    if (btn) btn.disabled = true;
-    const link = this.link;
+  noteJobKey(url = this.link?.url || this.urlInput?.value) {
+    return canonicalUrl(extractUrl(url));
+  }
+
+  /** 同一分集只运行一个生成任务，切集后各自更新状态。 */
+  async _runNoteJob(title, run, url) {
+    const key = this.noteJobKey(url);
+    if (this.noteJobs.has(key)) return;
+    const job = { sharedCost: this.noteJobs.size > 0 };
+    for (const active of this.noteJobs.values()) active.sharedCost = true;
+    this.noteJobs.set(key, job);
+    const isCurrent = () => this.noteJobKey() === key;
     const startedAt = Date.now();
     const tot0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
+    this.updateNoteBtn();
     this.beginProgress(title);
+    this._statusNoteJob = job;
     this.plugin.setStatusBar(`${title}中…（可切到别的笔记，进度在底部状态栏）`, () => {
       try { this.app.workspace.revealLeaf(this.leaf); } catch (e) { /* ignore */ }
     });
     try {
       const file = await run((ev) => {
-        this.updateProgress(ev);
+        if (isCurrent()) {
+          if (!this._prog) this.beginProgress(title);
+          this.updateProgress(ev);
+        }
+        if (this._statusNoteJob !== job) return;
         const stage = (ev && (ev.stage || ev.message)) || "处理中";
         const pct = ev && ev.total ? ` ${Math.min(100, Math.round(((ev.done || 0) * 100) / ev.total))}%` : "";
         this.plugin.setStatusBar(`${title}中 · ${stage}${pct}`);
       });
-      if (file && file.path) {
-        if (this.link === link || (!link && this.plugin.lookupNote(this.link?.url) === file.path)) {
+      if (file?.path) {
+        if (isCurrent()) {
           this.notePath = file.path;
-          this.updateNoteBtn();
+          this.endProgress(`笔记生成好了：${file.path}`);
         }
-        this.endProgress(`笔记生成好了：${file.path}`);
-        await this.plugin.stampNoteCost(file.path, startedAt, tot0);
-        vnsNotice(`笔记生成好了：${file.path}\n（本次用时写在笔记顶部）`, 7000);
-      } else if (file) {
-        // 已有笔记：importLink 直接打开了它，没有新建
-        this.updateNoteBtn();
-        this.endProgress(`已有笔记：${this.notePath || ""}`);
-      } else {
-        this.endProgress("没能生成笔记：先确认链接能打开、抖音已登录，再试一次");
+        await this.plugin.stampNoteCost(file.path, startedAt, job.sharedCost ? null : tot0);
+        vnsNotice(`笔记生成好了：${file.path}\n（本次用时写在笔记底部）`, 7000);
+      } else if (isCurrent()) {
+        this.endProgress(file
+          ? `已有笔记：${this.notePath || ""}`
+          : "没能生成笔记：先确认链接能打开、抖音已登录，再试一次");
       }
     } catch (e) {
       const msg = (e && e.message) || String(e);
-      this.endProgress(`${title}没成：${msg}`);
+      if (isCurrent()) this.endProgress(`${title}没成：${msg}`);
       vnsNotice(`${title}没成：${msg}\n下一步：点底部状态栏回到播放器重试，或者把模式切成「轻量」再试一次。`, 12000);
     } finally {
-      this._genRunning = false;
-      this.plugin.setStatusBar("");
-      if (btn) btn.disabled = false;
+      this.noteJobs.delete(key);
+      this.updateNoteBtn();
+      if (this._statusNoteJob === job) {
+        this._statusNoteJob = null;
+        this.plugin.setStatusBar("");
+      }
     }
   }
 
   /** 转录 / AI 笔记（默认那条路）。已有笔记时按钮变成「重新生成笔记」，走原地更新 */
   async runGenerateNote() {
-    const url = this.link ? this.link.url : this.urlInput && this.urlInput.value;
+    const link = this.link;
+    const url = link ? link.url : this.urlInput && this.urlInput.value;
     if (!url || !String(url).trim()) { vnsNotice("先加载一个视频，或粘贴一个链接", 5000); return; }
     const existing = this.notePath || (this.link ? this.plugin.lookupNote(url) : "");
     const force = !!existing;
     if (force) vnsNotice("已有笔记：这次只更新自动区段，你手写的内容会保留", 6000);
     return this._runNoteJob(force ? "重新生成笔记" : "生成笔记", (onProgress) =>
-      this.plugin.generateNoteAuto(this.link, url, this, onProgress, force ? { force: true } : null));
+      this.plugin.generateNoteAuto(link, url, this, onProgress, force ? { force: true } : null), url);
   }
 
   /** 读画面文字：没有音轨 / 转录失败的视频，用关键帧 + 本地 OCR（0 token） */

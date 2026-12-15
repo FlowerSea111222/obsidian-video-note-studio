@@ -1034,12 +1034,12 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /updateProgress\(ev\) \{/.test(srcAll)
       && /endProgress\(text\) \{/.test(srcAll)
       && /已用 \$\{fmtTime\(secs\)\}/.test(srcAll)
-      && /if \(this\._genRunning\) return;/.test(srcAll)
+      && /if \(this\.noteJobs\.has\(key\)\) return;/.test(srcAll)
       && /vns-prog-fill/.test(srcAll));
     ok("[契约·结构] N12k 三种生成共用同一个外壳（按钮禁用 + 进度 + 收尾还原）",
-      /async _runNoteJob\(title, run\) \{/.test(srcAll)
+      /async _runNoteJob\(title, run, url\) \{/.test(srcAll)
       && /runGenerateNote\(\)/.test(srcAll)
-      && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress, force \? \{ force: true \} : null\)/.test(srcAll)
+      && /this\.plugin\.generateNoteAuto\(link, url, this, onProgress, force \? \{ force: true \} : null\)/.test(srcAll)
       && /this\.plugin\.generateVisualNote\(this\.link, \{ player: this, onProgress \}\)/.test(srcAll)
       && /this\.plugin\.generateSubtitleNote\(this\.link, \{ player: this, onProgress \}\)/.test(srcAll));
     ok("[契约·结构] N12l 进度接进 importLink 的各个阶段",
@@ -1071,7 +1071,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "require"
       && /Array\.isArray\(opts\.transcript\) && opts\.transcript\.length/.test(srcAll));
     ok("[契约·结构] N12o 自动挑路时不再重复跑转录（importLink 接受现成 transcript）",
       /transcript = opts\.transcript;/.test(srcAll)
-      && /this\.plugin\.generateNoteAuto\(this\.link, url, this, onProgress, force \? \{ force: true \} : null\)/.test(srcAll));
+      && /this\.plugin\.generateNoteAuto\(link, url, this, onProgress, force \? \{ force: true \} : null\)/.test(srcAll));
 
     /* 健壮性：外部进程超时 / 限流退避 / 缓存上限 / 凭据加密 */
     ok("[契约·结构] N13a yt-dlp 抓字幕有超时（不然网络卡住会永久挂起）",
