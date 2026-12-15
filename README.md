@@ -216,7 +216,7 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.9.13` |
+| 版本 | `1.9.14` |
 | 必需分发文件 | 4073 KB（`main.js` 608 KB + `styles.css` 122 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.26 MB（另含 `hls.light.min.js`） |
 | 设置项 | 93 个 |
@@ -225,6 +225,14 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.9.14（2026-12-15）把 1.9.13 发布之后合并的 FFmpeg 修复发出去
+
+- **macOS 上的 FFmpeg 转录与抽帧修复（PR #7，@webkong）**：Obsidian 从 Dock 启动时拿不到 shell 的 `PATH`，找不到 `/opt/homebrew/bin`、`/usr/local/bin` 里的 `ffmpeg` / `yt-dlp` / Python，导致本地转录和抽帧在这台机器上一直失败。现在启动外部进程时会把这几个目录补进 `PATH`（Windows 不受影响）
+- **不再把自定义环境变量塞给 Python 安装流程**：`asrProcessEnv()` 原来只给转录用，现在 venv 创建、pip 安装、yt-dlp 探测都用干净的系统环境，避免装依赖时被无关变量干扰
+- **转录脚本日志里不再出现 Cookie**：`asr_bridge.py` 打印执行的命令时，`Cookie:` 开头的参数会替换成 `[redacted]`
+- 说明：1.9.13 的 Release 附件是在这个 PR 合并**之前**构建的，所以从 Release 页面下载的用户拿不到这个修复；1.9.14 没有别的功能改动，只是把当前源码重新发一遍
+- 规模：契约 **344**，行为 **110**，联网链路 **16**，冒烟 33，抽帧 7，代理 20，设置页 15，`lint:ui` 0 违规
 
 ### 1.9.13（2026-12-14）安全加固：B站 Cookie 加密落盘 + 外链只放行 http / https / mailto
 
