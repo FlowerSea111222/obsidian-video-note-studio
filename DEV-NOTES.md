@@ -1303,3 +1303,5 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 ` 让 D17/D18 在测试类里可见。
 - **坑**：`tests/harness.cjs` 加载的是构建产物 `main.js`，改源码后先 `node build.mjs` 再跑测试（否则 `__internals` 里没有新导出）；本机 `node` 实测 v24 但 CI 固定 22，两者 `fs.readdirSync` 行为一致；`session.proxy` 环境变量会让测试的网络部分走代理，失败先看它。
 - 验证：`node tests/run.cjs` 346 passed / 0 failed，`tests/behavior.cjs` 149 passed / 0 failed，`tests/smoke.cjs` 33 passed；`npm.cmd test` 其余全过。
+
+- **CI 三平台通过（1.9.20，run 49833483664，三平台全成功）**：① D17 测试原来写死 Windows 的 `Scripts\yt-dlp.exe`，Linux/macOS 上新候选函数按 `bin/yt-dlp` 找，改成按 `process.platform` 造目录与文件名（Windows=`Scripts/yt-dlp.exe`，其他=`bin/yt-dlp`）；② 本机 `pdfjs-bundle.b64` 是旧版（未排序目录枚举）生成的 3,423,660 B，CI 无此文件会现场生成 3,425,812 B，导致 README 事实块不一致——跑 `node tools/build-pdfjs-bundle.mjs` 按排序重新生成后 `pdfjs.pack` 3,425,812 B 与 CI 一致；③ 发版命令：`node tools/release-github.mjs`（需临时 USERPROFILE 指向含 `.dsh/.dsh-github-connect/auth.json` 的目录，token 在 `~/.git-credentials`；`git -c credential.helper=store push origin main` 可推 main）；④ CI 门禁在 `release-github.mjs` 里，失败会拒绝发版（`--skip-ci` 才能绕过）。
