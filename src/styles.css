@@ -16,6 +16,7 @@
    声明在 body 上则既能继承 html 上的运行时变量，也能读到 body 上的默认值。
    ════════════════════════════════════════════════ */
 body {
+  --vns-side: 35%;
   /* 间距 —— 映射 Obsidian 原生 --size-4-*，跟随「界面密度」设置 */
   --vns-space-1: var(--size-4-1, 4px);
   --vns-space-2: var(--size-4-2, 8px);
@@ -401,7 +402,7 @@ body {
 }
 .vns-root .vns-ctl-parts:focus-visible { outline: 2px solid rgba(255,255,255,0.75); outline-offset: 2px; }
 .vns-root .vns-ctl-timestamp { display: none; }
-.vns-root .vns-player:fullscreen .vns-ctl-timestamp { display: inline-flex; }
+
 .vns-root .vns-ctl-parts[hidden] { display: none; }
 /* 字幕开关：挂了字幕轨时文字变成「字幕 ✓」 */
 .vns-root .vns-ctl-sub { font-size: 11px; padding: 2px 6px; border: 1px solid rgba(255,255,255,0.26); }
@@ -791,6 +792,12 @@ body {
   text-align: left;
 }
 .vns-ts-time:hover { text-decoration: underline; }
+.vns-ts-list[data-vns-kind="transcript"] .vns-ts-text,
+.vns-ts-list[data-vns-kind="transcript"] .vns-ts-text mark {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
 .vns-ts-text {
   color: var(--text-muted);
   font-size: var(--vns-fs-smaller);
@@ -3053,3 +3060,35 @@ select.vns-model-select option { text-align: center; }
 }
 .vns-timestamp-dialog h3 { margin-top: 0; }
 .vns-setting-note.is-error { color: var(--text-error); }
+
+/* 逐字稿与播放器共用全屏容器。 */
+.vns-root { container-type: inline-size; }
+.vns-root.vns-side-open:not(.vns-reader) > :is(.vns-toolbar,.vns-stage-wrap,.vns-actionbar,.vns-summary,.vns-player-status) {
+  margin-right: var(--vns-side);
+}
+.vns-transcript {
+  position: absolute; inset: 0 0 0 auto; width: var(--vns-side);
+  display: flex; flex-direction: column; background: var(--background-primary);
+  border-left: 1px solid var(--background-modifier-border); z-index: 5;
+}
+.vns-transcript[hidden], .vns-reader .vns-transcript, .vns-transcript button[hidden] { display: none; }
+.vns-grip { position: absolute; inset: 0 auto 0 -4px; width: 8px; cursor: col-resize; touch-action: none; z-index: 1; }
+.vns-grip:hover, .vns-grip:focus-visible { background: var(--interactive-accent); opacity: .45; }
+.vns-transcript-bar { display: flex; align-items: center; gap: 5px; padding: 10px 12px; font-size: var(--font-ui-small); }
+.vns-transcript-bar strong { margin-right: auto; white-space: nowrap; }
+.vns-transcript-bar + .vns-transcript-bar { padding-top: 0; border-bottom: 1px solid var(--background-modifier-border); }
+.vns-transcript-bar input { flex: 1; min-width: 0; }
+.vns-transcript-scroll { flex: 1; min-height: 0; position: relative; overflow-y: auto; overscroll-behavior: contain; padding: 12px; line-height: 1.65; }
+.vns-transcript-scroll .vns-ts-row { cursor: pointer; padding: 8px 6px; }
+.vns-transcript-scroll .vns-ts-text { font-size: var(--font-ui-medium); overflow-wrap: anywhere; }
+.vns-transcript-scroll mark { background: var(--text-highlight-bg); color: inherit; }
+.vns-transcript-scroll mark.is-hit { background: var(--interactive-accent); color: var(--text-on-accent); }
+.vns-root .vns-ctl-transcript[aria-pressed="true"] { background: rgba(255,255,255,.22); }
+.vns-root:fullscreen { padding: 0; background: black; }
+.vns-root:fullscreen > :is(.vns-toolbar,.vns-actionbar,.vns-summary,.vns-player-status) { display: none; }
+.vns-root:fullscreen .vns-stage-wrap, .vns-root:fullscreen .vns-stage { height: 100%; }
+.vns-root:fullscreen .vns-ctl-timestamp { display: inline-flex; }
+@container (max-width: 680px) {
+  .vns-root.vns-side-open:not(.vns-reader) > :is(.vns-toolbar,.vns-stage-wrap,.vns-actionbar,.vns-summary,.vns-player-status) { margin-right: 0; }
+  .vns-transcript { width: min(100%, max(280px, var(--vns-side))); box-shadow: var(--shadow-s); }
+}

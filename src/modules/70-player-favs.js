@@ -116,6 +116,7 @@ class VideoPlayerView extends ItemView {
     // 状态行：工具类操作（提取、加载、生成）的结果在这里说清楚，
     // 需要人注意的再另发 Notice。只在有内容时占高度。
     this.statusEl = root.createDiv({ cls: "vns-player-status is-empty", attr: { role: "status", "aria-busy": "false" } });
+    this.createTranscriptPanel(root);
     // 底部时间状态栏已移除（用户不需要时间显示）
   }
 
@@ -150,13 +151,145 @@ class VideoPlayerView extends ItemView {
     this.syncSubtitleTrack().catch(() => {});
   }
 
-  /** 读取笔记并解析出「概要 / 要点」两段 */
+  createTranscriptPanel(root) {
+    const panel = this.transcriptPanel = root.createEl("aside", { cls: "vns-transcript", attr: { "aria-label": "逐字稿" } });
+    const grip = panel.createDiv({ cls: "vns-grip", attr: { role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "调整逐字稿宽度" } });
+    const resize = (value) => {
+      this.transcriptWidth = Math.min(60, Math.max(24, value));
+      root.style.setProperty("--vns-side", this.transcriptWidth + "%");
+      grip.setAttribute("aria-valuenow", String(Math.round(this.transcriptWidth)));
+    };
+    const saveWidth = () => {
+      this.plugin.settings.transcriptWidth = this.transcriptWidth;
+      this.plugin.saveSettings();
+    };
+    resize(Number(this.plugin.settings.transcriptWidth) || 35);
+    grip.onpointerdown = (e) => {
+      if (e.button === 0) grip.setPointerCapture(e.pointerId);
+    };
+    grip.onpointermove = (e) => {
+      if (!grip.hasPointerCapture(e.pointerId)) return;
+      const rect = root.getBoundingClientRect();
+      resize(100 * (rect.right - e.clientX) / rect.width);
+    };
+    grip.onlostpointercapture = saveWidth;
+    grip.onkeydown = (e) => {
+      if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      resize(this.transcriptWidth + (e.key === "ArrowLeft" ? 2 : -2));
+      saveWidth();
+    };
+    const head = panel.createDiv({ cls: "vns-transcript-bar" });
+    head.createEl("strong", { text: "逐字稿" });
+    this.resumeBtn = head.createEl("button", { text: "回到当前句" });
+    this.resumeBtn.onclick = () => this.resumeTranscript();
+    const icon = (host, name, label, click) => {
+      const btn = host.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+      setIcon(btn, name);
+      btn.onclick = click;
+    };
+    icon(head, "x", "收起逐字稿", () => this.toggleTranscript(false));
+    const bar = panel.createDiv({ cls: "vns-transcript-bar" });
+    const input = this.transcriptSearch = bar.createEl("input", { attr: { type: "search", placeholder: "搜索字幕", "aria-label": "搜索字幕" } });
+    this.matchCount = bar.createSpan({ attr: { "aria-live": "polite" } });
+    icon(bar, "chevron-up", "上一个匹配", () => this.moveMatch(-1));
+    icon(bar, "chevron-down", "下一个匹配", () => this.moveMatch(1));
+    input.oninput = () => this.searchTranscript();
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        this.moveMatch(e.shiftKey ? -1 : 1);
+      }
+    };
+    const box = this.transcriptBox = panel.createDiv({ cls: "vns-transcript-scroll", attr: { tabindex: "0" } });
+    const pause = () => { this.followPaused = true; this.resumeBtn.hidden = false; };
+    box.onwheel = pause;
+    box.ontouchmove = pause;
+    box.onpointerdown = (e) => { if (e.target === box) pause(); };
+    box.onkeydown = (e) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) pause();
+    };
+    this.toggleTranscript(!!this.plugin.settings.transcriptOpen, false);
+  }
+
+  toggleTranscript(open, persist = true) {
+    this.transcriptPanel.hidden = !open;
+    this.contentEl.toggleClass("vns-side-open", open);
+    this.transcriptBtn?.setAttribute("aria-pressed", String(open));
+    if (persist) {
+      this.plugin.settings.transcriptOpen = open;
+      this.plugin.saveSettings();
+    }
+    this.placeTranscript();
+  }
+
+  placeTranscript() {
+    const open = !this.transcriptPanel.hidden;
+    if (this.transcriptList) {
+      this.transcriptHeading.hidden = open;
+      (open ? this.transcriptBox : this.summaryPanel).appendChild(this.transcriptList);
+    }
+    this.transcriptSearch.value = "";
+    this.searchTranscript();
+  }
+
+  resumeTranscript() {
+    this.followPaused = false;
+    this.resumeBtn.hidden = true;
+    this._tsHighlighted?.removeClass("is-current");
+    this._tsHighlighted = null;
+    this.followTranscript(this.currentTime());
+    if (!this._tsHighlighted) this.transcriptBox.scrollTop = 0;
+  }
+
+  searchTranscript() {
+    const query = this.transcriptSearch.value.trim();
+    this.matches = [];
+    this.matchCount.setText("");
+    for (const span of this.transcriptList?.querySelectorAll(".vns-ts-text") || []) {
+      const text = span.textContent;
+      if (span.childElementCount) span.setText(text);
+      if (!query) continue;
+      const parts = text.split(new RegExp("(" + query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi"));
+      if (parts.length === 1) continue;
+      span.empty();
+      parts.forEach((part, i) => {
+        if (i % 2) this.matches.push(span.createEl("mark", { text: part }));
+        else span.append(part);
+      });
+    }
+    if (!query) { this.resumeTranscript(); return; }
+    this.followPaused = true;
+    this.resumeBtn.hidden = false;
+    this.matchIndex = -1;
+    this.moveMatch(1);
+  }
+
+  moveMatch(step) {
+    const count = this.matches.length;
+    if (!count) { if (this.transcriptSearch.value.trim()) this.matchCount.setText("0/0"); return; }
+    this.followPaused = true;
+    this.resumeBtn.hidden = false;
+    this.matches[this.matchIndex]?.removeClass("is-hit");
+    this.matchIndex = (this.matchIndex + step + count) % count;
+    const hit = this.matches[this.matchIndex];
+    hit.addClass("is-hit");
+    this.matchCount.setText((this.matchIndex + 1) + "/" + count);
+    const box = this.transcriptBox;
+    box.scrollTop += hit.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2;
+  }
+
   async loadSummaryPanel() {
     this.updateNoteBtn();
     if (!this.summaryPanel) return;
     const link = this.link;
     const request = this._summaryRequest = Symbol();
     this.summaryPanel.empty();
+    this.transcriptList = null;
+    this.transcriptBox.empty();
+    this.transcriptBox.scrollTop = 0;
+    this.transcriptBox.createDiv({ cls: "vns-summary-empty", text: "暂无逐字稿，可先获取字幕或生成笔记。" });
+    this.placeTranscript();
     this._tsHighlighted = null;
     if (!link) {
       this.summaryPanel.createDiv({ cls: "vns-summary-empty", text: "播放视频后，这里显示概要和时间戳" });
@@ -223,9 +356,32 @@ class VideoPlayerView extends ItemView {
     const drawRows = (titleText, rowsIn, kind) => {
       const rows2 = rowsIn || [];
       if (!rows2.length) return;
-      this.summaryPanel.createDiv({ cls: "vns-summary-title vns-summary-title-gap", text: titleText });
+      const heading = this.summaryPanel.createDiv({ cls: "vns-summary-title vns-summary-title-gap", text: titleText });
       const list = this.summaryPanel.createDiv({ cls: "vns-ts-list" });
       if (kind) list.dataset.vnsKind = kind;
+      if (kind === "transcript") {
+        this.transcriptBox.empty();
+        this.transcriptList = list;
+        this.transcriptHeading = heading;
+        list.addEventListener("copy", (event) => {
+          const selection = list.ownerDocument.getSelection();
+          if (!event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
+          const range = selection.getRangeAt(0);
+          if (!list.contains(range.commonAncestorContainer)) return;
+          // 按行截取选区，保留首尾的部分文字，跳过时间按钮。
+          const lines = [];
+          for (const span of list.querySelectorAll(".vns-ts-text")) {
+            if (!range.intersectsNode(span)) continue;
+            const part = range.cloneRange();
+            if (!span.contains(range.startContainer)) part.setStart(span, 0);
+            if (!span.contains(range.endContainer)) part.setEnd(span, span.childNodes.length);
+            if (!part.collapsed) lines.push(part.toString());
+          }
+          if (!lines.length) return;
+          event.clipboardData.setData("text/plain", lines.join("\n"));
+          event.preventDefault();
+        });
+      }
       for (const [t, text2] of rows2) {
         const row = list.createDiv({ cls: "vns-ts-row" });
         row.dataset.vnsStart = String(t);   // 供播放时跟随高亮
@@ -233,12 +389,16 @@ class VideoPlayerView extends ItemView {
         stamp.setAttribute("aria-label", `跳到 ${fmtTime(t)} ${String(text2).slice(0, 40)}`);
         row.setAttribute("role", "button");
         row.tabIndex = 0;
+        row.onclick = (ev) => {
+          if (!stamp.contains(ev.target) && row.ownerDocument.getSelection()?.isCollapsed !== false) stamp.click();
+        };
         row.addEventListener("keydown", (ev) => {
           if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); stamp.click(); }
         });
         stamp.addEventListener("click", (ev) => {
           ev.preventDefault();
           this.seek(t);
+          if (kind === "transcript") this.resumeTranscript();
           if (this.videoEl) this.videoEl.play().catch(() => {});
         });
         row.createSpan({ cls: "vns-ts-text", text: String(text2) });
@@ -247,36 +407,36 @@ class VideoPlayerView extends ItemView {
     // 带时间戳的内容统一放播放器下方：章节大纲 + 逐字稿，正文不再重复
     drawRows("章节", data.outline, "outline");
     drawRows("时间戳", data.transcript, "transcript");
+    this.placeTranscript();
   }
 
   /** 播放到哪一句就把那一行点亮（逐字稿跟随），只在换行时动 DOM */
   followTranscript(sec) {
-    if (!this.summaryPanel) return;
-    const lists = this.summaryPanel.querySelectorAll('.vns-ts-list[data-vns-kind="transcript"]');
-    if (!lists.length) return;
-    for (const list of lists) {
-      const rows = list.querySelectorAll(".vns-ts-row[data-vns-start]");
-      if (!rows.length) continue;
-      let idx = -1;
-      for (let i = 0; i < rows.length; i += 1) {
-        const start = Number(rows[i].dataset.vnsStart);
-        if (!isFinite(start)) continue;
-        if (start <= sec) idx = i; else break;
-      }
-      if (idx < 0) return;
-      if (this._tsHighlighted === rows[idx]) return;
-      if (this._tsHighlighted) this._tsHighlighted.removeClass("is-current");
-      rows[idx].addClass("is-current");
-      this._tsHighlighted = rows[idx];
-      // 只有滚出可视区才滚，避免用户手动翻看时被抢走
-      // .vns-ts-list 没有 overflow，真正的滚动容器是 .vns-summary
-      const box = this.summaryPanel;
-      const top = rows[idx].offsetTop;
-      const h = rows[idx].offsetHeight;
-      if (top < box.scrollTop || top + h > box.scrollTop + box.clientHeight) {
-        box.scrollTop = Math.max(0, top - box.clientHeight / 2 + h / 2);
-      }
+    const rows = this.transcriptList?.children;
+    if (!rows?.length) return;
+    let lo = 0;
+    let hi = rows.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (Number(rows[mid].dataset.vnsStart) <= sec) lo = mid + 1;
+      else hi = mid;
+    }
+    const row = rows[lo - 1] || null;
+    if (this._tsHighlighted === row) return;
+    this._tsHighlighted?.removeClass("is-current");
+    this._tsHighlighted = row;
+    row?.addClass("is-current");
+    const selection = row?.ownerDocument.getSelection();
+    if (this.followPaused || (selection && !selection.isCollapsed && this.transcriptList.contains(selection.anchorNode))) return;
+    const box = this.transcriptPanel.hidden ? this.summaryPanel : this.transcriptBox;
+    if (!row) {
+      box.scrollTop = 0;
       return;
+    }
+    const top = row.offsetTop;
+    const height = row.offsetHeight;
+    if (top < box.scrollTop || top + height > box.scrollTop + box.clientHeight) {
+      box.scrollTop = Math.max(0, top - (box.clientHeight - height) / 2);
     }
   }
 
@@ -2197,6 +2357,10 @@ class VideoPlayerView extends ItemView {
     if (this.link && ["bilibili", "youtube"].includes(this.link.kind)) {
       this.subBtn = mkBtn(row, "vns-ctl-sub", "字幕", "显示 / 隐藏字幕（没有就先抓一次）", () => this.toggleSubtitles());
     }
+    this.transcriptBtn = mkBtn(row, "vns-ctl-transcript", "", "展开或收起逐字稿", () => this.toggleTranscript(this.transcriptPanel.hidden));
+    setCtlIcon(this.transcriptBtn, "list-video");
+    this.transcriptBtn.setAttribute("aria-label", "逐字稿");
+    this.transcriptBtn.setAttribute("aria-pressed", String(!this.transcriptPanel.hidden));
     // 附加按钮（如抖音「原页」）
     if (opts.extraButtons && opts.extraButtons.length) {
       for (const eb of opts.extraButtons) {
@@ -2211,7 +2375,7 @@ class VideoPlayerView extends ItemView {
     this.volSlider = this.makeVolTrack(volWrap, (pct) => this.setVolume(pct / 100));
     this.syncVolTrack(this.volSlider, 1);
     // 全屏
-    this.fsBtn = mkBtn(row, "vns-ctl-fs", "", "全屏", () => this.toggleFullscreen(wrap));
+    this.fsBtn = mkBtn(row, "vns-ctl-fs", "", "全屏", () => this.toggleFullscreen());
     setCtlIcon(this.fsBtn, "maximize");
 
     // ---- 交互 ----
@@ -2340,7 +2504,7 @@ class VideoPlayerView extends ItemView {
       else if (action === "volumeUp") this.setVolume(this.volumeNow() + 0.05);
       else if (action === "volumeDown") this.setVolume(this.volumeNow() - 0.05);
       else if (action === "mute") this.toggleMute();
-      else if (action === "fullscreen") this.toggleFullscreen(wrap);
+      else if (action === "fullscreen") this.toggleFullscreen();
     };
     const keys = createPlayerKeys({
       actionOf: (code) => playerShortcutAction(code, this.plugin.settings),
@@ -2422,6 +2586,7 @@ class VideoPlayerView extends ItemView {
         return;
       }
       await this.syncSubtitleTrack();
+      if (this.link === link) await this.loadSummaryPanel();
       if (this.link === link && this.videoEl === videoEl) this.setStatus("字幕已挂载");
       return;
     }
@@ -2602,9 +2767,10 @@ class VideoPlayerView extends ItemView {
     this.plugin.saveProgress(this.link, this.videoEl.currentTime, this.videoEl.duration);
   }
 
-  toggleFullscreen(el) {
-    const target = el || this.stage;
-    if (document.fullscreenElement) document.exitFullscreen();
+  toggleFullscreen() {
+    const target = this.contentEl;
+    const doc = target.ownerDocument;
+    if (doc.fullscreenElement) doc.exitFullscreen();
     else target.requestFullscreen && target.requestFullscreen();
   }
 
