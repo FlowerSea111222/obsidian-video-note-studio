@@ -215,7 +215,7 @@ let runProcessImpl = async () => "ok";
 const runProcessLog = [];
 const requestUrlTimeout = (o) => Promise.resolve(requestUrlImpl(o));
 const swallow = () => {};
-const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestUrlTimeout", "swallow", "require", "nodeFs", "nodePath", "nodeOs", `class T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
+const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestUrlTimeout", "swallow", "require", "nodeFs", "nodePath", "nodeOs", `${sliceFn("ytDlpPythonCandidates")}\nclass T {\n  constructor(){ this.settings = { asrModel: "small", modelDir: "" }; }\n${voiceBlock}\n}\nreturn T;`)(
   VOICE_MODEL_HINT,
   (o) => requestUrlImpl(o),
   (...a) => { runProcessLog.push(a); return runProcessImpl(...a); },
@@ -1513,7 +1513,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && !/this\.transcriptSearch\.value = "";\n\s+this\.searchTranscript\(\);/.test(src)
       && /if \(this\.transcriptSearch\) this\.transcriptSearch\.value = ""; \/\/ 换视频\/重载/.test(src)
       && /this\.matches = \[\];\n\s+this\.matchCount\?\.setText\(""\);/.test(src)
-      && /transcriptRowAt\(list\.map\(\(r\) => r\.dataset\.vnsStart\), sec\)/.test(src)
+      && /transcriptRowAt\(this\._tsStarts, sec\)/.test(src)
       && /this\._tsHighlighted === row\) return;/.test(src)
       && /row\?\.addClass\("is-current"\)/.test(src)
       && /if \(e\.target\?\.closest\?\.\("\.vns-ts-row"\)\) return;\n\s+if \(\["ArrowUp", "ArrowDown"/.test(src)
@@ -1525,6 +1525,31 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /this\.stage\?\.ownerDocument\.fullscreenElement/.test(src)
       && I46.transcriptRowAt(["0", "5", "12"], 5) === 1
       && Array.isArray(I46.transcriptSearchParts("A a", "a")));
+  }
+
+  /* ---------------- R47 Windows/macOS 平台路径 + 逐字稿性能（1.9.20） ---------------- */
+  {
+    const { internals: I47 } = require("./harness.cjs").loadPlugin();
+    const ytWin = I47.ytDlpPythonCandidates("C:\\Users\\me\\Python312\\python.exe", true, "");
+    const ytMac = I47.ytDlpPythonCandidates("/opt/homebrew/bin/python3", false, "/Users/me");
+    const ytVenv = I47.ytDlpPythonCandidates("/Users/me/venv/bin/python3", false, "/Users/me/");
+    ok("[契约·结构] R47 平台路径：yt-dlp 按平台找 Scripts 或 bin/Homebrew；环境体检含 ffmpeg；逐字稿搜索防抖 + 跟随缓存",
+      ytWin.includes("C:\\Users\\me\\Python312\\yt-dlp.exe")
+      && ytWin.includes("C:\\Users\\me\\Python312\\Scripts\\yt-dlp.exe")
+      && ytMac.includes("/opt/homebrew/bin/yt-dlp")
+      && ytMac.includes("/Users/me/.local/bin/yt-dlp")
+      && ytVenv.includes("/Users/me/venv/bin/yt-dlp")
+      && /ytDlpPythonCandidates\(this\.asrVenv\(\)\.bin, win, home\)/.test(src)
+      && /\/Library\/Frameworks\/Python\.framework\/Versions\/Current\/bin\/python3/.test(srcAll)
+      && /for \(const dir of \["\/opt\/homebrew\/bin", "\/usr\/local\/bin"\]\) \{/.test(srcAll)
+      && /push\("ffmpeg", "ffmpeg（抽帧 \/ 转码）", ffOk, ffDetail/.test(src)
+      && /runProcess\("ffmpeg", \["-version"\], undefined, 10000\)/.test(src)
+      && /scheduleTranscriptSearch\(\) \{/.test(src)
+      && /this\._tsSearchTimer = setTimeout\(\(\) => \{/.test(src)
+      && /input\.oninput = \(\) => this\.scheduleTranscriptSearch\(\)/.test(src)
+      && /this\._tsStarts = rows2\.map\(\(r\) => String\(r\[0\]\)\)/.test(src)
+      && /this\._tsSpans = Array\.from\(list\.querySelectorAll\("\.vns-ts-text"\)\)/.test(src)
+      && /for \(const span of this\._tsSpans \|\| this\.transcriptList\?\.querySelectorAll/.test(src));
   }
   /* ---------------- 断言分类守卫 ---------------- */
   {

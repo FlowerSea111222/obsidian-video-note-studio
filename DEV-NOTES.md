@@ -1291,3 +1291,15 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - 纯函数抽到 `src/modules/11-utils-small.js` 并在 `src/main.js` `__internals` 导出：`transcriptSearchParts(text, query)`（元字符转义、忽略大小写切段）、`transcriptRowAt(starts, sec)`（二分找最后 start<=sec）。
 - 测试：契约 R46 合并为一条（纯源码字符串断言预算封顶 160，新增纯字符串断言会超）；行为测试新增两条（`transcriptSearchParts`、`transcriptRowAt`）。最终：契约 345、行为 148、冒烟 33、联网 16、抽帧 7、代理 20、设置页 21。
 - 坑：PowerShell 的 `npm.ps1` 被 ExecutionPolicy 拦，要跑 `npm.cmd test`；`Start-Process` 重启 Obsidian 后 CDP 头页标题可能是 `Obsidian` 主窗或设置窗，`_test/cdp.cjs` 按标题正则选 target。
+
+
+## 47. Windows / macOS 平台路径修正 + 逐字稿跟随与搜索性能（1.9.20）
+
+- **Python 候选（src/asr.js `pythonCandidates()`）**：macOS 上 Homebrew 的 python 可能只装成 `python3.12` 而没有 `python3` 软链（或者 `/usr/local` 旧 Intel 路径），python.org 安装器则在 `Frameworks/Versions/<v >/bin`。现在 macOS 扫描两个 bin 目录里 `/^python3(\.\d+)?$/` 的文件名，并补 `Versions/Current` 与 3.13→3.10；`testBridge` 的首条报错按平台给例子（win32 `python.exe`，其他 `python3`）。
+- **yt-dlp 候选（src/modules/11-utils-small.js `ytDlpPythonCandidates(pyPath, win, home)` → src/main.js `ytDlpCmd()`）**：旧实现写死 Windows 的 `Scripts\\yt-dlp.exe`，macOS 依赖被装在 venv 的 `bin/yt-dlp` 或 Homebrew 里会找不到。现在按平台推：Windows 保留三处；macOS/Linux 同目录 `yt-dlp`（venv）、`bin/yt-dlp`、`../bin/yt-dlp`，再加 `/opt/homebrew/bin`、`/usr/local/bin`、`~/.local/bin`。裸名字不推固定盘符。
+- **环境体检加 ffmpeg（src/main.js `collectEnvStatus()`）**：可选项，`runProcess("ffmpeg", ["-version"], undefined, 10000)` 判 `/^ffmpeg version/i`，缺时按平台提示安装命令；`10-utils.js` 渲染时没 action 就不画按钮，所以不需要额外处理。
+- **逐字稿跟随缓存 + 搜索防抖（src/modules/70-player-favs.js）**：`drawRows` 建完 transcript 行后缓存 `_tsStarts`（时间戳字符串数组）与 `_tsSpans`（文本节点数组），`followTranscript` 直接用 `transcriptRowAt(this._tsStarts, sec)`；搜索输入 `scheduleTranscriptSearch()` 150ms 防抖，Enter 先 `flushTranscriptSearch()` 再 `moveMatch`；`loadSummaryPanel` 清掉缓存与计时器。`_tsStarts` 是字符串数组，`transcriptRowAt` 内部 `Number()` 比较，与 PR 的函数签名保持兼容。
+- **测试**：`tests/run.cjs` R46 正则改 `transcriptRowAt(this._tsStarts, sec)`；新增 R47 契约（执行 `ytDlpPythonCandidates` 校验 win/mac/venv 路径 + 源码接线）；`tests/behavior.cjs` 新增 `ytDlpPythonCandidates` 行为测试；`tests/run.cjs` T 构造注入 `sliceFn("ytDlpPythonCandidates")
+` 让 D17/D18 在测试类里可见。
+- **坑**：`tests/harness.cjs` 加载的是构建产物 `main.js`，改源码后先 `node build.mjs` 再跑测试（否则 `__internals` 里没有新导出）；本机 `node` 实测 v24 但 CI 固定 22，两者 `fs.readdirSync` 行为一致；`session.proxy` 环境变量会让测试的网络部分走代理，失败先看它。
+- 验证：`node tests/run.cjs` 346 passed / 0 failed，`tests/behavior.cjs` 149 passed / 0 failed，`tests/smoke.cjs` 33 passed；`npm.cmd test` 其余全过。

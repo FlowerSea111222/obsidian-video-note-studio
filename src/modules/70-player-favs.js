@@ -197,11 +197,12 @@ class VideoPlayerView extends ItemView {
     this.matchCount = bar.createSpan({ attr: { "aria-live": "polite" } });
     icon(bar, "chevron-up", "上一个匹配", () => this.moveMatch(-1));
     icon(bar, "chevron-down", "下一个匹配", () => this.moveMatch(1));
-    input.oninput = () => this.searchTranscript();
+    input.oninput = () => this.scheduleTranscriptSearch();
     input.onkeydown = (e) => {
       if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
-        this.moveMatch(e.shiftKey ? -1 : 1);
+        // 防抖还没跑就先搜一次（会跳到第一个匹配），再决定是否前进
+        if (!this.flushTranscriptSearch()) this.moveMatch(e.shiftKey ? -1 : 1);
       }
     };
     const box = this.transcriptBox = panel.createDiv({ cls: "vns-transcript-scroll", attr: { tabindex: "0" } });
@@ -251,11 +252,29 @@ class VideoPlayerView extends ItemView {
     if (!this._tsHighlighted) this.transcriptBox.scrollTop = 0;
   }
 
+  /** 输入防抖：连续打字只搜一次（每敲一下全量重建高亮在长逐字稿上会卡） */
+  scheduleTranscriptSearch() {
+    if (this._tsSearchTimer) clearTimeout(this._tsSearchTimer);
+    this._tsSearchTimer = setTimeout(() => {
+      this._tsSearchTimer = null;
+      this.searchTranscript();
+    }, 150);
+  }
+
+  /** 把还在排队的防抖搜索立刻执行；返回是否执行了 */
+  flushTranscriptSearch() {
+    if (!this._tsSearchTimer) return false;
+    clearTimeout(this._tsSearchTimer);
+    this._tsSearchTimer = null;
+    this.searchTranscript();
+    return true;
+  }
+
   searchTranscript() {
     const query = this.transcriptSearch.value.trim();
     this.matches = [];
     this.matchCount.setText("");
-    for (const span of this.transcriptList?.querySelectorAll(".vns-ts-text") || []) {
+    for (const span of this._tsSpans || this.transcriptList?.querySelectorAll(".vns-ts-text") || []) {
       const text = span.textContent;
       if (span.childElementCount) span.setText(text);
       if (!query) continue;
@@ -293,8 +312,11 @@ class VideoPlayerView extends ItemView {
     if (!this.summaryPanel) return;
     const link = this.link;
     const request = this._summaryRequest = Symbol();
+    if (this._tsSearchTimer) { clearTimeout(this._tsSearchTimer); this._tsSearchTimer = null; }
     this.summaryPanel.empty();
     this.transcriptList = null;
+    this._tsStarts = null;
+    this._tsSpans = null;
     this.matches = [];
     this.matchCount?.setText("");
     if (this.transcriptSearch) this.transcriptSearch.value = ""; // 换视频/重载：搜索框和高亮归零
@@ -415,6 +437,11 @@ class VideoPlayerView extends ItemView {
         });
         row.createSpan({ cls: "vns-ts-text", text: String(text2) });
       }
+      if (kind === "transcript") {
+        // 播放跟随每 500ms 跑一次：时间戳和文本节点在这缓存，避免每次 Array.from + map 全表扫描
+        this._tsStarts = rows2.map((r) => String(r[0]));
+        this._tsSpans = Array.from(list.querySelectorAll(".vns-ts-text"));
+      }
     };
     // 带时间戳的内容统一放播放器下方：章节大纲 + 逐字稿，正文不再重复
     drawRows("章节", data.outline, "outline");
@@ -426,9 +453,8 @@ class VideoPlayerView extends ItemView {
   followTranscript(sec) {
     const rows = this.transcriptList?.children;
     if (!rows?.length) return;
-    const list = Array.from(rows);
-    const idx = transcriptRowAt(list.map((r) => r.dataset.vnsStart), sec);
-    const row = idx >= 0 ? list[idx] : null;
+    const idx = transcriptRowAt(this._tsStarts, sec);
+    const row = idx >= 0 ? rows[idx] : null;
     if (this._tsHighlighted === row) return;
     this._tsHighlighted?.removeClass("is-current");
     this._tsHighlighted = row;

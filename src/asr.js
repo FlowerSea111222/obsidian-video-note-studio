@@ -149,7 +149,22 @@ module.exports = function build(h) {
   pythonCandidates() {
     const custom = String(this.settings.pythonPath || "").trim();
     const list = [custom === "python" ? "" : custom, "python3"];
-    if (process.platform === "darwin") list.push("/opt/homebrew/bin/python3", "/usr/local/bin/python3");
+    if (process.platform === "darwin") {
+      // macOS：Homebrew 可能只装了带版本号的 python3.12 / python3.13 而没有 python3 软链；
+      // python.org 安装器则在 Frameworks 目录里（Current 优先，再试常见版本号）
+      for (const dir of ["/opt/homebrew/bin", "/usr/local/bin"]) {
+        list.push(dir + "/python3");
+        try {
+          for (const name of nodeFs.readdirSync(dir)) {
+            if (/^python3(\.\d+)?$/.test(name)) list.push(dir + "/" + name);
+          }
+        } catch (e) { /* 目录不存在 */ }
+      }
+      list.push("/Library/Frameworks/Python.framework/Versions/Current/bin/python3");
+      for (const v of ["3.13", "3.12", "3.11", "3.10"]) {
+        list.push("/Library/Frameworks/Python.framework/Versions/" + v + "/bin/python3");
+      }
+    }
     list.push("python", "py");
     try {
       const fs = nodeFs;
@@ -182,7 +197,9 @@ module.exports = function build(h) {
         if (!/ENOENT|not found|不是内部或外部命令/i.test(e.message)) return `${bin} 不可用 → ${e.message}`;
       }
     }
-    return "找不到可用的 Python，请把「Python 路径」填成 python.exe 的完整路径";
+    return process.platform === "win32"
+      ? "找不到可用的 Python，请把「Python 路径」填成 python.exe 的完整路径"
+      : "找不到可用的 Python，请把「Python 路径」填成 python3 的完整路径";
   },
 
   /** 拉起（或复用）常驻 worker；拿不到 Python 就返回 null，调用方退回一次性进程 */

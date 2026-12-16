@@ -3205,15 +3205,12 @@ class VideoNoteStudio extends Plugin {
     const venv = this.asrVenv().bin;
     const installed = nodePath.join(nodePath.dirname(venv), process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
     if (isFile(installed)) return installed;
-    const cands = [];
+    const win = process.platform === "win32";
+    const home = process.env.HOME || process.env.USERPROFILE || "";
+    const cands = ytDlpPythonCandidates(this.asrVenv().bin, win, home);
     for (const py of this.pythonCandidates()) {
-      if (!py || py === "py" || py === "python3" || py === "python") continue;
-      try {
-        const dir = nodePath.dirname(py);
-        cands.push(nodePath.join(dir, "Scripts", "yt-dlp.exe"));
-        cands.push(nodePath.join(dir, "yt-dlp.exe"));
-        cands.push(nodePath.join(dir, "..", "Scripts", "yt-dlp.exe"));
-      } catch (e) { /* ignore */ }
+      if (!py || /^(py|python3?|python3\.\d+)$/.test(py)) continue;
+      for (const c of ytDlpPythonCandidates(py, win, home)) cands.push(c);
     }
     for (const c of cands) {
       try { if (isFile(c)) return nodePath.normalize(c); } catch (e) { /* ignore */ }
@@ -3468,6 +3465,21 @@ class VideoNoteStudio extends Plugin {
       ytDetail = "没找到 yt-dlp：不影响播放，只影响抓 YouTube/B站 音频与无字幕视频";
     }
     push("ytdlp", "yt-dlp（抓字幕 / 音频）", ytOk, ytDetail, { desc: "抓平台字幕 / 音频", action: "installYtDlp" });
+
+    // 4b) ffmpeg：画面笔记抽帧与部分音频转码都靠它（Windows 常没装，macOS 装了 brew 才有）
+    let ffOk = false;
+    let ffDetail = "";
+    try {
+      const out = await runProcess("ffmpeg", ["-version"], undefined, 10000);
+      const v = String(out || "").trim().split(/\r?\n/)[0];
+      ffOk = /^ffmpeg version/i.test(v);
+      ffDetail = ffOk ? v : "没拿到版本号";
+    } catch (e) {
+      ffDetail = "没找到 ffmpeg：画面笔记抽帧、部分素材转码要用（" +
+        (process.platform === "darwin" ? "brew install ffmpeg" : process.platform === "win32" ? "winget install Gyan.FFmpeg" : "apt install ffmpeg") +
+        "）；不影响播放和普通笔记";
+    }
+    push("ffmpeg", "ffmpeg（抽帧 / 转码）", ffOk, ffDetail, { desc: "画面笔记抽帧与素材转码（可选）", optional: true });
 
     // 5) 转录桥接脚本（内嵌，重启会自己释放）
     let bridgeOk = false;
@@ -10598,6 +10610,8 @@ module.exports.__internals = {
   VideoPlayerView,
   // 逐字稿侧栏纯函数（PR #13 审查补充）
   transcriptSearchParts, transcriptRowAt,
+  // 平台路径（Windows/macOS，1.9.20）
+  ytDlpPythonCandidates,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

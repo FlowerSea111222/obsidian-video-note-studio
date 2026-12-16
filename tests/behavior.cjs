@@ -1975,6 +1975,27 @@ it("panelPruneCount：不超过上限不删，超了按 mtime 最旧删到 200",
   assert.strictEqual(f("abc"), 0, "脏数据当成 0");
 });
 
+it("ytDlpPythonCandidates：Windows 找 Scripts\\yt-dlp.exe，macOS/Linux 找 bin 与 Homebrew（1.9.20）", () => {
+  const f = has("ytDlpPythonCandidates");
+  eq(f("C:\\P\\python.exe", true, ""), [
+    "C:\\P\\yt-dlp.exe",
+    "C:\\P\\Scripts\\yt-dlp.exe",
+    "C:\\P\\..\\Scripts\\yt-dlp.exe",
+  ]);
+  const mac = f("/opt/homebrew/bin/python3", false, "/Users/me/");
+  assert.ok(mac.includes("/opt/homebrew/bin/yt-dlp"));
+  assert.ok(mac.includes("/usr/local/bin/yt-dlp"));
+  assert.ok(mac.includes("/Users/me/.local/bin/yt-dlp"));
+  assert.ok(!mac.some((p) => p.includes("Scripts")), "macOS 不该找 Scripts");
+  const venv = f("/Users/me/venv/bin/python3", false, "/Users/me");
+  assert.ok(venv.includes("/Users/me/venv/bin/yt-dlp"), "venv 的 yt-dlp 与解释器同目录");
+  assert.ok(venv.includes("/Users/me/venv/bin/bin/yt-dlp"));
+  // 没路径的裸名字不推目录；Windows 由 pythonCandidates 展开，不猜固定盘符
+  eq(f("python3", true, ""), []);
+  eq(f("", true, ""), []);
+  eq(f("", false, ""), ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp"]);
+});
+
 it("classifyFailure：登录/抓不到/转录/模型四类认得出来，剩下的返回 null", () => {
   const f = has("classifyFailure");
   // 产物在 vm 里跑，跨 realm 的对象不能直接 deepStrictEqual，先拍平成普通对象

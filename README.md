@@ -239,8 +239,8 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.9.19` |
-| 必需分发文件 | 4069 KB（`main.js` 643 KB + `styles.css` 81 KB + `pdfjs.pack` 3.27 MB） |
+| 版本 | `1.9.20` |
+| 必需分发文件 | 4069 KB（`main.js` 645 KB + `styles.css` 81 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.26 MB（另含 `hls.light.min.js`） |
 | 设置项 | 100 个 |
 | 命令面板条目 | 32 条 |
@@ -248,6 +248,14 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.9.20（2026-12-16）Windows / macOS 平台路径修正 + 逐字稿跟随与搜索性能
+
+- **macOS 找不到 Python（转录 / OCR 起不来）**：`pythonCandidates()` 在 macOS 新增扫描 `/opt/homebrew/bin`、`/usr/local/bin` 里的 `python3` 和带版本号的 `python3.12` 之类，再补 python.org 安装器的 `/Library/Frameworks/Python.framework/Versions/{Current,3.13…3.10}/bin/python3`；桥接测试失败的首条提示在非 Windows 上改成让用户填 `python3` 的完整路径
+- **yt-dlp 在 macOS / venv 里找不到**：`ytDlpCmd()` 的候选改走平台规则（新增纯函数 `ytDlpPythonCandidates`）：Windows 仍是 `yt-dlp.exe` / `Scripts\yt-dlp.exe` / `..\Scripts\yt-dlp.exe`；macOS / Linux 用解释器同目录的 `yt-dlp`（venv 的 `bin/`）、`bin/yt-dlp`、`../bin/yt-dlp`，再加 `/opt/homebrew/bin/yt-dlp`、`/usr/local/bin/yt-dlp`、`~/.local/bin/yt-dlp`
+- **环境体检加 ffmpeg**：设置页「环境体检」现在也查 `ffmpeg -version`，缺了给对应平台的安装提示（`brew install ffmpeg` / `winget install Gyan.FFmpeg` / `apt install ffmpeg`，可选，不影响播放和普通笔记）
+- **逐字稿侧栏省掉每 500ms 的全表扫描**：跟随改读缓存的时间戳数组（`_tsStarts` / `_tsSpans`，重画时建一次），`followTranscript` 不再 `Array.from(rows).map(...)`；搜索框输入加 150ms 防抖，回车时先把待执行的搜索跑掉再跳下 / 上一处；长逐字稿上打字不再一敲一卡
+- 测试：契约 **346**，行为 **149**，联网链路 16，冒烟 33，抽帧 7，代理 20，设置页 21，`lint:ui` 0 违规
 
 ### 1.9.19（2026-12-16）合入 PR #13：逐字稿侧栏、搜索跟随、全屏阅读和跨行复制
 

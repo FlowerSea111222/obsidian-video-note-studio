@@ -405,6 +405,34 @@ function transcriptSearchParts(text, query) {
 /**
  * 逐字稿跟随：行按起始秒升序，返回「最后一条 start <= sec」的下标；所有行都在 sec 之后就 -1。
  */
+/**
+ * 由 Python 解释器路径推出 yt-dlp 可能装在哪（pip 的 console script）：
+ *   Windows：<解释器目录>\yt-dlp.exe、<目录>\Scripts\yt-dlp.exe、<目录>\..\Scripts\yt-dlp.exe
+ *   macOS/Linux：<目录>/yt-dlp（venv 的 bin/）、<目录>/bin/yt-dlp、../bin/yt-dlp，
+ *   再补 Homebrew（/opt/homebrew/bin、/usr/local/bin）与 ~/.local/bin（pip --user 的落点）
+ */
+function ytDlpPythonCandidates(pyPath, win, home) {
+  const p = String(pyPath || "");
+  const sep = win ? "\\" : "/";
+  const exe = win ? "yt-dlp.exe" : "yt-dlp";
+  const sub = win ? "Scripts" : "bin";
+  const out = [];
+  if (/[\\/]/.test(p)) {
+    const dir = p.replace(/[\\/][^\\/]*$/, "");
+    if (dir) {
+      out.push(dir + sep + exe);
+      out.push(dir + sep + sub + sep + exe);
+      out.push(dir + sep + ".." + sep + sub + sep + exe);
+    }
+  }
+  if (!win) {
+    out.push("/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp");
+    const h = String(home || "").replace(/[\\/]+$/, "");
+    if (h) out.push(h + "/.local/bin/yt-dlp");
+  }
+  return [...new Set(out)];
+}
+
 function transcriptRowAt(starts, sec) {
   const arr = starts || [];
   let lo = 0;
