@@ -48,4 +48,10 @@ const {
 } = require("./lib/text.js");
 // 笔记自动标签（平台标签 + 模型标签小节的清洗）：纯函数，见 lib/tags.js
 const { platformTag, normalizeTags } = require("./lib/tags.js");
+// 知识库检索（切词 / 切块 / 排序 / 摘要高亮）：纯函数，见 lib/kb.js
+const {
+  KB_INDEX_V, KB_CHUNK_CHARS, KB_TRANSCRIPT_CHARS,
+  kbPlatformLabel, kbShortPath, kbFormatStamp, kbTokens, kbChunkMarkdown,
+  kbChunkTranscript, kbFindMarks, kbSnippet, kbFlattenIndex, kbIndexStats, kbRankChunks,
+} = require("./lib/kb.js");
 /** 往系统临时目录写诊断 JSON（原实现里这段模板重复了 20 多次） */

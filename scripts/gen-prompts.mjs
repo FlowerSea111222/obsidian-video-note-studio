@@ -13,6 +13,7 @@ const MAP = {
   "system-note-light": "SYSTEM_NOTE_LIGHT",
   "system-ask": "SYSTEM_ASK",
   "system-book": "SYSTEM_BOOK",
+  "system-kb": "SYSTEM_KB",
 };
 
 const files = existsSync(DIR) ? readdirSync(DIR).filter((f) => f.endsWith(".md")).sort() : [];

@@ -1555,6 +1555,37 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /this\._tsSpans = Array\.from\(list\.querySelectorAll\("\.vns-ts-text"\)\)/.test(src)
       && /for \(const span of this\._tsSpans \|\| this\.transcriptList\?\.querySelectorAll/.test(src));
   }
+  /* ---------------- R48 知识库：视频笔记 + 逐字稿检索与问答（1.9.21） ---------------- */
+  {
+    const kbCss = readFileSync("src/styles.css");
+    const moreSrc = readFileSync("src/modules/70-more.js");
+    ok("[契约·结构] R48 知识库接线：命令 / 面板 / 增量索引 / 问答 / 跳转 / 样式",
+      /cmd\("kb-open", "常用 · 知识库：搜索与问答"/.test(src)
+      && /cmd\("kb-rebuild", "高级 · 知识库：重建索引"/.test(src)
+      && /cmd: "kb-open"/.test(moreSrc)
+      && /cmd: "kb-rebuild"/.test(moreSrc)
+      && /class VnsKnowledgeModal extends Modal/.test(srcAll)
+      && /kbIsMediaNote\(fm\)/.test(src)
+      && /fm\.source \|\| fm\.douyin_id \|\| fm\.bvid \|\| fm\.platform/.test(src)
+      && /kbChunkMarkdown\(row\.text, \{ maxChars: KB_CHUNK_CHARS \}\)/.test(src)
+      && /kbChunkTranscript\(data\.transcript, \{ maxChars: KB_TRANSCRIPT_CHARS \}\)/.test(src)
+      && /kbIndexPath\(\) \{ return "\.vns\/kb-index\.json"; \}/.test(src)
+      && /if \(!force && prev && prev\.kind === "note" && prev\.sig === sig\) continue;/.test(src)
+      && /if \(!force && sig && prev && prev\.kind === "transcript" && prev\.sig === sig\)/.test(src)
+      && /if \(force \|\| changed \|\| removed \|\| !index\.built\)/.test(src)
+      && /content: SYSTEM_KB/.test(src)
+      && /const answer = await chat\(this\.settings, \[/.test(src)
+      && /tag: "知识库问答"/.test(src)
+      && /async kbAsk\(query, opts\) \{/.test(src)
+      && /if \(hit\.ts != null && hit\.url && \(jump \|\| !hit\.path\)\)/.test(src)
+      && /await view\.load\(hit\.url, Number\(hit\.ts\) \|\| 0\)/.test(src)
+      && /kbAppendToActiveNote\(/.test(srcAll)
+      && /\.vns-kb-modal \{ width: min\(900px, 92vw\)/.test(kbCss));
+    ok("[契约·结构] R48 提示词模板 system-kb.md 存在；检索纯函数在 src/lib/kb.js 并导出给行为测试",
+      fs.existsSync(path.join(ROOT, "prompts/system-kb.md"))
+      && fs.existsSync(path.join(ROOT, "src/lib/kb.js"))
+      && ["kbTokens", "kbChunkMarkdown", "kbChunkTranscript", "kbRankChunks", "kbSnippet", "kbFindMarks", "kbFlattenIndex", "kbIndexStats", "kbPlatformLabel", "kbShortPath", "kbFormatStamp"].every((n) => src.includes(n)));
+  }
   /* ---------------- 断言分类守卫 ---------------- */
   {
     const names = [...src.matchAll(/ok\("([^"]*)"/g)].map((m) => m[1]);

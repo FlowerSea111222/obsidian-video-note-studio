@@ -1305,3 +1305,18 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - 验证：`node tests/run.cjs` 346 passed / 0 failed，`tests/behavior.cjs` 149 passed / 0 failed，`tests/smoke.cjs` 33 passed；`npm.cmd test` 其余全过。
 
 - **CI 三平台通过（1.9.20，run 49833483664，三平台全成功）**：① D17 测试原来写死 Windows 的 `Scripts\yt-dlp.exe`，Linux/macOS 上新候选函数按 `bin/yt-dlp` 找，改成按 `process.platform` 造目录与文件名（Windows=`Scripts/yt-dlp.exe`，其他=`bin/yt-dlp`）；② 本机 `pdfjs-bundle.b64` 是旧版（未排序目录枚举）生成的 3,423,660 B，CI 无此文件会现场生成 3,425,812 B，导致 README 事实块不一致——跑 `node tools/build-pdfjs-bundle.mjs` 按排序重新生成后 `pdfjs.pack` 3,425,812 B 与 CI 一致；③ 发版命令：`node tools/release-github.mjs`（需临时 USERPROFILE 指向含 `.dsh/.dsh-github-connect/auth.json` 的目录，token 在 `~/.git-credentials`；`git -c credential.helper=store push origin main` 可推 main）；④ CI 门禁在 `release-github.mjs` 里，失败会拒绝发版（`--skip-ci` 才能绕过）。
+
+## 48. 知识库：视频笔记 + 逐字稿检索与问答（1.9.21，2026-12-17）
+
+**做什么**：Obsidian 原生搜索搜不到 `.vns` 里的逐字稿（隐藏目录），视频笔记正文又只有压缩后的要点；于是加一层知识库：把「带 source/douyin_id/bvid/platform 的笔记」和 `.vns/panels/*.json` 里的概要 / 逐字稿建索引，支持关键词检索（高亮 + 来源 + 时间点跳转）和让模型只依据片段回答。
+
+- 索引 `.vns/kb-index.json`（`v: KB_INDEX_V`，`docs` 按 `n:<笔记路径>` / `t:<面板文件名>` 分文档）。笔记只收视频类（`kbIsMediaNote`）；普通笔记不进索引——本机 vault 里 2964 篇公考笔记 43MB，别把知识库拖成全库大索引。
+- 增量：笔记用 `stat.mtime:size` 作 sig，面板先 `adapter.stat` 再比对（无 stat 时用 `data.updated:raw.length`），只读改过的；删除的文件从 docs 清掉；`force` 全量。
+- 切块：`kbChunkMarkdown` 去 frontmatter、按 `#` 标题分段（`总标题 / 小节` 路径记 heading）、按空行聚到 ~700 字、超长段在换行 / 句末切；`kbChunkTranscript` 按 ~600 字聚合逐字稿行，保留首行秒数 `ts`。
+- 检索：`kbTokens` 中文按二元字组（单字保留）+ 拉丁数字按词小写；`kbRankChunks` 用 BM25（k1=1.2, b=0.75），标题 / 小节命中加权 +2/+1，全部词命中 ×1.15，原短语出现 ×1.25；`kbSnippet` 以最早命中词为中心截 180 字并返回相对 marks，界面用 DOM 节点画 `<mark>`（不拼 innerHTML）。
+- 问答（`kbAsk`）：`kbSearch` 取前 8 条 → `[n] 标题 · 小节 · 时间 · 路径` + 片段（每段 ≤1600 字，总 ≤14000 字）→ `SYSTEM_KB`（新增 `prompts/system-kb.md`，`scripts/gen-prompts.mjs` MAP 加 `system-kb → SYSTEM_KB`）→ `chat(..., tag:"知识库问答")`，返回 `{query, answer, hits, stats}`。没配模型就明确报错。
+- 界面（`src/modules/78-kb.js` 的 `VnsKnowledgeModal`）：标题 + 索引统计（如 `7 篇视频笔记 · 12 份逐字稿 · 81 个片段`）、输入框（Enter 检索 / Shift+Enter 问模型）、检索 / 问模型 / 重建索引；结果卡显示标题、平台·作者·小节·短路径、`<mark>` 摘要、`打开笔记`、`▶ mm:ss 播放`；回答区渲染 Markdown + 复制 / 插入当前笔记 + 编号来源列表。点 `▶` 走 `kbOpenHit(hit,{jump:true})` → `openPlayer(true)` → `view.load(url, ts)` 用播放器现成的 `startAt` 定位。
+- **坑 1**：`.vns/panels` 里同一视频可能同时存在按 id 命名与按链接命名的两个面板文件（内容一样），不去重会一搜两条一样的结果。解决：面板候选按 `canonicalUrl(url)` 分组，保留块数多 → sig 数字大 → 文件名短的一份，其余从 docs 删掉（不改磁盘文件）。
+- **坑 2**：Obsidian 1.15 弹窗的关闭按钮是 `.modal-header-button`（div），不是 `.modal-close-button`（button）；探针脚本要按这个点关，否则弹窗会越开越多。
+- **坑 3**：`tests/behavior.cjs` 的异步用例必须写在文件中间那个「异步用例统一收尾」IIFE 之前（itAsync 要在它执行前入队）；同步用例可以放文件尾。
+- 实测（2026-12-17，vault）：`kbSyncIndex` 首次 11ms / 7 篇 + 12 份逐字稿 / 81 块；第二次 rebuilt=0（11ms）；搜「上下文压缩」命中长任务架构笔记 9 条带高亮；搜「观察窗口」的逐字稿结果带 `▶ 5:21 / 3:33 / 16:27 / 7:13 / 18:20` 等；`问模型` 8 条片段回答 632 字，含 `[2][5]` 引用与 `[4]（7:13）` 时间点，10s 返回，来源列表 8 条。

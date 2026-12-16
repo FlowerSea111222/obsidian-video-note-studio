@@ -156,6 +156,8 @@ const HABIT_LABELS = {
   "video-index": "生成视频索引",
   "export-anki": "导出 Anki 卡片",
   "ask-video": "就视频向模型提问",
+  "kb-open": "知识库搜索与问答",
+  "kb-rebuild": "重建知识库索引",
   "visual-note": "读画面文字（本地 OCR，不花 token）",
   "subtitle-note": "字幕转写生成笔记",
   "open-failures": "失败清单",

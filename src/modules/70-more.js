@@ -28,6 +28,7 @@ const VNS_MORE_GROUPS = [
   {
     title: "分析当前笔记",
     items: [
+      { label: "知识库：搜索与问答", cmd: "kb-open", primary: true, hint: "搜遍视频笔记与逐字稿；可让模型综合回答并跳到视频时间点" },
       { label: "打时间戳", cmd: "add-timestamp" },
       { label: "截取当前帧", cmd: "capture-frame" },
       { label: "就当前视频提问", cmd: "ask-video" },
@@ -54,6 +55,7 @@ const VNS_MORE_GROUPS = [
   {
     title: "维护与设置",
     items: [
+      { label: "知识库：重建索引", cmd: "kb-rebuild", hint: "批量改过笔记或逐字稿后强制重扫" },
       { label: "检查依赖与环境（缺什么点哪里）", cmd: "check-deps", primary: true, hint: "PDF 引擎 / 转录 / OCR / yt-dlp 一次看全" },
       { label: "失败清单（可重试）", cmd: "open-failures", primary: true },
       { label: "三步开始用", cmd: "vns-onboarding" },
