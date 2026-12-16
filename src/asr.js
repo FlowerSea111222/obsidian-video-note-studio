@@ -332,6 +332,7 @@ module.exports = function build(h) {
       cmd: "transcribe", url: link.url, model: modelArg, beam: 5,
       language: this.settings.asrLanguage || "",
       device: this.settings.asrDevice || "auto",
+      fast: !!this.settings.asrFast && this.settings.asrDevice === "mps",
       prompt: String(this.settings.asrGlossary || "").trim(),
       ytdlp: this.ytDlpCmd(),
     };
@@ -370,6 +371,7 @@ module.exports = function build(h) {
           "--ytdlp", this.ytDlpCmd(),
         );
         bridgeArgs.push("--device", device);
+        if (workerReq.fast && !viaWorker) bridgeArgs.push("--fast");
         const gl = String(this.settings.asrGlossary || "").trim();
         if (gl) bridgeArgs.push("--prompt", gl);
         if (link.mediaUrl) {

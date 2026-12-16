@@ -684,6 +684,10 @@ display() {
         new Setting(fold).setName("Whisper 设备")
           .setDesc("Apple Silicon 可选 Apple Metal，NVIDIA 可选 CUDA。Apple Metal 转录失败时自动回退 CPU")
           .addDropdown((d) => { for (const [v, l] of WHISPER_DEVICES) d.addOption(v, l); d.setValue(String(s.asrDevice || "auto")); d.onChange(async (v) => { s.asrDevice = v; await this.plugin.saveSettings(); }); });
+        new Setting(fold).setName("Metal 高速转录")
+          .setDesc("选择 Apple Metal 后生效。每批处理 4 段，按逐词时间和停顿分句。失败时依次使用普通 Metal 和 CPU。")
+          .addToggle((t) => t.setValue(!!s.asrFast)
+            .onChange(async (v) => { s.asrFast = v; await this.plugin.saveSettings(); }));
         new Setting(fold).setName("语音识别热词／术语表")
           .setDesc("用顿号分隔，提高专名准确率")
           .addTextArea((t) => { t.inputEl.rows = 2; t.inputEl.addClass("vns-prompt-area"); t.setValue(String(s.asrGlossary || "").replace(/\s*\n+\s*/g, "、")); t.onChange(async (v) => { s.asrGlossary = v; await this.plugin.saveSettings(); }); });
