@@ -72,6 +72,10 @@ class VnsKnowledgeModal extends Modal {
     if (!this.scopeEl) return;
     const s = this.stats || {};
     const bits = [`${Number(s.notes) || 0} 篇视频笔记`, `${Number(s.transcripts) || 0} 份逐字稿`, `${Number(s.chunks) || 0} 个片段`];
+    try {
+      if (this.plugin.settings.kbIncludeAll) bits.push("含普通笔记");
+      if (this.plugin.settings.kbSemantic) bits.push("语义：开");
+    } catch (e) { /* ignore */ }
     if (s.built) bits.push("更新于 " + kbFormatStamp(s.built));
     this.scopeEl.setText(bits.join(" · "));
   }
@@ -130,7 +134,11 @@ class VnsKnowledgeModal extends Modal {
       if (res && res.stats) { this.stats = res.stats; this.showStats(); }
       this.results = (res && res.results) || [];
       this.renderResults();
-      this.setStatus(this.results.length ? `找到 ${this.results.length} 条相关片段` : "没有找到相关片段：换个说法，或先「重建索引」");
+      const sem = res && res.semantic;
+      let tail = "";
+      if (sem && sem.ok === false) tail = `（语义检索不可用：${String(sem.error || "").slice(0, 44)}；已用关键词）`;
+      else if (sem && sem.ok) tail = "（关键词 + 语义）";
+      this.setStatus(this.results.length ? `找到 ${this.results.length} 条相关片段${tail}` : `没有找到相关片段：换个说法，或先「重建索引」${tail}`);
     } catch (e) {
       this.setStatus("检索失败：" + ((e && e.message) || e));
     } finally {

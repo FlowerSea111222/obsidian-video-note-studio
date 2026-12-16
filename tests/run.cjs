@@ -1305,8 +1305,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   /* ---------------- R22 入口收敛：2 个侧栏图标 + 分组命令 + 全部功能面板 ---------------- */
   {
     const moreSrc = fs.readFileSync("src/modules/70-more.js", "utf8");
-    ok("[契约·结构] R22 侧栏只剩两个图标（我的收藏 / 播放器）",
-      (src.match(/this\.addRibbonIcon\(/g) || []).length === 2);
+    ok("[契约·结构] R22 侧栏只剩一个工作台图标（贴链接 / 收藏 / 知识库统一入口）",
+      (src.match(/this\.addRibbonIcon\(/g) || []).length === 1
+      && /addRibbonIcon\("layout-grid", "Video Note Studio 工作台", \(\) => this\.openWorkbench\(\)\)/.test(src)
+      && /cmd\("open-workbench", "常用 · 打开工作台/.test(src)
+      && /class VnsWorkbenchModal extends Modal/.test(srcAll));
     ok("[契约·结构] R22 命令按「常用 · / 高级 · / 兼容 ·」分组",
       (src.match(/常用 ·/g) || []).length >= 8
       && (src.match(/兼容 ·/g) || []).length >= 3
@@ -1570,7 +1573,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /kbChunkMarkdown\(row\.text, \{ maxChars: KB_CHUNK_CHARS \}\)/.test(src)
       && /kbChunkTranscript\(data\.transcript, \{ maxChars: KB_TRANSCRIPT_CHARS \}\)/.test(src)
       && /kbIndexPath\(\) \{ return "\.vns\/kb-index\.json"; \}/.test(src)
-      && /if \(!force && prev && prev\.kind === "note" && prev\.sig === sig\) continue;/.test(src)
+      && /if \(!force && prev && prev\.kind === "note" && prev\.sig === sig && \(prev\.media !== false\) === isMedia\) continue;/.test(src)
       && /if \(!force && sig && prev && prev\.kind === "transcript" && prev\.sig === sig\)/.test(src)
       && /if \(force \|\| changed \|\| removed \|\| !index\.built\)/.test(src)
       && /content: SYSTEM_KB/.test(src)
@@ -1585,6 +1588,69 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       fs.existsSync(path.join(ROOT, "prompts/system-kb.md"))
       && fs.existsSync(path.join(ROOT, "src/lib/kb.js"))
       && ["kbTokens", "kbChunkMarkdown", "kbChunkTranscript", "kbRankChunks", "kbSnippet", "kbFindMarks", "kbFlattenIndex", "kbIndexStats", "kbPlatformLabel", "kbShortPath", "kbFormatStamp"].every((n) => src.includes(n)));
+  }
+  /* ---------------- R49 1.9.22：工作台 / 知识库二期 / 批量队列 / 目录监听 / 概念词条 ---------------- */
+  {
+    const queueCss = readFileSync("src/styles.css");
+    const syncSrc = readFileSync("src/modules/60-settings-sync.js");
+    const more49 = readFileSync("src/modules/70-more.js");
+    ok("[契约·结构] R49 1.9.22 接线：唯一工作台图标 / 知识库二期（全库开关 + 向量混合）/ 批量队列（限速+续跑）/ 目录监听 / 概念词条",
+      (src.match(/this\.addRibbonIcon\(/g) || []).length === 1
+      && (srcAll.match(/class VnsQueueModal extends Modal \{/g) || []).length === 1
+      && /class VnsWorkbenchModal extends Modal/.test(srcAll)
+      && /class VnsQueueModal extends Modal/.test(srcAll)
+      && /vns-wb-link/.test(srcAll) && /openFavHub\(\)/.test(srcAll) && /openKb\(\)/.test(srcAll)
+      && /openQueue\(\)/.test(srcAll) && /buildConceptNotes\(\)/.test(srcAll)
+      && /cmd\("open-workbench", "常用 · 打开工作台/.test(src)
+      && /cmd: "open-workbench"/.test(more49)
+      && /\.vns-wb-modal \{ width: min\(640px, 92vw\)/.test(queueCss)
+      && /kbIncludeAll: false/.test(srcAll) && /kbSemantic: false/.test(srcAll) && /kbEmbedModel: ""/.test(srcAll)
+      && /const includeAll = !!this\.settings\.kbIncludeAll;/.test(src)
+      && /media: !!it\.isMedia/.test(src)
+      && /kbEmbedConfig\(\) \{/.test(src) && /\/embeddings/.test(src)
+      && /kbEnsureVectors\(chunks\) \{/.test(src) && /kbSemanticSearch\(query, chunks\) \{/.test(src)
+      && /kbVectorPath\(\) \{ return "\.vns\/kb-vectors\.json"; \}/.test(src)
+      && /kbHybridMerge\(results, sem\.results/.test(src)
+      && /semantic = \{ ok: false, error: msg \}/.test(src)
+      && /kbEnsureVectors/.test(srcAll) && /kbHybridMerge/.test(srcAll)
+      && /toggle\("note", "知识库：包含全部笔记/.test(syncSrc)
+      && /toggle\("note", "知识库：语义检索/.test(syncSrc)
+      && /cmd\("queue-open", "常用 · 批量队列/.test(src) && /cmd: "queue-open"/.test(more49)
+      && /queueStatePath\(\) \{ return "\.vns\/batch-queue\.json"; \}/.test(src)
+      && /collectQueueSources\(opts\) \{/.test(src)
+      && /async queueStart\(items, mode, opts\) \{/.test(src)
+      && /queuePause\(\) \{/.test(src) && /async queueResume\(opts\) \{/.test(src)
+      && /const delayMs = queueDelayMs\(this\.settings\.queueDelaySec\);/.test(src)
+      && /queueDelaySec: 2/.test(srcAll)
+      && /text\("note", "批量队列：每条间隔/.test(syncSrc)
+      && /queueNormalizeState\(/.test(src) && /queueStats\(/.test(src)
+      && /\.vns-q-modal \{ width: min\(760px, 94vw\)/.test(queueCss)
+      && /cmd\("watch-scan", "高级 · 目录监听：立即扫描一次"/.test(src)
+      && /cmd\("watch-toggle", "高级 · 目录监听：开始 \/ 停止"/.test(src)
+      && /cmd: "watch-scan"/.test(more49) && /cmd: "watch-toggle"/.test(more49)
+      && /watchStatePath\(\) \{ return "\.vns\/watch-state\.json"; \}/.test(src)
+      && /async watchScanOnce\(opts\) \{/.test(src)
+      && /const todo = watchPickNew\(entries, files, \{ minSize: 1024 \}\);/.test(src)
+      && /const link = \{ kind: "file", id: t\.path, url: t\.path, title: base, localPath: t\.path \};/.test(src)
+      && /noteSource: "本地转录", titleOverride: base, folder: folderRaw \|\| undefined, dedupe: true/.test(src)
+      && /if \(opts && opts\.titleOverride\) meta\.title = String\(opts\.titleOverride\);/.test(src)
+      && /toggle\("note", "目录监听：启动时自动开始", "watchEnabled"/.test(syncSrc)
+      && /"目录监听：文件夹（本机绝对路径）"/.test(syncSrc)
+      && /setTimeout\(\(\) => \{ try \{ this\.restartWatch\(\); \} catch \(e\) \{ \/\* ignore \*\/ \} \}, 3000\);/.test(src)
+      && /restartWatch\(\) \{/.test(src) && /this\._watchTimer = setInterval\(tick, 15000\);/.test(src)
+      && /cmd\("build-concepts", "高级 · 生成概念词条（知识图谱）"/.test(src)
+      && /cmd: "build-concepts"/.test(more49)
+      && /extractConcepts\(text\)/.test(src)
+      && /conceptNoteMarkdown\(g\.term, g\.entries\)/.test(src)
+      && /conceptIndexMarkdown\(indexRows, \{ notes: notesRead \}\)/.test(src)
+      && /const dir = "_meta\/概念";/.test(src)
+      && /_meta\/概念索引\.md/.test(src));
+    ok("[契约·结构] R49 新增纯函数（语义/概念/队列/监听）集中在 src/lib 并导出给行为测试",
+      ["src/lib/kb.js", "src/lib/concepts.js", "src/lib/queue.js", "src/lib/watch.js"].every((f) => fs.existsSync(path.join(ROOT, f)))
+      && ["kbCosine", "kbSemanticRank", "kbHybridMerge", "kbTextHash", "kbVecEncode", "kbVecDecode",
+          "extractConcepts", "conceptNoteMarkdown", "conceptIndexMarkdown",
+          "queueDelayMs", "queueKey", "queueNormalizeState", "queueStats", "queueResumable", "queueRetryable",
+          "watchMediaName", "watchFileSig", "watchPickNew", "VnsQueueModal"].every((n) => src.includes(n)));
   }
   /* ---------------- 断言分类守卫 ---------------- */
   {

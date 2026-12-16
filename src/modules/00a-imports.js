@@ -53,5 +53,11 @@ const {
   KB_INDEX_V, KB_CHUNK_CHARS, KB_TRANSCRIPT_CHARS,
   kbPlatformLabel, kbShortPath, kbFormatStamp, kbTokens, kbChunkMarkdown,
   kbChunkTranscript, kbFindMarks, kbSnippet, kbFlattenIndex, kbIndexStats, kbRankChunks,
+  kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge,
 } = require("./lib/kb.js");
+// 概念词条 / 知识图谱（1.9.22）：从笔记「关键概念」抽词条并汇总，见 lib/concepts.js
+const { conceptNormKey, conceptSafeName, extractConcepts, conceptNoteMarkdown, conceptIndexMarkdown } = require("./lib/concepts.js");
+// 跨收藏夹统一队列 / 目录监听纯函数（1.9.22），见 lib/queue.js、lib/watch.js
+const { queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable } = require("./lib/queue.js");
+const { WATCH_MEDIA_RE, watchMediaName, watchFileSig, watchPickNew } = require("./lib/watch.js");
 /** 往系统临时目录写诊断 JSON（原实现里这段模板重复了 20 多次） */

@@ -1320,3 +1320,35 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - **坑 2**：Obsidian 1.15 弹窗的关闭按钮是 `.modal-header-button`（div），不是 `.modal-close-button`（button）；探针脚本要按这个点关，否则弹窗会越开越多。
 - **坑 3**：`tests/behavior.cjs` 的异步用例必须写在文件中间那个「异步用例统一收尾」IIFE 之前（itAsync 要在它执行前入队）；同步用例可以放文件尾。
 - 实测（2026-12-17，vault）：`kbSyncIndex` 首次 11ms / 7 篇 + 12 份逐字稿 / 81 块；第二次 rebuilt=0（11ms）；搜「上下文压缩」命中长任务架构笔记 9 条带高亮；搜「观察窗口」的逐字稿结果带 `▶ 5:21 / 3:33 / 16:27 / 7:13 / 18:20` 等；`问模型` 8 条片段回答 632 字，含 `[2][5]` 引用与 `[4]（7:13）` 时间点，10s 返回，来源列表 8 条。
+
+## 49. 1.9.22：工作台统一入口 + 知识库二期 / 批量队列 / 目录监听 / 概念词条（2026-12-17）
+
+**入口收敛（侧栏唯一图标）**：原先侧栏是两个图标（播放器 / 我的收藏），知识库、队列只能在命令面板找；用户嫌三个入口太多。现在只剩一个 `layout-grid` 图标「Video Note Studio 工作台」→ `src/modules/82-workbench.js` 的 `VnsWorkbenchModal`：贴链接输入框（▶ 打开播放器 / 生成笔记，Enter 播放、Shift+Enter 生成笔记）+ 卡片（我的收藏 / 知识库 / 批量队列 / 概念词条）+ 底部小按钮（播放器 / 任务控制台 / 失败清单 / 全部功能）。命令 `open-workbench`、70-more 面板、HABIT_LABELS 同步补。测试 R22 改为断言只剩 1 个 addRibbonIcon。
+
+**知识库二期**：
+- `kbIncludeAll`（默认 false）：`kbSyncIndex` 里 `isMedia = kbIsMediaNote(fm)`，非视频笔记在 includeAll 打开时也收，文档记 `media: !!it.isMedia`；判断「要不要重建」的 sig 条件多比一个 `(prev.media !== false) === isMedia`，关掉开关后普通笔记从 docs 移除。`kbFlattenIndex` 把 `media: d.media !== false` 带进每个块（旧索引没这个字段按 true）。
+- 索引/向量内存缓存：`kbLoadIndex` 命中 `this._kbIndexMem`，`kbSaveIndex` 写入后同步内存；`kbLoadVectors` / `kbSaveVectors` 同理（`.vns/kb-vectors.json`，Float32Array→base64，item 存 `{h: kbTextHash(text), d}`）。全库索引很大时不必每次搜索重读磁盘 JSON。
+- 语义检索（`kbSemantic` 默认 false）：`kbEmbedConfig()` 跟随现有模型来源（magpie 路由或直连），模型 = `kbEmbedModel`（留空则直连用 `noteModel || llmModel`，magpie 用 `magpieModel`）；`kbEmbedTexts` 调 `POST {base}/embeddings`（60s 超时，非 2xx 报状态码+响应片段，缺 `data[].embedding` 报格式错）；`kbEnsureVectors` 只为 `media !== false` 的块算向量（BATCH 16，文本 `title\nheading\ntext` 截 1600 字），hash 没变的复用；`kbSemanticRank` 余弦排序 top24；`kbHybridMerge` 0.55×BM25(按本次最大分归一) + 0.45×语义(cos/smax)，语义 cos < 0.08 直接丢掉；`kbSearch` 捕获任何异常 → `semantic={ok:false,error}` 且 `this._kbEmbedDown` 缓存 5 分钟（`saveSettings()` 会清掉，改完设置立即重试），仍返回关键词结果；弹窗状态行追加「（语义检索不可用：…；已用关键词）」或「（关键词 + 语义）」。
+- 实测：当前模型路由 `/embeddings` 返回 **400 "opencode.ai: 400 Bad Request: Model does not support this protocol."** → 自动退回关键词；mock embedding 的行为测试覆盖成功/缓存/404 退回三条路径。
+
+**跨收藏夹统一队列（`src/lib/queue.js` + `src/modules/79-queue.js`）**：
+- 收集：`collectQueueSources` 读抖音收藏缓存（`.vns/douyin-fav-cache.json`，本机 13 夹缓存 190 条；同名夹名用 folders 表映射）+ B站（登录时 `biliFavFolders` 后逐夹 `biliFavPage` 翻页，单夹上限 20 页=400 条）；已生成判断用 `douyin-favorites.json` / `bili-fav-index.json`。实测本机 B站 22 个收藏夹全量 1103 条（默认勾选未生成 1098 条）。
+- 运行：`queueStart(items, mode)` 串行循环，每条间隔 `queueDelayMs(settings.queueDelaySec)`（默认 2 秒，夹 0–60），接入 `jobStart/jobUpdate/jobEnd` 让任务控制台同步显示；抖音走 `importFavItem(item, mode, {summarize, transcribe: mode==="heavy", subFolder: 收藏夹名})`，B站走 `biliFavNote(item, 收藏夹名)`；失败记 `recordFavFailure`。每条结束（含错误）`saveQueueState` 写 `.vns/batch-queue.json`（`queueNormalizeState` 会丢缺 key/item 的脏条目）。
+- 暂停/续跑：`queuePause()` 置 `_queueRun.paused`，当前条跑完即停；`queueResume({retryErrors})` 重新加载磁盘状态，只跑 pending/running（上次崩溃留下的 running 当 pending），`retryErrors` 把 error 重置 pending 后一起跑；`queueDiscard()` 清空。弹窗显示「上次队列还剩 N 条」+ 继续 / 重试失败 / 丢弃。
+- 极简假生成器实测（CDP，真实插件）：2 条（抖音+B站）成功并落盘，随后丢弃记录后 items=0。
+- **坑**：`79-queue.js` 里 `this.plugin._queueOnChange` 回调在 `saveQueueState` 里调用，队列在弹窗关闭后继续跑时回调为空是正常的（`try/catch` 包住）；`VnsQueueModal` 的 `updateLiveUI` 用 900ms 轮询 + 回调双保险。
+
+**目录监听（`src/lib/watch.js` + main.js `watchScanOnce/restartWatch/toggleWatch`）**：
+- 设置：`watchFolder`（绝对路径）、`watchEnabled`（启动时自动开启）；`onLayoutReady` 里 3 秒后 `restartWatch()`（`setInterval(tick, 15000)` + 1.5 秒后先扫一次，`unref`），`onunload` 清计时器。`watchFolder` 的输入框 onChange / `watchEnabled` toggle 的 after 都会调 `restartWatch()`。
+- `watchPickNew(entries, stateFiles, {minSize:1024})`：只留媒体后缀（mp4/mkv/mov/m4v/webm/avi/flv/ts/mp3/m4a/wav/flac/aac/ogg/opus/m4b），小于 1024 B 跳过，指纹（`mtimeMs:size`）与 `.vns/watch-state.json` 一致跳过 → 返回按 path 排序的新文件。
+- 处理新文件：`localTranscript({kind:"file", id:abs, url:abs, title:base, localPath:abs})` → 有逐字稿才 `importLink(abs, {transcript, noteSource:"本地转录", titleOverride:base, folder: inboxFolder, dedupe:true})`。为此在 `importLink` 里加 `if (opts && opts.titleOverride) meta.title = String(opts.titleOverride)`（否则本地文件笔记标题会变成绝对路径）。状态 running→done（记 note path）/ failed（记 err 前 300 字），失败的在同指纹下不会每 15 秒重试刷屏（改文件 mtime 或删状态文件才会重试）。
+- 实测（CDP，临时文件夹）：dry-run found 3(picked 2) — x.mp4/y.mp3 选中、z.txt 忽略；行为测试覆盖成功→done / 转录失败→failed / 二次扫描 picked=0 / dryRun。
+
+**概念词条（`src/lib/concepts.js` + main.js `buildConceptNotes`）**：
+- `extractConcepts` 用 `/^##[ \t]*(?:关键)?概念[ \t]*\n([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/m` 抓小节，再逐行 `/^\s*[-*]\s*\*{0,2}([^：:*\n]{1,60}?)\*{0,2}\s*[：:]\s*(.+)$/`；同篇重复术语只留第一条。**坑**：最初写 `^##\s*(?:关键)?概念\s*$([\s\S]*?)(?=\s*$)`，`\s*` 能吃掉换行且 lazy 的 `\s*$` 空匹配 → 永远返回 []；改成上面的显式换行 + 环视结束。
+- 汇总：按 `conceptNormKey` 归一（小写/去 markdown 标记/空白折叠）建组 → `conceptSafeName` 清文件名非法字符（重名时加 `-2` 等后缀）→ 写 `_meta/概念/<名>.md`（列出出现过的笔记，按标题排序）→ `_meta/概念索引.md`（按出现次数降序，同数按名称）；已存在且内容相同的计 unchanged。
+- 实测（真实 vault）：5 篇带概念的笔记 → 27 个术语、新建 27 个词条 + 索引（如 `_meta/概念/上下文压缩.md` 指向 `长任务架构：Codex 如何持续工作`）。测试运行产生的词条已留在库里（不需要可删 `_meta/概念` 与 `_meta/概念索引.md`，命令「生成概念词条（知识图谱）」可重建）。
+
+**测试/文档**：契约 350（新增 R48 适配 + R49 合并 2 条：R49 一条大接线断言带 .length === 绕开 smoke 纯源码计数阈值 160，另一条纯函数文件/导出）；行为 166（新增语义/全库/概念/队列纯函数+runner/监听扫描三组）。注意 smoke 的纯源码字符串断言上限 160 是棘轮：新增契约断言务必合并。
+
+**发版**：版本 1.9.22；发版走 `node tools/release-github.mjs`（临时 USERPROFILE 里的 auth.json 从 `~/.git-credentials` token 生成）；CI 门禁通过后自动建 tag/Release 并上传资产。

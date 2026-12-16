@@ -504,6 +504,18 @@ display() {
           .onChange(async (v) => { s.promptDeepArticle = v; await this.plugin.saveSettings(); });
       });
 
+    // ---------- 知识库二期 / 批量队列 / 目录监听（1.9.22） ----------
+    sub("note", "知识库、批量队列与目录监听", "知识库默认只索引视频笔记和逐字稿；需要时再打开下面的开关", { fold: true });
+    toggle("note", "知识库：包含全部笔记（不只视频笔记）", "kbIncludeAll", "打开后普通 Markdown 笔记也进知识库索引；笔记多时索引更大、首次构建更慢（语义检索仍只做视频笔记与逐字稿）");
+    toggle("note", "知识库：语义检索（向量）", "kbSemantic", "需要模型接口支持 /embeddings；不支持或失败时自动退回关键词检索，状态行会写明原因");
+    text("note", "知识库：向量模型（可选）", "kbEmbedModel", "留空用当前笔记模型（magpie 路由下用 magpie 模型）；例如 text-embedding-3-small", "留空＝当前笔记模型");
+    text("note", "批量队列：每条间隔（秒）", "queueDelaySec", "跨收藏夹统一队列两条之间等多久，默认 2 秒（0–60）；太快容易触发平台风控", "2");
+    toggle("note", "目录监听：启动时自动开始", "watchEnabled", "监听下面的文件夹：新视频/音频自动本地转录并生成笔记（只扫第一层，不递归）", () => { if (this.plugin.restartWatch) this.plugin.restartWatch(); });
+    new Setting(sec("note")).setName("目录监听：文件夹（本机绝对路径）")
+      .setDesc("把本地视频/音频丢进这个文件夹，插件每 15 秒扫一次并自动生成笔记；留空=关闭。命令「目录监听：立即扫描一次」可手动触发")
+      .addText((t) => t.setPlaceholder("D:\\Videos\\待转笔记").setValue(s.watchFolder || "")
+        .onChange(async (v) => { s.watchFolder = v.trim(); await this.plugin.saveSettings(); if (this.plugin.restartWatch) this.plugin.restartWatch(); }));
+
     // ---------- ② 播放与阅读：播放器行为 + 视频源与登录 + PDF/阅读器 ----------
     sub("play", "播放器行为", "");
     toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote", "");

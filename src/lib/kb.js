@@ -218,6 +218,7 @@ function kbFlattenIndex(index) {
         id: `${docId}#${i}`,
         doc: docId,
         kind: d.kind === "transcript" ? "transcript" : "note",
+        media: d.media !== false,
         title: d.title || "",
         path: d.path || "",
         url: d.url || "",
@@ -311,8 +312,121 @@ function kbRankChunks(chunks, query, opts = {}) {
   return out;
 }
 
+/* ---------------- 语义检索（1.9.22）：向量余弦 + 与 BM25 的混合排序 ---------------- */
+
+/** 文本指纹（FNV-1a 32 位 + 长度）：判断向量是否还对得上当前片段 */
+function kbTextHash(text) {
+  const s = String(text || "");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16) + ":" + s.length.toString(16);
+}
+
+/** 向量存盘编码：Float32Array → base64（没有 Buffer 的环境退化成数组） */
+function kbVecEncode(vec) {
+  const arr = Array.isArray(vec) || ArrayBuffer.isView(vec) ? Array.from(vec) : [];
+  if (typeof Buffer === "undefined") return arr;
+  const f = Float32Array.from(arr);
+  return Buffer.from(f.buffer, f.byteOffset, f.byteLength).toString("base64");
+}
+
+function kbVecDecode(data) {
+  if (Array.isArray(data)) return data.map(Number);
+  if (typeof Buffer === "undefined" || typeof data !== "string" || !data) return null;
+  try {
+    const b = Buffer.from(data, "base64");
+    if (!b.length || b.length % 4 !== 0) return null;
+    const f = new Float32Array(b.buffer, b.byteOffset, Math.floor(b.byteLength / 4));
+    return Array.from(f);
+  } catch (e) { return null; }
+}
+
+/** 余弦相似度（两个等长数值数组） */
+function kbCosine(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || !a.length || a.length !== b.length) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = Number(a[i]) || 0;
+    const y = Number(b[i]) || 0;
+    dot += x * y;
+    na += x * x;
+    nb += y * y;
+  }
+  if (na <= 0 || nb <= 0) return 0;
+  return dot / Math.sqrt(na * nb);
+}
+
+/** 按向量余弦对片段排序（只排有向量的片段） */
+function kbSemanticRank(chunks, vectors, queryVec, opts = {}) {
+  const limit = Math.max(1, Math.floor(Number(opts.limit) || 24));
+  if (!Array.isArray(chunks) || !chunks.length || !Array.isArray(queryVec) || !queryVec.length) return [];
+  const out = [];
+  for (const c of chunks) {
+    const v = vectors && vectors[c.id];
+    if (!Array.isArray(v) || !v.length) continue;
+    const cos = kbCosine(queryVec, v);
+    if (!Number.isFinite(cos)) continue;
+    out.push(Object.assign({}, c, { cos: Math.round(cos * 10000) / 10000 }));
+  }
+  out.sort((a, b) => b.cos - a.cos || String(a.id).localeCompare(String(b.id)));
+  return out.slice(0, limit);
+}
+
+/**
+ * 混合排序：BM25 分数按本次最大值归一到 0–1，语义余弦取 max(0, cos)（也归一到 0–1 更稳，
+ * 这里直接截负值）；默认 0.55 × 关键词 + 0.45 × 语义。两边都出现的片段同时拿两份分。
+ * 返回结果带新 snippet（按 query terms 高亮；纯语义命中的片段高亮为空、从头截断）。
+ */
+function kbHybridMerge(bm25, semantic, opts = {}) {
+  const limit = Math.max(1, Math.floor(Number(opts.limit) || 12));
+  const snippetLen = Number(opts.snippetLen) || 180;
+  const terms = Array.isArray(opts.terms) ? opts.terms : [];
+  const wB = opts.wBm25 != null ? Number(opts.wBm25) : 0.55;
+  const wS = opts.wSem != null ? Number(opts.wSem) : 0.45;
+  const listB = Array.isArray(bm25) ? bm25 : [];
+  const listS = Array.isArray(semantic) ? semantic : [];
+  let bmax = 1e-9;
+  let smax = 1e-9;
+  for (const r of listB) bmax = Math.max(bmax, Math.abs(Number(r && r.score) || 0));
+  for (const r of listS) smax = Math.max(smax, Math.max(0, Number(r && (r.cos != null ? r.cos : r.score)) || 0));
+  const map = new Map();
+  for (const r of listB) {
+    if (!r || !r.id) continue;
+    map.set(r.id, Object.assign({}, r, { _b: Math.max(0, Number(r.score) || 0) / bmax, _s: 0 }));
+  }
+  for (const r of listS) {
+    if (!r || !r.id) continue;
+    const rawCos = Number(r.cos != null ? r.cos : r.score) || 0;
+    if (rawCos < 0.08) continue;
+    const cos = rawCos / smax;
+    let cur = map.get(r.id);
+    if (!cur) { cur = Object.assign({}, r, { _b: 0, _s: 0 }); map.set(r.id, cur); }
+    cur._s = Math.max(cur._s, cos);
+  }
+  const arr = [];
+  for (const x of map.values()) {
+    const hybrid = wB * x._b + wS * x._s;
+    const o = Object.assign({}, x);
+    delete o._b;
+    delete o._s;
+    delete o.cos;
+    o.score = Math.round(hybrid * 10000) / 10000;
+    o.hybrid = { bm25: Math.round(x._b * 1000) / 1000, sem: Math.round(x._s * 1000) / 1000 };
+    o.snippet = kbSnippet(o.text, terms, snippetLen);
+    arr.push(o);
+  }
+  arr.sort((a, b) => b.score - a.score || String(a.id).localeCompare(String(b.id)));
+  return arr.slice(0, limit);
+}
+
 module.exports = {
   KB_INDEX_V, KB_CHUNK_CHARS, KB_TRANSCRIPT_CHARS,
   kbPlatformLabel, kbShortPath, kbFormatStamp, kbTokens, kbChunkMarkdown, kbChunkTranscript,
   kbFindMarks, kbSnippet, kbFlattenIndex, kbIndexStats, kbRankChunks,
+  kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge,
 };

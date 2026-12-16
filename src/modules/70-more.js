@@ -8,6 +8,7 @@ const VNS_MORE_GROUPS = [
   {
     title: "生成笔记",
     items: [
+      { label: "工作台（贴链接 / 收藏 / 知识库）", cmd: "open-workbench", primary: true, hint: "左侧唯一图标：贴链接、收藏夹、知识库、批量队列都从这里进" },
       { label: "贴链接生成", cmd: "import-link", primary: true, hint: "粘贴抖音 / B站 链接，直接生成笔记" },
       { label: "从剪贴板生成", cmd: "import-clipboard" },
       { label: "把当前笔记里的链接生成内容", cmd: "fill-link-note", hint: "笔记里只贴了一条抖音链接时，打开就自动补" },
@@ -18,6 +19,7 @@ const VNS_MORE_GROUPS = [
   {
     title: "收藏与同步",
     items: [
+      { label: "批量队列（跨收藏夹统一生成）", cmd: "queue-open", primary: true, hint: "抖音 + B站收藏统一排一条队列：限速、暂停/继续（断点续跑）" },
       { label: "同步抖音收藏", cmd: "sync-douyin-fav", hint: "自动取最近 N 条收藏" },
       { label: "抖音收藏直开（旧入口）", cmd: "open-fav-gallery" },
       { label: "任务控制台（看批量进度/失败）", cmd: "open-console", hint: "右侧常驻面板" },
@@ -43,6 +45,7 @@ const VNS_MORE_GROUPS = [
   {
     title: "整理与转换",
     items: [
+      { label: "概念词条（知识图谱）", cmd: "build-concepts", hint: "把各视频笔记的关键概念汇总成词条笔记 + 概念索引" },
       { label: "生成视频笔记索引页", cmd: "video-index" },
       { label: "金句导出 Anki CSV", cmd: "export-anki" },
       { label: "拆成 Canvas 白板", cmd: "make-canvas" },
@@ -55,6 +58,8 @@ const VNS_MORE_GROUPS = [
   {
     title: "维护与设置",
     items: [
+      { label: "目录监听：立即扫描一次", cmd: "watch-scan", hint: "扫监听文件夹里的新视频/音频，自动转录并生成笔记" },
+      { label: "目录监听：开始 / 停止", cmd: "watch-toggle", hint: "开关每 15 秒一次的自动扫描（启动时按设置里的开关决定）" },
       { label: "知识库：重建索引", cmd: "kb-rebuild", hint: "批量改过笔记或逐字稿后强制重扫" },
       { label: "检查依赖与环境（缺什么点哪里）", cmd: "check-deps", primary: true, hint: "PDF 引擎 / 转录 / OCR / yt-dlp 一次看全" },
       { label: "失败清单（可重试）", cmd: "open-failures", primary: true },

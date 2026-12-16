@@ -1,0 +1,62 @@
+// 跨收藏夹统一队列（1.9.22）纯函数：队列状态读写/续跑/统计。不依赖 Obsidian / this，可单测。
+
+/** 每条间隔（秒）→ 毫秒，夹到 0–60 秒，非法值按 2 秒 */
+function queueDelayMs(sec) {
+  const n = Number(sec);
+  return Math.round(Math.max(0, Math.min(60, Number.isFinite(n) ? n : 2)) * 1000);
+}
+
+/** 队列条目的唯一键：平台:id */
+function queueKey(platform, id) {
+  return `${platform === "bili" ? "bili" : "douyin"}:${String(id == null ? "" : id)}`;
+}
+
+/** 规范化磁盘上的队列状态：未知平台回落抖音、非法状态回落 pending、缺 key/item 的条目丢掉 */
+function queueNormalizeState(raw) {
+  const obj = raw && typeof raw === "object" ? raw : {};
+  const items = [];
+  for (const x of Array.isArray(obj.items) ? obj.items : []) {
+    if (!x || typeof x !== "object" || !x.key || !x.item) continue;
+    items.push({
+      key: String(x.key),
+      platform: x.platform === "bili" ? "bili" : "douyin",
+      id: String(x.id == null ? "" : x.id),
+      title: String(x.title || ""),
+      folder: String(x.folder || ""),
+      state: ["done", "error", "running"].includes(x.state) ? x.state : "pending",
+      msg: String(x.msg || ""),
+      path: String(x.path || ""),
+      at: Number(x.at) || 0,
+      item: x.item,
+    });
+  }
+  return { v: 1, updated: Number(obj.updated) || 0, mode: obj.mode === "heavy" ? "heavy" : "light", items };
+}
+
+/** 队列统计（running 计入待处理） */
+function queueStats(items) {
+  const list = Array.isArray(items) ? items : [];
+  let pending = 0;
+  let done = 0;
+  let error = 0;
+  let running = 0;
+  for (const it of list) {
+    if (!it) continue;
+    if (it.state === "done") done += 1;
+    else if (it.state === "error") error += 1;
+    else { pending += 1; if (it.state === "running") running += 1; }
+  }
+  return { total: list.length, pending, done, error, running };
+}
+
+/** 还能续跑的条目：pending 与上次中断留下的 running（当 pending 处理） */
+function queueResumable(items) {
+  return (Array.isArray(items) ? items : []).filter((x) => x && (x.state === "pending" || x.state === "running"));
+}
+
+/** 失败可重试的条目 */
+function queueRetryable(items) {
+  return (Array.isArray(items) ? items : []).filter((x) => x && x.state === "error");
+}
+
+module.exports = { queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable };
