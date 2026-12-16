@@ -10,6 +10,14 @@ const path = require("path");
 const { readLogicalSource } = require("./logical-src.cjs");
 
 const src = readLogicalSource().src;
+// 快捷键设置代码用到的纯函数来自产物（behavior.cjs 已同源验证）；document 桩用来模拟「按下某个键」
+const shortcutHelpers = require("./harness.cjs").loadPlugin().internals;
+const keyCaptureDoc = {
+  listeners: [],
+  addEventListener(type, fn, cap) { keyCaptureDoc.listeners.push({ type, fn, cap }); },
+  removeEventListener(type, fn) { keyCaptureDoc.listeners = keyCaptureDoc.listeners.filter((h) => !(h.type === type && h.fn === fn)); },
+  fire(type, ev) { return Promise.all(keyCaptureDoc.listeners.filter((h) => h.type === type).map((h) => h.fn(ev))); },
+};
 
 /* ---------------- 和 settings-render.cjs 同款的桩（这里多记几样：toggle 的 class、details 的 open） ---------------- */
 function sliceClass(name) {
@@ -109,7 +117,7 @@ class Setting {
   }
   addText(cb) { const t = { setValue(v) { t.value = v; return t; }, setPlaceholder() { return t; }, onChange(fn) { t.onChange = fn; return t; } }; this.texts.push(t); cb(t); return this; }
   addToggle(cb) { const t = { setValue(v) { t.value = v; return t; }, onChange(fn) { t.onChange = fn; return t; } }; this.toggles.push(t); cb(t); return this; }
-  addDropdown(cb) { const d = { addOption() { return d; }, addOptions() { return d; }, setValue() { return d; }, onChange(fn) { d.onChange = fn; return d; } }; this.dropdowns.push(d); cb(d); return this; }
+  addDropdown(cb) { const d = { options: [], addOption(v, t) { d.options.push(t === undefined ? v : t); return d; }, addOptions(ms) { for (const k of Object.keys(ms || {})) d.options.push(ms[k] === undefined ? k : ms[k]); return d; }, setValue(v) { d.value = v; return d; }, onChange(fn) { d.onChange = fn; return d; } }; this.dropdowns.push(d); cb(d); return this; }
   addSlider(cb) { const t = { setLimits() { return t; }, setValue(v) { t.value = v; return t; }, setDynamicTooltip() { return t; }, onChange(fn) { t.onChange = fn; return t; } }; (this.sliders = this.sliders || []).push(t); cb(t); return this; }
   addTextArea(cb) { const t = { setPlaceholder() { return t; }, setValue(v) { t.value = v; return t; }, onChange(fn) { t.onChange = fn; return t; }, inputEl: makeEl("textarea") }; this.textAreas.push(t); cb(t); return this; }
   addExtraButton(cb) { const b = { setIcon() { return b; }, setTooltip() { return b; }, onClick(fn) { b.click = fn; return b; } }; cb(b); return this; }
@@ -175,7 +183,7 @@ const getSafeStorage = () => (safeAvailable ? {
 } : null);
 
 const factory = new Function(
-  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "vnsNotice",
+  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "vnsNotice", "document", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
   `${clsSrc}
 ;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
@@ -184,7 +192,7 @@ return VnsSettingTab;`,
 );
 const Tab = factory(PluginSettingTab, Setting, Notice, chat, class {}, makeEl, () => {}, getSafeStorage, WHISPER_MODELS, WHISPER_DEVICES, WHISPER_LANGS,
   (plugin, host, foldContent) => { host.createDiv({ cls: "vns-env" }); if (foldContent) for (const b of Object.values(foldContent)) b(host); },
-  { dump: () => "", clear() {} }, vnsNotice);
+  { dump: () => "", clear() {} }, vnsNotice, keyCaptureDoc, shortcutHelpers.PLAYER_SHORTCUT_ACTIONS, shortcutHelpers.playerShortcutText, shortcutHelpers.playerShortcutLabel, shortcutHelpers.playerShortcutWithCode, shortcutHelpers.playerShortcutClear, shortcutHelpers.playerMouseText, shortcutHelpers.playerMouseWithGesture, shortcutHelpers.playerMouseClear, shortcutHelpers.createMouseClickRecognizer, shortcutHelpers.PLAYER_MOUSE_DBL_MS);
 
 function freshTab() {
   settingsSeen.length = 0;
@@ -421,6 +429,180 @@ it("低频项的 <details> 折叠块默认是收起的", () => {
   const folds = findAll(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-set-fold"));
   assert.ok(folds.length >= 1, "至少要有一个折叠块");
   for (const f of folds) assert.strictEqual(f.open, false, `折叠块「${(f.children[0] && f.children[0].text) || ""}」应默认收起`);
+});
+
+/* ---------------- 7. 播放器快捷键自定义（键盘 + 鼠标单击/双击） ---------------- */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rowDesc = (row) => row.desc || "";
+const btn = (row, text) => row.buttons.find((b) => b.buttonText === text);
+const plain = (o) => JSON.parse(JSON.stringify(o));
+
+itAsync("播放器快捷键：键盘与鼠标独立设置、清除；默认显示键盘与鼠标两列", async () => {
+  settings.playerKeys = {}; settings.playerMouse = {};
+  const tab = freshTab();
+  tab.display();
+  const row = byName("播放 / 暂停");
+  assert.ok(row, "设置页要有「播放 / 暂停」这一行");
+  assert.strictEqual(rowDesc(row), "键盘：空格 / K ｜ 鼠标：单击", "默认键盘和鼠标手势都要显示");
+  for (const label of ["改键盘", "清键盘", "改鼠标", "清鼠标"]) assert.ok(btn(row, label), "每行动作要有「" + label + "」按钮");
+  await btn(row, "改键盘").click();
+  assert.ok(keyCaptureDoc.listeners.some((h) => h.type === "keydown" && h.cap === true), "点改键盘后要监听下一个按键");
+  assert.ok(/按下要绑给/.test(rowDesc(row)), "等待按键时要有提示");
+  await keyCaptureDoc.fire("keydown", { key: "Shift", code: "ShiftLeft", preventDefault() {}, stopPropagation() {} });
+  assert.ok(keyCaptureDoc.listeners.some((h) => h.type === "keydown"), "修饰键不该结束键盘捕获");
+  saved = 0;
+  await keyCaptureDoc.fire("keydown", { key: "p", code: "KeyP", preventDefault() {}, stopPropagation() {} });
+  assert.deepStrictEqual(plain(settings.playerKeys.playPause), ["KeyP"]);
+  assert.ok(saved >= 1, "要落盘");
+  assert.strictEqual(rowDesc(row), "键盘：P ｜ 鼠标：单击", "改键盘不动鼠标列");
+  assert.deepStrictEqual(plain(settings.playerMouse), {}, "鼠标绑定没被键盘改动波及");
+  assert.strictEqual(keyCaptureDoc.listeners.length, 0, "捕获完要移除监听");
+  assert.ok(notices.some((m) => /键盘已改为 P/.test(m)), "要有通知");
+  await btn(row, "清键盘").click();
+  assert.deepStrictEqual(plain(settings.playerKeys.playPause), []);
+  assert.strictEqual(rowDesc(row), "键盘：（未绑定） ｜ 鼠标：单击", "清键盘不动鼠标列");
+  assert.deepStrictEqual(plain(settings.playerMouse), {});
+  await btn(row, "改鼠标").click();
+  assert.ok(keyCaptureDoc.listeners.some((h) => h.type === "click"), "点改鼠标后要监听点击");
+  assert.ok(/用鼠标单击或双击/.test(rowDesc(row)), "等待鼠标时要有提示");
+  await keyCaptureDoc.fire("click", { button: 0, detail: 1, preventDefault() {}, stopPropagation() {} });
+  assert.ok(keyCaptureDoc.listeners.some((h) => h.type === "click"), "单击要等双击窗口结束再定");
+  await sleep(330);
+  assert.strictEqual(settings.playerMouse.playPause, "click");
+  assert.strictEqual(rowDesc(row), "键盘：（未绑定） ｜ 鼠标：单击");
+  assert.ok(notices.some((m) => /鼠标已改为 单击/.test(m)), "要有通知");
+  await btn(row, "清鼠标").click();
+  assert.strictEqual(settings.playerMouse.playPause, "");
+  assert.strictEqual(rowDesc(row), "键盘：（未绑定） ｜ 鼠标：（未绑定）", "清鼠标不动键盘列");
+  assert.deepStrictEqual(plain(settings.playerKeys.playPause), []);
+  delete settings.playerKeys; delete settings.playerMouse;
+});
+
+itAsync("播放器快捷键：Esc 取消；绑同一个键会从旧动作上移除；恢复默认清空键盘与鼠标覆盖", async () => {
+  settings.playerKeys = {}; settings.playerMouse = {};
+  keyCaptureDoc.listeners.length = 0;
+  const tab = freshTab();
+  tab.display();
+  const playRow = byName("播放 / 暂停");
+  const backRow = byName("后退 5 秒");
+  assert.ok(playRow && backRow);
+  await btn(playRow, "改键盘").click();
+  await keyCaptureDoc.fire("keydown", { key: "Escape", code: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.deepStrictEqual(plain(settings.playerKeys), {}, "Esc 不该改键盘设置");
+  assert.strictEqual(rowDesc(playRow), "键盘：空格 / K ｜ 鼠标：单击", "Esc 后文案恢复");
+  assert.strictEqual(keyCaptureDoc.listeners.length, 0);
+  await btn(playRow, "改键盘").click();
+  await keyCaptureDoc.fire("keydown", { key: "ArrowLeft", code: "ArrowLeft", preventDefault() {}, stopPropagation() {} });
+  assert.deepStrictEqual(plain(settings.playerKeys.playPause), ["ArrowLeft"]);
+  assert.deepStrictEqual(plain(settings.playerKeys.seekBack), []);
+  assert.strictEqual(rowDesc(backRow), "键盘：（未绑定） ｜ 鼠标：（未绑定）");
+  assert.strictEqual(rowDesc(playRow), "键盘：← ｜ 鼠标：单击");
+  const resetRow = byName("恢复默认快捷键");
+  assert.ok(resetRow);
+  await btn(resetRow, "恢复默认").click();
+  assert.deepStrictEqual(plain(settings.playerKeys), {});
+  assert.deepStrictEqual(plain(settings.playerMouse), {});
+  assert.strictEqual(rowDesc(playRow), "键盘：空格 / K ｜ 鼠标：单击");
+  assert.strictEqual(rowDesc(backRow), "键盘：← ｜ 鼠标：（未绑定）");
+  delete settings.playerKeys; delete settings.playerMouse;
+});
+
+itAsync("长按倍速设置：开关与倍数写进 settings（默认开、2×）", async () => {
+  settings.playerKeys = {};
+  settings.playerHoldSeek = true;
+  settings.playerHoldRate = "2";
+  const tab = freshTab();
+  tab.display();
+  const holdRow = byName("长按方向键倍速播放");
+  assert.ok(holdRow && holdRow.toggles.length === 1, "要有长按倍速开关");
+  assert.strictEqual(holdRow.toggles[0].value, true, "默认开启");
+  saved = 0;
+  await holdRow.toggles[0].onChange(false);
+  assert.strictEqual(settings.playerHoldSeek, false);
+  assert.ok(saved >= 1, "要落盘");
+  await holdRow.toggles[0].onChange(true);
+  assert.strictEqual(settings.playerHoldSeek, true);
+  const rateRow = byName("长按时的倍数");
+  assert.ok(rateRow && rateRow.dropdowns.length === 1, "要有长按倍数下拉");
+  saved = 0;
+  await rateRow.dropdowns[0].onChange("3");
+  assert.strictEqual(settings.playerHoldRate, "3");
+  assert.ok(saved >= 1);
+  for (const n of ["1.5×", "2×（默认）", "3×", "4×"]) assert.ok(rateRow.dropdowns[0].options.includes(n), "下拉要有选项 " + n);
+  delete settings.playerHoldSeek;
+  delete settings.playerHoldRate;
+});
+
+itAsync("播放器快捷键：设置页在独立窗口时（Obsidian 1.15），按键/鼠标捕获挂在 containerEl.ownerDocument 上", async () => {
+  const separate = {
+    listeners: [],
+    addEventListener(t, fn) { separate.listeners.push({ type: t, fn }); },
+    removeEventListener(t, fn) { separate.listeners = separate.listeners.filter((h) => !(h.type === t && h.fn === fn)); },
+    fire(t, ev) { return Promise.all(separate.listeners.filter((h) => h.type === t).map((h) => h.fn(ev))); },
+  };
+  settings.playerKeys = {}; settings.playerMouse = {};
+  keyCaptureDoc.listeners.length = 0;
+  const tab = freshTab();
+  tab.containerEl.ownerDocument = separate;
+  tab.display();
+  const playRow = byName("播放 / 暂停");
+  await btn(playRow, "改键盘").click();
+  assert.strictEqual(separate.listeners.filter((h) => h.type === "keydown").length, 1, "按键监听要挂在设置窗口自己的 document 上");
+  assert.strictEqual(keyCaptureDoc.listeners.length, 0, "主窗口 document 收不到设置窗口的按键，不该挂在那里");
+  await separate.fire("keydown", { key: "j", code: "KeyJ", preventDefault() {}, stopPropagation() {} });
+  assert.deepStrictEqual(plain(settings.playerKeys.playPause), ["KeyJ"]);
+  assert.strictEqual(separate.listeners.length, 0, "绑定后移除监听");
+  await btn(playRow, "改鼠标").click();
+  assert.ok(separate.listeners.some((h) => h.type === "click"), "鼠标监听要挂在设置窗口 document 上");
+  assert.strictEqual(keyCaptureDoc.listeners.some((h) => h.type === "click"), false);
+  await separate.fire("keydown", { key: "Escape", code: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(separate.listeners.length, 0);
+  delete settings.playerKeys; delete settings.playerMouse;
+});
+
+itAsync("播放器快捷键：等着按键时点别处会取消并恢复原文案；换一行改键会把上一行恢复；组合键不绑", async () => {
+  settings.playerKeys = {}; settings.playerMouse = {};
+  keyCaptureDoc.listeners.length = 0;
+  const tab = freshTab();
+  tab.display();
+  const playRow = byName("播放 / 暂停");
+  const backRow = byName("后退 5 秒");
+  const origPlay = rowDesc(playRow);
+  const origBack = rowDesc(backRow);
+  await btn(playRow, "改键盘").click();
+  assert.ok(/按下要绑给/.test(rowDesc(playRow)));
+  await btn(backRow, "改键盘").click();
+  assert.strictEqual(rowDesc(playRow), origPlay, "上一行要恢复原键位文案");
+  assert.ok(/按下要绑给/.test(rowDesc(backRow)));
+  await keyCaptureDoc.fire("mousedown", {});
+  assert.strictEqual(keyCaptureDoc.listeners.length, 0, "点别处要取消等待");
+  assert.strictEqual(rowDesc(backRow), origBack);
+  await btn(playRow, "改键盘").click();
+  await keyCaptureDoc.fire("keydown", { key: "s", code: "KeyS", ctrlKey: true, preventDefault() {}, stopPropagation() {} });
+  assert.deepStrictEqual(plain(settings.playerKeys), {}, "组合键不绑定");
+  assert.ok(keyCaptureDoc.listeners.some((h) => h.type === "keydown" && h.cap === true), "还在等按键");
+  await keyCaptureDoc.fire("keydown", { key: "Escape", code: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(keyCaptureDoc.listeners.length, 0);
+  delete settings.playerKeys; delete settings.playerMouse;
+});
+
+itAsync("播放器快捷键：改鼠标双击只绑双击；Esc 取消并恢复", async () => {
+  settings.playerKeys = {}; settings.playerMouse = {};
+  keyCaptureDoc.listeners.length = 0;
+  const tab = freshTab();
+  tab.display();
+  const backRow = byName("后退 5 秒");
+  const orig = rowDesc(backRow);
+  await btn(backRow, "改鼠标").click();
+  await keyCaptureDoc.fire("keydown", { key: "Escape", code: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(rowDesc(backRow), orig, "Esc 取消后文案恢复");
+  assert.deepStrictEqual(plain(settings.playerMouse), {});
+  await btn(backRow, "改鼠标").click();
+  await keyCaptureDoc.fire("click", { button: 0, detail: 1, preventDefault() {}, stopPropagation() {} });
+  await keyCaptureDoc.fire("click", { button: 0, detail: 2, preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(settings.playerMouse.seekBack, "dblclick", "两次点击应绑成双击");
+  assert.strictEqual(rowDesc(backRow), "键盘：← ｜ 鼠标：双击");
+  delete settings.playerKeys; delete settings.playerMouse;
 });
 
 /* ---------------- 跑异步 ---------------- */

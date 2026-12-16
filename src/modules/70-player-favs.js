@@ -22,6 +22,11 @@ class VideoPlayerView extends ItemView {
 
   async onOpen() {
     this.registerDomEvent(window, "message", this.onMessage);
+    // 长按快进/快退松手要恢复：keyup / blur 挂在播放器所在窗口（弹出窗口里全局 window 是主窗口的，收不到）
+    const hostDoc = (this.containerEl && this.containerEl.ownerDocument) || document;
+    const hostWin = (hostDoc && hostDoc.defaultView) || (this.containerEl && this.containerEl.win) || window;
+    this.registerDomEvent(hostWin, "keyup", (ev) => { if (this._keyCtl) this._keyCtl.onKeyUp(ev); });
+    this.registerDomEvent(hostWin, "blur", () => { if (this._keyCtl) this._keyCtl.cancel(); });
     this.render();
     const pending = this.plugin.pendingUrl;
     if (pending) { this.plugin.pendingUrl = null; await this.load(pending); }
@@ -1708,62 +1713,138 @@ class VideoPlayerView extends ItemView {
   /**
    * 把快捷键装进 webview 自己的页面里。
    * 关键：焦点一旦落进 guest 页面，宿主的 keydown 收不到任何按键，
-   * 所以必须由页面内部监听（空格/←→/↑↓/M），宿主侧只作兜底。
+   * 所以必须由页面内部监听（键位跟着设置里的 playerKeys 走），宿主侧只作兜底。
+   * 页面里还挂 window.__vnsHoldStart/__vnsHoldEnd，焦点不在 guest 时宿主的长按通过它触发。
    */
   installWebviewKeys() {
+    const keymap = playerShortcutMap(this.plugin.settings);
+    const holdOn = playerHoldSeekOn(this.plugin.settings);
+    const factor = playerHoldFactor(this.plugin.settings);
+    const sig = JSON.stringify([keymap, holdOn, factor]);
     const js = `(() => {
-      if (window.__vnsKeyInstalled) return 'already';
+      const SIG = ${JSON.stringify(sig)};
+      if (window.__vnsKeySig === SIG && window.__vnsKeyCleanup) return 'already';
+      if (window.__vnsKeyCleanup) { try { window.__vnsKeyCleanup(); } catch (err) {} window.__vnsKeyCleanup = null; }
+      window.__vnsKeySig = SIG;
       window.__vnsKeyInstalled = true;
+      const MAP = ${JSON.stringify(keymap)};
+      const HOLD_ON = ${holdOn ? "true" : "false"};
+      const FACTOR = ${factor};
+      const DELAY = ${PLAYER_HOLD_DELAY_MS};
+      const TICK = ${PLAYER_HOLD_TICK_MS};
       const pick = () => { ${this.webviewPickVideo()} return v || null; };
-      const onKey = (e) => {
-        const t = e.target;
+      const isText = (t) => {
         const tag = t && t.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
-        const k = e.key;
-        try {
-          if (k === ' ' || k === 'k' || k === 'K') {
-            const v = pick(); if (!v) return;
-            e.preventDefault(); e.stopPropagation();
-            if (v.paused) { v.muted = false; v.play().catch(() => {}); }
-            else { v.pause(); setTimeout(() => { try { if (v && !v.paused) v.pause(); } catch (err) {} }, 350); }
-            return;
-          }
-          if (k === 'ArrowLeft' || k === 'ArrowRight') {
-            const v = pick(); if (!v) return;
-            e.preventDefault(); e.stopPropagation();
-            const d = (v.duration && isFinite(v.duration)) ? v.duration : 1e9;
-            const to = (v.currentTime || 0) + (k === 'ArrowRight' ? 5 : -5);
-            v.currentTime = Math.max(0, Math.min(d, to));
-            return;
-          }
-          if (k === 'ArrowUp' || k === 'ArrowDown') {
-            const v = pick(); if (!v) return;
-            e.preventDefault(); e.stopPropagation();
-            const base = v.muted ? 0 : (v.volume || 0);
-            const nv = Math.min(1, Math.max(0, Math.round((base + (k === 'ArrowUp' ? 0.05 : -0.05)) * 100) / 100));
-            v.volume = nv;
-            if (nv > 0) v.muted = false;
-            window.__vnsUserVol = nv;
-            return;
-          }
-          if (k === 'm' || k === 'M') {
-            const v = pick(); if (!v) return;
-            e.preventDefault(); e.stopPropagation();
-            v.muted = !v.muted;
-          }
-        } catch (err) {}
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable);
       };
-      document.addEventListener('keydown', onKey, true);
-      window.addEventListener('keydown', onKey, true);
-      return 'ok';
+      let pending = '', timer = null, hold = null;
+      const endHold = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        const h = hold;
+        hold = null;
+        pending = '';
+        if (!h) return;
+        if (h.tick) clearInterval(h.tick);
+        const v = pick();
+        if (!v) return;
+        if (h.mode === 'rate') { try { v.playbackRate = h.prevRate || 1; } catch (err) {} }
+        else if (h.wasPlaying) { try { v.play().catch(() => {}); } catch (err) {} }
+      };
+      const startHold = (dir) => {
+        if (!HOLD_ON || hold) return;
+        const v = pick(); if (!v) return;
+        const base = Number(v.playbackRate) || 1;
+        const speed = Math.min(8, Math.max(1, Math.round(base * FACTOR * 100) / 100));
+        if (dir === 'forward' && !v.paused) {
+          hold = { dir, mode: 'rate', prevRate: base, tick: null, wasPlaying: false };
+          try { v.playbackRate = speed; } catch (err) {}
+          return;
+        }
+        const wasPlaying = dir === 'back' ? !v.paused : false;
+        if (dir === 'back') { try { v.pause(); } catch (err) {} }
+        const step = speed * (TICK / 1000);
+        const st = { dir, mode: 'scrub', prevRate: 1, tick: null, wasPlaying };
+        st.tick = setInterval(() => {
+          const el = pick();
+          if (!el) { endHold(); return; }
+          try {
+            const d = (el.duration && isFinite(el.duration)) ? el.duration : 1e9;
+            el.currentTime = Math.max(0, Math.min(d, (el.currentTime || 0) + (dir === 'forward' ? step : -step)));
+          } catch (err) {}
+        }, TICK);
+        hold = st;
+      };
+      window.__vnsHoldStart = startHold;
+      window.__vnsHoldEnd = () => endHold();
+      const onKeyDown = (e) => {
+        if (e && e.__vnsKeyHandled) return;
+        if (isText(e.target)) return;
+        const action = MAP[e.code || ''];
+        if (!action) return;
+        try { e.preventDefault(); e.stopPropagation(); } catch (err) {}
+        try { e.__vnsKeyHandled = true; } catch (err) {}
+        if (e.repeat) return;
+        if (action === 'seekBack' || action === 'seekForward') {
+          endHold();
+          pending = action;
+          const v = pick();
+          if (v) {
+            try {
+              const d = (v.duration && isFinite(v.duration)) ? v.duration : 1e9;
+              v.currentTime = Math.max(0, Math.min(d, (v.currentTime || 0) + (action === 'seekForward' ? 5 : -5)));
+            } catch (err) {}
+          }
+          if (HOLD_ON) {
+            timer = setTimeout(() => {
+              timer = null;
+              if (pending !== action) return;
+              startHold(action === 'seekForward' ? 'forward' : 'back');
+            }, DELAY);
+          }
+          return;
+        }
+        if (action === 'playPause') {
+          const v = pick(); if (!v) return;
+          if (v.paused) { v.muted = false; v.play().catch(() => {}); }
+          else { v.pause(); setTimeout(() => { try { if (v && !v.paused) v.pause(); } catch (err) {} }, 350); }
+          return;
+        }
+        if (action === 'volumeUp' || action === 'volumeDown') {
+          const v = pick(); if (!v) return;
+          const base = v.muted ? 0 : (v.volume || 0);
+          const nv = Math.min(1, Math.max(0, Math.round((base + (action === 'volumeUp' ? 0.05 : -0.05)) * 100) / 100));
+          v.volume = nv;
+          if (nv > 0) v.muted = false;
+          return;
+        }
+        if (action === 'mute') { const v = pick(); if (!v) return; v.muted = !v.muted; return; }
+      };
+      const onKeyUp = (e) => {
+        if (!pending && !hold) return;
+        const action = MAP[e.code || ''] || '';
+        if (action === pending) { endHold(); }
+      };
+      const onBlur = () => endHold();
+      window.addEventListener('keydown', onKeyDown, true);
+      window.addEventListener('keyup', onKeyUp, true);
+      window.addEventListener('blur', onBlur);
+      window.__vnsKeyCleanup = () => {
+        try { window.removeEventListener('keydown', onKeyDown, true); } catch (err) {}
+        try { window.removeEventListener('keyup', onKeyUp, true); } catch (err) {}
+        try { window.removeEventListener('blur', onBlur); } catch (err) {}
+        endHold();
+      };
+      return 'installed';
     })()`;
     this.webviewExec(js).catch(() => {});
   }
 
-  webviewSeek(sec) {
+  webviewSeek(sec, opts) {
     const s = Math.max(0, sec || 0);
     this.lastKnownTime = s;
-    this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) { v.muted = false; v.currentTime = ${s}; v.play().catch(() => {}); } return 1; })()`);
+    const keep = !!(opts && opts.keepState);
+    // 键盘单步/长按走 keepState：保持原来的播放/暂停状态，不因跳转自动开始播放
+    this.webviewExec(`(() => { ${this.webviewPickVideo()} if (v) { ${keep ? "" : "v.muted = false; "}v.currentTime = ${s}; ${keep ? "" : "v.play().catch(() => {}); "}return 1; } return 0; })()`);
   }
 
   /** 抖音/网页 webview 播放时的常驻控制条：播放暂停 / ±5 秒 / 静音 / 音量 */
@@ -1779,12 +1860,13 @@ class VideoPlayerView extends ItemView {
       b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(); });
       return b;
     };
-    this.wvBackBtn = mk("−5s", "后退 5 秒（←）", () => this.webviewSeek(Math.max(0, (this.lastKnownTime || 0) - 5)));
-    this.wvPlayBtn = mk("", "播放 / 暂停（空格）", () => this.webviewTogglePlay());
+    const keyHint = (id) => playerShortcutText(this.plugin.settings, id);
+    this.wvBackBtn = mk("−5s", `后退 5 秒（${keyHint("seekBack")}）`, () => this.webviewSeek(Math.max(0, (this.lastKnownTime || 0) - 5)));
+    this.wvPlayBtn = mk("", `播放 / 暂停（${keyHint("playPause")}）`, () => this.webviewTogglePlay());
     setCtlIcon(this.wvPlayBtn, "pause");
-    this.wvFwdBtn = mk("+5s", "前进 5 秒（→）", () => this.webviewSeek((this.lastKnownTime || 0) + 5));
+    this.wvFwdBtn = mk("+5s", `前进 5 秒（${keyHint("seekForward")}）`, () => this.webviewSeek((this.lastKnownTime || 0) + 5));
     const volWrap = bar.createDiv({ cls: "vns-wv-vol" });
-    this.wvMuteBtn = mk("", "静音（M）", () => this.webviewToggleMute());
+    this.wvMuteBtn = mk("", `静音（${keyHint("mute")}）`, () => this.webviewToggleMute());
     setCtlIcon(this.wvMuteBtn, "volume-2");
     this.wvVolSlider = this.makeVolTrack(volWrap, (pct) => this.webviewSetVolume(pct / 100));
     this.wvVolLabel = null;   // 数字显示在浮层内，不再需要旁边横排标签
@@ -1796,42 +1878,59 @@ class VideoPlayerView extends ItemView {
     this.bindWebviewKeys();
   }
 
-  /** 键盘：空格 播放/暂停，← → ±5 秒，↑ ↓ 调音量，M 静音 */
+  /** 键盘（webview 控制条聚焦时）：动作跟随设置里的快捷键；长按左右键 = 快退 / 倍速快进 */
   bindWebviewKeys() {
-    if (this._wvKeyBound) return;
-    this._wvKeyBound = true;
-    const onKey = (ev) => this.handleWvKey(ev);
-    if (this.containerEl) this.registerDomEvent(this.containerEl, "keydown", onKey);
+    if (!this._wvKeys) {
+      this._wvKeys = createPlayerKeys({
+        actionOf: (code) => (this.webviewEl ? playerShortcutAction(code, this.plugin.settings) : ""),
+        onAction: (action) => {
+          if (action === "playPause") this.webviewTogglePlay();
+          else if (action === "seekBack") this.webviewSeek(Math.max(0, (this.lastKnownTime || 0) - 5), { keepState: true });
+          else if (action === "seekForward") this.webviewSeek((this.lastKnownTime || 0) + 5, { keepState: true });
+          else if (action === "volumeUp") this.webviewSetVolume((((this.wvVolSlider && this.wvVolSlider.getValue()) || 100) + 5) / 100);
+          else if (action === "volumeDown") this.webviewSetVolume((((this.wvVolSlider && this.wvVolSlider.getValue()) || 100) - 5) / 100);
+          else if (action === "mute") this.webviewToggleMute();
+        },
+        onHoldStart: (dir) => this.webviewHoldStart(dir),
+        onHoldEnd: () => this.webviewHoldEnd(),
+        holdEnabled: () => playerHoldSeekOn(this.plugin.settings),
+      });
+    }
+    this._keyCtl = this._wvKeys;
+    if (!this._wvKeyBound) {
+      this._wvKeyBound = true;
+      if (this.containerEl) {
+        this.registerDomEvent(this.containerEl, "keydown", (ev) => { if (this.webviewEl && this._wvKeys) this._wvKeys.onKeyDown(ev); });
+        // 焦点离开播放器（比如点进 guest 页面 / 别的窗格）时结束可能还在进行的长按
+        this.containerEl.addEventListener("blur", () => { if (this._wvKeys) this._wvKeys.cancel(); }, true);
+      }
+    }
+    this.registerWebviewScopeKeys();
+  }
+
+  /** 把当前键位表里还没登记过的键补进 Obsidian scope（改了设置后不用重开播放器；旧键回调会因没映射自动放行） */
+  registerWebviewScopeKeys() {
     if (this.scope && typeof this.scope.register === "function") {
-      const keys = [" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "m"];
-      for (const k of keys) {
-        try { this.scope.register([], k, (ev) => { const hit = this.handleWvKey(ev); return hit ? false : true; }); } catch (e) { /* ignore */ }
+      this._wvScopeKeys = this._wvScopeKeys || new Set();
+      for (const code of Object.keys(playerShortcutMap(this.plugin.settings))) {
+        const name = keyScopeName(code);
+        if (!name || this._wvScopeKeys.has(name)) continue;
+        this._wvScopeKeys.add(name);
+        try {
+          this.scope.register([], name, (ev) => { const hit = this.webviewEl && this._wvKeys ? this._wvKeys.onKeyDown(ev) : false; return hit ? false : true; });
+        } catch (e) { this._wvScopeKeys.delete(name); }
       }
     }
   }
 
-  handleWvKey(ev) {
-    if (!ev || !this.webviewEl) return false;
-    const t = ev.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return false;
-    const cur = (this.wvVolSlider && this.wvVolSlider.getValue()) || 100;
-    switch (ev.key) {
-      case " ":
-      case "k":
-        ev.preventDefault(); this.webviewTogglePlay(); return true;
-      case "ArrowLeft":
-        ev.preventDefault(); this.webviewSeek(Math.max(0, (this.lastKnownTime || 0) - 5)); return true;
-      case "ArrowRight":
-        ev.preventDefault(); this.webviewSeek((this.lastKnownTime || 0) + 5); return true;
-      case "ArrowUp":
-        ev.preventDefault(); this.webviewSetVolume((cur + 5) / 100); return true;
-      case "ArrowDown":
-        ev.preventDefault(); this.webviewSetVolume((cur - 5) / 100); return true;
-      case "m":
-      case "M":
-        ev.preventDefault(); this.webviewToggleMute(); return true;
-      default: return false;
-    }
+  /** 焦点不在 guest 页面里时，宿主的长按快进/快退交给页面里挂的 __vnsHoldStart/__vnsHoldEnd */
+  webviewHoldStart(dir) {
+    const call = dir === "forward" ? "window.__vnsHoldStart('forward')" : "window.__vnsHoldStart('back')";
+    this.webviewExec(`(() => { try { if (typeof window.__vnsHoldStart === 'function') { ${call}; return 1; } } catch (e) {} return 0; })()`).catch(() => {});
+  }
+
+  webviewHoldEnd() {
+    this.webviewExec("(() => { try { if (typeof window.__vnsHoldEnd === 'function') window.__vnsHoldEnd(); } catch (e) {} return 1; })()").catch(() => {});
   }
 
   /** webview 控制条自动隐藏：光标移出播放区、或静止 1.5s 就淡出（CSS: .vns-wv-idle） */
@@ -1862,6 +1961,8 @@ class VideoPlayerView extends ItemView {
   }
 
   destroyWebviewControls() {
+    if (this._wvKeys) { try { this._wvKeys.cancel(); } catch (e) { /* ignore */ } }
+    if (this._keyCtl === this._wvKeys) this._keyCtl = null;
     if (this.wvStateTimer) { clearInterval(this.wvStateTimer); this.wvStateTimer = null; }
     if (this._wvIdleTimer) { clearTimeout(this._wvIdleTimer); this._wvIdleTimer = null; }
     this._wvWake = null;
@@ -1879,7 +1980,7 @@ class VideoPlayerView extends ItemView {
     if (!this.webviewEl || !this.wvPlayBtn) return;
     this._wvTick = (this._wvTick || 0) + 1;
     // 页面重载/SPA 重渲染后快捷键会丢，定期补装（每 5 次轮询）
-    if (this._wvTick % 5 === 1) this.installWebviewKeys();
+    if (this._wvTick % 5 === 1) { this.installWebviewKeys(); this.registerWebviewScopeKeys(); }
     const raw = await this.webviewExec(`(() => { ${this.webviewPickVideo()} if (!v) return ''; return JSON.stringify({ p: v.paused, m: v.muted, vol: v.volume, t: v.currentTime, d: v.duration, uv: (typeof window.__vnsUserVol === 'number' ? window.__vnsUserVol : -1) }); })()`);
     if (!raw) return;
     let st = null;
@@ -2160,8 +2261,7 @@ class VideoPlayerView extends ItemView {
     this.videoEl.addEventListener("durationchange", () => this.updateClock());
     this.videoEl.addEventListener("timeupdate", () => this.renderProgress());
     this.videoEl.addEventListener("progress", () => this.renderProgress());
-    this.videoEl.addEventListener("click", () => this.togglePlay());
-    this.videoEl.addEventListener("dblclick", () => this.toggleFullscreen(wrap));
+    // 鼠标单击 / 双击快捷键由下面的手势识别器统一处理（默认单击 播放/暂停、双击 全屏）
 
     // 进度条点击/拖拽
     let dragging = false;
@@ -2223,18 +2323,37 @@ class VideoPlayerView extends ItemView {
     this.videoEl.addEventListener("seeking", wakeUi);
     wakeUi(); // 打开时先显示，静止 1.5s 后自己收
 
-    // 键盘快捷键（仅当焦点在播放器内）
+    // 键盘与鼠标快捷键（仅当焦点在播放器内 / 点在视频画面上；可在设置 → 播放与阅读 → 播放器快捷键里自定义）
     this.videoEl.tabIndex = 0;
-    this.videoEl.addEventListener("keydown", (ev) => {
-      if (ev.key === " ") { ev.preventDefault(); this.togglePlay(); }
-      else if (ev.key === "ArrowRight") { ev.preventDefault(); this.seek(this.currentTime() + 5); }
-      else if (ev.key === "ArrowLeft") { ev.preventDefault(); this.seek(this.currentTime() - 5); }
-      else if (ev.key === "ArrowUp") { ev.preventDefault(); this.setVolume(this.volumeNow() + 0.05); }
-      else if (ev.key === "ArrowDown") { ev.preventDefault(); this.setVolume(this.volumeNow() - 0.05); }
-      else if (ev.key === "m" || ev.key === "M") { ev.preventDefault(); this.toggleMute(); }
-      else if (ev.key === "k" || ev.key === "K") { ev.preventDefault(); this.togglePlay(); }
-      else if (ev.key === "f") { this.toggleFullscreen(wrap); }
+    const runShortcut = (action) => {
+      if (action === "playPause") this.togglePlay();
+      else if (action === "seekForward") this.seek(this.currentTime() + 5, { keepState: true });
+      else if (action === "seekBack") this.seek(this.currentTime() - 5, { keepState: true });
+      else if (action === "volumeUp") this.setVolume(this.volumeNow() + 0.05);
+      else if (action === "volumeDown") this.setVolume(this.volumeNow() - 0.05);
+      else if (action === "mute") this.toggleMute();
+      else if (action === "fullscreen") this.toggleFullscreen(wrap);
+    };
+    const keys = createPlayerKeys({
+      actionOf: (code) => playerShortcutAction(code, this.plugin.settings),
+      onAction: runShortcut,
+      onHoldStart: (dir) => this.startNativeHold(dir),
+      onHoldEnd: () => this.endNativeHold(),
+      holdEnabled: () => playerHoldSeekOn(this.plugin.settings),
     });
+    this._keyCtl = keys;
+    this.videoEl.addEventListener("keydown", (ev) => { keys.onKeyDown(ev); });
+    this.videoEl.addEventListener("blur", () => keys.cancel());
+    // 鼠标单击 / 双击识别（单击等 280ms 没等到第二下才触发；双击只触发双击动作，不会同时触发两次单击）
+    if (this._mouseGesture) { try { this._mouseGesture.cancel(); } catch (e) { /* ignore */ } }
+    const mouseCtl = createMouseClickRecognizer({
+      onGesture: (gesture) => {
+        const action = playerMouseAction(gesture, this.plugin.settings);
+        if (action) runShortcut(action);
+      },
+    });
+    this._mouseGesture = mouseCtl;
+    this.videoEl.addEventListener("click", (ev) => { mouseCtl.onClick(ev); });
 
     const v0 = (this.link && this.link.kind === "douyin" && typeof this.plugin.settings.wvVolume === "number")
       ? this.plugin.settings.wvVolume : 1;
@@ -2318,6 +2437,11 @@ class VideoPlayerView extends ItemView {
     if (this._seekMove) { try { window.removeEventListener("mousemove", this._seekMove); } catch (e) {} this._seekMove = null; }
     if (this._seekUp) { try { window.removeEventListener("mouseup", this._seekUp); } catch (e) {} this._seekUp = null; }
     if (this._pdfSelCleanup) { try { this._pdfSelCleanup(); } catch (e) {} this._pdfSelCleanup = null; }
+    if (this._keyCtl) { try { this._keyCtl.cancel(); } catch (e) { /* ignore */ } }
+    this._keyCtl = null;
+    if (this._mouseGesture) { try { this._mouseGesture.cancel(); } catch (e) { /* ignore */ } }
+    this._mouseGesture = null;
+    this.endNativeHold();
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     if (this.videoEl) { try { this.videoEl.pause(); } catch (e) { /* ignore */ } }
     if (this.audioEl) { try { this.audioEl.pause(); } catch (e) { /* ignore */ } }
@@ -2391,6 +2515,49 @@ class VideoPlayerView extends ItemView {
       this.plugin.settings.wvVolume = vol;
       clearTimeout(this._volSaveT);
       this._volSaveT = setTimeout(() => this.plugin.saveSettings().catch(() => {}), 800);
+    }
+  }
+
+  /** 长按方向键（后退/前进）开始：播放中的快进 = 倍速×2（封顶 4x）；暂停态快进 / 快退 = 每 80ms 步进 0.16 秒 */
+  startNativeHold(dir) {
+    this.endNativeHold();
+    const v = this.videoEl;
+    if (!v) return;
+    const factor = playerHoldFactor(this.plugin.settings);
+    const state = { dir, tick: null, mode: "rate", prevRate: Number(v.playbackRate) || 1, wasPlaying: false };
+    this._nativeHold = state;
+    if (dir === "forward" && !v.paused) {
+      try { v.playbackRate = holdPlayRate(state.prevRate, factor); } catch (e) { /* ignore */ }
+      return;
+    }
+    state.mode = "scrub";
+    state.wasPlaying = dir === "back" ? !v.paused : false;
+    if (dir === "back") { try { v.pause(); } catch (e) { /* ignore */ } }
+    const step = holdPlayRate(state.prevRate, factor) * (PLAYER_HOLD_TICK_MS / 1000);
+    state.tick = setInterval(() => {
+      const el = this.videoEl;
+      if (!el) { this.endNativeHold(); return; }
+      const dur = Number(el.duration);
+      const next = (Number(el.currentTime) || 0) + (dir === "forward" ? step : -step);
+      const clamped = Math.max(0, Number.isFinite(dur) && dur > 0 ? Math.min(dur, next) : next);
+      try { el.currentTime = clamped; } catch (e) { /* ignore */ }
+      this.lastKnownTime = clamped;
+      this.renderProgress();
+    }, PLAYER_HOLD_TICK_MS);
+  }
+
+  /** 长按结束：倍速还原成设置里记的倍速；快退结束把当时在播的状态恢复 */
+  endNativeHold() {
+    const state = this._nativeHold;
+    this._nativeHold = null;
+    if (!state) return;
+    if (state.tick) { clearInterval(state.tick); state.tick = null; }
+    const v = this.videoEl;
+    if (!v) return;
+    if (state.mode === "rate") {
+      try { v.playbackRate = Number(this.plugin.settings.playRate) || state.prevRate || 1; } catch (e) { /* ignore */ }
+    } else if (state.wasPlaying) {
+      try { v.play().catch(() => {}); } catch (e) { /* ignore */ }
     }
   }
 
@@ -2534,7 +2701,7 @@ class VideoPlayerView extends ItemView {
     }
   }
 
-  seek(sec) {
+  seek(sec, opts) {
     const s = clampSeek(sec);
     if (!this.link) return;
     this.lastKnownTime = s;
@@ -2542,7 +2709,7 @@ class VideoPlayerView extends ItemView {
       try {
         this.videoEl.currentTime = s;
         if (this.audioEl) this.audioEl.currentTime = s;
-        this.videoEl.play().catch(() => {});
+        if (!(opts && opts.keepState)) this.videoEl.play().catch(() => {});
       } catch (e) { /* ignore */ }
       this.updateClock();
       this.renderProgress();
@@ -2557,7 +2724,7 @@ class VideoPlayerView extends ItemView {
       }
       return;
     }
-    if (this.webviewEl) this.webviewSeek(s);
+    if (this.webviewEl) this.webviewSeek(s, opts);
   }
 
   tick() {

@@ -32,6 +32,10 @@ const DEFAULT_SETTINGS = {
   pdfEmbeddedMigrated: false,
   debugMode: false,     // 开发诊断模式：才允许 vns:// 的 probe/selftest 等命令写临时文件
   playRate: 1,          // 上次用的播放倍速，跨视频记忆
+  playerKeys: {},       // 播放器快捷键自定义（动作 id → 键码数组；空对象 = 用默认键位）
+  playerMouse: {},      // 播放器鼠标快捷键（动作 id → "click" | "dblclick"；空对象 = 用默认手势）
+  playerHoldSeek: true, // 长按方向键快退 / 倍速快进（松开恢复）
+  playerHoldRate: "2",  // 长按时的倍数：1.5 / 2 / 3 / 4（在当前倍速上相乘，最高 8x）
   playProgress: {},     // 每个视频的上次位置 { key: { t, d, at } }，只留最近 300 条
   pdfPackUrl: "https://github.com/FlowerSea111222/obsidian-video-note-studio/releases/latest/download/pdfjs.pack",  // PDF 引擎包地址；留空则用插件目录里的 pdfjs.pack，再退回 npm 镜像
   fallbackModel: "",    // 主模型失败（限流/超时/额度）时自动换这个

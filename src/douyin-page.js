@@ -7,7 +7,9 @@ module.exports = function build(h) {
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
-    ensureFolder, uniquePath, normalizePath, Notice, PLAY_CACHE_SOFT, setCtlIcon, PICK_PLAY_SRC
+    ensureFolder, uniquePath, normalizePath, Notice, PLAY_CACHE_SOFT, setCtlIcon, PICK_PLAY_SRC,
+    playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
+    playerMouseAction, createMouseClickRecognizer
   } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
@@ -73,28 +75,58 @@ module.exports = function build(h) {
     prog.addEventListener("pointerup", endDrag);
     prog.addEventListener("pointercancel", endDrag);
 
-    // P4：键盘——空格播放/暂停、左右 ±5 秒、上下调音量（焦点在播放器上时）
+    // P4：键盘——键位跟随设置里的播放器快捷键；长按左右键 = 快退 / 倍速快进（松开恢复）
     stage.tabIndex = 0;
-    stage.addEventListener("keydown", (ev) => {
-      const tag = (ev.target && ev.target.tagName) || "";
-      if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
-      if (ev.key === " " || ev.code === "Space") {
-        ev.preventDefault();
-        try { if (video.paused) video.play(); else video.pause(); } catch (e) { /* ignore */ }
-      } else if (ev.key === "ArrowLeft") {
-        ev.preventDefault();
-        try { video.currentTime = Math.max(0, video.currentTime - 5); } catch (e) { /* ignore */ }
-      } else if (ev.key === "ArrowRight") {
-        ev.preventDefault();
-        try { video.currentTime = Math.min(video.duration || 0, video.currentTime + 5); } catch (e) { /* ignore */ }
-      } else if (ev.key === "ArrowUp") {
-        ev.preventDefault();
-        try { video.volume = Math.min(1, video.volume + 0.05); vol.value = String(Math.round(video.volume * 100)); } catch (e) { /* ignore */ }
-      } else if (ev.key === "ArrowDown") {
-        ev.preventDefault();
-        try { video.volume = Math.max(0, video.volume - 0.05); vol.value = String(Math.round(video.volume * 100)); } catch (e) { /* ignore */ }
+    let hold = null;
+    const endHold = () => {
+      const h = hold;
+      hold = null;
+      if (!h) return;
+      if (h.tick) clearInterval(h.tick);
+      if (h.mode === "rate") { try { video.playbackRate = rate; } catch (e) { /* ignore */ } }
+      else if (h.wasPlaying) { try { video.play().catch(() => {}); } catch (e) { /* ignore */ } }
+    };
+    const startHold = (dir) => {
+      endHold();
+      if (!stage.isConnected) return;
+      const factor = playerHoldFactor(this.settings);
+      if (dir === "forward" && !video.paused) {
+        hold = { dir, mode: "rate", tick: null, wasPlaying: false };
+        try { video.playbackRate = holdPlayRate(rate, factor); } catch (e) { /* ignore */ }
+        return;
       }
+      const wasPlaying = dir === "back" ? !video.paused : false;
+      if (dir === "back") { try { video.pause(); } catch (e) { /* ignore */ } }
+      const step = holdPlayRate(rate, factor) * (PLAYER_HOLD_TICK_MS / 1000);
+      const st = { dir, mode: "scrub", tick: null, wasPlaying };
+      st.tick = setInterval(() => {
+        if (!stage.isConnected) { endHold(); return; }
+        try {
+          const d = (video.duration && isFinite(video.duration)) ? video.duration : 1e9;
+          video.currentTime = Math.max(0, Math.min(d, (video.currentTime || 0) + (dir === "forward" ? step : -step)));
+        } catch (e) { /* ignore */ }
+      }, PLAYER_HOLD_TICK_MS);
+      hold = st;
+    };
+    const runShortcut = (action) => {
+      if (action === "playPause") { try { if (video.paused) video.play(); else video.pause(); } catch (e) { /* ignore */ } }
+      else if (action === "seekBack") { try { video.currentTime = Math.max(0, video.currentTime - 5); } catch (e) { /* ignore */ } }
+      else if (action === "seekForward") { try { video.currentTime = Math.min(video.duration || 0, video.currentTime + 5); } catch (e) { /* ignore */ } }
+      else if (action === "volumeUp") { try { video.volume = Math.min(1, video.volume + 0.05); vol.value = String(Math.round(video.volume * 100)); } catch (e) { /* ignore */ } }
+      else if (action === "volumeDown") { try { video.volume = Math.max(0, video.volume - 0.05); vol.value = String(Math.round(video.volume * 100)); } catch (e) { /* ignore */ } }
+      else if (action === "mute") { try { video.muted = !video.muted; } catch (e) { /* ignore */ } }
+      else if (action === "fullscreen") { try { fsBtn.onclick({ preventDefault() {} }); } catch (e) { /* ignore */ } }
+    };
+    const keys = createPlayerKeys({
+      actionOf: (code) => playerShortcutAction(code, this.settings),
+      onAction: runShortcut,
+      onHoldStart: (dir) => startHold(dir),
+      onHoldEnd: () => endHold(),
+      holdEnabled: () => playerHoldSeekOn(this.settings),
     });
+    stage.addEventListener("keydown", (ev) => keys.onKeyDown(ev));
+    stage.addEventListener("keyup", (ev) => keys.onKeyUp(ev));
+    stage.addEventListener("blur", () => keys.cancel());
     video.addEventListener("loadedmetadata", () => { try { video.playbackRate = rate; } catch (e) { /* ignore */ } });
     const bar = wrap.createDiv({ cls: "vns-note-bar" });
     const hint = bar.createSpan({ cls: "vns-note-hint", text: "" });
@@ -184,8 +216,15 @@ module.exports = function build(h) {
         else stage.requestFullscreen();
       } catch (e) { /* ignore */ }
     };
-    video.addEventListener("click", togglePlay);
-    video.addEventListener("dblclick", (ev) => { ev.preventDefault(); fsBtn.onclick(ev); });
+    // 鼠标单击 / 双击快捷键（默认：单击 播放/暂停、双击 全屏；可在设置里改/清除）
+    const mouseCtl = createMouseClickRecognizer({
+      onGesture: (gesture) => {
+        if (!stage.isConnected) return;
+        const action = playerMouseAction(gesture, this.settings);
+        if (action) runShortcut(action);
+      },
+    });
+    video.addEventListener("click", (ev) => { mouseCtl.onClick(ev); });
     video.addEventListener("play", () => setCtlIcon(playBtn, "pause"));
     video.addEventListener("pause", () => setCtlIcon(playBtn, "play"));
     video.addEventListener("timeupdate", paint);

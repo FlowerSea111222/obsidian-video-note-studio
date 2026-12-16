@@ -1528,7 +1528,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     && /const rateKey = "vns-note-rate"/.test(src)
     && /RATES\[\(RATES\.indexOf\(rate\) \+ 1\) % RATES\.length\]/.test(src));
   ok("R37 正文播放器键盘：空格/左右/上下",
-    /ev\.code === "Space"/.test(src)
+    /keys\.onKeyDown\(ev\)/.test(src)
     && /video\.currentTime - 5/.test(src)
     && /video\.currentTime \+ 5/.test(src)
     && /video\.volume \+ 0\.05/.test(src));

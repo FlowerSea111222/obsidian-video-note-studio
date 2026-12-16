@@ -1481,6 +1481,476 @@ itAsync("douyin 注入：installDouyinApi 解析 webview 返回的 JSON，坏 JS
   assert.ok(/nope/.test(boom.err));
 });
 
+/* ---------------- 播放器快捷键自定义 + 长按倍速（1.9.17） ---------------- */
+
+it("playerShortcutMap / playerShortcutAction：默认键位正确，自定义只覆盖指定动作", () => {
+  const acts = internals.PLAYER_SHORTCUT_ACTIONS;
+  assert.ok(Array.isArray(acts) && acts.length >= 7);
+  const map = internals.playerShortcutMap({});
+  assert.strictEqual(map.Space, "playPause");
+  assert.strictEqual(map.KeyK, "playPause");
+  assert.strictEqual(map.ArrowLeft, "seekBack");
+  assert.strictEqual(map.ArrowRight, "seekForward");
+  assert.strictEqual(map.ArrowUp, "volumeUp");
+  assert.strictEqual(map.ArrowDown, "volumeDown");
+  assert.strictEqual(map.KeyM, "mute");
+  assert.strictEqual(map.KeyF, "fullscreen");
+  const custom = internals.playerShortcutMap({ playerKeys: { playPause: ["KeyP"] } });
+  assert.strictEqual(custom.KeyP, "playPause");
+  assert.strictEqual(custom.Space, undefined);
+  assert.strictEqual(custom.KeyK, undefined);
+  assert.strictEqual(custom.ArrowLeft, "seekBack", "其它动作保持默认");
+  assert.strictEqual(internals.playerShortcutAction("KeyP", { playerKeys: { playPause: ["KeyP"] } }), "playPause");
+  assert.strictEqual(internals.playerShortcutAction("KeyX", {}), "");
+  assert.strictEqual(internals.playerShortcutAction("", {}), "");
+});
+
+it("playerShortcutWithCode：换键时把这个键从其它动作里移除，避免一个键两用", () => {
+  const withCode = internals.playerShortcutWithCode;
+  const moved = withCode({}, "playPause", "ArrowLeft");
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(moved.seekBack)), []);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(moved.playPause)), ["ArrowLeft"]);
+  assert.strictEqual(internals.playerShortcutAction("ArrowLeft", { playerKeys: moved }), "playPause");
+  assert.strictEqual(internals.playerShortcutAction("ArrowLeft", { playerKeys: moved }) === "seekBack", false);
+  // 非法动作 / 空键原样返回
+  const prev = { playPause: ["KeyP"] };
+  assert.strictEqual(withCode(prev, "nope", "KeyJ"), prev);
+  assert.strictEqual(withCode(prev, "playPause", ""), prev);
+});
+
+it("playerShortcutLabel / playerShortcutText：显示名与未绑定提示", () => {
+  const label = internals.playerShortcutLabel;
+  assert.strictEqual(label("Space"), "空格");
+  assert.strictEqual(label("ArrowLeft"), "←");
+  assert.strictEqual(label("ArrowRight"), "→");
+  assert.strictEqual(label("ArrowUp"), "↑");
+  assert.strictEqual(label("ArrowDown"), "↓");
+  assert.strictEqual(label("KeyK"), "K");
+  assert.strictEqual(label("Digit1"), "1");
+  assert.strictEqual(label("Numpad5"), "小键盘 5");
+  assert.strictEqual(label(""), "—");
+  const text = internals.playerShortcutText;
+  assert.strictEqual(text({}, "playPause"), "空格 / K");
+  assert.strictEqual(text({ playerKeys: { playPause: [] } }, "playPause"), "（未绑定）");
+  assert.strictEqual(text({ playerKeys: { seekBack: ["KeyJ"] } }, "seekBack"), "J");
+});
+
+it("keyCodeOf / keyScopeName：事件缺 code 时从 key 还原；scope 按键名规则", () => {
+  const kc = internals.keyCodeOf;
+  assert.strictEqual(kc({ code: "KeyJ" }), "KeyJ");
+  assert.strictEqual(kc({ key: " " }), "Space");
+  assert.strictEqual(kc({ key: "k" }), "KeyK");
+  assert.strictEqual(kc({ key: "5" }), "Digit5");
+  assert.strictEqual(kc({ key: "ArrowLeft" }), "ArrowLeft");
+  assert.strictEqual(kc(null), "");
+  const scope = internals.keyScopeName;
+  assert.strictEqual(scope("KeyM"), "m");
+  assert.strictEqual(scope("Space"), " ");
+  assert.strictEqual(scope("ArrowUp"), "ArrowUp");
+  assert.strictEqual(scope("Digit2"), "2");
+  assert.strictEqual(scope("Numpad7"), "7");
+});
+
+it("holdPlayRate / playerHoldFactor / playerHoldSeekOn：倍速×倍数、封顶 8x；设置只认 1.5/2/3/4", () => {
+  const f = internals.holdPlayRate;
+  assert.strictEqual(f(1), 2);
+  assert.strictEqual(f(1.25), 2.5);
+  assert.strictEqual(f(1.5), 3);
+  assert.strictEqual(f(2), 4);
+  assert.strictEqual(f(3), 6);
+  assert.strictEqual(f(4), 8);
+  assert.strictEqual(f(5), 8, "封顶 8x");
+  assert.strictEqual(f(0.5), 1);
+  assert.strictEqual(f(0), 2);
+  assert.strictEqual(f("abc"), 2);
+  assert.strictEqual(f(1, 3), 3);
+  assert.strictEqual(f(1.5, 3), 4.5);
+  assert.strictEqual(f(1, 4), 4);
+  assert.strictEqual(f(1, 0), 2, "非法倍数按默认 2 倍");
+  const pf = internals.playerHoldFactor;
+  assert.strictEqual(pf({}), 2);
+  assert.strictEqual(pf({ playerHoldRate: "3" }), 3);
+  assert.strictEqual(pf({ playerHoldRate: "1.5" }), 1.5);
+  assert.strictEqual(pf({ playerHoldRate: "4" }), 4);
+  assert.strictEqual(pf({ playerHoldRate: "9" }), 2);
+  assert.strictEqual(pf({ playerHoldRate: "abc" }), 2);
+  const on = internals.playerHoldSeekOn;
+  assert.strictEqual(on({}), true);
+  assert.strictEqual(on({ playerHoldSeek: true }), true);
+  assert.strictEqual(on({ playerHoldSeek: false }), false);
+});
+
+itAsync("createPlayerKeys：holdEnabled 关掉后长按只做单次跳转，不进长按态", async () => {
+  const holds = [];
+  const ctl = internals.createPlayerKeys({
+    delayMs: 20,
+    actionOf: (c) => internals.playerShortcutAction(c, {}),
+    onAction: () => {},
+    onHoldStart: (d) => holds.push("start:" + d),
+    onHoldEnd: (d) => holds.push("end:" + d),
+    holdEnabled: () => false,
+  });
+  const ev = (code) => ({ code, key: "", repeat: false, preventDefault() {}, stopPropagation() {}, target: { tagName: "DIV" } });
+  assert.strictEqual(ctl.onKeyDown(ev("ArrowRight")), true);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepStrictEqual(holds.slice(), [], "关闭后不进长按态");
+  assert.strictEqual(ctl.isHolding(), false);
+  assert.strictEqual(ctl.onKeyUp(ev("ArrowRight")), true);
+});
+
+itAsync("createPlayerKeys：单步 / 重复忽略 / 长按触发后松开结束 / 短按不进长按 / cancel 兜底", async () => {
+  const actions = [], holds = [];
+  const ctl = internals.createPlayerKeys({
+    delayMs: 25,
+    actionOf: (code) => internals.playerShortcutAction(code, {}),
+    onAction: (a) => actions.push(a),
+    onHoldStart: (d) => holds.push("start:" + d),
+    onHoldEnd: (d) => holds.push("end:" + d),
+  });
+  const ev = (code, extra) => Object.assign({
+    code, key: "", repeat: false,
+    preventDefault() {}, stopPropagation() {}, target: { tagName: "DIV" },
+  }, extra || {});
+  // 普通动作只执行一次；同一个事件对象二次进入不重复执行（容器 + scope 双重监听）
+  const play = ev("Space");
+  assert.strictEqual(ctl.onKeyDown(play), true);
+  assert.strictEqual(ctl.onKeyDown(play), true);
+  ctl.onKeyDown(ev("Space", { repeat: true }));
+  assert.deepStrictEqual(actions.slice(), ["playPause"]);
+  // 输入框里的按键不拦
+  assert.strictEqual(ctl.onKeyDown(ev("Space", { target: { tagName: "INPUT" } })), false);
+  assert.strictEqual(ctl.onKeyDown(ev("KeyX")), false, "没绑定的键不处理");
+  // 长按右方向键：立刻单步一次；25ms 后进入 forward 长按；忽略重复；松开结束
+  actions.length = 0;
+  ctl.onKeyDown(ev("ArrowRight"));
+  assert.deepStrictEqual(actions.slice(), ["seekForward"]);
+  ctl.onKeyDown(ev("ArrowRight", { repeat: true }));
+  assert.deepStrictEqual(actions.slice(), ["seekForward"], "自动重复不该再单步");
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepStrictEqual(holds.slice(), ["start:forward"]);
+  assert.strictEqual(ctl.isHolding(), true);
+  assert.strictEqual(ctl.onKeyUp(ev("ArrowLeft")), false, "松别的键不结束");
+  assert.strictEqual(ctl.onKeyUp(ev("ArrowRight")), true);
+  assert.deepStrictEqual(holds.slice(), ["start:forward", "end:forward"]);
+  assert.strictEqual(ctl.isHolding(), false);
+  // 短按：不到阈值就松开 → 不触发 onHoldStart / onHoldEnd
+  actions.length = 0; holds.length = 0;
+  ctl.onKeyDown(ev("ArrowLeft"));
+  ctl.onKeyUp(ev("ArrowLeft"));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepStrictEqual(actions.slice(), ["seekBack"]);
+  assert.deepStrictEqual(holds.slice(), [], "短按只跳 5 秒，不进长按态");
+  // cancel 结束进行中的长按（失焦 / 关闭播放器时调用）
+  ctl.onKeyDown(ev("ArrowLeft"));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepStrictEqual(holds.slice(), ["start:back"]);
+  ctl.cancel();
+  assert.deepStrictEqual(holds.slice(), ["start:back", "end:back"]);
+});
+
+itAsync("VideoPlayerView.startNativeHold / endNativeHold：播放中快进 ×2，松开还原设置倍速", async () => {
+  const V = internals.VideoPlayerView;
+  const fake = Object.assign(Object.create(V.prototype), {
+    plugin: { settings: { playRate: 1.5 } },
+    videoEl: {
+      paused: false, playbackRate: 1.5, currentTime: 10, duration: 100,
+      play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; },
+    },
+    lastKnownTime: 0, renderProgress() {},
+  });
+  V.prototype.startNativeHold.call(fake, "forward");
+  assert.strictEqual(fake.videoEl.playbackRate, 3, "1.5x 的基础上 ×2");
+  V.prototype.endNativeHold.call(fake);
+  assert.strictEqual(fake.videoEl.playbackRate, 1.5, "松开还原成设置里的倍速");
+});
+
+it("VideoPlayerView.startNativeHold：长按倍数读设置（3× → 1.5×3 = 4.5x），松手还原", () => {
+  const V = internals.VideoPlayerView;
+  const fake = Object.assign(Object.create(V.prototype), {
+    plugin: { settings: { playRate: 1.5, playerHoldRate: "3" } },
+    videoEl: {
+      paused: false, playbackRate: 1.5, currentTime: 10, duration: 100,
+      play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; },
+    },
+    lastKnownTime: 0, renderProgress() {},
+  });
+  V.prototype.startNativeHold.call(fake, "forward");
+  assert.strictEqual(fake.videoEl.playbackRate, 4.5);
+  V.prototype.endNativeHold.call(fake);
+  assert.strictEqual(fake.videoEl.playbackRate, 1.5);
+});
+
+itAsync("VideoPlayerView.startNativeHold：播放中快退先暂停并每 80ms 回退；松开恢复播放并停表", async () => {
+  const V = internals.VideoPlayerView;
+  const fake = Object.assign(Object.create(V.prototype), {
+    plugin: { settings: { playRate: 1 } },
+    videoEl: {
+      paused: false, playbackRate: 1, currentTime: 50, duration: 100,
+      playCalls: 0, pauseCalls: 0,
+      play() { this.paused = false; this.playCalls += 1; return Promise.resolve(); },
+      pause() { this.paused = true; this.pauseCalls += 1; },
+    },
+    lastKnownTime: 0, renderProgress() {},
+  });
+  V.prototype.startNativeHold.call(fake, "back");
+  assert.strictEqual(fake.videoEl.paused, true, "快退时先暂停画面");
+  const t0 = fake.videoEl.currentTime;
+  await new Promise((r) => setTimeout(r, 260));
+  assert.ok(fake.videoEl.currentTime < t0, "时间要往后退");
+  V.prototype.endNativeHold.call(fake);
+  assert.strictEqual(fake.videoEl.paused, false, "松开后恢复播放");
+  assert.ok(fake.videoEl.playCalls >= 1);
+  const after = fake.videoEl.currentTime;
+  await new Promise((r) => setTimeout(r, 200));
+  assert.strictEqual(fake.videoEl.currentTime, after, "结束后计时器要停（不再继续回退）");
+});
+
+itAsync("VideoPlayerView.startNativeHold：暂停态按快捷键快进走步进，不自动播放", async () => {
+  const V = internals.VideoPlayerView;
+  const fake = Object.assign(Object.create(V.prototype), {
+    plugin: { settings: { playRate: 1 } },
+    videoEl: {
+      paused: true, playbackRate: 1, currentTime: 10, duration: 100,
+      playCalls: 0,
+      play() { this.playCalls += 1; this.paused = false; return Promise.resolve(); },
+      pause() { this.paused = true; },
+    },
+    lastKnownTime: 0, renderProgress() {},
+  });
+  V.prototype.startNativeHold.call(fake, "forward");
+  await new Promise((r) => setTimeout(r, 240));
+  assert.ok(fake.videoEl.currentTime > 10, "暂停时也快进（每 80ms 步进）");
+  assert.strictEqual(fake.videoEl.paused, true, "不应自动开始播放");
+  assert.strictEqual(fake.videoEl.playCalls, 0);
+  V.prototype.endNativeHold.call(fake);
+  const after = fake.videoEl.currentTime;
+  await new Promise((r) => setTimeout(r, 160));
+  assert.strictEqual(fake.videoEl.currentTime, after, "结束后停表");
+});
+
+itAsync("installWebviewKeys 注入脚本：键位跟设置走、语法可执行、带长按启动/结束钩子", async () => {
+  const vm = require("node:vm");
+  const V = internals.VideoPlayerView;
+  let captured = "";
+  const fake = {
+    plugin: { settings: { playerKeys: { playPause: ["KeyP"] }, playerHoldSeek: false, playerHoldRate: "3" } },
+    webviewExec: async (js) => { captured = js; return null; },
+    webviewPickVideo: () => "const v = null;",
+  };
+  V.prototype.installWebviewKeys.call(fake);
+  assert.ok(captured.length > 100, "要生成注入脚本");
+  assert.ok(captured.includes('"KeyP":"playPause"'), "键位表要带进 guest 脚本");
+  assert.ok(captured.includes("__vnsHoldStart") && captured.includes("__vnsHoldEnd"));
+  const added = [];
+  const sandbox = {
+    window: { addEventListener(t) { added.push(t); }, removeEventListener() {} },
+    document: { querySelectorAll: () => [] },
+    setTimeout, clearTimeout, setInterval, clearInterval, isFinite,
+  };
+  const out = vm.runInNewContext(captured, sandbox, { timeout: 3000 });
+  assert.strictEqual(out, "installed");
+  assert.ok(added.includes("keydown") && added.includes("keyup"));
+  assert.ok(typeof sandbox.window.__vnsHoldStart === "function" && typeof sandbox.window.__vnsHoldEnd === "function");
+  assert.ok(captured.includes("HOLD_ON = false") && captured.includes("FACTOR = 3"), "长按开关与倍数要带进 guest 脚本");
+  // 同一份键位再装一次返回 already（syncWebviewState 每 4 秒会重试，不重复绑定）
+  captured = "";
+  V.prototype.installWebviewKeys.call(fake);
+  vm.runInNewContext(captured, sandbox, { timeout: 3000 });
+  assert.strictEqual(vm.runInNewContext(captured, sandbox, { timeout: 3000 }), "already");
+});
+
+/* ---------------- 1.9.17 边界修复回归 ---------------- */
+
+it("VideoPlayerView.seek：默认仍然续播；keepState（键盘单步/长按）保持暂停不自动播放", () => {
+  const V = internals.VideoPlayerView;
+  const mk = () => Object.assign(Object.create(V.prototype), {
+    link: { url: "https://x", kind: "direct" },
+    videoEl: { currentTime: 0, duration: 100, paused: true, playCalls: 0, play() { this.playCalls += 1; this.paused = false; return Promise.resolve(); } },
+    audioEl: null, iframeEl: null, webviewEl: null, lastKnownTime: 0,
+    updateClock() {}, renderProgress() {},
+  });
+  const a = mk();
+  a.seek(10, { keepState: true });
+  assert.strictEqual(a.videoEl.currentTime, 10);
+  assert.strictEqual(a.videoEl.playCalls, 0, "keepState 不自动播放");
+  const b = mk();
+  b.seek(10);
+  assert.strictEqual(b.videoEl.playCalls, 1, "默认仍然续播（原行为）");
+});
+
+itAsync("VideoPlayerView.onOpen：keyup/blur 挂在播放器所在窗口（弹出窗口里也能结束长按）", async () => {
+  const V = internals.VideoPlayerView;
+  const listeners = [];
+  const fakeWin = { addEventListener() {} };
+  const fakeDoc = { defaultView: fakeWin };
+  const fake = Object.assign(Object.create(V.prototype), {
+    containerEl: { ownerDocument: fakeDoc },
+    plugin: { pendingUrl: null },
+    render() {}, onMessage() {},
+    registerDomEvent(target, type, fn) { listeners.push({ target, type, fn }); },
+  });
+  await V.prototype.onOpen.call(fake);
+  const keyup = listeners.find((l) => l.type === "keyup");
+  const blur = listeners.find((l) => l.type === "blur");
+  assert.ok(keyup && blur);
+  assert.strictEqual(keyup.target, fakeWin, "keyup 要挂播放器所在窗口");
+  assert.strictEqual(blur.target, fakeWin);
+  let up = 0, cancel = 0;
+  fake._keyCtl = { onKeyUp() { up += 1; }, cancel() { cancel += 1; } };
+  keyup.fn({ code: "ArrowRight" });
+  blur.fn();
+  assert.strictEqual(up, 1);
+  assert.strictEqual(cancel, 1);
+});
+
+it("registerWebviewScopeKeys：新绑的键补登记进 scope，不重复登记同名键", () => {
+  const V = internals.VideoPlayerView;
+  const names = [];
+  const fake = Object.assign(Object.create(V.prototype), {
+    scope: { register(_mods, name) { names.push(name); } },
+    containerEl: null,
+    plugin: { settings: {} },
+  });
+  V.prototype.bindWebviewKeys.call(fake);
+  assert.ok(names.includes(" ") && names.includes("ArrowLeft") && names.includes("m") && names.includes("f"));
+  fake.plugin.settings = { playerKeys: { playPause: ["KeyP"], seekBack: ["KeyJ"], seekForward: ["KeyL"], volumeUp: ["ArrowUp"], volumeDown: ["ArrowDown"], mute: ["KeyN"], fullscreen: ["KeyF"] } };
+  V.prototype.registerWebviewScopeKeys.call(fake);
+  assert.ok(names.includes("p") && names.includes("j") && names.includes("l") && names.includes("n"), "新键要补登记");
+  assert.strictEqual(names.filter((x) => x === " ").length, 1, "已登记的不要重复");
+});
+
+it("webview 键控制器：切到原生播放器 / 没有 webview 页面时不响应（scope 与容器监听都按 webviewEl 判）", () => {
+  const V = internals.VideoPlayerView;
+  const handlers = {};
+  let toggles = 0;
+  const fake = Object.assign(Object.create(V.prototype), {
+    scope: { register(_mods, name, cb) { handlers[name] = cb; } },
+    containerEl: null,
+    webviewEl: null,
+    plugin: { settings: {} },
+    webviewTogglePlay() { toggles += 1; },
+  });
+  V.prototype.bindWebviewKeys.call(fake);
+  const ev = { code: "Space", key: " ", repeat: false, preventDefault() {}, stopPropagation() {}, target: { tagName: "DIV" } };
+  assert.strictEqual(handlers[" "](ev), true, "没有 webview 时 scope 回调放行");
+  assert.strictEqual(toggles, 0);
+  fake.webviewEl = {};
+  const ev2 = { code: "Space", key: " ", repeat: false, preventDefault() {}, stopPropagation() {}, target: { tagName: "DIV" } };
+  assert.strictEqual(handlers[" "](ev2), false, "有 webview 时 scope 回调消费该键");
+  assert.strictEqual(toggles, 1);
+});
+
+it("webviewSeek：默认脚本会续播；keepState 只改 currentTime，不动播放/暂停状态", () => {
+  const V = internals.VideoPlayerView;
+  const scripts = [];
+  const fake = { lastKnownTime: 0, webviewPickVideo: () => "const v = null;", webviewExec(s) { scripts.push(s); return Promise.resolve(null); } };
+  V.prototype.webviewSeek.call(fake, 12, { keepState: true });
+  assert.ok(scripts[0].includes("v.currentTime = 12") && !scripts[0].includes(".play("), scripts[0]);
+  V.prototype.webviewSeek.call(fake, 12);
+  assert.ok(scripts[1].includes(".play("), "默认仍然续播");
+});
+
+/* ---------------- 鼠标快捷键（单击 / 双击） ---------------- */
+
+it("鼠标快捷键默认与兼容：单击=播放暂停、双击=全屏；旧 playerKeys 配置不受影响", () => {
+  const acts = internals.PLAYER_SHORTCUT_ACTIONS;
+  assert.strictEqual(acts.find((a) => a.id === "playPause").mouse, "click");
+  assert.strictEqual(acts.find((a) => a.id === "fullscreen").mouse, "dblclick");
+  const mb = internals.playerMouseBindings({});
+  assert.strictEqual(mb.playPause, "click");
+  assert.strictEqual(mb.fullscreen, "dblclick");
+  assert.strictEqual(mb.seekBack, "");
+  assert.strictEqual(internals.playerMouseAction("click", {}), "playPause");
+  assert.strictEqual(internals.playerMouseAction("dblclick", {}), "fullscreen");
+  assert.strictEqual(internals.playerMouseAction("bogus", {}), "");
+  const legacy = { playerKeys: { playPause: ["KeyP"] } };
+  assert.strictEqual(internals.playerShortcutAction("KeyP", legacy), "playPause");
+  assert.strictEqual(internals.playerMouseAction("click", legacy), "playPause");
+  assert.strictEqual(internals.playerMouseAction("click", { playerMouse: { playPause: "" } }), "", "显式清空覆盖默认");
+  assert.strictEqual(internals.playerMouseText({}, "playPause"), "单击");
+  assert.strictEqual(internals.playerMouseText({}, "seekBack"), "（未绑定）");
+  assert.strictEqual(internals.playerMouseText({}, "fullscreen"), "双击");
+});
+
+it("playerMouseWithGesture / playerMouseClear / playerShortcutClear：手势唯一、键盘鼠标各自清除互不影响", () => {
+  const withG = internals.playerMouseWithGesture, clearM = internals.playerMouseClear, clearK = internals.playerShortcutClear;
+  const moved = withG({}, "seekForward", "click");
+  assert.strictEqual(moved.seekForward, "click");
+  assert.strictEqual(moved.playPause, "", "旧动作的 click 被清掉");
+  assert.strictEqual(moved.fullscreen, "dblclick", "其它默认不动");
+  assert.strictEqual(internals.playerMouseAction("click", { playerMouse: moved }), "seekForward");
+  const cleared = clearM(moved, "fullscreen");
+  assert.strictEqual(cleared.fullscreen, "");
+  assert.strictEqual(cleared.seekForward, "click", "清鼠标不动其它动作");
+  const kc = clearK({ playPause: ["KeyP"] }, "playPause");
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(kc.playPause)), []);
+  assert.strictEqual(internals.playerShortcutText({ playerKeys: kc }, "playPause"), "（未绑定）");
+  assert.strictEqual(internals.playerShortcutText({ playerKeys: kc }, "seekBack"), "←", "其它动作默认键位不变");
+  assert.strictEqual(withG(moved, "nope", "click"), moved);
+  assert.strictEqual(withG(moved, "playPause", "nope"), moved);
+  const k = { playPause: ["KeyP"] };
+  assert.strictEqual(clearK(k, "nope"), k);
+});
+
+itAsync("createMouseClickRecognizer：单击超时触发；双击只触发 dblclick 不触发 click；非左键/重复事件/三击忽略；cancel 取消待定", async () => {
+  const rec = internals.createMouseClickRecognizer;
+  const ev = (extra) => Object.assign({ button: 0, detail: 1, preventDefault() {}, stopPropagation() {} }, extra || {});
+  const run = async (delay, clicks, waitMs) => {
+    const got = [];
+    const ctl = rec({ delayMs: delay, onGesture: (g) => got.push(g) });
+    for (const e of clicks) ctl.onClick(e);
+    await new Promise((r) => setTimeout(r, waitMs));
+    return { got, ctl };
+  };
+  let r = await run(25, [ev()], 70);
+  assert.deepStrictEqual(r.got, ["click"]);
+  r = await run(25, [ev({ detail: 1 }), ev({ detail: 2 })], 70);
+  assert.deepStrictEqual(r.got, ["dblclick"], "双击不触发单击");
+  r = await run(25, [ev({ detail: 0 }), ev({ detail: 0 })], 70);
+  assert.deepStrictEqual(r.got, ["dblclick"], "没有 detail 时窗口内第二次点击算双击");
+  r = await run(25, [ev({ detail: 1 }), ev({ detail: 2 }), ev({ detail: 3 })], 70);
+  assert.deepStrictEqual(r.got, ["dblclick"], "三击的第三下忽略");
+  r = await run(25, [ev({ button: 2 }), ev({ button: 2 })], 70);
+  assert.deepStrictEqual(r.got, [], "非左键忽略");
+  r = await run(25, (() => { const e = ev(); return [e, e]; })(), 70);
+  assert.deepStrictEqual(r.got, ["click"], "同一事件对象重复派发只算一次");
+  const got = [];
+  const ctl = rec({ delayMs: 20, onGesture: (g) => got.push(g) });
+  ctl.onClick(ev());
+  assert.strictEqual(ctl.pending(), true);
+  ctl.cancel();
+  await new Promise((r2) => setTimeout(r2, 50));
+  assert.deepStrictEqual(got, []);
+  assert.strictEqual(ctl.pending(), false);
+});
+
+itAsync("同一功能同时有键盘与鼠标绑定：分别触发、互不覆盖；清除其一不影响另一个", async () => {
+  const settings = { playerKeys: { playPause: ["KeyP"] }, playerMouse: { playPause: "click", mute: "dblclick", fullscreen: "" } };
+  const keyHits = [], mouseHits = [];
+  const kc = internals.createPlayerKeys({
+    delayMs: 10,
+    actionOf: (c) => internals.playerShortcutAction(c, settings),
+    onAction: (a) => keyHits.push(a),
+  });
+  const mc = internals.createMouseClickRecognizer({ delayMs: 20, onGesture: (g) => { const a = internals.playerMouseAction(g, settings); if (a) mouseHits.push(a); } });
+  const kev = (code) => ({ code, key: "", repeat: false, preventDefault() {}, stopPropagation() {}, target: { tagName: "DIV" } });
+  kc.onKeyDown(kev("KeyP"));
+  assert.deepStrictEqual(keyHits.slice(), ["playPause"]);
+  mc.onClick({ button: 0, detail: 1, preventDefault() {}, stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepStrictEqual(mouseHits.slice(), ["playPause"], "鼠标单击触发同一功能");
+  mc.onClick({ button: 0, detail: 1, preventDefault() {}, stopPropagation() {} });
+  mc.onClick({ button: 0, detail: 2, preventDefault() {}, stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepStrictEqual(mouseHits.slice(), ["playPause", "mute"], "双击只触发 mute");
+  settings.playerKeys.playPause = [];
+  kc.onKeyDown(kev("KeyP"));
+  assert.deepStrictEqual(keyHits.slice(), ["playPause"], "键盘清掉后不再触发");
+  assert.strictEqual(internals.playerMouseAction("click", settings), "playPause", "鼠标绑定不受键盘清除影响");
+  assert.strictEqual(internals.playerMouseAction("dblclick", settings), "mute");
+  assert.strictEqual(internals.playerMouseAction("dblclick", settings) === "fullscreen", false, "fullscreen 鼠标被显式清掉");
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {

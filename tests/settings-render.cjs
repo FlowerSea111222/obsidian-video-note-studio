@@ -3,6 +3,8 @@ const fs = require("fs");
 
 const { readLogicalSource } = require("./logical-src.cjs");
 const src = readLogicalSource().src;
+const shortcutHelpers = require("./harness.cjs").loadPlugin().internals;
+const renderDocStub = { addEventListener() {}, removeEventListener() {} };
 
 function sliceClass(name) {
   const re = new RegExp(`^class ${name} extends [^{]+\\{`, "m");
@@ -149,7 +151,7 @@ function promptTpl(name) {
 }
 
 const factory = new Function(
-  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog",
+  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "document", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
   `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
 var renderEnvPanel = renderEnvPanel;
@@ -167,7 +169,7 @@ const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModa
     const card = host.createDiv({ cls: "vns-env" });
     host.createDiv({ cls: "vns-env-status", text: "stub 检测中…" });
     if (foldContent) for (const build of Object.values(foldContent)) build(card);
-  }), vnsLogStub);
+  }), vnsLogStub, renderDocStub, shortcutHelpers.PLAYER_SHORTCUT_ACTIONS, shortcutHelpers.playerShortcutText, shortcutHelpers.playerShortcutLabel, shortcutHelpers.playerShortcutWithCode, shortcutHelpers.playerShortcutClear, shortcutHelpers.playerMouseText, shortcutHelpers.playerMouseWithGesture, shortcutHelpers.playerMouseClear, shortcutHelpers.createMouseClickRecognizer, shortcutHelpers.PLAYER_MOUSE_DBL_MS);
 
 let failed = 0;
 for (const magpie of [true, false]) {

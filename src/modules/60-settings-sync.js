@@ -6,6 +6,8 @@ class VnsSettingTab extends PluginSettingTab {
     this.plugin = plugin;
     this._rendered = false;   // 本次打开设置页期间已经画过一次
     this._jump = false;       // 下一次 display() 来自外部跳转：要滚到目标分区，不沿用旧位置
+    this._keyCapture = null;  // 正在等待用户按键的快捷键捕获监听器
+    this._mouseCapture = null; // 正在等待用户单击/双击的鼠标快捷键捕获
   }
 
   /** 外部跳转（「去登录 B站」/「反馈邮箱」）用：切到某个分区并重画 */
@@ -17,7 +19,52 @@ class VnsSettingTab extends PluginSettingTab {
   }
 
   /** 离开设置页：下次打开从头开始（或滚到 _setSec），不沿用上次的滚动位置，平台展开区回到默认收起 */
-  hide() { this._rendered = false; this._platformOpen = null; }
+  hide() {
+    this._rendered = false;
+    this._platformOpen = null;
+    this.dropKeyCapture();
+    this.dropMouseCapture();
+  }
+
+  /** 移除快捷键「等待按键」的监听：设置页可能在独立窗口里，必须从当初挂的那个窗口移除 */
+  dropKeyCapture() {
+    if (this._keyCapture) {
+      try { (this._keyCaptureDoc || document).removeEventListener("keydown", this._keyCapture, true); } catch (e) { /* ignore */ }
+      try { if (this._keyCaptureWin) this._keyCaptureWin.removeEventListener("keydown", this._keyCapture, true); } catch (e) { /* ignore */ }
+    }
+    if (this._keyCaptureGuard) {
+      try { (this._keyCaptureDoc || document).removeEventListener("mousedown", this._keyCaptureGuard, true); } catch (e) { /* ignore */ }
+    }
+    const restore = this._keyCaptureRestore;
+    this._keyCapture = null;
+    this._keyCaptureGuard = null;
+    this._keyCaptureDoc = null;
+    this._keyCaptureWin = null;
+    this._keyCaptureRestore = null;
+    if (typeof restore === "function") { try { restore(); } catch (e) { /* ignore */ } }
+  }
+
+  /** 移除快捷键「等待鼠标单击/双击」的监听（同样从设置页所在的窗口移除，并恢复行上的提示文案） */
+  dropMouseCapture() {
+    const mc = this._mouseCapture;
+    if (mc) {
+      const doc = this._mouseCaptureDoc || document;
+      try { doc.removeEventListener("click", mc.onClick, true); } catch (e) { /* ignore */ }
+      try { doc.removeEventListener("keydown", mc.onKeyDown, true); } catch (e) { /* ignore */ }
+      const win = this._mouseCaptureWin;
+      if (win) {
+        try { win.removeEventListener("click", mc.onClick, true); } catch (e) { /* ignore */ }
+        try { win.removeEventListener("keydown", mc.onKeyDown, true); } catch (e) { /* ignore */ }
+      }
+      try { mc.recognizer.cancel(); } catch (e) { /* ignore */ }
+    }
+    const restore = this._mouseCaptureRestore;
+    this._mouseCapture = null;
+    this._mouseCaptureDoc = null;
+    this._mouseCaptureWin = null;
+    this._mouseCaptureRestore = null;
+    if (typeof restore === "function") { try { restore(); } catch (e) { /* ignore */ } }
+  }
 
   /**
    * display() 整页重画会丢掉滚动位置：先记下滚动容器与 scrollTop，画完再写回。
@@ -91,6 +138,7 @@ class VnsSettingTab extends PluginSettingTab {
 
 display() {
     const { containerEl } = this;
+    this.dropKeyCapture();
     // 页面内的重画（改了开关、切了路由）要原地不动；外部跳转 / 首次打开才滚到目标分区
     const keepScroll = (this._rendered && !this._jump) ? this.captureScroll() : null;
     containerEl.empty();
@@ -459,6 +507,142 @@ display() {
     // ---------- ② 播放与阅读：播放器行为 + 视频源与登录 + PDF/阅读器 ----------
     sub("play", "播放器行为", "");
     toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote", "");
+
+    // 播放器快捷键：每个动作可同时有一个键盘快捷键和一个鼠标手势（单击/双击），分别设置、清除、触发
+    sub("play", "播放器快捷键", "点「改键盘」后按下一个键；点「改鼠标」后单击或双击。同一功能可同时有键盘和鼠标快捷键，互不覆盖；同一个键/手势只能绑一个动作。长按「后退 / 前进」键 = 快速后退 / 倍速快进，松开恢复。", { fold: true });
+    {
+      const keyRows = {};
+      const dropCapture = () => {
+        this.dropKeyCapture();
+        this.dropMouseCapture();
+      };
+      const rowText = (act) => `键盘：${playerShortcutText(s, act.id)} ｜ 鼠标：${playerMouseText(s, act.id)}`;
+      const refreshKeyRows = () => {
+        for (const act of PLAYER_SHORTCUT_ACTIONS) {
+          const row = keyRows[act.id];
+          if (row && typeof row.setDesc === "function") row.setDesc(rowText(act));
+        }
+      };
+      const hostOf = () => {
+        // 设置页在 Obsidian 1.15 里是独立窗口：事件要挂在设置页自己所在窗口的 document / window 上
+        const hostDoc = (this.containerEl && (this.containerEl.ownerDocument || this.containerEl.doc)) || document;
+        const hostWin = (hostDoc && hostDoc.defaultView) || (this.containerEl && (this.containerEl.win || null));
+        return { hostDoc, hostWin };
+      };
+      const startCapture = (act, st) => {
+        dropCapture();
+        const prevText = rowText(act);
+        if (typeof st.setDesc === "function") st.setDesc(`按下要绑给「${act.name}」的键…（Esc 取消）`);
+        this._keyCaptureRestore = () => { if (typeof st.setDesc === "function") st.setDesc(prevText); };
+        const captureTag = `vns-key-${Date.now()}-${Math.random()}`;
+        const handler = async (ev) => {
+          if (!ev) return;
+          if (ev.__vnsCaptureTag === captureTag) return;
+          try { ev.__vnsCaptureTag = captureTag; } catch (e) { /* ignore */ }
+          try { ev.preventDefault(); ev.stopPropagation(); } catch (e) { /* ignore */ }
+          const code = String(ev.code || "");
+          if (ev.key === "Escape" || code === "Escape") {
+            dropCapture();
+            return;
+          }
+          // 组合键不支持：带 Ctrl / Alt / Cmd 的按键不绑（避免把 Ctrl+S 这种当成 S）；输入法组字中也不截
+          if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
+          // 单个修饰键不绑（不支持组合键，等真正按下的那个键）
+          if (!code || /^(Shift|Control|Alt|Meta|OS|CapsLock|Fn|FnLock|NumLock|ScrollLock|ContextMenu)(Left|Right)?$/.test(code)) return;
+          dropCapture();
+          s.playerKeys = playerShortcutWithCode(s.playerKeys, act.id, code);
+          await this.plugin.saveSettings();
+          refreshKeyRows();
+          vnsNotice(`「${act.name}」键盘已改为 ${playerShortcutLabel(code)}`, 5000);
+        };
+        this._keyCapture = handler;
+        const { hostDoc, hostWin } = hostOf();
+        this._keyCaptureDoc = hostDoc;
+        this._keyCaptureWin = hostWin && hostWin !== hostDoc ? hostWin : null;
+        try { hostDoc.addEventListener("keydown", handler, true); } catch (e) { this.dropKeyCapture(); return; }
+        try { if (this._keyCaptureWin) this._keyCaptureWin.addEventListener("keydown", handler, true); } catch (e) { /* ignore */ }
+        // 等着按键时用户点了别处：取消等待，别把之后的输入吞掉
+        const guard = () => { this.dropKeyCapture(); };
+        this._keyCaptureGuard = guard;
+        try { hostDoc.addEventListener("mousedown", guard, true); } catch (e) { /* ignore */ }
+      };
+      const startMouseCapture = (act, st) => {
+        dropCapture();
+        const prevText = rowText(act);
+        if (typeof st.setDesc === "function") st.setDesc(`用鼠标单击或双击绑给「${act.name}」…（Esc 取消）`);
+        this._mouseCaptureRestore = () => { if (typeof st.setDesc === "function") st.setDesc(prevText); };
+        const recognizer = createMouseClickRecognizer({
+          delayMs: PLAYER_MOUSE_DBL_MS,
+          onGesture: async (gesture) => {
+            this.dropMouseCapture();
+            s.playerMouse = playerMouseWithGesture(s.playerMouse, act.id, gesture);
+            await this.plugin.saveSettings();
+            refreshKeyRows();
+            vnsNotice(`「${act.name}」鼠标已改为 ${playerMouseText(s, act.id)}`, 5000);
+          },
+        });
+        const onClick = (ev) => {
+          if (ev) {
+            if (typeof ev.button === "number" && ev.button !== 0) return;
+            try { ev.preventDefault(); ev.stopPropagation(); } catch (e) { /* ignore */ }
+          }
+          recognizer.onClick(ev);
+        };
+        const onKeyDown = (ev) => {
+          if (ev && (ev.key === "Escape" || ev.code === "Escape")) {
+            try { ev.preventDefault(); ev.stopPropagation(); } catch (e) { /* ignore */ }
+            this.dropMouseCapture();
+          }
+        };
+        this._mouseCapture = { recognizer, onClick, onKeyDown };
+        const { hostDoc, hostWin } = hostOf();
+        this._mouseCaptureDoc = hostDoc;
+        this._mouseCaptureWin = hostWin && hostWin !== hostDoc ? hostWin : null;
+        try { hostDoc.addEventListener("click", onClick, true); } catch (e) { this.dropMouseCapture(); return; }
+        try { hostDoc.addEventListener("keydown", onKeyDown, true); } catch (e) { /* ignore */ }
+        try {
+          if (this._mouseCaptureWin) {
+            this._mouseCaptureWin.addEventListener("click", onClick, true);
+            this._mouseCaptureWin.addEventListener("keydown", onKeyDown, true);
+          }
+        } catch (e) { /* ignore */ }
+      };
+      const clearKey = async (act) => {
+        dropCapture();
+        s.playerKeys = playerShortcutClear(s.playerKeys, act.id);
+        await this.plugin.saveSettings();
+        refreshKeyRows();
+        vnsNotice(`已清除「${act.name}」的键盘快捷键`, 5000);
+      };
+      const clearMouse = async (act) => {
+        dropCapture();
+        s.playerMouse = playerMouseClear(s.playerMouse, act.id);
+        await this.plugin.saveSettings();
+        refreshKeyRows();
+        vnsNotice(`已清除「${act.name}」的鼠标快捷键`, 5000);
+      };
+      for (const act of PLAYER_SHORTCUT_ACTIONS) {
+        const st = new Setting(sec("play")).setName(act.name).setDesc(rowText(act));
+        keyRows[act.id] = st;
+        st.addButton((b) => b.setButtonText("改键盘").onClick(() => startCapture(act, st)));
+        st.addButton((b) => b.setButtonText("清键盘").onClick(() => clearKey(act)));
+        st.addButton((b) => b.setButtonText("改鼠标").onClick(() => startMouseCapture(act, st)));
+        st.addButton((b) => b.setButtonText("清鼠标").onClick(() => clearMouse(act)));
+      }
+      // 长按行为：倍速播放开关 + 倍数（都存 settings，播放器实时读取）
+      toggle("play", "长按方向键倍速播放", "playerHoldSeek", "按住「前进 / 后退」键约 0.3 秒：前进 = 倍速快进、后退 = 快速快退；松开恢复正常");
+      selectSetting("play", "长按时的倍数", "playerHoldRate", "在当前播放倍速基础上相乘，最高 8x",
+        [["1.5", "1.5×"], ["2", "2×（默认）"], ["3", "3×"], ["4", "4×"]]);
+      new Setting(sec("play")).setName("恢复默认快捷键").setDesc("所有动作恢复默认的键盘键位与鼠标手势")
+        .addButton((b) => b.setButtonText("恢复默认").onClick(async () => {
+          dropCapture();
+          s.playerKeys = {};
+          s.playerMouse = {};
+          await this.plugin.saveSettings();
+          refreshKeyRows();
+          vnsNotice("播放器快捷键已恢复默认", 5000);
+        }));
+    }
 
     // ---------- 平台：顶层只留两条登录情况，其余平台选项收进各自条目正下方的展开区（默认收起） ----------
     // 原独立小窗口（VnsHubModal）里的内容整体迁到这里；改了登录态后整页重画，顶层概要才会跟着更新

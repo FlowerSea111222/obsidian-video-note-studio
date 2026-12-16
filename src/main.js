@@ -10538,6 +10538,8 @@ const SUBSYS_TOOLS = {
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
   // vnsNotice 必须在注入清单里：visual/asr 是独立模块，拿不到入口作用域的函数
   vnsNotice, asrErrorText, setCtlIcon, PLAY_CACHE_SOFT, swallow, PICK_PLAY_SRC,
+  playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
+  playerMouseAction, createMouseClickRecognizer, PLAYER_MOUSE_DBL_MS,
 };
 Object.assign(VideoNoteStudio.prototype,
   require("./asr.js")(SUBSYS_TOOLS),
@@ -10580,6 +10582,13 @@ module.exports.__internals = {
   // 分集 / 课程归档纯函数（src/modules/13-*.js）
   biliVideoUrl, biliEpisodes, biliCourse, validCourseFolderName, normalizeCourseEdition,
   formatCourseFolderName, defaultCourseFolderName, transcriptVtt, courseNamingFields,
+  // 播放器快捷键自定义 + 长按倍速（1.9.17）
+  PLAYER_SHORTCUT_ACTIONS, PLAYER_HOLD_DELAY_MS, PLAYER_HOLD_TICK_MS, PLAYER_HOLD_SPEED,
+  playerShortcutCodes, playerShortcutMap, playerShortcutAction, playerShortcutLabel,
+  playerShortcutText, playerShortcutWithCode, holdPlayRate, playerHoldFactor, playerHoldSeekOn, keyCodeOf, keyScopeName, createPlayerKeys,
+  playerShortcutClear, playerMouseBindings, playerMouseAction, playerMouseText, playerMouseWithGesture, playerMouseClear, PLAYER_MOUSE_DBL_MS, createMouseClickRecognizer,
+  // 播放器视图类：行为测试用桩对象调原型上的长按快进 / 快退方法
+  VideoPlayerView,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲
