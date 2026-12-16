@@ -1282,3 +1282,12 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - 教训：`npm test | grep ...` 永远拿不到真实退出码；发布前要么看 `echo $?`，要么直接看最后一行是否 `passed / 0 failed` 且无 `❌`。
 
 - 处置：1.9.1 的 GitHub Release 与 tag 已删除（`DELETE /releases/<id>` 返回 204；tag 本地 `git tag -d` + 远端 `git push origin :refs/tags/1.9.1`），对外只保留 1.9.2。
+
+## 46. 合入 PR #13：逐字稿侧栏、搜索跟随、全屏阅读、跨行复制（未发布）
+
+- 来源：webkong 的 PR #13（base 675a103 / 1.9.18，head e324a85）。先审查再合并：`git fetch origin refs/pull/13/head:pr13-head`、`git merge --no-ff pr13-head` 到 `pr13-merge` 分支。改动 5 个文件：README、main.js、src/modules/70-player-favs.js、src/styles.css、styles.css（后两个是产物）。
+- 注意：`main.js` / `styles.css` 是构建产物，PR 里带上后合并时容易和 README 事实块冲突导致误报；改 `src/` 后统一 `node build.mjs` + `node tools/gen-readme-facts.mjs --write`。
+- 合入时修的边界：① `vns-ts-row` 内按空格 / Enter 由行自身处理，`box.onkeydown` 先 `if (e.target?.closest?.(".vns-ts-row")) return;`；② `placeTranscript()` 不再清空搜索框（只重挂面板，增加了命中失效检查）；换视频/重载由 `loadSummaryPanel()` 清 `transcriptSearch.value` 和 `matches`；③ 侧栏边距公式与面板宽度统一为 `min(100%, max(280px, var(--vns-side)))`，窄窗 `@container (max-width: 680px)` 只保留 `margin-right: 0` 与阴影；④ grip 补 `aria-valuemin/max/now`；⑤ `transcriptOpen` / `transcriptWidth` 进 DEFAULT_SETTINGS。
+- 纯函数抽到 `src/modules/11-utils-small.js` 并在 `src/main.js` `__internals` 导出：`transcriptSearchParts(text, query)`（元字符转义、忽略大小写切段）、`transcriptRowAt(starts, sec)`（二分找最后 start<=sec）。
+- 测试：契约 R46 合并为一条（纯源码字符串断言预算封顶 160，新增纯字符串断言会超）；行为测试新增两条（`transcriptSearchParts`、`transcriptRowAt`）。最终：契约 345、行为 148、冒烟 33、联网 16、抽帧 7、代理 20、设置页 21。
+- 坑：PowerShell 的 `npm.ps1` 被 ExecutionPolicy 拦，要跑 `npm.cmd test`；`Start-Process` 重启 Obsidian 后 CDP 头页标题可能是 `Obsidian` 主窗或设置窗，`_test/cdp.cjs` 按标题正则选 target。

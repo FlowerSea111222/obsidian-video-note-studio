@@ -2116,3 +2116,29 @@ it("pythonVersionOk：本地转录只认 3.11 及以上（3.10 不该显示绿�
   eq(ok("abc"), false);
   eq(ok(null), false);
 });
+
+it("transcriptSearchParts：元字符转义 / 忽略大小写 / 无命中返回 null（PR #13）", () => {
+  const f = has("transcriptSearchParts");
+  eq(f("a(b)c", "(b)"), ["a", "(b)", "c"]);
+  eq(f("A a", "a"), ["", "A", " ", "a", ""]);
+  eq(f("C++ 和 a.b", "++"), ["C", "++", " 和 a.b"]);
+  eq(f("a.b", "."), ["a", ".", "b"]);
+  eq(f("hello", "zzz"), null);
+  eq(f("hello", ""), null);
+  eq(f("hello", "  "), null);
+  eq(f("", "x"), null);
+});
+
+it("transcriptRowAt：按起始秒找最后一条 start<=sec（PR #13 跟随）", () => {
+  const f = has("transcriptRowAt");
+  const rows = ["0", "5", "12", "30"];
+  eq(f(rows, -1), -1);
+  eq(f(rows, 0), 0);
+  eq(f(rows, 4.9), 0);
+  eq(f(rows, 5), 1);
+  eq(f(rows, 29), 2);
+  eq(f(rows, 30), 3);
+  eq(f(rows, 999), 3);
+  eq(f([], 5), -1);
+  eq(f(null, 5), -1);
+});

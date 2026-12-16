@@ -1494,6 +1494,38 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     (src.match(/重新生成/g) || []).length >= 2
     && /this\.generateOne\(item, again, \{ force: true \}\)/.test(src)
     && /this\.makeNote\(item, againBtn, true\)/.test(src));
+
+  /* ---------------- R46 逐字稿侧栏（PR #13）：搜索 / 跟随 / 全屏 / 跨行复制 ---------------- */
+  {
+    const css = fs.readFileSync(path.join(ROOT, "src/styles.css"), "utf8").replace(/\r\n/g, "\n");
+    // 逐字稿搜索/跟随的纯函数在 tests/behavior.cjs 真跑；这里顺带调一次导出，
+    // 其余守 DOM 接线和 CSS 这类跑不了的约束（整块合一条，省纯字符串断言预算）。
+    const { internals: I46 } = require("./harness.cjs").loadPlugin();
+    ok("[契约·结构] R46 逐字稿侧栏（PR #13）：开关/拖宽/搜索/跟随/跨行复制/全屏接线与窄窗宽度一致",
+      /createTranscriptPanel\(root\) \{/.test(src)
+      && /toggleTranscript\(open, persist = true\) \{/.test(src)
+      && /aria-valuemin": "24", "aria-valuemax": "60"/.test(src)
+      && /addEventListener\("copy", \(event\) => \{/.test(src)
+      && /setData\("text\/plain", lines\.join\("\\n"\)\)/.test(src)
+      && /intersectsNode\(span\)/.test(src) && /lines\.push\(part\.toString\(\)\)/.test(src)
+      && /event\.preventDefault\(\)/.test(src)
+      && /transcriptSearchParts\(text, query\)/.test(src)
+      && !/this\.transcriptSearch\.value = "";\n\s+this\.searchTranscript\(\);/.test(src)
+      && /if \(this\.transcriptSearch\) this\.transcriptSearch\.value = ""; \/\/ 换视频\/重载/.test(src)
+      && /this\.matches = \[\];\n\s+this\.matchCount\?\.setText\(""\);/.test(src)
+      && /transcriptRowAt\(list\.map\(\(r\) => r\.dataset\.vnsStart\), sec\)/.test(src)
+      && /this\._tsHighlighted === row\) return;/.test(src)
+      && /row\?\.addClass\("is-current"\)/.test(src)
+      && /if \(e\.target\?\.closest\?\.\("\.vns-ts-row"\)\) return;\n\s+if \(\["ArrowUp", "ArrowDown"/.test(src)
+      && /margin-right: min\(100%, max\(280px, var\(--vns-side\)\)\);/.test(css)
+      && /\.vns-transcript \{\n\s+position: absolute; inset: 0 0 0 auto; width: min\(100%, max\(280px, var\(--vns-side\)\)\);/.test(css)
+      && !/@container \(max-width: 680px\) \{[\s\S]{0,300}?\.vns-transcript \{ width:/.test(css)
+      && /transcriptOpen: false,/.test(src) && /transcriptWidth: 35,/.test(src)
+      && /toggleFullscreen\(\) \{/.test(src) && /this\.contentEl/.test(src)
+      && /this\.stage\?\.ownerDocument\.fullscreenElement/.test(src)
+      && I46.transcriptRowAt(["0", "5", "12"], 5) === 1
+      && Array.isArray(I46.transcriptSearchParts("A a", "a")));
+  }
   /* ---------------- 断言分类守卫 ---------------- */
   {
     const names = [...src.matchAll(/ok\("([^"]*)"/g)].map((m) => m[1]);

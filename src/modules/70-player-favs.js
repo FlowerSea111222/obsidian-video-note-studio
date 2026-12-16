@@ -153,7 +153,10 @@ class VideoPlayerView extends ItemView {
 
   createTranscriptPanel(root) {
     const panel = this.transcriptPanel = root.createEl("aside", { cls: "vns-transcript", attr: { "aria-label": "逐字稿" } });
-    const grip = panel.createDiv({ cls: "vns-grip", attr: { role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "调整逐字稿宽度" } });
+    const grip = panel.createDiv({ cls: "vns-grip", attr: {
+      role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "调整逐字稿宽度",
+      "aria-valuemin": "24", "aria-valuemax": "60", "aria-valuenow": "35",
+    } });
     const resize = (value) => {
       this.transcriptWidth = Math.min(60, Math.max(24, value));
       root.style.setProperty("--vns-side", this.transcriptWidth + "%");
@@ -207,6 +210,8 @@ class VideoPlayerView extends ItemView {
     box.ontouchmove = pause;
     box.onpointerdown = (e) => { if (e.target === box) pause(); };
     box.onkeydown = (e) => {
+      // 行内按 Enter/空格是「跳这句」，由行自己的 handler 处理；别再冒泡到这里把跟随又暂停掉
+      if (e.target?.closest?.(".vns-ts-row")) return;
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) pause();
     };
     this.toggleTranscript(!!this.plugin.settings.transcriptOpen, false);
@@ -229,8 +234,12 @@ class VideoPlayerView extends ItemView {
       this.transcriptHeading.hidden = open;
       (open ? this.transcriptBox : this.summaryPanel).appendChild(this.transcriptList);
     }
-    this.transcriptSearch.value = "";
-    this.searchTranscript();
+    // 开关/重挂面板不再清空搜索框；有搜索词且命中已失效（列表重建）时才重跑一次
+    const query = this.transcriptSearch?.value.trim();
+    if (query && (!this.matches?.length || !this.matches.every((m) => m.isConnected))) {
+      this.matchIndex = -1;
+      this.searchTranscript();
+    }
   }
 
   resumeTranscript() {
@@ -250,8 +259,8 @@ class VideoPlayerView extends ItemView {
       const text = span.textContent;
       if (span.childElementCount) span.setText(text);
       if (!query) continue;
-      const parts = text.split(new RegExp("(" + query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi"));
-      if (parts.length === 1) continue;
+      const parts = transcriptSearchParts(text, query);
+      if (!parts) continue;
       span.empty();
       parts.forEach((part, i) => {
         if (i % 2) this.matches.push(span.createEl("mark", { text: part }));
@@ -286,6 +295,9 @@ class VideoPlayerView extends ItemView {
     const request = this._summaryRequest = Symbol();
     this.summaryPanel.empty();
     this.transcriptList = null;
+    this.matches = [];
+    this.matchCount?.setText("");
+    if (this.transcriptSearch) this.transcriptSearch.value = ""; // 换视频/重载：搜索框和高亮归零
     this.transcriptBox.empty();
     this.transcriptBox.scrollTop = 0;
     this.transcriptBox.createDiv({ cls: "vns-summary-empty", text: "暂无逐字稿，可先获取字幕或生成笔记。" });
@@ -414,14 +426,9 @@ class VideoPlayerView extends ItemView {
   followTranscript(sec) {
     const rows = this.transcriptList?.children;
     if (!rows?.length) return;
-    let lo = 0;
-    let hi = rows.length;
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2);
-      if (Number(rows[mid].dataset.vnsStart) <= sec) lo = mid + 1;
-      else hi = mid;
-    }
-    const row = rows[lo - 1] || null;
+    const list = Array.from(rows);
+    const idx = transcriptRowAt(list.map((r) => r.dataset.vnsStart), sec);
+    const row = idx >= 0 ? list[idx] : null;
     if (this._tsHighlighted === row) return;
     this._tsHighlighted?.removeClass("is-current");
     this._tsHighlighted = row;

@@ -392,6 +392,32 @@ function favCountLabel(count, total) {
 }
 
 /**
+ * 逐字稿搜索：按命中把一段文字切开（偶数下标原文、奇数下标命中，供包 <mark>）；
+ * 查询为空或无命中返回 null。正则元字符会转义，忽略大小写。
+ */
+function transcriptSearchParts(text, query) {
+  const q = String(query || "").trim();
+  if (!q) return null;
+  const parts = String(text || "").split(new RegExp("(" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi"));
+  return parts.length > 1 ? parts : null;
+}
+
+/**
+ * 逐字稿跟随：行按起始秒升序，返回「最后一条 start <= sec」的下标；所有行都在 sec 之后就 -1。
+ */
+function transcriptRowAt(starts, sec) {
+  const arr = starts || [];
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (Number(arr[mid]) <= sec) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+/**
  * 从 asr_bridge 的输出里挑出「用户能看懂的那一句」。
  * 原始 lastAsrError 会把整段 stderr 塞进来（CUDA DLL 路径、$ GET 命令行、[asr] 日志），
  * 800 多字里真正的错误只有最后一行——比如「Fresh cookies ... are needed」。

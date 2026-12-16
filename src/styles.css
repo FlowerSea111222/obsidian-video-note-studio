@@ -3064,10 +3064,10 @@ select.vns-model-select option { text-align: center; }
 /* 逐字稿与播放器共用全屏容器。 */
 .vns-root { container-type: inline-size; }
 .vns-root.vns-side-open:not(.vns-reader) > :is(.vns-toolbar,.vns-stage-wrap,.vns-actionbar,.vns-summary,.vns-player-status) {
-  margin-right: var(--vns-side);
+  margin-right: min(100%, max(280px, var(--vns-side)));
 }
 .vns-transcript {
-  position: absolute; inset: 0 0 0 auto; width: var(--vns-side);
+  position: absolute; inset: 0 0 0 auto; width: min(100%, max(280px, var(--vns-side)));
   display: flex; flex-direction: column; background: var(--background-primary);
   border-left: 1px solid var(--background-modifier-border); z-index: 5;
 }
@@ -3090,5 +3090,5 @@ select.vns-model-select option { text-align: center; }
 .vns-root:fullscreen .vns-ctl-timestamp { display: inline-flex; }
 @container (max-width: 680px) {
   .vns-root.vns-side-open:not(.vns-reader) > :is(.vns-toolbar,.vns-stage-wrap,.vns-actionbar,.vns-summary,.vns-player-status) { margin-right: 0; }
-  .vns-transcript { width: min(100%, max(280px, var(--vns-side))); box-shadow: var(--shadow-s); }
+  .vns-transcript { box-shadow: var(--shadow-s); }
 }

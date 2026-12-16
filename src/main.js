@@ -10596,6 +10596,8 @@ module.exports.__internals = {
   playerShortcutClear, playerMouseBindings, playerMouseAction, playerMouseText, playerMouseWithGesture, playerMouseClear, PLAYER_MOUSE_DBL_MS, createMouseClickRecognizer,
   // 播放器视图类：行为测试用桩对象调原型上的长按快进 / 快退方法
   VideoPlayerView,
+  // 逐字稿侧栏纯函数（PR #13 审查补充）
+  transcriptSearchParts, transcriptRowAt,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲
