@@ -135,6 +135,72 @@ def merge(items, min_chars=24, max_gap=8.0, max_chars=140):
     return out
 
 
+def split_words(words, stamps):
+    """按词边界切字幕。跨越静音的词只在起点落在静音区时向后校正。"""
+    rows = []
+    cursor = 0
+    aligned = []
+    for start, end, text, unsure in words:
+        while cursor < len(stamps) and stamps[cursor]["end"] <= start * 16000:
+            cursor += 1
+        if cursor < len(stamps):
+            onset = stamps[cursor]["start"] / 16000
+            if start < onset < end:
+                start = onset
+        if aligned and start < aligned[-1][0]:
+            raise ValueError("逐词时间戳倒序")
+        aligned.append((start, end, text, unsure))
+
+    first = 0
+    while first < len(aligned):
+        begin = aligned[first][0]
+        stop = first + 1
+        size = len(aligned[first][2])
+        while stop < len(aligned):
+            start, end, text, _ = aligned[stop]
+            if start - aligned[stop - 1][1] >= 0.8 or end - begin > 7 or size + len(text) > 30:
+                break
+            size += len(text)
+            stop += 1
+
+        def score(i):
+            _, end, text, _ = aligned[i - 1]
+            gap = aligned[i][0] - end
+            following = "".join(w[2] for w in aligned[i:i + 4]).strip()
+            punctuation = bool(re.search(r"[。！？!?，,]$", text))
+            transition = bool(re.match(r"然后|但是|包括|所以|就是|比如|因为|还有|其实|那你|我觉得", following))
+            duration = end - begin
+            return (4 * punctuation + min(3, gap * 7) + 2 * transition
+                    - 0.4 * abs(duration - 5) - 4 * (duration < 3))
+
+        if stop < len(aligned) and aligned[stop][0] - aligned[stop - 1][1] < 0.8:
+            stop = max(range(first + 1, stop + 1), key=score)
+        chunk = aligned[first:stop]
+        text = simplified("".join(w[2] for w in chunk).strip())
+        rows.append([round(begin, 2), text, int(any(w[3] for w in chunk))])
+        first = stop
+    return drop_noise(rows)
+
+
+def batch_transcribe(model, samples, stamps, lang, prompt, beam):
+    from faster_whisper import BatchedInferencePipeline
+    segments, info = BatchedInferencePipeline(model).transcribe(
+        samples, language=lang, initial_prompt=prompt, beam_size=beam,
+        batch_size=4, vad_filter=True, word_timestamps=True,
+        without_timestamps=True, condition_on_previous_text=False,
+    )
+    words = []
+    for seg in segments:
+        if seg.text.strip() and not seg.words:
+            raise ValueError("缺少逐词时间戳")
+        unsure = seg.avg_logprob < -0.85 and seg.no_speech_prob < 0.45
+        words.extend((w.start, w.end, w.word, unsure) for w in seg.words)
+    rows = split_words(words, stamps)
+    if not rows:
+        raise ValueError("没有可用的逐词字幕")
+    return rows, info, sum(row[2] for row in rows), True
+
+
 def setup_cuda_dlls():
     """Windows 上 pip 装的 nvidia-*-cu12 的 DLL 不在 PATH 里，ctranslate2 找不到 cublas64_12.dll。
     这里把 site-packages/nvidia/{cublas,cudnn,cuda_nvrtc}/bin 加进 DLL 搜索路径。"""
@@ -381,6 +447,7 @@ def transcribe_job(o, cache=None):
 
         # 先做一次 VAD（很便宜，不加载识别模型）：纯音乐视频直接判「没人声」返回，
         # 省掉加载 large-v3（约 10s）+ 整段识别的时间
+        stamps = []
         speech_sec = 0.0
         try:
             from faster_whisper.vad import get_speech_timestamps, VadOptions
@@ -441,8 +508,17 @@ def transcribe_job(o, cache=None):
             items, info, low = collect(False)
             return items, info, low, False
 
+        fast = False
+        if o.get("fast") and device == "mps":
+            try:
+                items, info, low, used_vad = batch_transcribe(model, samples, stamps, lang, prompt, beam)
+                fast = True
+                log(f"[asr] Metal 高速转录完成，得到 {len(items)} 段字幕")
+            except Exception as exc:
+                log(f"[asr] 批量转录失败，改用普通 Metal：{str(exc)[:200]}")
         try:
-            items, info, low, used_vad = decode()
+            if not fast:
+                items, info, low, used_vad = decode()
         except Exception as exc:
             msg = str(exc)
             cuda_error = device == "cuda" and re.search(r"cublas|cudnn|cannot be loaded|CUDA", msg, re.I)
@@ -455,7 +531,8 @@ def transcribe_job(o, cache=None):
             model, device, compute = get_model(model_name, "cpu", cache)
             models[(model_name, device_want.lower())] = (model, device, compute)
             items, info, low, used_vad = decode()
-        items = merge(drop_noise(items))
+        if not fast:
+            items = merge(drop_noise(items))
         return {
             "segments": items,
             "language": getattr(info, "language", ""),
@@ -464,6 +541,7 @@ def transcribe_job(o, cache=None):
             "vad": used_vad,
             "device": device,
             "compute": compute,
+            "fast": fast,
             "model": model_name,
             "lowconf": low,
             "prompt": bool(prompt),
@@ -534,6 +612,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--device", default="auto", help="auto / cuda / mps / cpu")
     ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
+    ap.add_argument("--fast", action="store_true")
     ap.add_argument("--beam", type=int, default=5)
     args = ap.parse_args()
 
@@ -564,7 +643,7 @@ def main():
         payload = transcribe_job({
             "url": args.url, "media_url": args.media_url, "referer": args.referer,
             "cookie": args.cookie, "model": args.model, "language": args.language,
-            "device": args.device, "prompt": args.prompt, "beam": args.beam, "ytdlp": args.ytdlp,
+            "device": args.device, "fast": args.fast, "prompt": args.prompt, "beam": args.beam, "ytdlp": args.ytdlp,
         })
         print(json.dumps(payload, ensure_ascii=False))
         return 0
