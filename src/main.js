@@ -9725,6 +9725,14 @@ class VideoNoteStudio extends Plugin {
     if (Array.isArray(opts.transcript) && opts.transcript.length) {
       // 调用方（generateNoteAuto）已经把字幕 / 转录拿到了，别再跑一遍
       transcript = opts.transcript;
+    } else if (link.kind === "file" && this.settings.asrEnabled && opts.player?.link?.url === rawUrl) {
+      const local = opts.player.link;
+      const localPath = await this.visualMediaSource({ ...local, playSrc: "" });
+      if (localPath && nodePath.isAbsolute(localPath)) {
+        report({ stage: "本地转录（Whisper）" });
+        transcript = await this.localTranscript({ ...local, localPath }, report);
+        if (transcript.length) opts.noteSource = "本地转录";
+      }
     } else if (["bilibili", "youtube", "douyin", "direct"].includes(link.kind)) {
       report({ stage: "找平台字幕" });
       const savedVtt = await this.readSubtitleVtt(link);
@@ -9888,7 +9896,7 @@ class VideoNoteStudio extends Plugin {
       throw new Error("这个视频没有音轨、画面里也没有读到字幕：生成不了笔记。"
         + "想再试一次，用命令面板（Ctrl+P）的「读画面文字」");
     }
-    // 本地文件不走转录：asr_bridge 是用 yt-dlp 抓流的，拿不到本机路径（和 1.2.x 的行为一致）
+
     if (link.kind === "file") return this.importLink(url, Object.assign({}, base, { noteSource: "本地文件" }));
 
     report({ stage: "找平台字幕" });

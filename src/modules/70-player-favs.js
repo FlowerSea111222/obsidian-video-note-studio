@@ -1008,9 +1008,7 @@ class VideoPlayerView extends ItemView {
     try {
       const url = await this.plugin.localMediaUrl(abs);
       const title = abs.split(/[\\/]/).pop();
-      this.urlInput.value = abs;
-      this.mountNativePlayer(url, { startAt, title });
-      this.loadSummaryPanel().catch(() => {});
+      this.attach({ kind: "file", id: abs, url: abs, title, localStream: url }, startAt);
       this.setStatus("本地文件：" + title);
     } catch (e) {
       const msg = (e && e.message) || String(e);
@@ -1136,6 +1134,11 @@ class VideoPlayerView extends ItemView {
     this.hideQualityMenu();
 
     if (link.kind === "file") {
+      if (link.localStream) {
+        this.urlInput.value = link.url;
+        this.mountNativePlayer(link.localStream, { startAt, title: link.title });
+        return;
+      }
       const f = link.file || this.app.vault.getAbstractFileByPath(normalizePath(link.url));
       if (f instanceof TFile) {
         this.urlInput.value = f.path;
