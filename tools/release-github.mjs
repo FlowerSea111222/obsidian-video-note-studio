@@ -32,8 +32,9 @@ const readme = readFileSync(join(ROOT, "README.md"), "utf8");
 const logIdx = readme.indexOf("## 更新日志");
 const logText = logIdx >= 0 ? readme.slice(logIdx) : "";
 const heads = [...logText.matchAll(/^### /gm)];
-const lastFiveStart = heads.length > 5 ? heads[heads.length - 5].index : (heads[0] ? heads[0].index : 0);
-const lastFive = logText.slice(lastFiveStart).trim();
+const lastFiveStart = heads[0] ? heads[0].index : 0;
+const lastFiveEnd = heads.length > 5 ? heads[5].index : logText.length;
+const lastFive = logText.slice(lastFiveStart, lastFiveEnd).trim();
 const body = [
   "把视频 / 网页 / 书变成笔记的 Obsidian 插件。",
   "",
