@@ -315,12 +315,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   ok("[契约·结构] D16 依赖包含 faster-whisper / opencc / yt-dlp", /faster-whisper/.test(depArgs) && /opencc/.test(depArgs) && /yt-dlp/.test(depArgs), depArgs);
 
   const pyDir = path.join(tmpRoot, "pyhome");
-  fs.mkdirSync(path.join(pyDir, "Scripts"), { recursive: true });
-  fs.writeFileSync(path.join(pyDir, "python.exe"), "x");
-  fs.writeFileSync(path.join(pyDir, "Scripts", "yt-dlp.exe"), "x");
-  t.pythonCandidates = () => [path.join(pyDir, "python.exe")];
+  // 平台无关：Windows 是 Scripts\\yt-dlp.exe，macOS / Linux 是解释器旁边的 bin/yt-dlp（venv 布局）
+  const ytSub = process.platform === "win32" ? "Scripts" : "bin";
+  const ytName = process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp";
+  const pyName = process.platform === "win32" ? "python.exe" : "python";
+  fs.mkdirSync(path.join(pyDir, ytSub), { recursive: true });
+  fs.writeFileSync(path.join(pyDir, pyName), "x");
+  fs.writeFileSync(path.join(pyDir, ytSub, ytName), "x");
+  t.pythonCandidates = () => [path.join(pyDir, pyName)];
   t.settings.ytDlpPath = "yt-dlp";
-  ok("[契约·结构] D17 yt-dlp 能从 Python Scripts 找到", t.ytDlpCmd() === path.normalize(path.join(pyDir, "Scripts", "yt-dlp.exe")), t.ytDlpCmd());
+  ok("[契约·结构] D17 yt-dlp 能从 Python 安装目录找到", t.ytDlpCmd() === path.normalize(path.join(pyDir, ytSub, ytName)), t.ytDlpCmd());
   const custom = path.join(tmpRoot, "my-ytdlp.exe");
   fs.writeFileSync(custom, "x");
   t.settings.ytDlpPath = custom;
