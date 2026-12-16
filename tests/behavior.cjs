@@ -472,6 +472,9 @@ it("canonicalUrl：p=1 与没有 p 归一成同一个键，p=2 保留", () => {
 
 it("detectLink：B站链接解析出 page", () => {
   const detectLink = has("detectLink");
+  eq(detectLink("/Users/test/课程 2-1.mp4").kind, "file");
+  eq(detectLink("file:///Users/test/2-1.mp4").kind, "file");
+  eq(detectLink("https://example.com/2-1.mp4").kind, "direct");
   eq(detectLink("https://www.bilibili.com/video/BV1xx411c7mD?p=3").page, 3);
   eq(detectLink("https://www.bilibili.com/video/BV1xx411c7mD").page, 1);
 });

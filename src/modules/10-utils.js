@@ -449,6 +449,8 @@ function mimeForPath(p) {
 }
 
 function detectLink(raw) {
+  const path = String(raw || "").trim();
+  if (/^(?:\/(?!\/)|file:\/\/)/i.test(path)) return { kind: "file", id: "", url: path };
   const url = extractUrl(raw);
   let m;
   if ((m = url.match(/bilibili\.com\/video\/(BV[0-9A-Za-z]{6,})/))) {

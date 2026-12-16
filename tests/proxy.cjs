@@ -25,15 +25,6 @@ function sliceBraced(from) {
   return "";
 }
 
-function sliceMethod(name) {
-  const re = new RegExp(`\\n  (async )?${name}\\s*\\(`, "m");
-  const m = re.exec(src);
-  if (!m) return "";
-  const body = sliceBraced(m.index + 1).replace(/^\s+/, "");
-  // 类里的方法简写要转成独立函数声明才能 eval
-  return body.replace(new RegExp(`^(async )?${name}`), (s, a) => (a ? "async function " : "function ") + name);
-}
-
 function sliceFunction(name) {
   const re = new RegExp(`\\nfunction ${name}\\s*\\(`, "m");
   const m = re.exec(src);
@@ -42,9 +33,6 @@ function sliceFunction(name) {
 }
 
 const mimeFn = sliceFunction("mimeForPath");
-const proxyFn = sliceMethod("ensureMediaProxy");
-if (!mimeFn || !proxyFn) { console.error("抽不到 mimeForPath / ensureMediaProxy"); process.exit(2); }
-
 let pass = 0;
 let fail = 0;
 const failures = [];
@@ -53,9 +41,11 @@ function ok(name, cond, extra) {
   else { fail += 1; failures.push(name + (extra ? ` | ${extra}` : "")); console.log(`FAIL ${name}${extra ? " | " + extra : ""}`); }
 }
 
-const factory = new Function(
-  "require", "console", "nodeFs", "nodePath", "nodeOs",
-  `${mimeFn}\n${proxyFn}\nreturn function(){ return ensureMediaProxy.call(this); };`,
+// 用真实模块的作用域和依赖解构，避免测试直接给代理方法提供缺失的全局变量。
+const buildPage = require("../src/douyin-page.js");
+const factory = new Function("require", "console", "nodeFs", "nodePath", "nodeOs",
+  `const mime = (${mimeFn});
+   return (${buildPage.toString()})({ nodeFs, nodePath, nodeOs, mimeForPath: mime }).ensureMediaProxy;`,
 );
 const plugin = {
   _localAllowed: new Set(),
