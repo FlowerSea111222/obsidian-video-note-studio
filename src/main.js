@@ -2408,6 +2408,7 @@ const WHISPER_MODELS = [
 const WHISPER_DEVICES = [
   ["auto", "自动（有 NVIDIA 就用 GPU）"],
   ["cuda", "GPU（CUDA）"],
+  ["mps", "Apple Metal（MPS）"],
   ["cpu", "CPU（兼容性最好）"],
 ];
 const WHISPER_LANGS = [

@@ -217,9 +217,16 @@ def cuda_libs_ready():
 
 
 def load_model(name, want):
-    """want: auto / cuda / cpu。cuda 失败时（auto）自动退回 CPU。"""
+    """加载所选设备上的模型，GPU 不可用时回退 CPU。"""
     from faster_whisper import WhisperModel
     want = (want or "auto").lower()
+    if want == "mps":
+        try:
+            model = WhisperModel(name, device="mps", compute_type="float16")
+            log(f"[asr] 模型 {name} 已加载到 Apple Metal（float16）")
+            return model, "mps", "float16"
+        except Exception as exc:
+            log(f"[asr] Apple Metal 加载失败，退回 CPU：{exc}")
     if want in ("cuda", "auto"):
         try:
             import ctranslate2
@@ -398,8 +405,8 @@ def transcribe_job(o, cache=None):
         if prompt:
             log(f"[asr] 使用热词 initial_prompt（{len(prompt)} 字）")
 
-        def collect(use_vad, use_model=None):
-            segs, info = (use_model or model).transcribe(
+        def collect(use_vad):
+            segs, info = model.transcribe(
                 samples, language=lang, vad_filter=use_vad, beam_size=beam,
                 condition_on_previous_text=False,
                 initial_prompt=prompt,
@@ -426,23 +433,28 @@ def transcribe_job(o, cache=None):
                 got.append([round(float(seg.start), 2), text, 1 if unsure else 0])
             return got, info, low
 
-        try:
+        def decode():
             items, info, low = collect(True)
-        except Exception as exc:
-            msg = str(exc)
-            if device == "cuda" and re.search(r"cublas|cudnn|cannot be loaded|CUDA", msg, re.I):
-                from faster_whisper import WhisperModel
-                log("[asr] GPU 转录失败，改 CPU 重试：" + msg[:200])
-                model = WhisperModel(model_name, device="cpu", compute_type="int8")
-                device, compute = "cpu", "int8"
-                items, info, low = collect(True)
-            else:
-                raise
-        used_vad = True
-        if not items:
+            if items:
+                return items, info, low, True
             log("[asr] VAD 过滤后没有语音，关掉 VAD 再试一次")
             items, info, low = collect(False)
-            used_vad = False
+            return items, info, low, False
+
+        try:
+            items, info, low, used_vad = decode()
+        except Exception as exc:
+            msg = str(exc)
+            cuda_error = device == "cuda" and re.search(r"cublas|cudnn|cannot be loaded|CUDA", msg, re.I)
+            if device != "mps" and not cuda_error:
+                raise
+            device_label = "Apple Metal" if device == "mps" else "CUDA"
+            log(f"[asr] {device_label} 转录失败，改 CPU 重试：{msg[:200]}")
+            models = _MODEL_CACHE if cache is None else cache
+            models.pop((model_name, device_want.lower()), None)
+            model, device, compute = get_model(model_name, "cpu", cache)
+            models[(model_name, device_want.lower())] = (model, device, compute)
+            items, info, low, used_vad = decode()
         items = merge(drop_noise(items))
         return {
             "segments": items,
@@ -520,7 +532,7 @@ def main():
     ap.add_argument("--media-url", default="", help="播放器抓到的 CDN 直链（优先于 yt-dlp）")
     ap.add_argument("--referer", default="")
     ap.add_argument("--timeout", type=int, default=1800)
-    ap.add_argument("--device", default="auto", help="auto / cuda / cpu")
+    ap.add_argument("--device", default="auto", help="auto / cuda / mps / cpu")
     ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
     ap.add_argument("--beam", type=int, default=5)
     args = ap.parse_args()
