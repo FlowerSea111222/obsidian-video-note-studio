@@ -356,10 +356,11 @@ class VideoPlayerView extends ItemView {
     // 网盘链接同上：detectLink 已经把提取码拼进 ?pwd=，覆盖回原链接会丢提取码
     if (link.kind !== "douyin" && link.kind !== "netdisk") link.url = link.kind === "file" ? raw : extractUrl(raw);
     if (link.kind === "file") {
+      if (raw.startsWith("/") || /^file:\/\//i.test(raw)) return this.loadLocalPath(raw, startAt);
       const f = this.app.vault.getAbstractFileByPath(normalizePath(raw));
       if (f instanceof TFile) return this.loadFile(f, startAt);
       // 不在库里：按磁盘绝对路径打开（file:// 与 app://local/ 会被 Obsidian 拦，统一走本机媒体服务）
-      if (/^[A-Za-z]:[\\/]/.test(raw) || /^file:\/\//i.test(raw)) return this.loadLocalPath(raw, startAt);
+      if (/^[A-Za-z]:[\\/]/.test(raw)) return this.loadLocalPath(raw, startAt);
       vnsNotice("找不到这个本地文件：可以点「本地」从磁盘选，或把完整路径粘到地址栏");
       return;
     }
@@ -986,7 +987,11 @@ class VideoPlayerView extends ItemView {
 
   /** 打开磁盘上的文件（不在 vault 里）：音视频播放，文档/PDF 用阅读视图 */
   async loadLocalPath(rawPath, startAt) {
-    const abs = String(rawPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    let abs = String(rawPath || "").trim();
+    if (/^file:\/\//i.test(abs)) {
+      try { abs = require("url").fileURLToPath(abs); }
+      catch (e) { vnsNotice("本地文件地址无效"); return; }
+    }
     if (!abs) { vnsNotice("没有路径"); return; }
     const ext = abs.split(".").pop().toLowerCase();
     if (DOC_TEXT_EXT.includes(ext)) return this.showLocalDoc(abs);

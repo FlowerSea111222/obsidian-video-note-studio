@@ -10536,7 +10536,7 @@ const SUBSYS_TOOLS = {
   isRealPlayUrl, douyinTitleFromDesc, ASR_BRIDGE_B64, LIVE_PROCS, cp,
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
   // vnsNotice 必须在注入清单里：visual/asr 是独立模块，拿不到入口作用域的函数
-  vnsNotice, asrErrorText, setCtlIcon, PLAY_CACHE_SOFT, swallow, PICK_PLAY_SRC,
+  vnsNotice, asrErrorText, mimeForPath, setCtlIcon, PLAY_CACHE_SOFT, swallow, PICK_PLAY_SRC,
 };
 Object.assign(VideoNoteStudio.prototype,
   require("./asr.js")(SUBSYS_TOOLS),

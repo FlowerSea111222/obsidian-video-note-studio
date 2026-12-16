@@ -7,7 +7,7 @@ module.exports = function build(h) {
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
-    ensureFolder, uniquePath, normalizePath, Notice, PLAY_CACHE_SOFT, setCtlIcon, PICK_PLAY_SRC
+    ensureFolder, uniquePath, normalizePath, Notice, mimeForPath, PLAY_CACHE_SOFT, setCtlIcon, PICK_PLAY_SRC
   } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
