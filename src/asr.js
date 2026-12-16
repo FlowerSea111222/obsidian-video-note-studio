@@ -236,7 +236,7 @@ module.exports = function build(h) {
   },
 
   /** 往 worker 发一条请求（串行）；失败返回 null 让调用方走一次性进程 */
-  async asrWorkerCall(req, timeoutMs) {
+  async asrWorkerCall(req, timeoutMs, onWorkerLost = null) {
     const w = await this.ensureAsrWorker().catch(() => null);
     if (!w) return null;
     return new Promise((resolve) => {
@@ -245,11 +245,11 @@ module.exports = function build(h) {
         w.waiters.delete(id);
         // 超时就整个重启，避免半死状态一直卡着
         this.stopAsrWorker();
-        resolve(null);
+        resolve(onWorkerLost);
       }, timeoutMs || 30 * 60 * 1000);
-      w.waiters.set(id, { resolve, reject: () => resolve(null), timer });
+      w.waiters.set(id, { resolve, reject: () => resolve(onWorkerLost), timer });
       try { w.proc.stdin.write(JSON.stringify(Object.assign({ id }, req)) + "\n"); }
-      catch (e) { clearTimeout(timer); w.waiters.delete(id); resolve(null); }
+      catch (e) { clearTimeout(timer); w.waiters.delete(id); resolve(onWorkerLost); }
     });
   },
 
@@ -300,7 +300,8 @@ module.exports = function build(h) {
     if (this.settings.asrProofread !== false && this.hasLlm()) {
       try {
         const lowN = segs.filter((x) => x[2] === 1).length;
-        vnsNotice(`转录完成（${parsed.device === "cuda" ? "GPU" : "CPU"}，${segs.length} 段），正在校对错别字（${this.settings.asrProofreadAll === true ? "全部" : `${lowN} 段拿不准`}）…`, 5000);
+        const deviceLabel = parsed.device === "mps" ? "Apple Metal" : parsed.device === "cuda" ? "GPU" : "CPU";
+        vnsNotice(`转录完成（${deviceLabel}，${segs.length} 段），正在校对错别字（${this.settings.asrProofreadAll === true ? "全部" : `${lowN} 段拿不准`}）…`, 5000);
         return (await this.proofreadTranscript(segs, onProgress)).map(([t, s]) => [t, s]);
       } catch (e) {
         console.debug("[vns] 转录校对跳过", e);
@@ -342,8 +343,11 @@ module.exports = function build(h) {
     } else if (link.kind === "douyin" && this.douyinCookieHeader()) {
       workerReq.cookie = this.douyinCookieHeader();
     }
-    const viaWorker = await this.asrWorkerCall(workerReq, 30 * 60 * 1000);
-    if (viaWorker && !viaWorker.error) {
+    const viaWorker = await this.asrWorkerCall(workerReq, 30 * 60 * 1000, { workerLost: true });
+    const device = workerReq.device === "mps" && viaWorker?.workerLost ? "cpu" : workerReq.device;
+    if (viaWorker?.workerLost) {
+      console.debug("[vns] 常驻转录 worker 已退出或超时，改用一次性进程", device);
+    } else if (viaWorker && !viaWorker.error) {
       this.touchAsrWorkerIdle();
       try {
         return await this.finishAsrPayload(viaWorker, link, onProgress, quiet);
@@ -365,7 +369,7 @@ module.exports = function build(h) {
           "--language", this.settings.asrLanguage || "",
           "--ytdlp", this.ytDlpCmd(),
         );
-        if (this.settings.asrDevice) bridgeArgs.push("--device", this.settings.asrDevice);
+        bridgeArgs.push("--device", device);
         const gl = String(this.settings.asrGlossary || "").trim();
         if (gl) bridgeArgs.push("--prompt", gl);
         if (link.mediaUrl) {

@@ -682,7 +682,7 @@ display() {
           .setDesc("留空自动检测")
           .addDropdown((d) => { for (const [v, l] of WHISPER_LANGS) d.addOption(v, l); d.setValue(String(s.asrLanguage || "")); d.onChange(async (v) => { s.asrLanguage = v; await this.plugin.saveSettings(); }); });
         new Setting(fold).setName("Whisper 设备")
-          .setDesc("有 NVIDIA 选 GPU，出问题切 CPU")
+          .setDesc("Apple Silicon 可选 Apple Metal，NVIDIA 可选 CUDA。Apple Metal 转录失败时自动回退 CPU")
           .addDropdown((d) => { for (const [v, l] of WHISPER_DEVICES) d.addOption(v, l); d.setValue(String(s.asrDevice || "auto")); d.onChange(async (v) => { s.asrDevice = v; await this.plugin.saveSettings(); }); });
         new Setting(fold).setName("语音识别热词／术语表")
           .setDesc("用顿号分隔，提高专名准确率")

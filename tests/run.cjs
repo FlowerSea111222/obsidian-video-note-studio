@@ -1253,15 +1253,15 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     /* 常驻 worker：模型只加载一次 */
     ok("[契约·结构] N18a 常驻 worker：转录与 OCR 都优先复用它，失败退回一次性进程",
       /async ensureAsrWorker\(\)/.test(srcAll)
-      && /async asrWorkerCall\(req, timeoutMs\)/.test(srcAll)
-      && /const viaWorker = await this\.asrWorkerCall\(workerReq, 30 \* 60 \* 1000\);/.test(srcAll)
+      && /async asrWorkerCall\(req, timeoutMs, onWorkerLost = null\)/.test(srcAll)
+      && /const viaWorker = await this\.asrWorkerCall\(workerReq, 30 \* 60 \* 1000, \{ workerLost: true \}\);/.test(srcAll)
       && /const viaWorker = await this\.asrWorkerCall\(\{ cmd: "ocr", images: paths \}/.test(srcAll)
       && /async finishAsrPayload\(parsed, link, onProgress, quiet\)/.test(srcAll));
     ok("[契约·结构] N18b worker 生命周期：空闲 10 分钟收掉、卸载时收掉、超时重启",
       /touchAsrWorkerIdle\(\) \{/.test(srcAll)
       && /setTimeout\(\(\) => \{ this\.stopAsrWorker\(\); \}, 10 \* 60 \* 1000\)/.test(srcAll)
       && /try \{ this\.stopAsrWorker\(\); \} catch \(e\) \{ \/\* ignore \*\/ \}/.test(srcAll)
-      && /this\.stopAsrWorker\(\);\n\s+resolve\(null\);/.test(srcAll)
+      && /this\.stopAsrWorker\(\);\n\s+resolve\(onWorkerLost\);/.test(srcAll)
       && /proc\.stderr\.setEncoding\("utf8"\)/.test(srcAll));
 
     /* ---------------- O. 1.2.2 省 token：新逻辑的行为检查 ---------------- */
