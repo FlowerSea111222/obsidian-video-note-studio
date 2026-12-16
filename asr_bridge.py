@@ -427,8 +427,13 @@ def transcribe_job(o, cache=None):
     setup_cuda_dlls()
     tmp = tempfile.mkdtemp(prefix="vns-asr-")
     try:
-        tmp_path = __import__("pathlib").Path(tmp)
-        if media_url and (DIRECT_MEDIA_RE.search(media_url) or "douyinvod" in media_url
+        from pathlib import Path
+        tmp_path = Path(tmp)
+        if o.get("local_path"):
+            audio = Path(o["local_path"])
+            if not audio.is_absolute() or not audio.is_file():
+                raise ValueError("本地媒体文件不可读")
+        elif media_url and (DIRECT_MEDIA_RE.search(media_url) or "douyinvod" in media_url
                           or "bytecdn" in media_url):
             try:
                 audio = download_direct(media_url, tmp_path, referer, cookie)
@@ -613,6 +618,7 @@ def main():
     ap.add_argument("--device", default="auto", help="auto / cuda / mps / cpu")
     ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
     ap.add_argument("--fast", action="store_true")
+    ap.add_argument("--local-path", default="")
     ap.add_argument("--beam", type=int, default=5)
     args = ap.parse_args()
 
@@ -641,7 +647,7 @@ def main():
 
     try:
         payload = transcribe_job({
-            "url": args.url, "media_url": args.media_url, "referer": args.referer,
+            "url": args.url, "local_path": args.local_path, "media_url": args.media_url, "referer": args.referer,
             "cookie": args.cookie, "model": args.model, "language": args.language,
             "device": args.device, "fast": args.fast, "prompt": args.prompt, "beam": args.beam, "ytdlp": args.ytdlp,
         })

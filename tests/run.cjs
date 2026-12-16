@@ -456,7 +456,9 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   ok("[契约·样式] J6 公众号/网页阅读模式：三键靠右", /\.vns-root\.vns-reader:not\(\.vns-reader-doc\) \.vns-actionbar \.vns-actionbar-spacer \{ order: -1; \}/.test(cssText));
   ok("[契约·样式] J7 文档阅读器：三键靠左（不加 order）", /\.vns-root\.vns-reader-doc \.vns-doc-body \{/.test(cssText));
   ok("[契约·结构] J8 文档视图带 reader-doc 变体，切走后会清掉", /addClass\("vns-reader-doc"\)/.test(srcAll) && /removeClass\("vns-reader-doc"\)/.test(srcAll));
-  ok("[契约·结构] J9 本地音视频仍走统一播放器（不进入阅读模式）", /async loadLocalPath[\s\S]{0,1200}?mountNativePlayer\(url, \{ startAt, title \}\)/.test(srcAll));
+  ok("[契约·结构] J9 本地音视频仍走统一播放器（不进入阅读模式）",
+    /async loadLocalPath[\s\S]{0,1500}?this\.attach\(\{ kind: "file",[^}]+localStream: url/.test(srcAll)
+    && /this\.mountNativePlayer\(link\.localStream, \{ startAt, title: link\.title \}\)/.test(srcAll));
 
   /* ---------------- P. PDF 阅读器（pdf.js，引擎外置） ---------------- */
   ok("[契约·结构] P1 源码里有 pdf.js 占位符与解包方法", /const PDFJS_BUNDLE_B64 = "__PDFJS_BUNDLE_B64__";/.test(srcAll) && /async ensurePdfjsFiles\(\)/.test(srcAll));

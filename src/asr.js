@@ -336,6 +336,7 @@ module.exports = function build(h) {
       prompt: String(this.settings.asrGlossary || "").trim(),
       ytdlp: this.ytDlpCmd(),
     };
+    if (link.kind === "file" && link.localPath) workerReq.local_path = link.localPath;
     if (link.mediaUrl) {
       workerReq.media_url = link.mediaUrl;
       workerReq.referer = link.kind === "douyin" ? "https://www.douyin.com/" : link.url;
@@ -371,6 +372,7 @@ module.exports = function build(h) {
           "--ytdlp", this.ytDlpCmd(),
         );
         bridgeArgs.push("--device", device);
+        if (workerReq.local_path) bridgeArgs.push("--local-path", workerReq.local_path);
         if (workerReq.fast && !viaWorker) bridgeArgs.push("--fast");
         const gl = String(this.settings.asrGlossary || "").trim();
         if (gl) bridgeArgs.push("--prompt", gl);
