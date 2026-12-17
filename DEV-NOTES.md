@@ -1500,3 +1500,4 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
   - `favNoteDir(catName)` 重写：默认分类（空 / 未分类 / 默认收藏夹 / 全部收藏 / 默认 / 收藏夹 / 全部）→ 收件箱目录最后一段（默认 `Clippings`，即使 inboxFolder 写成多级也只取最后一段）；有名字的收藏夹 → `favCategoryDir(name)` 直接作为库根目录文件夹。**忽略 `favFolder` 的父目录语义**（该键现在只作为收藏窗“上次选的收藏夹”记忆保留，不再参与落盘路径）。
   - 删除 `biliFavRootDir()`（原 `<favFolder?>/B站收藏`）与「收藏笔记目录」设置行（`收藏笔记目录` 的父目录说明一并删除）；`biliFavNote(item, folderTitle)` 改为 `this.favNoteDir(folderTitle || "未分类")`，与抖音 `importFavItem` 共用同一套规则。B站默认收藏夹/未分类 → Clippings，命名收藏夹（如 AI）→ `AI/`；不再创建 `B站收藏/` 子层。
   - 测试：behavior 的 `favNoteDir` 两处断言改为严格单层（默认 → Clippings、命名 → 根目录同名、favFolder 不参与、inboxFolder 多级只取最后一段），原 `biliFavRootDir` 测试改为单层规则 + 断言该方法已移除；README 两处旧路径描述同步更新；测试计数不变（契约 357 / 行为 186 / 冒烟 33 / 设置页 22 / lint 0）。
+- **工作台贴链接提示合并到输入框占位符（1.10.3）**：按用户截图，删除贴链接标题下的 `.vns-wb-hint` 行（"抖音 / B站 / 公众号 / 网盘 / 本地文件路径"），把同一段文字改作输入框 `placeholder`（替换原来的长提示）；同时删掉已无引用的 `.vns-wb-hint` CSS 规则。

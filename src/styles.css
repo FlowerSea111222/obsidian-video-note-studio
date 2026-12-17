@@ -3203,7 +3203,6 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-wb-head { display: flex; align-items: flex-start; gap: var(--vns-space-2); min-width: 0; }
 .vns-wb-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .vns-wb-title { font-weight: var(--font-semibold); font-size: var(--vns-fs-medium); line-height: var(--line-height-tight, 1.3); }
-.vns-wb-hint { color: var(--text-muted); font-size: var(--vns-fs-smaller); line-height: 1.5; }
 .vns-wb-icon {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 20px; height: 20px; color: var(--text-muted);

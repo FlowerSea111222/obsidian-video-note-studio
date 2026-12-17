@@ -30,12 +30,11 @@ class VnsWorkbenchModal extends Modal {
     setCtlIcon(headIcon, "link");
     const headText = head.createDiv({ cls: "vns-wb-head-text" });
     headText.createDiv({ cls: "vns-wb-title", text: "贴链接" });
-    headText.createDiv({ cls: "vns-wb-hint", text: "抖音 / B站 / 公众号 / 网盘 / 本地文件路径" });
 
     const row = linkCard.createDiv({ cls: "vns-wb-row" });
     this.input = row.createEl("input", {
       cls: "vns-wb-input",
-      attr: { type: "text", placeholder: "粘贴视频 / 网页 / 分享文案链接，或本地文件路径…（Enter 播放，Shift+Enter 生成笔记）", "aria-label": "粘贴链接" },
+      attr: { type: "text", placeholder: "抖音 / B站 / 公众号 / 网盘 / 本地文件路径", "aria-label": "粘贴链接" },
     });
     // 两个按钮绑成一组：窄窗口下一起换行，不会出现「播放」留在输入框旁、「生成笔记」孤零零掉到下一行
     const actions = row.createDiv({ cls: "vns-wb-actions" });
