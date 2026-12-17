@@ -1067,18 +1067,23 @@ it("progressKey / panelKey / subtitleVttPath / favNoteDir：键与目录规则",
   // 收藏目录：默认夹落到收件箱，命名夹走 favCategoryDir
   assert.strictEqual(inst.favNoteDir(""), "Clippings");
   assert.strictEqual(inst.favNoteDir("默认收藏夹"), "Clippings");
-  assert.ok(inst.favNoteDir("量化策略").indexOf("量化策略") >= 0, inst.favNoteDir("量化策略"));
+  assert.strictEqual(inst.favNoteDir("全部收藏"), "Clippings");
+  assert.strictEqual(inst.favNoteDir("量化策略"), "量化策略", "单层：命名收藏夹直接放根目录同名文件夹");
+  assert.strictEqual(inst.favNoteDir("量化策略").includes("/"), false, "不能出现多层目录");
 });
 
-it("biliFavRootDir：B站收藏跟随统一的收藏笔记目录，不再读单独的 B站目录", () => {
+it("favNoteDir：B站收藏同样走单层目录（默认收藏夹 → Clippings，命名夹 → 根目录同名文件夹，不再有 B站收藏 子层）", () => {
   const { inst } = fakeVaultInstance();
   inst.settings.favFolder = "";
   inst.settings.biliFavFolder = "旧的B站目录";
-  assert.strictEqual(inst.biliFavRootDir(), "B站收藏");
-  inst.settings.favFolder = "收藏归档/";
-  assert.strictEqual(inst.biliFavRootDir(), "收藏归档/B站收藏");
+  inst.settings.inboxFolder = "Clippings";
+  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "Clippings");
+  assert.strictEqual(inst.favNoteDir("AI"), "AI");
+  // 即使 favFolder 还有旧值也不参与目录层级
   inst.settings.favFolder = "收藏归档/短视频";
-  assert.strictEqual(inst.biliFavRootDir(), "收藏归档/短视频/B站收藏");
+  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "Clippings");
+  assert.strictEqual(inst.favNoteDir("AI"), "AI");
+  assert.strictEqual(typeof inst.biliFavRootDir, "undefined", "旧的 B站收藏 父目录方法已移除");
 });
 
 it("coverUrlFor：索引命中就给 app:// 地址（.vns 隐藏目录不在 vault 索引里也能用）", () => {
@@ -1406,14 +1411,16 @@ it("budgetMaterial：有结构走 structure，无结构走 uniform", () => {
   assert.ok(r2.text.length <= 4200, String(r2.text.length));
 });
 
-it("favNoteDir：指定父目录时仍挂在父目录下", () => {
+it("favNoteDir：忽略收藏笔记父目录设置，始终只有一层文件夹", () => {
   const { makeInstance } = require("./harness.cjs").loadPlugin();
   const inst = makeInstance();
   inst.settings.favFolder = "收藏归档";
   inst.settings.inboxFolder = "Clippings";
-  assert.strictEqual(inst.favNoteDir(""), "收藏归档/Clippings", "默认分类落在「父目录/收件夹」");
-  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "收藏归档/Clippings");
-  assert.strictEqual(inst.favNoteDir("量化策略"), "收藏归档/量化策略");
+  assert.strictEqual(inst.favNoteDir(""), "Clippings", "默认分类直接落 Clippings");
+  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "Clippings");
+  assert.strictEqual(inst.favNoteDir("量化策略"), "量化策略", "命名夹直接根目录同名文件夹");
+  inst.settings.inboxFolder = "归档/Clippings";
+  assert.strictEqual(inst.favNoteDir(""), "Clippings", "收件箱设置写成多级也只取最后一段");
 });
 
 /* ---------------- 界面类 / 注入脚本：盲区模块的行为测试 ---------------- */

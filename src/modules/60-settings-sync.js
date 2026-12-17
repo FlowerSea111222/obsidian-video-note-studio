@@ -458,12 +458,7 @@ display() {
             await this.plugin.saveSettings();
           }));
     }
-    // 收藏夹笔记的去向（原来散在「收藏夹」分区与「B站与抖音」窗口里）：也是笔记存哪儿，统一收到这里。
-    // 这几条不用 text()：各自的清空兜底与缓存索引重读要原样保留
-    new Setting(sec("note")).setName("收藏笔记目录")
-      .setDesc("抖音、B站收藏笔记的父目录；抖音默认/未分类进 Clippings，B站落在其下的「B站收藏」")
-      .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(s.favFolder || "")
-        .onChange(async (v) => { s.favFolder = v.trim(); await this.plugin.saveSettings(); }));
+    // 收藏笔记去向固定为单层目录：默认/未分类 → Clippings；有收藏夹名 → 库根同名文件夹，不再提供父目录设置
     // 「附件目录」已移除：封面走缓存目录（.vns/covers），生成笔记不再落附件
     new Setting(sec("note")).setName("缓存目录")
       .setDesc("封面缓存目录")

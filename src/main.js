@@ -6166,12 +6166,6 @@ class VideoNoteStudio extends Plugin {
      - 笔记走同一条 importLink 链路（B站有 CC 字幕就直接用字幕）
   ------------------------------------------------------------------ */
 
-  /** B站收藏笔记根目录：跟随统一的「收藏笔记目录」，其下固定按 B站收藏/<夹名> 分类 */
-  biliFavRootDir() {
-    const base = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
-    return base ? normalizePath(`${base}/B站收藏`) : "B站收藏";
-  }
-
   biliFavIndexPath() { return ".vns/bili-fav-index.json"; }
 
   async biliFavIndex() {
@@ -6295,7 +6289,8 @@ class VideoNoteStudio extends Plugin {
 
   async biliFavNote(item, folderTitle, opts) {
     if (!item || !item.url) throw new Error("这条收藏没有可用的视频链接");
-    const folder = normalizePath(`${this.biliFavRootDir()}/${this.favCategoryDir(folderTitle || "未分类")}`);
+    // 与抖音收藏同一套单层目录规则：默认收藏夹/未分类 → 收件夹（Clippings）；命名收藏夹 → 根目录同名文件夹
+    const folder = this.favNoteDir(folderTitle || "未分类");
     const file = await this.importLink(item.url, {
       folder, from: "bili-fav",
       dedupe: true,                       // 同一个视频只留一篇笔记（已存在就打开）
@@ -7094,11 +7089,6 @@ class VideoNoteStudio extends Plugin {
     return s;
   }
 
-  /**
-   * 抖音收藏笔记的落盘目录：有名字的收藏夹 → 同名目录；
-   * 「默认收藏夹 / 未分类 / 全部收藏」→ 收件夹目录（默认 Clippings，可在设置里改）。
-   * 设置里指定了父目录（favFolder）时，统一挂在它下面。
-   */
   /** 材料预算（字符）：超过就头尾各留 30%、中段均匀抽样 */
   materialBudget() {
     const n = Number(this.settings.materialBudget);
@@ -7106,18 +7096,16 @@ class VideoNoteStudio extends Plugin {
     return Math.max(4000, Math.min(200000, Math.round(n)));
   }
 
+  /** 收藏笔记目录（单层）：默认/未分类 → 收件夹（Clippings），有收藏夹名 → 根目录同名文件夹 */
   favNoteDir(catName) {
-    const parent = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
     const raw = String(catName || "").replace(/[\u0000-\u001f]/g, "").trim();
     const isDefault = !raw || /^(未分类|默认收藏夹|全部收藏|默认|收藏夹|全部)$/.test(raw);
-    let name;
     if (isDefault) {
-      name = normalizePath(String(this.settings.inboxFolder || "Clippings").replace(/^\/+|\/+$/g, "")) || "Clippings";
-    } else {
-      name = this.favCategoryDir(raw);
+      // 只取收件箱设置的最后一段，避免设置成多级路径时又变成多层目录
+      const segs = String(this.settings.inboxFolder || "Clippings").replace(/\\/g, "/").split("/").filter(Boolean);
+      return normalizePath(segs.length ? segs[segs.length - 1] : "Clippings") || "Clippings";
     }
-    const dir = parent ? normalizePath(`${parent}/${name}`) : name;
-    return dir;
+    return this.favCategoryDir(raw);
   }
 
   /* ---------- 收藏夹归属：给「全部收藏」里选中的视频找回分类 ---------- */
