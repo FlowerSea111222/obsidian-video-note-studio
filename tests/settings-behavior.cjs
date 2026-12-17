@@ -112,7 +112,14 @@ class Setting {
   setValue(v) { this.value = v; return this; }
   setLimit() { return this; }
   addButton(cb) {
-    const b = { buttonText: "", setButtonText(t) { b.buttonText = t; return b; }, setCta() { return b; }, setDisabled() { return b; }, setWarning() { return b; }, onClick(fn) { b.click = fn; return b; } };
+    const el = {
+      attrs: {},
+      listeners: {},
+      setAttribute(k, v) { el.attrs[k] = String(v); },
+      addEventListener(t, fn) { (el.listeners[t] = el.listeners[t] || []).push(fn); },
+      fire(t, ev) { return Promise.all((el.listeners[t] || []).map((fn) => fn(ev || {}))); },
+    };
+    const b = { buttonText: "", buttonEl: el, setButtonText(t) { b.buttonText = t; return b; }, setCta() { return b; }, setDisabled() { return b; }, setWarning() { return b; }, onClick(fn) { b.click = fn; return b; } };
     this.buttons.push(b); cb(b); return this;
   }
   addText(cb) { const t = { setValue(v) { t.value = v; return t; }, setPlaceholder() { return t; }, onChange(fn) { t.onChange = fn; return t; } }; this.texts.push(t); cb(t); return this; }
@@ -444,7 +451,11 @@ itAsync("播放器快捷键：键盘与鼠标独立设置、清除；默认显�
   const row = byName("播放 / 暂停");
   assert.ok(row, "设置页要有「播放 / 暂停」这一行");
   assert.strictEqual(rowDesc(row), "键盘：空格 / K ｜ 鼠标：单击", "默认键盘和鼠标手势都要显示");
-  for (const label of ["改键盘", "清键盘", "改鼠标", "清鼠标"]) assert.ok(btn(row, label), "每行动作要有「" + label + "」按钮");
+  for (const label of ["改键盘", "改鼠标"]) assert.ok(btn(row, label), "每行动作要有「" + label + "」按钮");
+  assert.strictEqual(row.buttons.length, 2, "每行只留改键盘 / 改鼠标两个按钮");
+  assert.ok(!btn(row, "清键盘") && !btn(row, "清鼠标"), "清键盘/清鼠标按钮已合并（右键按钮清除）");
+  assert.ok(btn(row, "改键盘").buttonEl.attrs.title.includes("右键清除"), "按钮 tooltip 要说明右键清除");
+  assert.ok(btn(row, "改鼠标").buttonEl.attrs["aria-label"].includes("左键改键"), "按钮 aria-label 同步");
   await btn(row, "改键盘").click();
   assert.ok(keyCaptureDoc.listeners.some((h) => h.type === "keydown" && h.cap === true), "点改键盘后要监听下一个按键");
   assert.ok(/按下要绑给/.test(rowDesc(row)), "等待按键时要有提示");
@@ -458,7 +469,7 @@ itAsync("播放器快捷键：键盘与鼠标独立设置、清除；默认显�
   assert.deepStrictEqual(plain(settings.playerMouse), {}, "鼠标绑定没被键盘改动波及");
   assert.strictEqual(keyCaptureDoc.listeners.length, 0, "捕获完要移除监听");
   assert.ok(notices.some((m) => /键盘已改为 P/.test(m)), "要有通知");
-  await btn(row, "清键盘").click();
+  await btn(row, "改键盘").buttonEl.fire("contextmenu", { preventDefault() {}, stopPropagation() {} });
   assert.deepStrictEqual(plain(settings.playerKeys.playPause), []);
   assert.strictEqual(rowDesc(row), "键盘：（未绑定） ｜ 鼠标：单击", "清键盘不动鼠标列");
   assert.deepStrictEqual(plain(settings.playerMouse), {});
@@ -471,7 +482,7 @@ itAsync("播放器快捷键：键盘与鼠标独立设置、清除；默认显�
   assert.strictEqual(settings.playerMouse.playPause, "click");
   assert.strictEqual(rowDesc(row), "键盘：（未绑定） ｜ 鼠标：单击");
   assert.ok(notices.some((m) => /鼠标已改为 单击/.test(m)), "要有通知");
-  await btn(row, "清鼠标").click();
+  await btn(row, "改鼠标").buttonEl.fire("contextmenu", { preventDefault() {}, stopPropagation() {} });
   assert.strictEqual(settings.playerMouse.playPause, "");
   assert.strictEqual(rowDesc(row), "键盘：（未绑定） ｜ 鼠标：（未绑定）", "清鼠标不动键盘列");
   assert.deepStrictEqual(plain(settings.playerKeys.playPause), []);

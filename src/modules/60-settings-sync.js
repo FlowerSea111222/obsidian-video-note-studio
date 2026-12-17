@@ -700,13 +700,36 @@ display() {
         refreshKeyRows();
         vnsNotice(`已清除「${act.name}」的鼠标快捷键`, 5000);
       };
+      // 每行只留「改键盘」「改鼠标」两个按钮：右键按钮清除该项（左键改键），按钮 tooltip 说明
+      const bindClearOnRightClick = (b, onClear) => {
+        try {
+          const el = b && b.buttonEl;
+          if (!el) return;
+          try {
+            el.setAttribute("title", "左键改键；右键清除");
+            el.setAttribute("aria-label", "左键改键；右键清除");
+          } catch (e) { /* ignore */ }
+          if (typeof el.addEventListener === "function") {
+            el.addEventListener("contextmenu", (ev) => {
+              try { ev.preventDefault(); ev.stopPropagation(); } catch (e) { /* ignore */ }
+              return Promise.resolve(onClear()).catch(() => {});
+            });
+          }
+        } catch (e) { /* ignore */ }
+      };
       for (const act of PLAYER_SHORTCUT_ACTIONS) {
         const st = new Setting(sec("play")).setName(act.name).setDesc(rowText(act));
         keyRows[act.id] = st;
-        st.addButton((b) => b.setButtonText("改键盘").onClick(() => startCapture(act, st)));
-        st.addButton((b) => b.setButtonText("清键盘").onClick(() => clearKey(act)));
-        st.addButton((b) => b.setButtonText("改鼠标").onClick(() => startMouseCapture(act, st)));
-        st.addButton((b) => b.setButtonText("清鼠标").onClick(() => clearMouse(act)));
+        st.addButton((b) => {
+          b.setButtonText("改键盘").onClick(() => startCapture(act, st));
+          bindClearOnRightClick(b, () => clearKey(act));
+          return b;
+        });
+        st.addButton((b) => {
+          b.setButtonText("改鼠标").onClick(() => startMouseCapture(act, st));
+          bindClearOnRightClick(b, () => clearMouse(act));
+          return b;
+        });
       }
       // 长按行为：倍速播放开关 + 倍数（都存 settings，播放器实时读取）
       toggle("play", "长按方向键倍速播放", "playerHoldSeek", "");

@@ -1477,3 +1477,12 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 
 ### 版本
 - 1.10.1（上一次发版 1.9.26；中间 1.9.23–1.9.25 是并发工作台 UI 改动）。发版：commit + push + CI 三平台 + Release，vault 部署 1.10.1。
+
+## 55. 1.10.3（未发版）：设置页说明精简 + 播放器快捷键按钮合并（2026-12-17）
+
+- 按用户截图框选，删除 5 处设置说明文字：播放器快捷键折叠的总说明、长按方向键倍速播放、长按时的倍数、恢复默认快捷键、测试连接（`setDesc("")` / `sub(..., "", ...)`）。
+- 播放器快捷键每行由四个按钮（改键盘 / 清键盘 / 改鼠标 / 清鼠标）合并成 **两个**：
+  - `改键盘`：左键开始等待按键（Esc 取消，行为不变）；**右键清除该动作的键盘绑定**。
+  - `改鼠标`：左键开始等单击/双击；**右键清除该动作的鼠标绑定**。
+  - 两个按钮 `buttonEl` 设 `title` / `aria-label`「左键改键；右键清除」，监听 `contextmenu` 时 preventDefault + stopPropagation 后调用原 clearKey / clearMouse（`Promise.resolve(onClear())` 等落盘）。
+  - 测试桩 `addButton` 补了最小 `buttonEl`（setAttribute / addEventListener / fire），设置页行为测试改为断言每行仅 2 个按钮、tooltip 含右键清除、右键清键盘/清鼠标生效。
