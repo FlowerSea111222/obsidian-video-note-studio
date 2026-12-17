@@ -2637,7 +2637,7 @@ itAsync("kbSearch：目录排除生效（kbIncludeAll 下只索引排除外的�
 itAsync("generateNoteAuto 本地文件（无播放器）：自己本地转录 + titleOverride + 笔记来源；空转录报错", async () => {
   const inst = makeInstance();
   inst.settings = Object.assign({}, inst.settings, { magpieEnabled: true, noteMode: "auto", autoSummarize: true, deepNotes: true });
-  const wav = "C:\\videos\\本地 测试.wav";
+  const wav = require("path").join(require("os").tmpdir(), "本地 测试.wav");
   const calls = [];
   inst.lookupNote = () => "";
   inst.loadPanelData = async () => null;
