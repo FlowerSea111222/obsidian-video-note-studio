@@ -9986,13 +9986,14 @@ class VideoNoteStudio extends Plugin {
       const text = await this.app.vault.read(file);
       const canvas = this.noteCanvas(file, text);
       const subtitle = this.noteSubtitlePath(link);
-      const assets = [[canvas, "_Canvas"], [subtitle && this.app.vault.getAbstractFileByPath(subtitle), "_字幕"]];
+      // 字幕 vtt 与笔记同层（不再进 _字幕 子文件夹）；Canvas / 抽帧附件仍用各自目录
+      const assets = [[canvas, "_Canvas"], [subtitle && this.app.vault.getAbstractFileByPath(subtitle), ""]];
       for (const [, path] of text.matchAll(/!\[\[([^|\]\r\n]+\.png)(?:\|[^\]]+)?\]\]/gi)) {
         const image = this.app.vault.getAbstractFileByPath(path) || this.app.metadataCache.getFirstLinkpathDest?.(path, file.path);
         if (["_frames", "_附件"].includes(image?.parent?.name)) assets.push([image, "_附件"]);
       }
       const moves = [...assets.filter(([asset]) => asset instanceof TFile).map(([asset, dir]) =>
-        ({ file: asset, destination: folder + "/" + dir + "/" + asset.name })),
+        ({ file: asset, destination: folder + (dir ? "/" + dir : "") + "/" + asset.name })),
         { file, destination: folder + "/" + file.name }];
       for (const move of moves) {
         if (move.file.path === move.destination || targets.get(move.destination) === move.file.path) continue;
@@ -10532,7 +10533,8 @@ class VideoNoteStudio extends Plugin {
 
   async saveNoteTranscript(file, link, rows) {
     if (!rows?.length || !["bilibili", "youtube", "douyin", "direct"].includes(link?.kind)) return;
-    const folder = this.noteParentFolder(file) + "/_字幕";
+    // 字幕 vtt 直接放笔记同层（单层文件夹；不再创建 _字幕 子文件夹）
+    const folder = this.noteParentFolder(file);
     const current = this.app.metadataCache.getFileCache(file)?.frontmatter?.字幕;
     const saved = typeof current === "string" && /^\[\[([^|\]]+\.vtt)(?:\|[^\]]+)?\]\]$/i.exec(current)?.[1];
     const existingPath = saved && (this.app.vault.getAbstractFileByPath(saved)
