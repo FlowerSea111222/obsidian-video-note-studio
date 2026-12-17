@@ -84,7 +84,9 @@ try {
   // 文章笔记只保留 title / source / author / tags 四个属性
   const fmBlock = (md.match(/^---\n([\s\S]*?)\n---/) || [])[1] || "";
   const keys = fmBlock.split("\n").filter((l) => /^[A-Za-z_][\w-]*:/.test(l)).map((l) => l.split(":")[0]);
-  ok("B9 文章笔记只留四个属性", JSON.stringify(keys) === JSON.stringify(["title", "source", "author", "tags"]), keys.join(","));
+  ok("B9 文章笔记只留 title/source/author（+ 有模型标签时才有 tags）",
+    JSON.stringify(keys) === JSON.stringify(["title", "source", "author"])
+    || JSON.stringify(keys) === JSON.stringify(["title", "source", "author", "tags"]), keys.join(","));
   ok("B10 文章笔记不含视频字段", !/^(published|duration|platform|has_transcript|note_status|created|video_id):/m.test(fmBlock));
 } catch (e) {
   ok("B1 网页文章 buildNote 不抛错", false, `${e.constructor.name}: ${e.message}`);

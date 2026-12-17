@@ -9979,7 +9979,6 @@ class VideoNoteStudio extends Plugin {
       if (!["bilibili", "youtube", "douyin", "direct"].includes(link.kind)) continue;
       const current = this.noteParentFolder(file);
       const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
-      if (!fm?.tags?.includes?.("videos")) continue;
       let course = null;
       const inGroup = current.startsWith(root + "/") && !current.slice(root.length + 1).includes("/");
       if (link.kind === "bilibili" && (!inGroup || !fm.课程)) {
@@ -10959,14 +10958,11 @@ class VideoNoteStudio extends Plugin {
   }
 
   buildNote(link, meta, parts) {
-    const tags = ["videos"];
-    if (this.settings.clipperCompat) tags.push(this.settings.clipperTags || "clippings");
-    // 自动标签：只取模型在「## 标签」小节里给的关键词（不再生成平台标签）；设置可关
-    let auto = [];
+    // 标签只保留模型「## 标签」里的关键词；不再自动加 videos / 剪藏兼容标签 / 平台标签
+    const tags = [];
     if (this.settings.autoTags !== false) {
-      auto = normalizeTags(this._tagSection(parts && parts.summary), 6);
+      for (const one of normalizeTags(this._tagSection(parts && parts.summary), 6)) if (!tags.includes(one)) tags.push(one);
     }
-    for (const one of auto) if (!tags.includes(one)) tags.push(one);
 
     // 视频 / 文章笔记统一只保留 title / source / author / tags 四个属性
     const fm = ["---", `title: ${fmValue(meta.title)}`, `source: ${fmValue(link.url)}`];
@@ -10976,8 +10972,10 @@ class VideoNoteStudio extends Plugin {
         `分集: ${fmValue(meta.course.label)}`, `分集号: ${meta.course.page}`);
       if (meta.course.teacher) fm.push(`老师: ${fmValue(meta.course.teacher)}`);
     }
-    fm.push("tags:");
-    for (const t of tags) fm.push(`  - ${t}`);
+    if (tags.length) {
+      fm.push("tags:");
+      for (const t of tags) fm.push(`  - ${t}`);
+    }
     fm.push("---", "");
 
     const body = [];

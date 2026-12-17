@@ -991,7 +991,7 @@ function fakeVaultInstance() {
   return { inst, files, dirs, TFile };
 }
 
-it("buildNote：frontmatter + 自动区段 + 模板小节 + 模型关键词标签（不生成平台标签），一次真调用全验", () => {
+it("buildNote：frontmatter + 自动区段 + 模板小节 + 模型关键词标签（不生成 videos / 剪藏兼容 / 平台标签），一次真调用全验", () => {
   const { inst } = fakeVaultInstance();
   const link = { kind: "bilibili", id: "BV1xx411c7mD", page: 2, url: "https://www.bilibili.com/video/BV1xx411c7mD?p=2" };
   const md = inst.buildNote(link, { title: "线性代数 P2", author: "某 UP" }, {
@@ -1003,9 +1003,12 @@ it("buildNote：frontmatter + 自动区段 + 模板小节 + 模型关键词标�
   assert.ok(md.indexOf("<!-- vns:auto:start -->") > 0 && md.indexOf("<!-- vns:auto:end -->") > 0);
   assert.ok(md.indexOf("## 要点") > 0 && md.indexOf("内积的定义") > 0, "模板小节丢了");
   assert.ok(md.indexOf("## 标签") < 0, "标签不该作为正文小节重复");
-  assert.ok(/tags:[\s\S]*videos/.test(md), "自动标签丢了");
+  assert.ok(/tags:[\s\S]*线性代数/.test(md), "模型关键词标签要保留");
   assert.ok(md.indexOf("线性代数") > 0, "模型给的标签要保留");
-  assert.ok(!/^  - (B站|抖音|YouTube|公众号|网页|网盘|本地文件|直链)$/m.test(md), "不再生成平台标签");
+  assert.ok(!/^  - (videos|B站|抖音|YouTube|公众号|网页|网盘|本地文件|直链)$/m.test(md), "不再生成 videos / 平台标签");
+  assert.ok(!/^  - Clippings$/m.test(md), "不再生成剪藏兼容标签");
+  const mdNoTags = inst.buildNote(link, { title: "无标签" }, { summary: "## 要点\n- 只有要点", transcript: [] });
+  assert.ok(!/^tags:/m.test(mdNoTags), "没有模型标签时不再输出空 tags 块");
 });
 
 it("buildFavNote：收藏笔记也带自动区段与 douyin_id/话题标签（不再带 douyin 平台标签）", () => {
