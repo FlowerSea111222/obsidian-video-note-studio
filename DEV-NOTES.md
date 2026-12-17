@@ -1486,3 +1486,4 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
   - `改鼠标`：左键开始等单击/双击；**右键清除该动作的鼠标绑定**。
   - 两个按钮 `buttonEl` 设 `title` / `aria-label`「左键改键；右键清除」，监听 `contextmenu` 时 preventDefault + stopPropagation 后调用原 clearKey / clearMouse（`Promise.resolve(onClear())` 等落盘）。
   - 测试桩 `addButton` 补了最小 `buttonEl`（setAttribute / addEventListener / fire），设置页行为测试改为断言每行仅 2 个按钮、tooltip 含右键清除、右键清键盘/清鼠标生效。
+- 第二批删掉的说明（用户截图框选）：自定义提示词模板折叠（留空或改坏就用内置模板）、测试本地转录（检查 Python 与转录依赖）、首次使用引导（重新查看安装引导）、自动转录时长上限（超时不自动转录；GPU 可放宽到 120）、清空使用习惯（清空后习惯统计重新积累）——均改 `setDesc("")` / `sub(..., "", ...)`，真实设置窗按 name 读 `.setting-item-description` 均为空、正文无旧文案。

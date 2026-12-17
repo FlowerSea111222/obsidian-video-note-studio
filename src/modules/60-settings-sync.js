@@ -507,7 +507,7 @@ display() {
     toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript", "");
 
     // 两个 10 行提示词模板：低频，收进折叠区，别挡在常用项前面
-    sub("note", "自定义提示词模板", "留空或改坏就用内置模板", { fold: true });
+    sub("note", "自定义提示词模板", "", { fold: true });
     new Setting(sec("note")).setName("视频笔记提示词模板")
       .setDesc("")
       .addTextArea((t) => {
@@ -1046,7 +1046,7 @@ display() {
       "下次少等 10–35 秒；占 2–3 GB 显存，空闲 10 分钟退出");
     modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
     text("asr", "自动转录时长上限（分钟）", "favAsrMaxMin",
-      "超时不自动转录；GPU 可放宽到 120", "30");
+      "", "30");
     sub("asr", "画面文字（本地 OCR）", "");
     toggle("asr", "用本地 OCR 读画面文字", "localOcr",
       "字幕转写 + 读画面笔记都走它，0 token；关掉则这两条路都不通");
@@ -1061,7 +1061,7 @@ display() {
         }));
     // 「本地 OCR 环境」原来单独占一行，现在并进上面「环境体检与安装」面板的「本地 OCR（rapidocr）」行：
     // 检测/安装和 Python、faster-whisper、yt-dlp 放在一起，用户在一处看全部依赖状态
-    new Setting(sec("asr")).setName("测试本地转录").setDesc("检查 Python 与转录依赖")
+    new Setting(sec("asr")).setName("测试本地转录").setDesc("")
       .addButton((b) => b.setButtonText("运行测试").onClick(async () => {
         b.setDisabled(true);
         try { vnsNotice(await this.plugin.testBridge(), 12000); } finally { b.setDisabled(false); }
@@ -1069,7 +1069,7 @@ display() {
     // ---------- ③-b 额外文件：模型 / 依赖 / yt-dlp / PDF 引擎都收进「下载中心」小窗口 ----------
     // 设置页不再平铺下载按钮，也不再一进页面就起子进程做体检；点「管理」才探测。
     new Setting(sec("asr")).setName("首次使用引导")
-      .setDesc("重新查看安装引导")
+      .setDesc("")
       .addButton((b) => b.setButtonText("打开引导").onClick(() => new VnsWelcomeModal(this.app, this.plugin).open()));
 
     // ---------- ④ 收藏夹：已并入「播放与阅读 → 平台（B站 / 抖音）」窗口 ----------
@@ -1277,7 +1277,7 @@ display() {
 
     // 清空使用习惯：一步误点数据就没了，改成两步——点一下先进确认状态，3 秒不点自动恢复原样
     let habitArmedAt = 0;
-    new Setting(helpSec).setName("清空使用习惯").setDesc("清空后习惯统计重新积累")
+    new Setting(helpSec).setName("清空使用习惯").setDesc("")
       .addButton((b) => b.setButtonText("清空").setWarning().onClick(async () => {
         const now = Date.now();
         if (now - habitArmedAt > 3000) {
