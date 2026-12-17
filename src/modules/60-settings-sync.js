@@ -445,13 +445,9 @@ display() {
     // 收藏夹笔记的去向（原来散在「收藏夹」分区与「B站与抖音」窗口里）：也是笔记存哪儿，统一收到这里。
     // 这几条不用 text()：各自的清空兜底与缓存索引重读要原样保留
     new Setting(sec("note")).setName("收藏笔记目录")
-      .setDesc("留空＝库根目录；默认/未分类进 Clippings")
+      .setDesc("抖音、B站收藏笔记的父目录；抖音默认/未分类进 Clippings，B站落在其下的「B站收藏」")
       .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(s.favFolder || "")
         .onChange(async (v) => { s.favFolder = v.trim(); await this.plugin.saveSettings(); }));
-    new Setting(sec("note")).setName("B站收藏笔记目录")
-      .setDesc("留空＝跟随收藏笔记目录")
-      .addText((t) => t.setPlaceholder("（留空 = 跟随收藏笔记目录）").setValue(String(s.biliFavFolder || ""))
-        .onChange(async (v) => { s.biliFavFolder = v.trim(); await this.plugin.saveSettings(); }));
     new Setting(sec("note")).setName("链接即笔记")
       .setDesc("只有一条链接的笔记，打开就自动补全内容")
       .addToggle((t) => t.setValue(s.linkAutoFill !== false).onChange(async (v) => { s.linkAutoFill = v; await this.plugin.saveSettings(); }));
@@ -789,7 +785,7 @@ display() {
           vnsNotice(`读取失败：${(e && e.message) || e}`, 8000);
         } finally { b.setDisabled(false); }
       }));
-    // 「B站收藏笔记目录」在「笔记 → 收件箱目录」展开区（与其它笔记目录放一起），这里不重复
+    // 收藏笔记目录（抖音 + B站共用一套）在「笔记 → 收件箱目录」展开区，这里不重复
 
     // ────────────────── 抖音登录情况 ──────────────────
     const dyH = platformEntry("抖音登录情况", this.douyinLoginSummary(), "更多设置", "douyin");
@@ -1214,7 +1210,7 @@ display() {
         `内置 PDF 阅读器：${this.plugin.settings.pdfEmbedded === false ? "关闭" : "开启"}`,
         `转录：${this.plugin.settings.asrEnabled ? "开启" : "关闭"}（模型 ${this.plugin.settings.asrModel || "small"}，设备 ${this.plugin.settings.asrDevice || "auto"}）`,
         `模型：${this.plugin.settings.magpieEnabled ? "magpie 路由" : (this.plugin.settings.llmModel || "未配置")}`,
-        `收藏笔记目录：${this.plugin.settings.favFolder || "（库根目录）"}${this.plugin.settings.biliFavFolder ? ` / B站：${this.plugin.settings.biliFavFolder}` : ""}`,
+        `收藏笔记目录：${this.plugin.settings.favFolder || "（库根目录）"}`,
       ];
       const ok = await copyTextToClipboard(lines.join("\n"));
       vnsNotice(ok ? "诊断信息已复制，粘进邮件里就行" : "复制失败", 6000);

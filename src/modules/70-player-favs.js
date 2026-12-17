@@ -3368,7 +3368,8 @@ class BiliFavModal extends Modal {
       // 只挂本地缓存封面：Obsidian CSP 只放行 img-src app: data:，远程封面加载必然失败。
       // 还没有本地缓存时先建一个空 <img> 并登记到 _coverImgs——prefetchCovers() 落盘后会原地补上 src，
       // 所以这里不能直接标 is-broken（否则图永远不会补）
-      const coverSrc = this.plugin.coverUrlFor(item.id);
+      // B站条目没有 id 字段，封面缓存键与选中键一致（bvid 优先，退回 aid）
+      const coverSrc = this.plugin.coverUrlFor(key);
       const img = thumb.createEl("img");
       img.loading = "lazy";
       img.alt = "";
@@ -3376,7 +3377,7 @@ class BiliFavModal extends Modal {
       img.onerror = () => { try { img.remove(); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
       if (this.plugin.settings.favCoverCache !== false) {
         if (!this.plugin._coverImgs) this.plugin._coverImgs = new Map();
-        this.plugin._coverImgs.set(String(item.id), img);
+        this.plugin._coverImgs.set(String(key), img);
       }
       if (item.dur) thumb.createDiv({ cls: "vns-fav-dur", text: fmtTime(item.dur) });
       if (item.invalid) thumb.createDiv({ cls: "vns-fav-tagtype", text: "失效" });
@@ -3429,6 +3430,9 @@ class BiliFavModal extends Modal {
         const noteBtn = actions.createEl("button", { text: "生成笔记", cls: "is-ghost" });
         noteBtn.onclick = () => this.makeNote(item, noteBtn);
       }
+    }
+    if (list.length && this.plugin.settings.favCoverCache !== false) {
+      this.plugin.prefetchCovers(this.items).catch(() => {});
     }
     this.updateSelInfo();
   }

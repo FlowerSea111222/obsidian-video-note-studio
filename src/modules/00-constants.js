@@ -104,9 +104,8 @@ const DEFAULT_SETTINGS = {
   wvVolume: 1,
   douyinCookieHeader: "",
   douyinCookieAt: 0,
-  favFolder: "",
-  favFolderChosen: false,   // 首次进收藏页是否已经做过「笔记放哪」的选择   // 抖音收藏笔记的父目录；空 = 库根目录，收藏夹分类名直接作为一级目录
-  biliFavFolder: "",   // B站收藏笔记目录；空 = <favFolder>/B站收藏/<夹名>/
+  favFolder: "",            // 收藏笔记（抖音 + B站）的父目录；空 = 库根目录
+  favFolderChosen: false,   // 首次进收藏页是否已经做过「笔记放哪」的选择
   favGuessFolder: true,   // 「全部收藏」里选中的视频，尽量反查它属于哪个收藏夹
   favMode: "light",
   favLightTranscribe: true, // 轻模式也给抖音视频做本地转录（字幕轨没有，时间戳只能转录出来）

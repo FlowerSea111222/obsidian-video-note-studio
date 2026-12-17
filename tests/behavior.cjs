@@ -610,6 +610,70 @@ it("mergeCanvas：空画布时插件节点保持原布局", () => {
   eq(out.nodes.map((n) => n.y), [10]);
 });
 
+it("mergeCanvas：按插件整块右边缘往左挪，右列要点也不压用户节点", () => {
+  const mergeCanvas = has("mergeCanvas");
+  const pluginNodes = [
+    { id: "vns-auto-r", x: 0, y: 0, width: 360, height: 120 },
+    { id: "vns-auto-b1", x: 540, y: 0, width: 360, height: 120 },
+  ];
+  const out = mergeCanvas({ nodes: [{ id: "user-1", x: 1000, y: 30, width: 260, height: 100 }] }, pluginNodes, []);
+  const pluginRight = Math.max(...out.nodes.filter((n) => n.id.startsWith("vns-auto-")).map((n) => n.x + n.width));
+  const userLeft = out.nodes.find((n) => n.id === "user-1").x;
+  assert.ok(pluginRight <= userLeft - 160, `插件右列压到用户节点：${pluginRight} vs ${userLeft}`);
+});
+
+it("canvasTextHeight：中文按全宽估算、长文不封死在 420", () => {
+  const canvasTextHeight = has("canvasTextHeight");
+  assert.strictEqual(canvasTextHeight("短", 360), 108);
+  const bullet = "MCP 可理解为即插即用的标准插头，类似手机的 Type-C 接口；在 WorkBuddy 里它直接就叫“连接器”，不用懂代码，点几下把腾讯文档、高德地图等开关打开，AI 就自动连上，用大白话就能让它干活。";
+  const h1 = canvasTextHeight(bullet, 360);
+  assert.ok(h1 >= 170, `103 字中文要点只有 ${h1}px，会被节点裁掉`);
+  const long = "这是一段很长的中文内容，用来验证高度估算不会把长文本封顶在 420。".repeat(18);
+  assert.ok(canvasTextHeight(long, 360) > 500, "长文高度仍然被 420 封顶");
+  assert.ok(canvasTextHeight(long, 360) > canvasTextHeight(bullet, 360));
+});
+
+it("buildCanvasLayout：根在左、要点在右，连线只走两列之间的空白走廊", () => {
+  const buildCanvasLayout = has("buildCanvasLayout");
+  let seq = 0;
+  const idFactory = () => `vns-auto-t${++seq}`;
+  const bullets = ["第一条要点".repeat(6), "第二条要点".repeat(8), "第三条要点".repeat(4), "第四条要点".repeat(7)];
+  const out = buildCanvasLayout({ title: "测试视频", summary: "这是一段概要，用来说明主题。", bullets, idFactory });
+  assert.strictEqual(out.nodes.length, 5);
+  const root = out.nodes[0];
+  const list = out.nodes.slice(1);
+  assert.strictEqual(root.x, 0);
+  const rootRight = root.x + root.width;
+  const bulletX = list[0].x;
+  assert.ok(bulletX >= rootRight + 100, "左右两列没有留出足够走廊");
+  for (const b of list) assert.strictEqual(b.x, bulletX, "要点没有对齐到同一列");
+  // 右列节点不重叠，且垂直顺序与输入一致
+  for (let i = 1; i < list.length; i += 1) {
+    assert.ok(list[i].y >= list[i - 1].y + list[i - 1].height + 20, "右列要点互相重叠");
+    assert.ok(list[i].height >= 108);
+  }
+  // 根节点在右列整体高度上居中
+  const colTop = list[0].y;
+  const colBottom = list[list.length - 1].y + list[list.length - 1].height;
+  const rootMid = root.y + root.height / 2;
+  assert.ok(Math.abs(rootMid - (colTop + colBottom) / 2) <= 1, "根节点没有垂直居中");
+  // 走廊里除了根节点外没有任何节点（连线不会穿过内容框）
+  for (const n of list) assert.ok(n.x >= rootRight, "有节点落进连线走廊");
+  for (const n of out.nodes) {
+    const spansCorridor = n.x < bulletX && n.x + n.width > rootRight;
+    assert.ok(!spansCorridor || n.id === root.id, `节点 ${n.id} 横跨了连线走廊`);
+  }
+  // 每条要点都从根节点右侧拉线到要点左侧
+  assert.strictEqual(out.edges.length, list.length);
+  for (let i = 0; i < list.length; i += 1) {
+    const e = out.edges[i];
+    assert.strictEqual(e.fromNode, root.id);
+    assert.strictEqual(e.toNode, list[i].id);
+    assert.strictEqual(e.fromSide, "right");
+    assert.strictEqual(e.toSide, "left");
+  }
+});
+
 /* ---------------- ③ 写笔记入口（writeAutoNote）真调用：假 vault 跑一遍 ---------------- */
 itAsync("B 站合集元数据保留跨 BVID 的分集链接", async () => {
   const inst = makeInstance();
@@ -992,6 +1056,9 @@ itAsync("makeCanvas：复用同名画布，只换插件节点、用户节点与�
     const j1 = JSON.parse(files.get(p1));
     assert.ok(j1.nodes.length >= 3);
     assert.ok(j1.nodes.every((n) => String(n.id).startsWith("vns-auto-")));
+    assert.strictEqual(j1.nodes[0].x, 0, "根节点应在最左");
+    assert.ok(j1.nodes.slice(1).every((n) => n.x > j1.nodes[0].x + j1.nodes[0].width), "要点应在右列");
+    assert.ok(j1.edges.every((e) => e.fromNode === j1.nodes[0].id && e.fromSide === "right" && e.toSide === "left"));
     // 用户拖一个节点进去
     j1.nodes.push({ id: "user-1", type: "text", text: "我加的", x: 900, y: 10, width: 200, height: 80 });
     files.set(p1, JSON.stringify(j1));
@@ -1023,14 +1090,44 @@ it("progressKey / panelKey / subtitleVttPath / favNoteDir：键与目录规则",
   assert.ok(inst.favNoteDir("量化策略").indexOf("量化策略") >= 0, inst.favNoteDir("量化策略"));
 });
 
-it("coverUrlFor：只有已缓存到库内的封面才给 app:// 地址（远程 URL 一律不返回）", () => {
+it("biliFavRootDir：B站收藏跟随统一的收藏笔记目录，不再读单独的 B站目录", () => {
+  const { inst } = fakeVaultInstance();
+  inst.settings.favFolder = "";
+  inst.settings.biliFavFolder = "旧的B站目录";
+  assert.strictEqual(inst.biliFavRootDir(), "B站收藏");
+  inst.settings.favFolder = "收藏归档/";
+  assert.strictEqual(inst.biliFavRootDir(), "收藏归档/B站收藏");
+  inst.settings.favFolder = "收藏归档/短视频";
+  assert.strictEqual(inst.biliFavRootDir(), "收藏归档/短视频/B站收藏");
+});
+
+it("coverUrlFor：索引命中就给 app:// 地址（.vns 隐藏目录不在 vault 索引里也能用）", () => {
   const { inst, files } = fakeVaultInstance();
   files.set(".vns/covers/111.jpg", "x");
   inst._coverIndex = { map: { 111: { p: ".vns/covers/111.jpg" }, 222: { p: ".vns/covers/222.jpg" } } };
   assert.strictEqual(inst.coverUrlFor("111"), "app://local/.vns/covers/111.jpg");
-  assert.strictEqual(inst.coverUrlFor("222"), "", "文件不存在时不能给地址");
+  assert.strictEqual(inst.coverUrlFor("222"), "app://local/.vns/covers/222.jpg", "不依赖 getAbstractFileByPath");
   assert.strictEqual(inst.coverUrlFor(""), "");
   assert.strictEqual(inst.coverUrlFor(null), "");
+});
+
+it("coverKey：B站收藏条目没有 id 时用 bvid / aid 做封面缓存键", () => {
+  const { inst } = fakeVaultInstance();
+  assert.strictEqual(inst.coverKey({ bvid: "BV1xx411c7mD", aid: "123" }), "BV1xx411c7mD");
+  assert.strictEqual(inst.coverKey({ aid: "123" }), "123");
+  assert.strictEqual(inst.coverKey({ id: 777, bvid: "BVx" }), "777");
+  assert.strictEqual(inst.coverKey({ id: "111" }), "111");
+  assert.strictEqual(inst.coverKey("222"), "222");
+  assert.strictEqual(inst.coverKey({}), "");
+  assert.strictEqual(inst.coverKey(null), "");
+});
+
+it("coverRefererFor：B站封面用 bilibili Referer，抖音封面用 douyin Referer", () => {
+  const { inst } = fakeVaultInstance();
+  assert.strictEqual(inst.coverRefererFor("https://i1.hdslb.com/bfs/archive/x.jpg"), "https://www.bilibili.com/");
+  assert.strictEqual(inst.coverRefererFor("https://www.bilibili.com/x.jpg"), "https://www.bilibili.com/");
+  assert.strictEqual(inst.coverRefererFor("https://p3-pc-sign.douyinpic.com/x.jpg"), "https://www.douyin.com/");
+  assert.strictEqual(inst.coverRefererFor(""), "https://www.douyin.com/");
 });
 
 
@@ -1252,6 +1349,25 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   eq(inst.settings.autoTags, true);
   eq(inst.settings.asrProofread, true);
   assert.ok(saved >= 1, "迁移后应该落盘");
+});
+
+itAsync("收藏笔记目录合并：旧 B站收藏笔记目录在统一目录为空时继承，旧键清掉", async () => {
+  const { makeInstance, internals: I } = require("./harness.cjs").loadPlugin();
+  assert.ok(!("biliFavFolder" in I.DEFAULT_SETTINGS), "biliFavFolder 已从默认设置里移除");
+  const run = async (raw) => {
+    const inst = makeInstance();
+    inst.loadData = async () => raw;
+    inst.saveSettings = async () => {};
+    inst.app = { vault: { adapter: {} }, workspace: {} };
+    await inst.loadSettings();
+    return inst;
+  };
+  const onlyBili = await run({ biliFavFolder: "B站旧笔记" });
+  eq(onlyBili.settings.favFolder, "B站旧笔记", "统一目录为空时应继承旧的 B站目录");
+  assert.ok(!("biliFavFolder" in onlyBili.settings), "旧键应被删掉");
+  const both = await run({ favFolder: "统一目录", biliFavFolder: "B站旧笔记" });
+  eq(both.settings.favFolder, "统一目录", "统一目录已设置时以它为准");
+  assert.ok(!("biliFavFolder" in both.settings), "旧键应被删掉");
 });
 
 it("nextPlayRate / rateText / clampVolume / clampSeek / muteIconName：播放器档位与夹紧", () => {

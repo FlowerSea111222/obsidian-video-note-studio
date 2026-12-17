@@ -1663,7 +1663,8 @@ select.vns-fav-filter {
   /* 上下留白靠行高（min-height）而不是 margin：收起时标题在整行里垂直居中，
      不会贴着上方分隔线 */
   box-sizing: border-box;
-  min-height: 40px;
+  /* 与带说明的设置行同高（B站登录情况等 51px），折叠标题行不会比相邻行矮一截 */
+  min-height: 51px;
   margin: 0;
   padding: 0 14px;
   font-family: var(--font-interface);
@@ -2758,6 +2759,13 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 /* 带多行文本框的行顶对齐：居中会把标签挤到文本框中间，跟别的行对不上 */
 .vns-settings .vns-set-group .setting-item:has(textarea) { align-items: flex-start; }
 .vns-settings .vns-set-group .setting-item:has(textarea) .setting-item-info { padding-top: 2px; }
+/* 折叠组后面直接跟设置行时补一条上边线：details 只有 border-top、自身没有下边线，
+   否则「播放器快捷键 → B站登录情况」之间会缺分割线 */
+.vns-settings .vns-set-group .vns-set-fold + .setting-item {
+  border-top: 0;
+  /* 用内阴影画线，不占高度：这一行仍然保持 51px，和折叠标题行完全对齐 */
+  box-shadow: inset 0 1px 0 var(--background-modifier-border);
+}
 
 /* ==================== 29. 提示词模板：名称在上，textarea 全宽在下方（基准图布局） ==================== */
 .vns-settings .setting-item:has(.vns-prompt-area) {
@@ -2855,6 +2863,10 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
   border-top: 1px solid var(--background-modifier-border);
 }
 .vns-settings .vns-inbox-fold .setting-item { padding: 7px 14px; }
+/* 收件箱目录标题行与展开区里的目录行统一行高：无说明的行（Canvas / OCR / 拆书 / 剪藏标签）
+   和有说明的行（内容主目录 / 收藏笔记目录 / 缓存目录）原来分别是 45 / 51px，标题行只有 31px */
+.vns-settings .vns-set-group .setting-item.vns-dir-row,
+.vns-settings .vns-inbox-fold .setting-item { min-height: 51px; }
 /* 展开时这条上边线就是「收件箱目录」行的分隔线，行本身不再画（否则是双线） */
 .vns-settings .vns-set-group .setting-item:has(+ .vns-inbox-fold.is-open) { border-bottom: 0; }
 /* 展开区最后一行：后面还有可见行时补一条下边线 */

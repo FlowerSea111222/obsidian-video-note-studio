@@ -89,9 +89,86 @@ function isPluginCanvasNode(node) {
   return !!node && typeof node.id === "string" && node.id.indexOf(CANVAS_PLUGIN_PREFIX) === 0;
 }
 
+/** 估算 Canvas 文本节点的渲染高度：CJK 按全宽、ASCII 按半宽折行；宁高勿低，避免长文被节点裁掉 */
+function canvasTextHeight(text, width) {
+  const w = Math.max(220, Number(width) || 360);
+  // 节点左右 padding(13×2) + 滚动条槽 + 边框，再留一点余量，按最窄可用宽度折行
+  const usable = Math.max(140, w - 74);
+  let height = 0;
+  let bodyLines = 0;
+  let gaps = 0;
+  let seen = false;
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) { if (seen) gaps += 1; continue; }
+    seen = true;
+    const heading = /^#{1,3}\s+/.test(line);
+    const s = heading ? line.replace(/^#{1,3}\s+/, "") : line;
+    let used = 0;
+    let lines = 1;
+    for (const ch of s) {
+      const code = ch.codePointAt(0);
+      let gw;
+      if (code === 0x20) gw = 4.6;
+      else if (code <= 0x7f) gw = 8.6;
+      else if (code < 0x1100) gw = 9.2;
+      else gw = 16;
+      if (used > 0 && used + gw > usable) { lines += 1; used = gw; }
+      else used += gw;
+    }
+    if (heading) height += lines * 38 + 12;
+    else bodyLines += lines;
+  }
+  height += bodyLines * 24 + gaps * 12 + 34;
+  return Math.max(108, Math.ceil(height * 1.04));
+}
+
+/**
+ * 自动拆解 Canvas 的布局：
+ * 标题/概要在左列，要点在右列；每条连线都从根节点右侧连到要点左侧，
+ * 只走两列中间的空白走廊，不会穿过或压在内容框下面。
+ */
+function buildCanvasLayout(opts) {
+  const o = opts || {};
+  const title = String(o.title || "未命名");
+  const summary = String(o.summary || "");
+  const bullets = Array.isArray(o.bullets) ? o.bullets.map((b) => String(b || "")).filter(Boolean) : [];
+  const nextId = typeof o.idFactory === "function"
+    ? o.idFactory
+    : () => `${CANVAS_PLUGIN_PREFIX}${Math.random().toString(36).slice(2, 10)}`;
+  const nodeWidth = 360;
+  const columnGap = 180;   // 左右两列之间的连线走廊
+  const bulletGap = 28;    // 右侧要点之间的垂直间距
+  const rootText = `# ${title}${summary ? `\n\n${summary}` : ""}`;
+  const root = {
+    id: nextId(), type: "text", text: rootText,
+    x: 0, y: 0, width: nodeWidth,
+    height: canvasTextHeight(rootText, nodeWidth), color: "4",
+  };
+  const nodes = [root];
+  const edges = [];
+  const bulletX = nodeWidth + columnGap;
+  let y = 0;
+  for (const raw of bullets) {
+    const text = String(raw).slice(0, 700);
+    const node = {
+      id: nextId(), type: "text", text,
+      x: bulletX, y, width: nodeWidth,
+      height: canvasTextHeight(text, nodeWidth), color: "1",
+    };
+    nodes.push(node);
+    edges.push({ id: nextId(), fromNode: root.id, toNode: node.id, fromSide: "right", toSide: "left" });
+    y += node.height + bulletGap;
+  }
+  const columnHeight = y > 0 ? y - bulletGap : 0;
+  // 根节点在右列整体高度上垂直居中，连线长度更均衡；根比整列还高时自然向上延伸
+  root.y = Math.round((columnHeight - root.height) / 2);
+  return { nodes, edges };
+}
+
 /**
  * 复用同一张画布：只换插件生成的节点 / 连线，用户加的节点与已有坐标全部保留。
- * 插件那一列整体挪到用户节点左侧（用户节点最小 x 再往左 420），避免叠在一起。
+ * 插件整块（两列布局 + 连线走廊）挪到最左用户节点的左侧，中间留 160px，避免叠在一起。
  * 没有用户节点时坐标保持原样（新画布 = 插件节点的原布局）。
  */
 function mergeCanvas(existing, pluginNodes, pluginEdges) {
@@ -101,10 +178,15 @@ function mergeCanvas(existing, pluginNodes, pluginEdges) {
   const userNodes = data.nodes.filter((n) => !isPluginCanvasNode(n));
   const userEdges = (Array.isArray(data.edges) ? data.edges : [])
     .filter((e) => !(e && typeof e.id === "string" && e.id.indexOf(CANVAS_PLUGIN_PREFIX) === 0));
-  const shift = userNodes.length
-    ? Math.min(...userNodes.map((n) => Number(n && n.x) || 0)) - 420
-    : 0;
-  const nodes = (pluginNodes || []).map((n) => Object.assign({}, n, { x: (Number(n.x) || 0) + shift }));
+  const plugin = Array.isArray(pluginNodes) ? pluginNodes : [];
+  let shift = 0;
+  if (userNodes.length && plugin.length) {
+    const userLeft = Math.min(...userNodes.map((n) => Number(n && n.x) || 0));
+    const pluginRight = Math.max(...plugin.map((n) => (Number(n && n.x) || 0) + (Number(n && n.width) || 0)));
+    // 按插件整块的最右边缘算，而不是按左边缘：右列要点也要留在用户节点左边
+    shift = Math.round(userLeft - 160 - pluginRight);
+  }
+  const nodes = plugin.map((n) => Object.assign({}, n, { x: (Number(n && n.x) || 0) + shift }));
   return { nodes: nodes.concat(userNodes), edges: (pluginEdges || []).concat(userEdges) };
 }
 

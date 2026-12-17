@@ -3256,6 +3256,14 @@ class VideoNoteStudio extends Plugin {
     }
     // 0.9.10 起收藏笔记按收藏夹分类直接落在库根目录，旧的默认目录「抖音收藏」按未设置处理
     if (this.settings.favFolder === "抖音收藏") this.settings.favFolder = "";
+    // 收藏笔记目录合并成一套（抖音 + B站共用 favFolder）：
+    // 旧配置里只单独设了「B站收藏笔记目录」的，统一收录为收藏笔记目录；旧键不再保留
+    if ("biliFavFolder" in this.settings) {
+      const legacyBiliFavFolder = String(this.settings.biliFavFolder || "").trim();
+      if (legacyBiliFavFolder && !String(this.settings.favFolder || "").trim()) this.settings.favFolder = legacyBiliFavFolder;
+      delete this.settings.biliFavFolder;
+      this.saveSettings().catch(() => {});
+    }
     // 0.9.35：内置 PDF 阅读器改成在插件里直接渲染，0.9.34 默认关掉的配置一次性打开
     if (this.settings.pdfEmbeddedMigrated !== true) {
       this.settings.pdfEmbedded = true;
@@ -5903,16 +5911,29 @@ class VideoNoteStudio extends Plugin {
     return rec && rec.p ? rec.p : "";
   }
 
+  /** 封面缓存键：抖音条目用 aweme id；B站收藏条目没有 id，退回 bvid/aid */
+  coverKey(item) {
+    if (!item) return "";
+    if (typeof item === "string") return item;
+    return String(item.id || item.bvid || item.aid || "");
+  }
+
+  /** 封面 CDN 防盗链：B站图带抖音 Referer 会 403，抖音图则用抖音来源 */
+  coverRefererFor(url) {
+    return /hdslb\.com|bilibili\.com/i.test(String(url || "")) ? "https://www.bilibili.com/" : "https://www.douyin.com/";
+  }
+
   /**
    * 能直接喂给 <img src> / <video poster> 的封面地址：只返回已缓存到库内的那份（app://）。
    * Obsidian 的 CSP 是 `img-src app: data:`，远程封面（douyinpic 等）一定会被拦掉并在控制台刷错误，
    * 所以没有本地缓存就返回空串，调用方按「没有封面」处理。
+   * 注意：缓存目录默认是隐藏目录 `.vns`，不进 Obsidian 的 vault 索引，
+   * `getAbstractFileByPath(local)` 永远是 null；这里和收藏墙一样直接用 adapter 的 resource path。
    */
   coverUrlFor(id) {
     try {
       const local = this.coverLocalPath(id);
       if (!local) return "";
-      if (!this.app.vault.getAbstractFileByPath(local)) return "";
       const adapter = this.app.vault.adapter;
       return adapter && typeof adapter.getResourcePath === "function" ? adapter.getResourcePath(local) : "";
     } catch (e) {
@@ -5940,7 +5961,7 @@ class VideoNoteStudio extends Plugin {
 
   async downloadCover(item) {
     // id 来自远端 JSON，拼进路径前先白名单化：否则 "../../笔记" 能写到库内任意位置
-    const id = String((item && item.id) || "").replace(/[^0-9A-Za-z_-]/g, "").slice(0, 64);
+    const id = String(this.coverKey(item) || "").replace(/[^0-9A-Za-z_-]/g, "").slice(0, 64);
     if (!id) return { ok: false, err: "no-id" };
     const urls = this.coverUrls(item);
     if (!urls.length) return { ok: false, err: "no-url" };
@@ -5950,7 +5971,7 @@ class VideoNoteStudio extends Plugin {
         const res = await requestUrlTimeout({
           url: u, method: "GET", throw: false,
           headers: {
-            "Referer": "https://www.douyin.com/",
+            "Referer": this.coverRefererFor(u),
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
           }
         }, 20000);
@@ -5976,47 +5997,79 @@ class VideoNoteStudio extends Plugin {
     return { ok: true, path: rel, bytes: bytes.length };
   }
 
-  /** 后台把卡片封面落地（并发 2、每次最多 90 条、只补缺失或超 7 天的） */
+  /**
+   * 后台把卡片封面落地（并发 2、每轮最多 90 条、只补缺失或超 7 天的）。
+   * 抖音墙和 B站收藏夹共用；已有任务在跑时新条目先排待办，跑完接着下，不丢。
+   */
   async prefetchCovers(items) {
     if (this.settings.favCoverCache === false) return { ok: true, skipped: "off" };
-    const list = Array.isArray(items) ? items.filter((it) => it && it.id) : [];
+    const list = Array.isArray(items) ? items.filter((it) => it && this.coverKey(it)) : [];
     if (!list.length) return { ok: true, skipped: "empty" };
-    if (this._coverBusy) return { ok: true, skipped: "busy" };
+    if (!this._coverPending) this._coverPending = new Map();
+    const fresh = 7 * 24 * 3600 * 1000;
+    const idxMap = (this._coverIndex && this._coverIndex.map) || {};
+    let added = 0;
+    for (const it of list) {
+      if (added >= 90) break;
+      const k = this.coverKey(it);
+      const rec = idxMap[k];
+      if (rec && rec.p && Date.now() - (Number(rec.at) || 0) < fresh) continue;
+      if (this._coverPending.has(k)) continue;
+      this._coverPending.set(k, it);
+      added += 1;
+    }
+    if (!added && !this._coverBusy) {
+      return { ok: true, skipped: "fresh", tried: 0, done: 0, failed: 0 };
+    }
+    if (this._coverBusy) return { ok: true, queued: this._coverPending.size };
     this._coverBusy = true;
     const out = { tried: 0, done: 0, failed: 0, skipped: 0 };
     try {
-      const idx = await this.loadCoverIndex();
-      const fresh = 7 * 24 * 3600 * 1000;
-      const queue = [];
-      for (const it of list.slice(0, 90)) {
-        const rec = idx.map[String(it.id)];
-        if (rec && rec.p && Date.now() - (Number(rec.at) || 0) < fresh) { out.skipped += 1; continue; }
-        if (!this.coverUrls(it).length) { out.skipped += 1; continue; }
-        queue.push(it);
-      }
-      if (!queue.length) return { ok: true, ...out };
-      let cur = 0;
-      const worker = async () => {
-        while (cur < queue.length) {
-          const it = queue[cur++];
-          out.tried += 1;
-          const r = await this.downloadCover(it).catch(() => ({ ok: false }));
-          if (r && r.ok) {
-            out.done += 1;
-            const img = this._coverImgs ? this._coverImgs.get(String(it.id)) : null;
-            if (img && img.isConnected && r.path) {
-              try { img.src = this.app.vault.adapter.getResourcePath(r.path); } catch (e) { /* ignore */ }
-            }
-          } else { out.failed += 1; }
-          await new Promise((r2) => setTimeout(r2, 120));
+      while (this._coverPending.size) {
+        const batch = [...this._coverPending.values()].slice(0, 90);
+        for (const it of batch) this._coverPending.delete(this.coverKey(it));
+        const idx = await this.loadCoverIndex();
+        idx.map = idx.map || {};
+        const queue = [];
+        for (const it of batch) {
+          const k = this.coverKey(it);
+          const rec = idx.map[k];
+          if (rec && rec.p && Date.now() - (Number(rec.at) || 0) < fresh) { out.skipped += 1; continue; }
+          if (!this.coverUrls(it).length) { out.skipped += 1; continue; }
+          queue.push(it);
         }
-      };
-      await Promise.all([worker(), worker()]);
+        if (!queue.length) continue;
+        let cur = 0;
+        const worker = async () => {
+          while (cur < queue.length) {
+            const it = queue[cur++];
+            out.tried += 1;
+            const r = await this.downloadCover(it).catch(() => ({ ok: false }));
+            if (r && r.ok) {
+              out.done += 1;
+              const img = this._coverImgs ? this._coverImgs.get(this.coverKey(it)) : null;
+              if (img && img.isConnected && r.path) {
+                try { img.src = this.app.vault.adapter.getResourcePath(r.path); } catch (e) { /* ignore */ }
+              }
+            } else { out.failed += 1; }
+            await new Promise((r2) => setTimeout(r2, 120));
+          }
+        };
+        await Promise.all([worker(), worker()]);
+      }
       await this.evictCovers(600).catch(() => {});
       return { ok: true, ...out };
     } catch (e) {
       return { ok: false, err: String((e && e.message) || e).slice(0, 200) };
-    } finally { this._coverBusy = false; }
+    } finally {
+      this._coverBusy = false;
+      // await 期间新排进来的条目（比如点「加载更多」或从抖音墙切到 B站）接着下
+      if (this._coverPending && this._coverPending.size) {
+        const next = [...this._coverPending.values()];
+        this._coverPending.clear();
+        setTimeout(() => { this.prefetchCovers(next).catch(() => {}); }, 0);
+      }
+    }
   }
 
   /** 封面数量超上限：删最旧的（索引同步清） */
@@ -6122,9 +6175,8 @@ class VideoNoteStudio extends Plugin {
      - 笔记走同一条 importLink 链路（B站有 CC 字幕就直接用字幕）
   ------------------------------------------------------------------ */
 
+  /** B站收藏笔记根目录：跟随统一的「收藏笔记目录」，其下固定按 B站收藏/<夹名> 分类 */
   biliFavRootDir() {
-    const custom = normalizePath(String(this.settings.biliFavFolder || "").replace(/^\/+|\/+$/g, ""));
-    if (custom) return custom;
     const base = normalizePath(String(this.settings.favFolder || "").replace(/^\/+|\/+$/g, ""));
     return base ? normalizePath(`${base}/B站收藏`) : "B站收藏";
   }
@@ -11159,22 +11211,7 @@ class VideoNoteStudio extends Plugin {
     }
     const summary = summarySection ? clean(summarySection[1]).slice(0, 700) : "";
     const nid = () => `${CANVAS_PLUGIN_PREFIX}${Math.random().toString(36).slice(2, 10)}`;
-    const nodes = [];
-    const edges = [];
-    const nodeHeight = (text) => Math.min(420, Math.max(108, Math.ceil(String(text).length / 22) * 20 + 48));
-    const rootId = nid();
-    const rootText = `# ${title}${summary ? `\n\n${summary}` : ""}`;
-    nodes.push({ id: rootId, type: "text", text: rootText, x: 0, y: 0, width: 320, height: nodeHeight(rootText), color: "4" });
-    let previous = nodes[0];
-    let y = previous.y + previous.height + 48;
-    for (const text of bullets) {
-      const id = nid();
-      const node = { id, type: "text", text: text.slice(0, 700), x: 0, y, width: 320, height: nodeHeight(text), color: "1" };
-      nodes.push(node);
-      edges.push({ id: nid(), fromNode: previous.id, toNode: id, fromSide: "bottom", toSide: "top" });
-      previous = node;
-      y += node.height + 32;
-    }
+    const { nodes, edges } = buildCanvasLayout({ title, summary, bullets, idFactory: nid });
     await ensureFolder(this.app, folder);
     // ③ Canvas 复用：同名画布已存在就在原文件上更新——只换插件节点，用户自己拖上去的节点与坐标保留。
     // 以前每次 uniquePath 都会造「…-拆解 1.canvas」，笔记里的链接还指着旧的那份。
@@ -11653,6 +11690,7 @@ module.exports.__internals = {
   // 分集标识 / 笔记原地更新 / Canvas 复用（src/modules/12-note-merge.js）
   linkCacheKey, subtitleFileName, pageScopedTitle, frontmatterEnd,
   wrapAutoBlock, autoRegionOf, mergeAutoRegion, stripAutoRegion, isPluginCanvasNode, mergeCanvas,
+  canvasTextHeight, buildCanvasLayout,
   AUTO_MARK_START, AUTO_MARK_END, CANVAS_PLUGIN_PREFIX,
   // 链接归一化（分集 p 参数）也给测试用
   canonicalUrl, detectLink,
