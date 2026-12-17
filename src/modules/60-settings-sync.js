@@ -588,7 +588,7 @@ display() {
     toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote", "");
 
     // 播放器快捷键：每个动作可同时有一个键盘快捷键和一个鼠标手势（单击/双击），分别设置、清除、触发
-    sub("play", "播放器快捷键", "点「改键盘」后按下一个键；点「改鼠标」后单击或双击。同一功能可同时有键盘和鼠标快捷键，互不覆盖；同一个键/手势只能绑一个动作。长按「后退 / 前进」键 = 快速后退 / 倍速快进，松开恢复。", { fold: true });
+    sub("play", "播放器快捷键", "", { fold: true });
     {
       const keyRows = {};
       const dropCapture = () => {
@@ -709,10 +709,10 @@ display() {
         st.addButton((b) => b.setButtonText("清鼠标").onClick(() => clearMouse(act)));
       }
       // 长按行为：倍速播放开关 + 倍数（都存 settings，播放器实时读取）
-      toggle("play", "长按方向键倍速播放", "playerHoldSeek", "按住「前进 / 后退」键约 0.3 秒：前进 = 倍速快进、后退 = 快速快退；松开恢复正常");
-      selectSetting("play", "长按时的倍数", "playerHoldRate", "在当前播放倍速基础上相乘，最高 8x",
+      toggle("play", "长按方向键倍速播放", "playerHoldSeek", "");
+      selectSetting("play", "长按时的倍数", "playerHoldRate", "",
         [["1.5", "1.5×"], ["2", "2×（默认）"], ["3", "3×"], ["4", "4×"]]);
-      new Setting(sec("play")).setName("恢复默认快捷键").setDesc("所有动作恢复默认的键盘键位与鼠标手势")
+      new Setting(sec("play")).setName("恢复默认快捷键").setDesc("")
         .addButton((b) => b.setButtonText("恢复默认").onClick(async () => {
           dropCapture();
           s.playerKeys = {};
@@ -1120,7 +1120,7 @@ display() {
     // 「视觉模型」设置行已删除（1.8.16）：视频读画面、图片 / PDF OCR 都只走本地 OCR，不再有按图计费的路径
 
     // 一个「测试连接」：按当前路由（magpie / 直连）发一条最短消息，不再分两条各测一遍
-    new Setting(sec("api")).setName("测试连接").setDesc("发一条测试消息确认能用")
+    new Setting(sec("api")).setName("测试连接").setDesc("")
       .addButton((b) => b.setButtonText("测试").setCta().onClick(async () => {
         b.setDisabled(true);
         const which = s.magpieEnabled ? "magpie" : "模型";
