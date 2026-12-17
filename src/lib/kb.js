@@ -254,7 +254,9 @@ function kbIndexStats(index) {
 function kbRankChunks(chunks, query, opts = {}) {
   const limit = Math.max(1, Math.floor(Number(opts.limit) || 12));
   const q = String(query || "").trim();
-  const terms = kbTokens(q);
+  const allTerms = kbTokens(q);
+  // 超长问题只取前 40 个词：全库索引（几万块）时词越多扫描越慢，后面的词多半是重复的疑问句
+  const terms = allTerms.length > 40 ? allTerms.slice(0, 40) : allTerms;
   if (!q || !terms.length || !Array.isArray(chunks) || !chunks.length) return [];
   const phrase = q.toLowerCase().replace(/\s+/g, " ");
 

@@ -1374,3 +1374,40 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 
 - 用户截图圈出收藏界面头部「使用帮助」按钮（问号圈），说比旁边的图标小。`.vns-fav-icon-btn svg` 从 15px 调到 16px（原生 `--icon-m`），该类被 5 处复用（帮助 / 刷新 / 登录抖音 / 刷新收藏夹 / B站登录），一并对齐；按钮 30px 不变。
 - 版本 1.9.25。
+
+## 53. 1.9.26：全面审计（功能 / 漏洞 / 最近改动 / 界面未使用代码）（2026-12-17）
+
+**背景 / 并发改动**：审计期间工作区出现另外的并发提交：`1032eef`（1.9.23 工作台界面按 Obsidian 原生设置页观感重做）、`4ab75bc`（1.9.24 去掉副标题与快捷键提示行）、`28f2f49`（1.9.25 收藏工具条图标按钮对齐，提交时把我这一轮改的 main.js / kb.js / 00-constants / 00a-imports / 70-more 等顺手提交了）。其中 **28f2f49 的 CI 三平台失败（run 49976790533，Cause: README 事实块过期）且没有 1.9.25 的 tag/Release**；本版 1.9.26 把 1.9.23–1.9.25 的改动一起带上，重算事实块、补完审计修复后统一发版。1.9.23 / 1.9.24 的 Release 已各自存在，1.9.25 此后不发（其改动在 1.9.26 里）。
+
+**审计方式**：全量 `npm test`（契约 354 + 行为 168 + 冒烟 33 + 联网 16 + 抽帧 7 + 代理 20 + 设置页 21 + lint + 事实块）＋真实 vault / Obsidian CDP 实测（工作台、知识库、队列、概念词条、监听 dry-run、真实设置窗 DOM、本地文件直转笔记路径）＋静态扫描（命令 39 全部在「全部功能」面板；HABIT_LABELS 与命令差集；DEFAULT_SETTINGS 106 项的界面/代码引用次数；方法引用次数）。
+
+### 真问题与修复（本版）
+1. **本地文件贴路径生成空笔记（真 bug，1.9.22 工作台暴露）**：`generateNoteAuto` 的 file 分支原来直接 `importLink`，而 `importLink` 的本地转录分支要求 `opts.player.link.url === rawUrl`。工作台「贴链接 → 生成笔记」没有播放器（`player=null`），于是 transcript 为空、`meta.title` 是绝对路径 → 生成一篇没有内容、名字是路径的笔记。修法：在 `generateNoteAuto` 的 `link.kind === "file"` 分支里，没加载播放器时自己 `localTranscript({kind:"file", id:absPath, url, title, localPath:absPath})` → 非空才 `importLink(url, {transcript, noteSource:"本地转录", titleOverride: basename})`，空则报「本地文件没有转出内容」；有播放器时保留原路径但同样补 `titleOverride`。CDP 实测（临时 8kHz WAV + stub localTranscript/importLink）：`generateNoteAuto({kind:"file",url:wav}, wav, null, null)` → 调 localTranscript + importLink(transcript=1, noteSource=本地转录, titleOverride=「本地 测试音频」)；空转录抛明确错误。
+2. **debugMode 无 UI（界面未使用代码）**：设置里没有任何 `debugMode` 开关，但 `handleVnsProtocol` 的 `DEBUG_CMDS`（selftest / playerprobe / perfprobe / probe / favdiag…）全被它门控，提示却写「Video Note Studio → 高级」（该分区不存在）。修复：`设置 → 支持与反馈` 新折叠「开发者诊断」+ `toggle("help","开发诊断模式","debugMode")`，提示改为「请先在 设置 → 支持与反馈 → 开发者诊断 里打开『开发诊断模式』」。实测真实设置窗渲染出「开发者诊断」「开发诊断模式」。
+3. **有代码有设置但没界面的活设置**：`visualSubtitleStep`（visual.js 字幕转写抽帧间隔）、`favGuessFolder`（反查所属收藏夹）、`favPrefetchMax`（后台预取个数）在代码里生效却没有任何设置行。全部补上：ASR 画面文字区「字幕转写抽帧间隔（秒）」（0.6–4）、抖音平台展开区「后台预取收藏夹个数」（1–12）与「选片时反查所属收藏夹」toggle。`queueDelaySec` 原为裸 `text()`，改成手动夹取 0–60 的数值输入。
+4. **知识库向量清理 / 长问题性能**：`kbEnsureVectors` 原来只增不删，改笔记/删笔记后 `.vns/kb-vectors.json` 的旧 chunk id 永远留着；新增纯函数 `kbPruneVectorItems(items, keepIds)`（行为测试覆盖）并在每次 ensure 时清理，有 todo 或有 prune 才写盘。`kbSearch` 查询 `slice(0, 300)` + modal `maxlength=300` + `kbRankChunks` 只取前 40 个词，防超长粘贴把 BM25 扫描拖慢。
+5. **目录监听重跑**：有记录的文件被改动（mtime/size 变化）后，原 `dedupe:true` 会命中旧笔记直接返回，不会重新生成；现在 `watchScanOnce` 读 `prevRec`，`isModified ? force: true` 传 `importLink`（`writeAutoNote` 原地更新自动区段）。另新增 `watchResetState()` + 命令 `watch-reset`（清空 `.vns/watch-state.json`，让失败/跳过的文件能重新尝试；R22 面板入口自动覆盖，more 也显式加了）；`restartWatch` 的首次 `setTimeout(tick, 1500)` 存入 `_watchInitTimer`，`onunload` / 重启时清掉。
+6. **习惯标签缺失**：`open-console` / `check-deps` 两个命令没有 `HABIT_LABELS`（使用习惯里显示原始 id）；连同新命令 `watch-reset` 一起补上。
+7. **并发 1.9.25 的 CI 失败**：40 分钟前 28f2f49 提交后没重算 README 事实块（还混入了我未提交的源码），CI 三平台在事实块检查失败；本版重建产物 + `gen-readme-facts --write` 后事实块一致，统一由 1.9.26 携带。（1.9.23/1.9.24 的 Release 已在 GitHub 上，1.9.25 未发布。）
+
+### 规模 / 无法实现 / 限制（实测）
+- **全库开关**（`kbIncludeAll`，默认关）用真实 vault 3000 篇 / 96.8 MB 文本离线压测（harness + 真实内容，`_test/scale-kb.cjs`）：3,000 篇 / **97,185 块** / 构建 **2.77 s** / 索引 JSON **108.8 MB** / 典型查询 **0.42 s** / 37 字长查询 **1.3 s** / 无改动重同步 **7 ms**。比视频笔记（7 篇 / 81 块 / 11 ms）重得多，属可选开关；设置说明与 README 已知限制写明体量。
+- **语义检索**：当前 magpie 路由（opencode-go/deepseek-v4.1-flash）实测 `POST /v1/embeddings` → 400 `Model does not support this protocol.`，自动退回关键词并在状态行提示（`_kbEmbedDown` 5 分钟缓存，`saveSettings` 清掉）；mock 行为测试覆盖成功混合排序 / 向量缓存复用 / 404 退回。要真用需换支持 embeddings 的模型并在设置填「知识库：向量模型」。
+- **队列全量**：B站 22 个收藏夹实测列 1103 条（默认勾选未生成 1098）+ 抖音缓存 190 条；实际开跑 1098 条会持续很久且受平台风控影响，只做了假生成器 runner 实测（2 条成功 / 暂停 / 续跑 / 失败重试 / 丢弃）+ 真实列表加载。B站音频类收藏（type 12，`audio:true` 无 bvid）可能没有可导入链接，会作为失败入队列。打开队列窗读取 B站逐页串行要几十秒，期间只显示「正在读取收藏夹…」（无 per-page 进度）。
+- **目录监听**：只验证 dry-run 分流 + 假转录/假导入 + 状态落盘 + 改动 force + 清空记录；没有在真实音频上跑完整 Whisper（本机无现成测试音频；转录链路在 1.9.20 之前已多次实测）。
+- **概念词条**：实测 5 篇 / 27 词条 + 索引；不清理已消失术语的旧词条文件（避免误删用户手改），重跑只更新有变化的；概念小节的抽取只认 `## 关键概念` / `## 概念` 的 `- **术语**：解释` 格式。
+
+### 界面未使用 / 遗留代码（静态扫描引用次数，未删）
+- `VideoNoteStudio.modelStatusText()`：只有 tests/run.cjs（D6）和 settings 测试桩引用；原「下载中心」文案，当前设置页不再调用。
+- `VideoNoteStudio.tagFavPoints()`：只有 tests/run.cjs（C3/C5）引用；现在笔记要点用 `plainPoints`，时间戳在播放器面板里，不再往正文写可点链接。
+- `VideoNoteStudio.loginDouyinFromGallery()`：无调用（收藏窗改用自身的 `loginFromGallery()`）。
+- `VideoNoteStudio.hlsProxyUrl()`：无调用（网盘 HLS 改走 `publishHls()` 的 POST 提交 + 播放列表）。
+- `DouyinFavGalleryModal.coverFor()`：无调用（渲染处直接 `item.cover` 内联取）。
+- 仅内部 runtime 状态、不需要界面的设置（默认值在 DEFAULT_SETTINGS 但无设置行）：`biliNativeMigrated` / `promptMerged` / `pdfEmbeddedMigrated`（迁移标记），`playRate` / `transcriptOpen` / `transcriptWidth` / `playProgress` / `wvVolume` / `favFolderChosen`（记住上次操作），`summaryCache` / `lastAsrError` / `onboarded` / `pdfSelHint` / `depCheckedAt` / `biliCookies`（运行时状态），`noteMode` / `autoTags` / `asrProofread` / `deepNotes`（1.2.3 起强制固定）。
+- 命令（39 个）全部在「全部功能」面板有入口（R22 断言）；`habit-feedback` / `player-load` / `timestamp` / `bili-fav-play` / `jump-timestamp` 是内部事件标签，不是命令。
+- 已补界面的活设置：`debugMode`、`visualSubtitleStep`、`favGuessFolder`、`favPrefetchMax`。
+
+### 验证
+- 真实设置窗（CDP，target「设置 - Obsidian」）共 85 个 `.setting-item-name`，新增「开发者诊断」「字幕转写抽帧间隔（秒）」「后台预取收藏夹个数」「选片时反查所属收藏夹」「批量队列：每条间隔（秒）」全部渲染。
+- 真实 vault：`kbSyncIndex`（7 篇 / 12 份逐字稿 / 81 块 / rebuilt=0）、`kbSearch`、`openWorkbench`、`collectQueueSources`（1103 条）、`buildConceptNotes`（27 词条 + 索引）、`watchScanOnce({dryRun:true})`（3 文件 → 挑 2 媒体）全部通过；本地文件直转笔记路径 CDP 验证。
+- 测试：契约 354（新增 R50 四条）、行为 168（新增 kbPruneVectorItems + watcher 改动 force / reset 断言）、冒烟 33、联网 16、抽帧 7、代理 20、设置页行为 21、lint:ui 0、事实块一致。

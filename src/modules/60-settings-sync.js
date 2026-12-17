@@ -506,10 +506,17 @@ display() {
 
     // ---------- 知识库二期 / 批量队列 / 目录监听（1.9.22） ----------
     sub("note", "知识库、批量队列与目录监听", "知识库默认只索引视频笔记和逐字稿；需要时再打开下面的开关", { fold: true });
-    toggle("note", "知识库：包含全部笔记（不只视频笔记）", "kbIncludeAll", "打开后普通 Markdown 笔记也进知识库索引；笔记多时索引更大、首次构建更慢（语义检索仍只做视频笔记与逐字稿）");
+    toggle("note", "知识库：包含全部笔记（不只视频笔记）", "kbIncludeAll", "打开后普通 Markdown 笔记也进知识库索引；笔记多时索引更大、首次构建更慢（实测 3000 篇约 3 秒 / 索引约 110 MB，语义检索仍只做视频笔记与逐字稿）");
     toggle("note", "知识库：语义检索（向量）", "kbSemantic", "需要模型接口支持 /embeddings；不支持或失败时自动退回关键词检索，状态行会写明原因");
     text("note", "知识库：向量模型（可选）", "kbEmbedModel", "留空用当前笔记模型（magpie 路由下用 magpie 模型）；例如 text-embedding-3-small", "留空＝当前笔记模型");
-    text("note", "批量队列：每条间隔（秒）", "queueDelaySec", "跨收藏夹统一队列两条之间等多久，默认 2 秒（0–60）；太快容易触发平台风控", "2");
+    new Setting(sec("note")).setName("批量队列：每条间隔（秒）")
+      .setDesc("跨收藏夹统一队列两条之间等多久，默认 2 秒（0–60）；太快容易触发平台风控")
+      .addText((t) => t.setPlaceholder("2").setValue(String(s.queueDelaySec == null ? 2 : s.queueDelaySec))
+        .onChange(async (v) => {
+          const n = Number(String(v || "").trim());
+          s.queueDelaySec = Number.isFinite(n) ? Math.max(0, Math.min(60, Math.round(n))) : 2;
+          await this.plugin.saveSettings();
+        }));
     toggle("note", "目录监听：启动时自动开始", "watchEnabled", "监听下面的文件夹：新视频/音频自动本地转录并生成笔记（只扫第一层，不递归）", () => { if (this.plugin.restartWatch) this.plugin.restartWatch(); });
     new Setting(sec("note")).setName("目录监听：文件夹（本机绝对路径）")
       .setDesc("把本地视频/音频丢进这个文件夹，插件每 15 秒扫一次并自动生成笔记；留空=关闭。命令「目录监听：立即扫描一次」可手动触发")
@@ -806,6 +813,20 @@ display() {
           s.favPrefetch = v;
           await this.plugin.saveSettings();
         }));
+    new Setting(dy).setName("后台预取收藏夹个数")
+      .setDesc("打开收藏窗口后预取最近用过的几个收藏夹的第 1 页（1–12，默认 6）")
+      .addText((t) => t.setPlaceholder("6").setValue(String(s.favPrefetchMax == null ? 6 : s.favPrefetchMax))
+        .onChange(async (v) => {
+          const n = parseInt(String(v || "").trim(), 10);
+          s.favPrefetchMax = Number.isFinite(n) ? Math.max(1, Math.min(12, n)) : 6;
+          await this.plugin.saveSettings();
+        }));
+    new Setting(dy).setName("选片时反查所属收藏夹")
+      .setDesc("「全部收藏」里选中的视频，尽量找回它属于哪个收藏夹（关闭可少发几次请求）")
+      .addToggle((t) => t.setValue(s.favGuessFolder !== false).onChange(async (v) => {
+        s.favGuessFolder = v;
+        await this.plugin.saveSettings();
+      }));
     openIfRemembered(biliH, "bili");
     openIfRemembered(dyH, "douyin");
     // 外部跳转（体检「B站登录」、B站收藏夹窗口的登录按钮）进来时把 B站条目展开
@@ -947,6 +968,14 @@ display() {
     toggle("asr", "用本地 OCR 读画面文字", "localOcr",
       "字幕转写 + 读画面笔记都走它，0 token；关掉则这两条路都不通");
     text("asr", "读画面最多几帧", "visualOcrFrames", "按画面变化抽帧，6–60；越多覆盖越全、越慢", "24");
+    new Setting(sec("asr")).setName("字幕转写抽帧间隔（秒）")
+      .setDesc("画面里烧着字幕时每多少秒抽一帧（0.6–4，默认 1.2）；越小覆盖越全、越慢")
+      .addText((t) => t.setPlaceholder("1.2").setValue(String(s.visualSubtitleStep == null ? 1.2 : s.visualSubtitleStep))
+        .onChange(async (v) => {
+          const n = Number(String(v || "").trim());
+          s.visualSubtitleStep = Number.isFinite(n) && n > 0 ? Math.max(0.6, Math.min(4, n)) : 1.2;
+          await this.plugin.saveSettings();
+        }));
     // 「本地 OCR 环境」原来单独占一行，现在并进上面「环境体检与安装」面板的「本地 OCR（rapidocr）」行：
     // 检测/安装和 Python、faster-whisper、yt-dlp 放在一起，用户在一处看全部依赖状态
     new Setting(sec("asr")).setName("测试本地转录").setDesc("检查 Python 与转录依赖")
@@ -1140,6 +1169,10 @@ display() {
         try { await this.plugin.writeHabitNote(); } catch (e) { vnsNotice(`生成失败：${(e && e.message) || e}`, 9000); }
         finally { b.setDisabled(false); }
       }));
+    // 开发者诊断：debugMode 之前没有任何界面能打开（vns:// 诊断命令的提示却指着不存在的「高级」）
+    sub("help", "开发者诊断", "排查问题时用：打开后允许 obsidian://vns?cmd=… 这类自检 / 探针命令写临时文件；普通使用保持关闭", { fold: true });
+    toggle("help", "开发诊断模式", "debugMode", "允许 vns:// 诊断命令（selftest / playerprobe 等）运行；会往系统临时目录写诊断 JSON");
+
     // 诊断日志：插件里被 catch 吞掉的错误都在这里，出问题时用户能直接复制给作者
     sub("help", "诊断日志", "最近 30 条内部记录", { fold: true });
     const logBox = sec("help").createDiv({ cls: "vns-log-box" });

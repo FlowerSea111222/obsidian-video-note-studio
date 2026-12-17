@@ -2078,6 +2078,7 @@ function fakeKbEnv(opts = {}) {
     write: async (p, s) => { store[p] = String(s); },
     list: async (dir) => ({ files: Object.keys(store).filter((p) => p.startsWith(dir + "/")).sort(), folders: [] }),
     stat: async (p) => (opts.stats && opts.stats[p]) || null,
+    remove: async (p) => { delete store[p]; },
   };
   return {
     store, fileObjs, adapter,
@@ -2299,6 +2300,18 @@ it("conceptNormKey / conceptSafeName / conceptNoteMarkdown / conceptIndexMarkdow
   assert.ok(has("conceptIndexMarkdown")([], {}).includes("# 概念索引"));
 });
 
+it("kbPruneVectorItems：清掉没有对应片段的旧向量键，保留仍在的", () => {
+  const f = has("kbPruneVectorItems");
+  const items = { a: 1, b: 2, c: 3 };
+  assert.strictEqual(f(items, ["a", "c"]), 1);
+  eq(items, { a: 1, c: 3 });
+  assert.strictEqual(f(items, ["a", "c"]), 0);
+  eq(items, { a: 1, c: 3 });
+  assert.strictEqual(f(null, ["a"]), 0);
+  assert.strictEqual(f({ x: 1 }, null), 1);
+  assert.strictEqual(f({}, ["a"]), 0);
+});
+
 it("queueKey / queueDelayMs / queueNormalizeState / queueStats / queueResumable / queueRetryable", () => {
   assert.strictEqual(has("queueKey")("douyin", 123), "douyin:123");
   assert.strictEqual(has("queueKey")("bili", "BV1"), "bili:BV1");
@@ -2408,7 +2421,7 @@ itAsync("watchScanOnce：只挑新媒体文件（跳过小文件/非媒体/已�
       return [[0, "你好世界"]];
     };
     inst.importLink = async (url, opts) => {
-      calls.push(["import", path.basename(url), opts.noteSource, opts.titleOverride, opts.folder, opts.transcript.length]);
+      calls.push(["import", path.basename(url), opts.noteSource, opts.titleOverride, opts.folder, opts.transcript.length, !!opts.force]);
       return { path: "Clippings/" + opts.titleOverride + ".md" };
     };
     const r1 = await inst.watchScanOnce({});
@@ -2431,6 +2444,20 @@ itAsync("watchScanOnce：只挑新媒体文件（跳过小文件/非媒体/已�
     assert.strictEqual(r2.done, 0);
     const r3 = await inst.watchScanOnce({ dryRun: true });
     assert.strictEqual(r3.picked, 0);
+    // 改动文件（mtime/size 变化）→ 重新处理，且 importLink 带 force 让已有笔记原地更新
+    fs.appendFileSync(path.join(dir, "a.mp4"), Buffer.alloc(120, 9));
+    const r4 = await inst.watchScanOnce({});
+    assert.strictEqual(r4.picked, 1);
+    assert.strictEqual(r4.done, 1);
+    const importCalls = calls.filter((c) => c[0] === "import");
+    assert.strictEqual(importCalls[importCalls.length - 1][1], "a.mp4");
+    assert.strictEqual(importCalls[importCalls.length - 1][6], true, "改动过的文件要 force 重生成");
+    assert.strictEqual(importCalls[0][6], false, "首次处理不带 force");
+    // 清空监听记录 → 状态文件删掉、下次扫描两个媒体文件都会重新尝试
+    await inst.watchResetState();
+    assert.ok(!env.store[".vns/watch-state.json"], "watch-state.json 已清空");
+    const r5 = await inst.watchScanOnce({});
+    assert.strictEqual(r5.picked, 2);
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }

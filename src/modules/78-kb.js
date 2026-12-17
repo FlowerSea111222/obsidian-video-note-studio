@@ -36,7 +36,7 @@ class VnsKnowledgeModal extends Modal {
     const row = c.createDiv({ cls: "vns-kb-row" });
     this.input = row.createEl("input", {
       cls: "vns-kb-input",
-      attr: { type: "search", placeholder: "搜主题 / 关键词，或直接问一个问题…（Enter 检索，Shift+Enter 问模型）", "aria-label": "知识库搜索与提问" },
+      attr: { type: "search", maxlength: "300", placeholder: "搜主题 / 关键词，或直接问一个问题…（Enter 检索，Shift+Enter 问模型）", "aria-label": "知识库搜索与提问" },
     });
     this.searchBtn = row.createEl("button", { cls: "vns-btn", text: "检索", attr: { type: "button" } });
     this.askBtn = row.createEl("button", { cls: "vns-btn is-accent", text: "问模型", attr: { type: "button", "aria-label": "让模型根据检索到的片段综合回答" } });

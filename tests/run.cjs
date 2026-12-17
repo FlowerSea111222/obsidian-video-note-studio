@@ -1622,7 +1622,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /queuePause\(\) \{/.test(src) && /async queueResume\(opts\) \{/.test(src)
       && /const delayMs = queueDelayMs\(this\.settings\.queueDelaySec\);/.test(src)
       && /queueDelaySec: 2/.test(srcAll)
-      && /text\("note", "批量队列：每条间隔/.test(syncSrc)
+      && /setName\("批量队列：每条间隔/.test(syncSrc)
       && /queueNormalizeState\(/.test(src) && /queueStats\(/.test(src)
       && /\.vns-q-modal \{ width: min\(760px, 94vw\)/.test(queueCss)
       && /cmd\("watch-scan", "高级 · 目录监听：立即扫描一次"/.test(src)
@@ -1632,7 +1632,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /async watchScanOnce\(opts\) \{/.test(src)
       && /const todo = watchPickNew\(entries, files, \{ minSize: 1024 \}\);/.test(src)
       && /const link = \{ kind: "file", id: t\.path, url: t\.path, title: base, localPath: t\.path \};/.test(src)
-      && /noteSource: "本地转录", titleOverride: base, folder: folderRaw \|\| undefined, dedupe: true/.test(src)
+      && /noteSource: "本地转录", titleOverride: base, folder: folderRaw \|\| undefined, dedupe: true, force: isModified/.test(src)
       && /if \(opts && opts\.titleOverride\) meta\.title = String\(opts\.titleOverride\);/.test(src)
       && /toggle\("note", "目录监听：启动时自动开始", "watchEnabled"/.test(syncSrc)
       && /"目录监听：文件夹（本机绝对路径）"/.test(syncSrc)
@@ -1651,6 +1651,40 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
           "extractConcepts", "conceptNoteMarkdown", "conceptIndexMarkdown",
           "queueDelayMs", "queueKey", "queueNormalizeState", "queueStats", "queueResumable", "queueRetryable",
           "watchMediaName", "watchFileSig", "watchPickNew", "VnsQueueModal"].every((n) => src.includes(n)));
+  }
+  /* ---------------- R50 1.9.23 审计修复：本地文件直转笔记 / debugMode 界面 / 隐藏设置补齐 / 向量清理 / 监听重试 ---------------- */
+  {
+    const syncR50 = readFileSync("src/modules/60-settings-sync.js");
+    const constsR50 = readFileSync("src/modules/00-constants.js");
+    const moreR50 = readFileSync("src/modules/70-more.js");
+    ok("[契约·结构] R50 本地文件生成笔记：无播放器时 generateNoteAuto 自己本地转录并带标题/落收件箱（工作台贴本地路径可用）",
+      (src.match(/const localLink = \{ kind: "file", id: absPath, url, title: titleOverride \|\| absPath, localPath: absPath \};/g) || []).length === 1
+      && /transcript: tr, noteSource: "本地转录", titleOverride/.test(src)
+      && /if \(!\(player && player\.link && player\.link\.url === url\)\)/.test(src)
+      && /noteSource: "本地文件", titleOverride/.test(src));
+    ok("[契约·结构] R50 开发诊断模式有界面入口（设置 → 支持与反馈 → 开发者诊断）+ 提示文案不再指向不存在的「高级」",
+      (syncR50.match(/toggle\("help", "开发诊断模式", "debugMode"/g) || []).length === 1
+      && /sub\("help", "开发者诊断"/.test(syncR50)
+      && /请先在 设置 → 支持与反馈 → 开发者诊断 里打开「开发诊断模式」/.test(src)
+      && !/Video Note Studio → 高级」里打开「开发诊断模式」/.test(src));
+    ok("[契约·结构] R50 之前只存在于代码的设置项补上界面：字幕转写抽帧间隔 / 预取收藏夹个数 / 选片反查收藏夹 / 队列间隔数值夹取",
+      /"字幕转写抽帧间隔（秒）"/.test(syncR50) && /visualSubtitleStep = Number\.isFinite/.test(syncR50)
+      && /"后台预取收藏夹个数"/.test(syncR50) && /favPrefetchMax = Number\.isFinite/.test(syncR50)
+      && /"选片时反查所属收藏夹"/.test(syncR50) && /s\.favGuessFolder = v/.test(syncR50)
+      && /queueDelaySec = Number\.isFinite\(n\) \? Math\.max\(0, Math\.min\(60, Math\.round\(n\)\)\) : 2/.test(syncR50));
+    ok("[契约·结构] R50 向量缓存清理旧条目 + 查询长度上限 300；监听目录支持清空记录与改动文件 force 重生成；缺的习惯标签补齐",
+      /kbPruneVectorItems\(items, media\.map\(\(c\) => c\.id\)\)/.test(src)
+      && /const q = String\(query \|\| ""\)\.trim\(\)\.slice\(0, 300\)/.test(src)
+      && (src.match(/async watchResetState\(\)/g) || []).length === 1
+      && /cmd\("watch-reset", "高级 · 目录监听：清空处理记录/.test(src)
+      && /cmd: "watch-reset"/.test(moreR50)
+      && /const isModified = !!\(prevRec && prevRec\.sig && prevRec\.sig !== t\.sig\)/.test(src)
+      && /force: isModified/.test(src)
+      && /this\._watchInitTimer = setTimeout\(tick, 1500\)/.test(src)
+      && /"open-console": "打开任务控制台"/.test(constsR50)
+      && /"check-deps": "检查依赖与环境"/.test(constsR50)
+      && /"watch-reset": "清空目录监听记录"/.test(constsR50)
+      && /kbPruneVectorItems/.test(src));
   }
   /* ---------------- 断言分类守卫 ---------------- */
   {
