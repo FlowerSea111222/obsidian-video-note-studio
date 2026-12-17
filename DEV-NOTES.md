@@ -1491,3 +1491,4 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
   - 显示值：三项值相同（如当前配置都是 `Clippings`）就显示该值；旧配置不一致时退回显示 `ocrFolder`；`DEFAULT_SETTINGS` 的 `ocrFolder` / `bookFolder` / `clipperTags` 默认统一为 `Clippings`。
   - 输入回调：`dir = v.trim() || "Clippings"`，同时写 `s.ocrFolder = s.bookFolder = s.clipperTags = dir` 并 `saveSettings()`；OCR 笔记、拆书章节与 Web Clipper 标签都用这个目录 / 值。
   - 测试：`settings-behavior.cjs` 新增「OCR / 拆书 / 剪藏目录合并为一个输入」（22 通过），设置渲染、契约 357、冒烟 33、lint 0 通过；旧三行名称不出现在设置页。
+- **删除「链接即笔记」功能（1.10.3）**：用户确认不需要。移除项：设置行 `链接即笔记`（`linkAutoFill` 默认值、`s.linkAutoFill` 开关）、`file-open` 里的自动补内容触发、命令 `fill-link-note`（main.js 注册、70-more 入口、`HABIT_LABELS`）、main.js 的 `thinDouyinLinkId` / `transcriptForDouyin` / `fillNoteFromDouyinLink` 三个方法、11-utils-small.js 的 `douyinIdFromText` / `splitNoteFile` / `mergeNoteFrontmatter`、`__internals` 对应导出；同步删掉契约 R39 与行为测试「链接即笔记：认链接 / 拆属性区 / 合并属性」。历史更新日志与 DEV-NOTES §37 保留作记录。测试计数：契约 357→356、行为 187→186；其余不变。

@@ -2755,10 +2755,6 @@ class VideoNoteStudio extends Plugin {
       this._autoOpenTimer = setTimeout(() => {
         if (this.app.workspace.getActiveFile() !== file) return;
         this.maybeAutoOpenPlayer(file).catch((e) => console.debug("[vns] 自动打开播放器失败", e));
-        // 正文只有一条抖音链接的薄笔记：打开就补成完整内容（设置里可关）
-        if (this.settings.linkAutoFill !== false) {
-          this.fillNoteFromDouyinLink(file).catch((e) => console.debug("[vns] 链接自动补内容失败", e));
-        }
       }, 400);
     }));
     // 侧栏只留一个入口：工作台（贴链接 / 我的收藏 / 知识库 / 批量队列 / 概念词条都从它进）
@@ -2830,15 +2826,6 @@ class VideoNoteStudio extends Plugin {
     cmd("write-habits", "高级 · AI 分析我的使用习惯（生成一篇笔记）", () => this.writeHabitNote());
     cmd("open-fav-hub", "常用 · 我的收藏（选片生成笔记）", () => this.openFavHub());
     cmd("open-fav-gallery", "兼容 · 抖音收藏直开（旧入口）", () => this.openFavGallery());
-    cmd("fill-link-note", "常用 · 把当前笔记里的抖音链接生成内容", async () => {
-      const file = this.app.workspace.getActiveFile();
-      if (!file) { vnsNotice("先打开一篇放着抖音链接的笔记", 6000); return; }
-      const r = await this.fillNoteFromDouyinLink(file);
-      if (!r.ok) {
-        const why = { "not-thin": "这篇不是「只有一条链接」的薄笔记，怕覆盖你的内容就没动它", "not-md": "当前不是 Markdown 笔记", "recent-fail": "刚才失败过，10 分钟后再试", busy: "正在处理这一篇" };
-        vnsNotice(why[r.reason] || `没补成：${r.reason}`, 7000);
-      }
-    });
     cmd("open-console", "任务 · 打开控制台（批量进度/失败/日志）", () => this.openConsole());
     cmd("open-failures", "常用 · 失败清单（可重试）", () => this.openFailures());
     cmd("vns-help", "常用 · 使用帮助 / 更多功能", () => this.openHelp());
@@ -3231,6 +3218,8 @@ class VideoNoteStudio extends Plugin {
     // 否则设置页看着没了、data.json 里还留着，诊断和导出一看就前后矛盾
     delete this.settings.favAttachFolder;
     delete this.settings.biliNativeQn;
+    // 1.10.3：「链接即笔记」功能已删除，清掉老配置里残留的开关
+    delete this.settings.linkAutoFill;
     // 1.5.1：字段层面的迁移先跑，后面的逻辑才能假定类型正确（返回变更数，便于诊断）
     this.schemaMigrated = migrateSettingsSchema(this.settings);
     // 密钥字段：磁盘只存密文，内存里用明文；老版本留下的明文配置在下次保存时自动换成密文
@@ -7076,109 +7065,6 @@ class VideoNoteStudio extends Plugin {
     }
     // 收藏笔记也包自动区段：重新生成时只替换这段，手写内容不动
     return fm.join("\n") + wrapAutoBlock(body.join("\n")) + "\n";
-  }
-
-  /* ---------------- 链接即笔记：正文只有一条抖音链接时，打开就补成完整内容 ---------------- */
-
-  /** 这条笔记是不是「只有一条抖音链接」的薄笔记；是则返回 id，否则空串 */
-  thinDouyinLinkId(raw) {
-    const id = douyinIdFromText(raw);
-    if (!id) return "";
-    const { body } = splitNoteFile(raw);
-    if (/^##\s*(要点|章节|关键概念|金句|逐字稿|文案)/m.test(body)) return "";
-    if (/```vns-player[\s\S]*?```/.test(body) && body.length > 600) return "";
-    const lines = body.split("\n").map((l) => l.trim()).filter((l) => l && !/^#\s/.test(l));
-    return lines.length <= 4 ? id : "";
-  }
-
-  /** 抖音直链转录（失败时重新解析直链再试几条候选） */
-  async transcriptForDouyin(item) {
-    const url = `https://www.douyin.com/video/${item.id}`;
-    const tryAsr = (mediaUrl) => this.localTranscript({ kind: "douyin", id: item.id, url, mediaUrl: mediaUrl || "", duration: item.dur });
-    let transcript = await tryAsr(item.play);
-    if (transcript.length && !transcriptLooksBad(transcript, item.dur)) return transcript;
-    try {
-      const fresh = await this.resolveDouyinPlay(item.id);
-      const cands = ((fresh && fresh.urls) || []).filter((u) => isRealPlayUrl(u) && u !== item.play).slice(0, 3);
-      for (const u of cands) {
-        const t2 = await tryAsr(u);
-        if (t2.length && !transcriptLooksBad(t2, item.dur)) return t2;
-      }
-    } catch (e) { /* 直链解析失败就走空转录 */ }
-    return [];
-  }
-
-  /**
-   * 把当前笔记里的抖音链接补成完整笔记（属性 + 播放器 + 要点 + 逐字稿）。
-   * 只处理「薄笔记」，避免覆盖用户已经写好的内容。
-   */
-  async fillNoteFromDouyinLink(file) {
-    if (!file || file.extension !== "md") return { ok: false, reason: "not-md" };
-    if (this._linkFillPath === file.path) return { ok: false, reason: "busy" };
-    if (this._linkFillFailed && this._linkFillFailed[file.path] && Date.now() - this._linkFillFailed[file.path] < 10 * 60 * 1000) {
-      return { ok: false, reason: "recent-fail" };
-    }
-    let raw = "";
-    try { raw = await this.app.vault.read(file); } catch (e) { return { ok: false, reason: "read-fail" }; }
-    const id = this.thinDouyinLinkId(raw);
-    if (!id) return { ok: false, reason: "not-thin" };
-
-    this._linkFillPath = file.path;
-    const status = (s) => { try { if (this.statusBarEl) { this.statusBarEl.style.display = ""; this.statusBarEl.setText(s); } } catch (e) { /* 状态栏可选 */ } };
-    try {
-      status("抖音链接：读取视频信息…");
-      const wv = await this.ensureHiddenWv();
-      const det = await this.fetchDouyinDetails(wv, [id]);
-      const d = (det && det[0]) || {};
-      if (!d || d.broken || !d.id) throw new Error("详情接口没返回视频信息（可能需要重新登录抖音）");
-      const item = {
-        id: String(d.id),
-        title: String(d.desc || "").replace(/\s+/g, " ").trim() || String(d.id),
-        desc: String(d.desc || ""),
-        author: String(d.author || ""),
-        tags: d.tags || [],
-        type: d.type || "video",
-        dur: Number(d.dur || 0),
-        play: String(d.play || ""),
-        imgs: d.imgs || [],
-      };
-      let transcript = [];
-      if (item.type === "video" && this.settings.asrEnabled && this.settings.favLightTranscribe !== false) {
-        status("抖音链接：本地转录中…");
-        transcript = await this.transcriptForDouyin(item);
-        if (transcript.length && this.settings.termFix !== false && this.settings.asrGlossary) {
-          try { transcript = correctTranscriptTerms(transcript, this.settings.asrGlossary); } catch (e) { console.debug("[vns] 术语纠错失败", e && e.message); }
-        }
-      }
-      let summary = "";
-      const bodyText = transcript.length ? transcript.map((x) => `[${fmtTime(x[0])}] ${x[1]}`).join("\n") : item.desc;
-      if (this.hasLlm() && bodyText.trim().length > 40) {
-        status("抖音链接：模型整理要点…");
-        try { summary = await this.summarize({ title: item.title, author: item.author }, bodyText, { withTimestamps: transcript.length > 0 }); } catch (e) { console.debug("[vns] 链接摘要失败", e && e.message); }
-      }
-      const built = splitNoteFile(this.buildFavNote(item, { title: item.title, transcript, summary }));
-      const cur = splitNoteFile(raw);
-      const fm = mergeNoteFrontmatter(cur.fm, built.fm);
-      const next = (fm ? fm + "\n\n" : "") + built.body.trim() + "\n";
-      await this.app.vault.modify(file, next);
-      try {
-        const sp = splitSummary(summary);
-        const rows = transcript.length ? transcript : this.parseFavPoints(sp.points);
-        await this.savePanelData({ id: item.id, url: `https://www.douyin.com/video/${item.id}` }, {
-          title: item.title, overview: sp.overview || "", outline: transcript.length ? sp.points : [], transcript: rows,
-        });
-      } catch (e) { console.debug("[vns] 面板数据保存失败", e && e.message); }
-      vnsNotice(`已按链接生成内容：${item.title.slice(0, 24)}`, 6000);
-      return { ok: true, id, title: item.title };
-    } catch (e) {
-      this._linkFillFailed = this._linkFillFailed || {};
-      this._linkFillFailed[file.path] = Date.now();
-      vnsNotice(`没补成：${String((e && e.message) || e).slice(0, 80)}`, 8000);
-      return { ok: false, reason: String((e && e.message) || e) };
-    } finally {
-      this._linkFillPath = "";
-      try { if (this.statusBarEl) this.statusBarEl.style.display = "none"; } catch (e) { /* ignore */ }
-    }
   }
 
   /** 去掉行首时间戳，正文只留提炼文字（时间戳交给播放器面板） */
@@ -11673,7 +11559,6 @@ module.exports.__internals = {
   brightMaskXor, frameHash, frameHashDistance, hashString, transcriptLooksBad,
   pickRelevantTranscript, cleanSubtitleLine, mergeLines, fmtTime, slug, headingOf,
   fitGlossary, correctTranscriptTerms, glossaryTerms,
-  douyinIdFromText, splitNoteFile, mergeNoteFrontmatter,
   parseVtt, epubChapterTitle, biliPartLabel, tsLink, seekUrl, embedFor,
   // 视图层抽出来的纯逻辑（筛选/排序、旧笔记面板解析）
   filterFavItems, pickNoteSection, parseStampRows, panelDataFromNote, biliQualityLabel, douyinTitleFromDesc,

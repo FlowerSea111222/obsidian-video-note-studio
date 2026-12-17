@@ -11,7 +11,6 @@ const VNS_MORE_GROUPS = [
       { label: "工作台（贴链接 / 收藏 / 知识库）", cmd: "open-workbench", primary: true, hint: "左侧唯一图标：贴链接、收藏夹、知识库、批量队列都从这里进" },
       { label: "贴链接生成", cmd: "import-link", primary: true, hint: "粘贴抖音 / B站 链接，直接生成笔记" },
       { label: "从剪贴板生成", cmd: "import-clipboard" },
-      { label: "把当前笔记里的链接生成内容", cmd: "fill-link-note", hint: "笔记里只贴了一条抖音链接时，打开就自动补" },
       { label: "我的收藏（选片）", cmd: "open-fav-hub", primary: true, hint: "按收藏夹挑视频，自己选要生成哪些" },
       { label: "打开播放器", cmd: "open-player" },
     ],

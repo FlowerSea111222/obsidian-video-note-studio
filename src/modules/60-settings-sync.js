@@ -464,9 +464,6 @@ display() {
       .setDesc("抖音、B站收藏笔记的父目录；抖音默认/未分类进 Clippings，B站落在其下的「B站收藏」")
       .addText((t) => t.setPlaceholder("（留空 = 库根目录）").setValue(s.favFolder || "")
         .onChange(async (v) => { s.favFolder = v.trim(); await this.plugin.saveSettings(); }));
-    new Setting(sec("note")).setName("链接即笔记")
-      .setDesc("只有一条链接的笔记，打开就自动补全内容")
-      .addToggle((t) => t.setValue(s.linkAutoFill !== false).onChange(async (v) => { s.linkAutoFill = v; await this.plugin.saveSettings(); }));
     // 「附件目录」已移除：封面走缓存目录（.vns/covers），生成笔记不再落附件
     new Setting(sec("note")).setName("缓存目录")
       .setDesc("封面缓存目录")
