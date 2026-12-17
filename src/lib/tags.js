@@ -1,15 +1,5 @@
 // 笔记自动标签：纯函数，便于单测（不依赖 obsidian）
 
-/** 链接类型 → 稳定的平台标签（不花 token，用来筛「我的所有 B站笔记」） */
-function platformTag(link) {
-  const k = String((link && link.kind) || "").toLowerCase();
-  return ({
-    bilibili: "B站", youtube: "YouTube", douyin: "抖音",
-    netdisk: "网盘", weixin: "公众号", web: "网页",
-    file: "本地文件", direct: "直链",
-  })[k] || "";
-}
-
 /**
  * 把模型「## 标签」小节整理成能直接写进 frontmatter 的标签：
  * 去列表符号 / # 号 / 引号，空格换 -，丢掉过短的与「视频/笔记」这类泛词，去重后封顶 limit 个。
@@ -39,4 +29,4 @@ function normalizeTags(text, limit) {
   return uniq;
 }
 
-module.exports = { platformTag, normalizeTags };
+module.exports = { normalizeTags };

@@ -46,8 +46,8 @@ const {
   pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
   dedupeSubtitleRows, cleanSubtitleLine, headingOf, favCapHint,
 } = require("./lib/text.js");
-// 笔记自动标签（平台标签 + 模型标签小节的清洗）：纯函数，见 lib/tags.js
-const { platformTag, normalizeTags } = require("./lib/tags.js");
+// 笔记自动标签（模型「## 标签」小节的清洗；不再生成平台标签）：纯函数，见 lib/tags.js
+const { normalizeTags } = require("./lib/tags.js");
 // 知识库检索（切词 / 切块 / 排序 / 摘要高亮）：纯函数，见 lib/kb.js
 const {
   KB_INDEX_V, KB_CHUNK_CHARS, KB_TRANSCRIPT_CHARS,

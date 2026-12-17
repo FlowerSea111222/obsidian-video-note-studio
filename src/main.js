@@ -7015,10 +7015,13 @@ class VideoNoteStudio extends Plugin {
     const fm = ["---",
       `douyin_id: "${item.id}"`,
       `source: "${url}"`,
-      `author: "${String(item.author || "").replace(/"/g, "'")}"`,
-      "tags:",
-      "  - douyin"];
-    for (const t of this.favTags(item)) fm.push(`  - ${t}`);
+      `author: "${String(item.author || "").replace(/"/g, "'")}"`];
+    // 不再自动加平台标签（douyin / B站 等）；只保留文案里的话题标签
+    const favTagList = this.favTags(item);
+    if (favTagList.length) {
+      fm.push("tags:");
+      for (const t of favTagList) fm.push(`  - ${t}`);
+    }
     fm.push("---", "");
 
     // 正文不再写「# 标题」：文件名/属性里已经有标题，重复一行既冗余，
@@ -10958,11 +10961,10 @@ class VideoNoteStudio extends Plugin {
   buildNote(link, meta, parts) {
     const tags = ["videos"];
     if (this.settings.clipperCompat) tags.push(this.settings.clipperTags || "clippings");
-    // 自动标签：平台（确定性、0 token）+ 模型在「## 标签」小节里给的关键词；设置可关
+    // 自动标签：只取模型在「## 标签」小节里给的关键词（不再生成平台标签）；设置可关
     let auto = [];
     if (this.settings.autoTags !== false) {
-      const plat = platformTag(link);
-      auto = (plat ? [plat] : []).concat(normalizeTags(this._tagSection(parts && parts.summary), 6 - (plat ? 1 : 0)));
+      auto = normalizeTags(this._tagSection(parts && parts.summary), 6);
     }
     for (const one of auto) if (!tags.includes(one)) tags.push(one);
 

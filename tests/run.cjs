@@ -1352,11 +1352,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
 
   /* ---------------- R44 笔记属性自动标签 ---------------- */
   {
-    ok("R44 默认开：属性里带平台标签与模型关键词",
+    ok("R44 默认开：属性里带模型关键词（不再生成平台标签）",
       /autoTags !== false/.test(srcAll)
       && /for \(const k of \["autoSummarize", "deepNotes", "autoTags", "asrProofread"\]\) this\.settings\[k\] = true;/.test(srcAll)
-      && /const plat = platformTag\(link\);/.test(srcAll)
-      && /normalizeTags\(this\._tagSection\(parts && parts\.summary\), /.test(srcAll));
+      && !/platformTag/.test(srcAll)
+      && /normalizeTags\(this\._tagSection\(parts && parts\.summary\), 6\)/.test(srcAll));
     ok("R44 「## 标签」不进正文，只进 frontmatter",
       /标\\s\*签\|tags\?/.test(srcAll)
       && /_tagSection\(summary\)/.test(srcAll));

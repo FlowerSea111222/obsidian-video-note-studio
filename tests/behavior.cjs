@@ -401,15 +401,6 @@ it("normalizeTags：去符号、去泛词、去重、封顶", () => {
   assert.deepStrictEqual(normalizeTags("笔记"), []);
 });
 
-it("platformTag：按 kind 给稳定平台名", () => {
-  const { platformTag } = require(require("path").join(__dirname, "..", "src", "lib", "tags.js"));
-  assert.strictEqual(platformTag({ kind: "bilibili" }), "B站");
-  assert.strictEqual(platformTag({ kind: "douyin" }), "抖音");
-  assert.strictEqual(platformTag({ kind: "weixin" }), "公众号");
-  assert.strictEqual(platformTag({ kind: "unknown" }), "");
-  assert.strictEqual(platformTag(null), "");
-});
-
 it("noticeHead：短提示原样，长提示取第一句", () => {
   const noticeHead = has("noticeHead");
   eq(noticeHead("下载完成"), { head: "下载完成", rest: "" });
@@ -1000,7 +991,7 @@ function fakeVaultInstance() {
   return { inst, files, dirs, TFile };
 }
 
-it("buildNote：frontmatter + 自动区段 + 模板小节 + 平台标签，一次真调用全验", () => {
+it("buildNote：frontmatter + 自动区段 + 模板小节 + 模型关键词标签（不生成平台标签），一次真调用全验", () => {
   const { inst } = fakeVaultInstance();
   const link = { kind: "bilibili", id: "BV1xx411c7mD", page: 2, url: "https://www.bilibili.com/video/BV1xx411c7mD?p=2" };
   const md = inst.buildNote(link, { title: "线性代数 P2", author: "某 UP" }, {
@@ -1013,16 +1004,17 @@ it("buildNote：frontmatter + 自动区段 + 模板小节 + 平台标签，一�
   assert.ok(md.indexOf("## 要点") > 0 && md.indexOf("内积的定义") > 0, "模板小节丢了");
   assert.ok(md.indexOf("## 标签") < 0, "标签不该作为正文小节重复");
   assert.ok(/tags:[\s\S]*videos/.test(md), "自动标签丢了");
-  assert.ok(md.indexOf("B站") > 0, "平台标签丢了");
+  assert.ok(md.indexOf("线性代数") > 0, "模型给的标签要保留");
+  assert.ok(!/^  - (B站|抖音|YouTube|公众号|网页|网盘|本地文件|直链)$/m.test(md), "不再生成平台标签");
 });
 
-it("buildFavNote：收藏笔记也带自动区段与 douyin_id/话题标签", () => {
+it("buildFavNote：收藏笔记也带自动区段与 douyin_id/话题标签（不再带 douyin 平台标签）", () => {
   const { inst } = fakeVaultInstance();
   const item = { id: "7713097583358496019", type: "video", author: "李工", desc: "从零搭建量化策略 #python #量化" };
   const md = inst.buildFavNote(item, { title: "从零搭建量化策略", transcript: [], summary: "" });
   assert.ok(md.indexOf('douyin_id: "7713097583358496019"') > 0, md.slice(0, 120));
   assert.ok(md.indexOf("<!-- vns:auto:start -->") > 0);
-  assert.ok(/tags:[\s\S]*douyin/.test(md));
+  assert.ok(!/^  - douyin$/m.test(md), "不再生成 douyin 平台标签");
   assert.ok(md.indexOf("python") > 0, "简介里的话题没进标签");
 });
 
