@@ -1362,3 +1362,10 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - **交互细节**：打开即聚焦输入框；Enter 播放、Shift+Enter 生成笔记（中文输入法组字中不触发）；空输入点「生成笔记」只提示、点「播放」直接开播放器；窄窗（400px）下 `vns-wb-actions` 整体换行，输入框与按钮不会错位。
 - **测试**：`tests/behavior.cjs` 新增 1 条异步行为测试，用记账假容器跑 `VnsWorkbenchModal.onOpen`，验证 4 行入口 / 4 个次要入口的路由、Enter / Shift+Enter / 组字态 / 空输入；行为测试 166 → 167。真机 CDP 截图在暗/亮主题、400px 窄窗、Tab 焦点环、鼠标悬停下均验收通过（无横向溢出，按钮 30px 高、列表行 61px、输入框 30px）。
 - **发版**：`manifest.json` / `package.json` / `versions.json` 升到 1.9.23，README 与 CHANGELOG 记 1.9.23 条目，README 事实块重算。
+
+## 51. 1.9.24：工作台去掉副标题与快捷键提示行（2026-12-17）
+
+- 用户在 1.9.23 的截图上框选了两处要求删除：① 弹窗顶部的副标题「贴链接 → 播放或生成笔记；收藏夹、知识库和队列也从这里进」（`vns-wb-sub`）；② 贴链接卡片里的「Enter 播放 · Shift + Enter 生成笔记」`<kbd>` 提示行（`vns-wb-keys` / `vns-wb-keys-sep`）。
+- 两块 DOM 与对应 CSS 一并删除；快捷键说明挪回输入框占位符（`粘贴…或本地文件路径…（Enter 播放，Shift+Enter 生成笔记）`），与 1.9.22 之前的原口径一致。
+- 行为测试同步：工作台用例改名为 1.9.24，断言「无 `vns-wb-sub`、无 `<kbd>` 节点、占位符含『Enter 播放』」。DESIGN-SYSTEM 第 23 行索引去掉 `.vns-wb-keys`（两份副本都改了）。
+- 版本 1.9.24（1.9.23 已发布 Release，按仓库惯例不回改已发版本，只发新版本）。

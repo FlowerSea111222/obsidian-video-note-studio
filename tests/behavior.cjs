@@ -2469,7 +2469,7 @@ function wbFind(el, pred, out = []) {
 const wbText = (el) => wbFind(el, (n) => n.tag === "span" && /vns-wb-entry-title/.test(n.cls)).map((n) => n.text).join("|");
 const wbLabels = (el, cls) => wbFind(el, (n) => n.tag === "span" && n.cls === "vns-btn-label").map((n) => n.text);
 
-itAsync("工作台：四行入口 / 四个次要入口各自调对应方法；Enter 播放、Shift+Enter 生成笔记；空输入不硬跑（1.9.23）", async () => {
+itAsync("工作台：四行入口 / 四个次要入口各自调对应方法；Enter 播放、Shift+Enter 生成笔记；空输入不硬跑（1.9.24）", async () => {
   const W = has("VnsWorkbenchModal");
   const calls = [];
   const plugin = {};
@@ -2493,12 +2493,15 @@ itAsync("工作台：四行入口 / 四个次要入口各自调对应方法；En
   const buttons = (root) => wbFind(root, (n) => n.tag === "button" && /vns-btn/.test(n.cls) && !/vns-wb-entry/.test(n.cls));
   const keydown = async (input, ev) => { input.handlers.keydown(ev); await tick(); await tick(); };
 
-  // 结构：1 个输入框、4 行入口、4 个次要入口、3 个 kbd；打开即聚焦输入框
+  // 结构：1 个输入框（占位符带快捷键说明）、4 行入口、4 个次要入口；
+  //   1.9.24 起没有副标题（vns-wb-sub）与 <kbd> 提示行；打开即聚焦输入框
   let w = await open();
   assert.strictEqual(wbFind(w.root, (n) => n.tag === "input").length, 1);
+  assert.strictEqual(wbFind(w.root, (n) => /vns-wb-sub/.test(n.cls)).length, 0);
+  assert.strictEqual(wbFind(w.root, (n) => n.tag === "kbd").length, 0);
+  assert.ok(/Enter 播放/.test(w.modal.input.attrs.placeholder), "快捷键说明在占位符里");
   assert.strictEqual(rows(w.root).length, 4);
   assert.strictEqual(foot(w.root).length, 4);
-  assert.strictEqual(wbFind(w.root, (n) => n.tag === "kbd").length, 3);
   assert.strictEqual(w.modal.input.focused, true, "打开就要能直接粘贴");
   assert.strictEqual(wbText(rows(w.root)[0]), "我的收藏");
   eq(wbLabels(foot(w.root)[0]), ["播放器"]);

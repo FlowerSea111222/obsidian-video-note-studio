@@ -3177,7 +3177,6 @@ select.vns-model-select option { text-align: center; }
 .vns-wb-modal { width: min(640px, 92vw); max-width: min(640px, 92vw); }
 .vns-wb-modal .modal-content { overflow-y: auto; max-height: 82vh; }
 .vns-wb { display: flex; flex-direction: column; gap: var(--vns-space-3); min-width: 0; font-family: var(--font-interface); }
-.vns-wb-sub { margin: 0; color: var(--text-muted); font-size: var(--vns-fs-small); line-height: 1.5; }
 /* 卡片 = 设置页的「设置项组」：原生 --setting-items-*（桌面端边框宽度为 0，只有底色与圆角） */
 .vns-wb-card, .vns-wb-list {
   border: var(--setting-items-border-width, 1px) solid var(--setting-items-border-color, var(--vns-border));
@@ -3199,12 +3198,6 @@ select.vns-model-select option { text-align: center; }
 .vns-wb-actions { display: flex; gap: var(--vns-space-2); flex: none; }
 /* 输入框外观全交给原生 input[type=text]，这里只管伸缩 */
 .vns-wb-input { flex: 1 1 220px; min-width: 0; height: var(--vns-control-h); }
-.vns-wb-keys {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
-  /* 说明文字用 --text-muted（faint 在卡片底上对比度不到 3:1，读起来发虚） */
-  color: var(--text-muted); font-size: var(--vns-fs-smaller); line-height: 1.6;
-}
-.vns-wb-keys-sep { margin: 0 var(--vns-space-1); color: var(--text-faint); }
 /* 功能列表：整行是 <button>（键盘可达），行间用设置页那条细分隔线 */
 .vns-wb-list { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 .vns-wb button.vns-wb-entry {

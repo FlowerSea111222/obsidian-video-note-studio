@@ -439,7 +439,7 @@ menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高�
 | — | 文档 / PDF 阅读视图 | `.vns-doc` `.vns-doc-body` `.vns-doc-row` `.vns-pdf-doc` `.vns-pdf-bar` |
 | 20–21 | 我的收藏 / 收藏界面头部 | `.vns-fav-head` `.vns-fav-tools`（原 `.vns-hub-*` 小窗口样式已在第九轮删除） |
 | 22 | 图标文字对齐 + 键盘焦点环 | `.vns-fav-hub-tab` `.vns-fav-stat` + 统一 `:focus-visible` |
-| 23 | 工作台面板（1.9.23 重做） | `.vns-wb-modal` `.vns-wb-card` `.vns-wb-list` `.vns-wb-entry` `.vns-wb-keys` `.vns-wb-foot` |
+| 23 | 工作台面板（1.9.23 重做，1.9.24 去掉副标题与 kbd 提示行） | `.vns-wb-modal` `.vns-wb-card` `.vns-wb-list` `.vns-wb-entry` `.vns-wb-foot` |
 
 `src/main.js` 里对应的构造点：`setCtlIcon()` / `vnsButton()`（工具函数）、
 `VideoPlayerView.render()` / `showEmpty()` / `mountNativePlayer()` / `showQualityMenu()`、
@@ -1404,7 +1404,7 @@ menu.createDiv({ cls: "vns-quality-item menu-item is-current", text: "1080P 高�
 | — | 文档 / PDF 阅读视图 | `.vns-doc` `.vns-doc-body` `.vns-doc-row` `.vns-pdf-doc` `.vns-pdf-bar` |
 | 20–21 | 我的收藏 / 收藏界面头部 | `.vns-fav-head` `.vns-fav-tools`（原 `.vns-hub-*` 小窗口样式已在第九轮删除） |
 | 22 | 图标文字对齐 + 键盘焦点环 | `.vns-fav-hub-tab` `.vns-fav-stat` + 统一 `:focus-visible` |
-| 23 | 工作台面板（1.9.23 重做） | `.vns-wb-modal` `.vns-wb-card` `.vns-wb-list` `.vns-wb-entry` `.vns-wb-keys` `.vns-wb-foot` |
+| 23 | 工作台面板（1.9.23 重做，1.9.24 去掉副标题与 kbd 提示行） | `.vns-wb-modal` `.vns-wb-card` `.vns-wb-list` `.vns-wb-entry` `.vns-wb-foot` |
 
 `src/main.js` 里对应的构造点：`setCtlIcon()` / `vnsButton()`（工具函数）、
 `VideoPlayerView.render()` / `showEmpty()` / `mountNativePlayer()` / `showQualityMenu()`、

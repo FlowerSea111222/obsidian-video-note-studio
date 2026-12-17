@@ -2,8 +2,9 @@
  * 原来侧栏有「打开视频播放器」和「我的收藏」两个图标，知识库又只能从命令面板/帮助里找；
  * 现在合成一个入口：贴链接（播放 / 生成笔记）+ 我的收藏（抖音 / B站）+ 知识库 + 批量队列 + 概念词条。
  *
- * 界面（1.9.23 起按 Obsidian 设置页的观感重做）：
- *   贴链接卡片（原生输入框 + 播放 / 生成笔记两个按钮 + 快捷键提示）
+ * 界面（1.9.23 起按 Obsidian 设置页的观感重做；1.9.24 按用户要求去掉副标题与快捷键提示行，
+ *   快捷键说明挪回输入框占位符）：
+ *   贴链接卡片（原生输入框 + 播放 / 生成笔记两个按钮）
  *   → 功能列表（每行整行可点：图标 / 名称 / 说明 / 箭头，行本身是 <button>，键盘可达）
  *   → 底部一排次要入口（播放器 / 任务控制台 / 失败清单 / 全部功能）
  * 样式在 src/styles.css「工作台」一节；图标一律 lucide（setCtlIcon），不拿字符当图标。
@@ -21,7 +22,6 @@ class VnsWorkbenchModal extends Modal {
     const c = this.contentEl;
     c.empty();
     c.addClass("vns-wb");
-    c.createDiv({ cls: "vns-wb-sub", text: "贴链接 → 播放或生成笔记；收藏夹、知识库和队列也从这里进" });
 
     // ---- 贴链接 ----
     const linkCard = c.createDiv({ cls: "vns-wb-card vns-wb-link" });
@@ -35,7 +35,7 @@ class VnsWorkbenchModal extends Modal {
     const row = linkCard.createDiv({ cls: "vns-wb-row" });
     this.input = row.createEl("input", {
       cls: "vns-wb-input",
-      attr: { type: "text", placeholder: "粘贴视频 / 网页 / 分享文案链接，或本地文件路径…", "aria-label": "粘贴链接" },
+      attr: { type: "text", placeholder: "粘贴视频 / 网页 / 分享文案链接，或本地文件路径…（Enter 播放，Shift+Enter 生成笔记）", "aria-label": "粘贴链接" },
     });
     // 两个按钮绑成一组：窄窗口下一起换行，不会出现「播放」留在输入框旁、「生成笔记」孤零零掉到下一行
     const actions = row.createDiv({ cls: "vns-wb-actions" });
@@ -72,16 +72,6 @@ class VnsWorkbenchModal extends Modal {
         else playBtn.click();
       }
     });
-
-    // 快捷键提示：占位符里放不下（会被截断），单独一行，用原生 <kbd>
-    const keys = linkCard.createDiv({ cls: "vns-wb-keys" });
-    keys.createEl("kbd", { text: "Enter" });
-    keys.createSpan({ text: "播放" });
-    keys.createSpan({ cls: "vns-wb-keys-sep", text: "·" });
-    keys.createEl("kbd", { text: "Shift" });
-    keys.createSpan({ text: "+" });
-    keys.createEl("kbd", { text: "Enter" });
-    keys.createSpan({ text: "生成笔记" });
 
     // ---- 功能列表：整行可点 ----
     const list = c.createDiv({ cls: "vns-wb-list" });
