@@ -615,7 +615,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   ok("[契约·结构] S9 阅读视图默认只显示正文", /readerMode: "body"/.test(srcAll)
     && /async mountReaderBody\(link\)/.test(srcAll)
     && /\(this\.plugin\.settings\.readerMode \|\| "body"\) === "body"/.test(srcAll)
-    && /addOption\("body", "只显示正文/.test(srcAll));
+    && /this\.settings\.readerMode = "body";/.test(srcAll)
+    && !/"网页阅读视图"/.test(srcAll));
   ok("[契约·结构] S10 正文 HTML 注入前会消毒", /function extractMainHtml\(html, baseUrl\)/.test(srcAll)
     && /name\.startsWith\("on"\)/.test(srcAll)
     && src.includes("(javascript|data)")

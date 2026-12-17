@@ -902,36 +902,10 @@ display() {
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放；两个折叠组合并成一个） ----------
     sub("play", "PDF 与阅读器", "", { fold: true });
-    new Setting(sec("play")).setName("PDF 打开方式")
-      .setDesc("")
-      .addDropdown((d) => d
-        .addOption("embedded", "内置阅读器（推荐）")
-        .addOption("copy", "复制到库内用 Obsidian 打开")
-        .setValue(s.pdfEmbedded === false ? "copy" : "embedded")
-        .onChange(async (v) => {
-          s.pdfEmbedded = v === "embedded";
-          s.pdfEmbeddedMigrated = true;   // 用户手动选过，不再自动迁移
-          await this.plugin.saveSettings();
-        }));
-    new Setting(sec("play")).setName("PDF 色彩")
-      .setDesc("")
-      .addDropdown((d) => d
-        .addOption("auto", "标准（景随文件 ICC）")
-        .addOption("noicc", "高对比（关闭 ICC）")
-        .setValue(s.pdfColor === "noicc" ? "noicc" : "auto")
-        .onChange(async (v) => {
-          s.pdfColor = v === "noicc" ? "noicc" : "auto";
-          await this.plugin.saveSettings();
-        }));
+    // PDF 打开方式（固定内置阅读器）、PDF 色彩（固定标准 ICC）、网页阅读视图（固定只显示正文）
+    // 三项已改为固定默认行为，不再在设置页显示
     text("play", "阅读器正文字号", "readerFontSize", "", "15");
     text("play", "阅读器正文宽度", "readerWidth", "", "760");
-    new Setting(sec("play")).setName("网页阅读视图")
-      .setDesc("")
-      .addDropdown((d) => d
-        .addOption("body", "只显示正文（推荐）")
-        .addOption("page", "原网页")
-        .setValue(s.readerMode === "page" ? "page" : "body")
-        .onChange(async (v) => { s.readerMode = v === "page" ? "page" : "body"; await this.plugin.saveSettings(); }));
 
     // ---------- ③ 转录与环境 ----------
     // 体检面板是排障用的：默认收起，页面短一截；首次安装 / 转录报错时点开即可

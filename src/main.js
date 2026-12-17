@@ -3270,6 +3270,10 @@ class VideoNoteStudio extends Plugin {
     this.settings.noteMode = "auto";
     // 1.10.3：以下四项固定开启（设置页不再提供开关），老配置里存过的 false 一并纠正
     for (const k of ["clipperCompat", "favCoverCache", "favPrefetch", "favGuessFolder", "localOcr"]) this.settings[k] = true;
+    // 1.10.3：PDF 打开方式 / PDF 色彩 / 网页阅读视图改为固定默认行为（设置页不再显示这三项，老配置也纠正）
+    this.settings.pdfEmbedded = true;
+    this.settings.pdfColor = "auto";
+    this.settings.readerMode = "body";
     this._coverIndex = null;
     this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();

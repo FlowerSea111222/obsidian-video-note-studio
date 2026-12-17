@@ -1313,7 +1313,7 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   let saved = 0;
   inst.loadData = async () => ({
     biliNative: false, favAttachFolder: "抖音收藏/附件", biliNativeQn: 80,
-    favFolder: "抖音收藏", pdfEmbedded: false, llmApiKey: "sk-plain",
+    favFolder: "抖音收藏", pdfEmbedded: false, pdfColor: "noicc", readerMode: "page", llmApiKey: "sk-plain",
     clipperCompat: false, favCoverCache: false, favPrefetch: false, favGuessFolder: false, localOcr: false,
     linkAutoFill: true,
   });
@@ -1324,6 +1324,8 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   eq(inst.settings.biliNativeMigrated, true);
   eq(inst.settings.favFolder, "", "旧默认收藏目录「抖音收藏」应视为未设置");
   eq(inst.settings.pdfEmbedded, true, "老配置应关闭内置 PDF 迁移改成开启");
+  eq(inst.settings.pdfColor, "auto", "1.10.3：PDF 色彩固定标准 ICC");
+  eq(inst.settings.readerMode, "body", "1.10.3：网页阅读视图固定只显示正文");
   eq("favAttachFolder" in inst.settings, false, "废弃键 favAttachFolder 没删");
   eq("biliNativeQn" in inst.settings, false, "废弃键 biliNativeQn 没删");
   eq(inst.settings.noteMode, "auto", "noteMode 由 loadSettings 统一置位");
