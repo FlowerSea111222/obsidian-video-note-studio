@@ -244,22 +244,22 @@ it("不认识的分区 id 回落到「笔记」", () => {
   assert.strictEqual(tab._setSec, "note");
 });
 
-it("setSection('play') 会把 B站条目展开（「去登录 B站」跳过来的路径）", () => {
+it("setSection('play') 会把平台条目展开（「去登录 B站」跳过来的路径）", () => {
   const tab = freshTab();
   tab.setSection("play");
-  const bili = byName("B站登录情况");
-  assert.ok(bili, "要有 B站登录情况这一行");
+  const bili = byName("平台登录情况");
+  assert.ok(bili, "要有平台登录情况这一行");
   const fold = findEl(tab.containerEl, (e) => e._cls.has("vns-platform-fold"));
-  assert.ok(fold, "B站条目下要有展开区");
+  assert.ok(fold, "平台条目下要有展开区");
   assert.strictEqual(fold.style.display, "", "跳过来时展开区应该是打开的");
-  assert.ok(tab._platformOpen && tab._platformOpen.bili === true, "展开状态要被记住");
+  assert.ok(tab._platformOpen && tab._platformOpen.platform === true, "展开状态要被记住");
 });
 
 /* ---------------- 2. 折叠状态跨重画保留 ---------------- */
 it("平台展开区：点箭头打开 → 改任何设置触发重画 → 仍然是打开的", () => {
   const tab = freshTab();
   tab.display();
-  const bili = byName("B站登录情况");
+  const bili = byName("平台登录情况");
   const btn = bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn"));
   assert.ok(btn, "B站行右侧要有展开箭头");
   assert.strictEqual(bili.controlEl.children.some((c) => c._cls.has("vns-platform-fold-btn")), true);
@@ -281,9 +281,9 @@ it("平台展开区：点箭头打开 → 改任何设置触发重画 → 仍然
 it("hide()（离开设置页）后展开状态清零", () => {
   const tab = freshTab();
   tab.display();
-  const bili = byName("B站登录情况");
+  const bili = byName("平台登录情况");
   bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn")).onclick();
-  assert.strictEqual(tab._platformOpen.bili, true);
+  assert.strictEqual(tab._platformOpen.platform, true);
   tab.hide();
   assert.strictEqual(tab._platformOpen, null);
   assert.strictEqual(tab._rendered, false);
@@ -292,7 +292,7 @@ it("hide()（离开设置页）后展开状态清零", () => {
 it("展开箭头有 role=button / tabIndex / aria-expanded，键盘 Enter 与空格都能触发", () => {
   const tab = freshTab();
   tab.display();
-  const bili = byName("B站登录情况");
+  const bili = byName("平台登录情况");
   const btn = bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn"));
   assert.strictEqual(btn.attrs.role, "button");
   assert.strictEqual(btn.tabIndex, 0);

@@ -182,14 +182,13 @@ for (const magpie of [true, false]) {
     const names = settingsSeen.map((s) => s.name);
     const has = (n) => names.indexOf(n) >= 0;
     const byName = (n) => settingsSeen.filter((s) => s.name === n)[0];
-    const biliEntry = byName("B站登录情况");
-    const dyEntry = byName("抖音登录情况");
+    const biliEntry = byName("平台登录情况");
     const btnTexts = settingsSeen.flatMap((s) => s.buttons.map((b) => b.buttonText)).filter(Boolean);
     const dlRow = byName("下载中心");
     const checks = [
-      ["顶层条目「B站登录情况」", !!biliEntry],
-      ["顶层条目「抖音登录情况」", !!dyEntry],
-      ["顶层条目只显示登录概要（没有按钮）", !!biliEntry && !biliEntry.buttons.length && !!dyEntry && !dyEntry.buttons.length],
+      ["顶层条目「平台登录情况」（B站 + 抖音合并）", !!biliEntry],
+      ["不再有独立的 B站/抖音 登录条目", !byName("B站登录情况") && !byName("抖音登录情况")],
+      ["顶层条目只显示登录概要（没有按钮）", !!biliEntry && !biliEntry.buttons.length],
       ["顶层不残留「管理」入口（小窗口已删）", !btnTexts.some((t) => t === "管理")],
       ["下载中心入口已删除（体检面板已内联设置页）", !dlRow],
       // 下载类行收在体检行的折叠区：设置页不该再平铺这些独立行
@@ -232,17 +231,16 @@ for (const magpie of [true, false]) {
     // 测试桩的 Setting 不把自己 append 进容器，所以只断言「展开区与条目行属于同一张大卡」
     const sameGroup = (fold, entry) => !!fold && !!entry && !!fold.parentElement && fold.parentElement === entry.container;
     const foldBtn = (entry) => entry && entry.controlEl.children.find((n) => String(n.cls || "").split(/\s+/).includes("vns-platform-fold-btn"));
-    const biliFold = folds[0] || null, dyFold = folds[1] || null;
+    const biliFold = folds[0] || null;
     const biliRows = ["B站账号", "B站播放", "B站使用原生播放器", "B站收藏夹"];
     const dyRows = ["抖音 Cookie", "同步模式", "轻量模式也转录（生成时间戳）", "每次同步条数", "翻页间隔（秒）", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "后台预取收藏夹个数"];
     const foldChecks = [
-      ["平台展开区恰好两个", folds.length === 2],
-      ["B站展开区与「B站登录情况」条目同属一张大卡", sameGroup(biliFold, biliEntry)],
-      ["抖音展开区与「抖音登录情况」条目同属一张大卡", sameGroup(dyFold, dyEntry)],
-      ["B站相关设置全部落在 B站展开区里", biliRows.every((n) => inFold(biliFold, n))],
-      ["抖音相关设置全部落在抖音展开区里", dyRows.every((n) => inFold(dyFold, n))],
-      ["展开区默认收起（display:none）", folds.length === 2 && folds.every((n) => n.style.display === "none")],
-      ["两个展开开关都键盘可达（role=button + tabIndex=0）", [biliEntry, dyEntry].every((en) => { const bt = foldBtn(en); return !!bt && bt.attrs && bt.attrs.role === "button" && bt.tabIndex === 0; })],
+      ["平台展开区只有一个（B站 + 抖音共用）", folds.length === 1],
+      ["平台展开区与「平台登录情况」条目同属一张大卡", sameGroup(biliFold, biliEntry)],
+      ["B站相关设置全部落在平台展开区里", biliRows.every((n) => inFold(biliFold, n))],
+      ["抖音相关设置全部落在平台展开区里", dyRows.every((n) => inFold(biliFold, n))],
+      ["展开区默认收起（display:none）", folds.length === 1 && folds.every((n) => n.style.display === "none")],
+      ["展开开关键盘可达（role=button + tabIndex=0）", [biliEntry].every((en) => { const bt = foldBtn(en); return !!bt && bt.attrs && bt.attrs.role === "button" && bt.tabIndex === 0; })],
     ];
     for (const [label, cond] of foldChecks) {
       console.log(`  ${cond ? "PASS" : "FAIL"} ${label}`);

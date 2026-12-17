@@ -765,7 +765,7 @@ display() {
       return paint;
     };
     // 展开状态要跨重画保留：改一个开关会 this.display()，不能让用户刚展开的区又收回去
-    const platformOpen = this._platformOpen || (this._platformOpen = { bili: false, douyin: false });
+    const platformOpen = this._platformOpen || (this._platformOpen = { platform: false });
     const rememberOpen = (key) => (open) => { platformOpen[key] = open; };
     const openIfRemembered = (h, key) => { if (platformOpen[key]) h.setOpen(true); };
     const afterLogin = () => { try { this.display(); } catch (e) { /* ignore */ } };
@@ -778,9 +778,10 @@ display() {
       return { st, row, fold: h.fold, setOpen: h.setOpen };
     };
 
-    // ────────────────── B站登录情况 ──────────────────
-    const biliH = platformEntry("B站登录情况", this.biliLoginSummary(), "更多设置", "bili");
-    const bili = biliH.fold;
+    // ────────────────── 平台登录情况（B站 + 抖音合并成一个入口、一个展开区） ──────────────────
+    const platformH = platformEntry("平台登录情况",
+      `B站：${this.biliLoginSummary()} ｜ 抖音：${this.douyinLoginSummary()}`, "更多设置", "platform");
+    const bili = platformH.fold;
     new Setting(bili).setName("B站账号")
       .setDesc("")
       .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "重新登录" : "扫码登录").setCta().onClick(() => {
@@ -818,9 +819,8 @@ display() {
       }));
     // 收藏笔记目录（抖音 + B站共用一套）在「笔记 → 收件箱目录」展开区，这里不重复
 
-    // ────────────────── 抖音登录情况 ──────────────────
-    const dyH = platformEntry("抖音登录情况", this.douyinLoginSummary(), "更多设置", "douyin");
-    const dy = dyH.fold;
+    // 抖音的设置与 B站 共用上面同一个展开区
+    const dy = platformH.fold;
     new Setting(dy).setName("抖音 Cookie")
       .setDesc("登录后自动收 Cookie，过期再抓")
       .addButton((b) => b.setButtonText("重新抓取").setCta().onClick(async () => {
@@ -903,10 +903,9 @@ display() {
           s.favPrefetchMax = Number.isFinite(n) ? Math.max(1, Math.min(12, n)) : 6;
           await this.plugin.saveSettings();
         }));
-    openIfRemembered(biliH, "bili");
-    openIfRemembered(dyH, "douyin");
-    // 外部跳转（体检「B站登录」、B站收藏夹窗口的登录按钮）进来时把 B站条目展开
-    if (this._jumpOpenBili) { platformOpen.bili = true; biliH.setOpen(true); }
+    openIfRemembered(platformH, "platform");
+    // 外部跳转（体检「B站登录」、B站收藏夹窗口的登录按钮）进来时把平台条目展开
+    if (this._jumpOpenBili) { platformOpen.platform = true; platformH.setOpen(true); }
 
 
     toggle("play", "普通网页用内嵌浏览器打开", "webviewPages", "");
