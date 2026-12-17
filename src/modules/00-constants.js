@@ -71,6 +71,7 @@ const DEFAULT_SETTINGS = {
   favSmartRoute: false, // 抖音收藏单条生成也走自动挑路（较慢，默认关）
   summaryCache: {},   // 摘要缓存 { key: { summary, at } }：同一视频重复生成笔记时直接复用
   noteBodyTranscript: false,
+  subtitleEnabled: true,   // 生成笔记时把逐字稿/平台字幕保存成 vtt（笔记旁单层 .vtt + .vns/subs 缓存）；关闭后不写任何字幕文件
   favAsrMaxMin: 30,
   lastAsrError: "",
   subsLangs: "zh-Hans,zh-CN,zh,en",

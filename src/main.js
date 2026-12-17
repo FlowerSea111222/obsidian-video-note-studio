@@ -3705,6 +3705,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 播放器「字幕」按钮用：没有就抓一次（走 yt-dlp，抓到即落盘），返回 vtt 路径或空串 */
   async ensureSubtitleVtt(link) {
+    if (this.settings.subtitleEnabled === false) return "";
     const exist = await this.readSubtitleVtt(link).catch(() => "");
     if (exist) return this.noteSubtitlePath(link) || this.subtitleVttPath(link);
     if (!["bilibili", "youtube"].includes(link && link.kind)) return "";
@@ -3716,6 +3717,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 把平台字幕（原始 WebVTT）落盘：分集各自一份，复看 / 切集都能直接挂字幕轨 */
   async saveSubtitleVtt(link, raw) {
+    if (this.settings.subtitleEnabled === false) return "";
     const text = String(raw || "");
     if (!text.trim() || text.indexOf("WEBVTT") < 0) return "";
     try {
@@ -10532,6 +10534,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   async saveNoteTranscript(file, link, rows) {
+    if (this.settings.subtitleEnabled === false) return;
     if (!rows?.length || !["bilibili", "youtube", "douyin", "direct"].includes(link?.kind)) return;
     // 字幕 vtt 直接放笔记同层（单层文件夹；不再创建 _字幕 子文件夹）
     const folder = this.noteParentFolder(file);
@@ -10549,6 +10552,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   async retryActiveVideoSubtitle(player) {
+    if (this.settings.subtitleEnabled === false) throw new Error("字幕生成已在设置里关闭（设置 → 笔记 → 更多目录 → 字幕生成）");
     const path = player?.link && this.lookupNote(player.link.url);
     const file = player ? path && this.app.vault.getAbstractFileByPath(path) : this.app.workspace.getActiveFile();
     const source = file && this.noteSource(file);

@@ -1770,6 +1770,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /if \(this\.settings\.favGuessFolder === false\) return/.test(src)
       && /if \(this\.settings\.localOcr === false\) return "";/.test(srcAll));
   }
+  /* ---------------- R53 字幕生成开关（1.10.3） ---------------- */
+  {
+    ok("[契约·结构] R53 字幕生成开关：默认开启、设置页有「字幕生成」；关闭时 ensureSubtitleVtt / saveSubtitleVtt / saveNoteTranscript 不落盘、重试字幕直接报错",
+      (src.match(/toggle\("note", "字幕生成", "subtitleEnabled"/g) || []).length === 1
+      && /subtitleEnabled: true,/.test(srcAll)
+      && /if \(this\.settings\.subtitleEnabled === false\) return "";/.test(src)
+      && /async saveSubtitleVtt\(link, raw\) \{[\s\S]{0,120}?subtitleEnabled === false/.test(src)
+      && /async saveNoteTranscript\(file, link, rows\) \{[\s\S]{0,120}?subtitleEnabled === false/.test(src)
+      && /async retryActiveVideoSubtitle\(player\) \{[\s\S]{0,140}?subtitleEnabled === false/.test(src));
+  }
   /* ---------------- 断言分类守卫 ---------------- */
   {
     const names = [...src.matchAll(/ok\("([^"]*)"/g)].map((m) => m[1]);

@@ -1311,6 +1311,7 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   eq(I.DEFAULT_SETTINGS.biliNative, true);
   eq(I.DEFAULT_SETTINGS.favLightTranscribe, true);
   eq(I.DEFAULT_SETTINGS.asrModel, "small");
+  eq(I.DEFAULT_SETTINGS.subtitleEnabled, true, "1.10.3：字幕生成默认开启");
 
   // 2) 迁移：老配置 biliNative=false + 残留键 + 旧收藏目录名
   const inst = makeInstance();
@@ -2873,6 +2874,48 @@ itAsync("collectQueueSources：B站优先用 30 分钟内缓存（读时跳过�
   const cache = JSON.parse(env.store[".vns/bili-fav-cache.json"]);
   assert.strictEqual(cache.items.length, 2, "原始条目写进缓存（跳过逻辑在读时做）");
   assert.ok(Date.now() - cache.at < 5000);
+});
+
+itAsync("字幕生成开关：关闭时 saveSubtitleVtt / saveNoteTranscript / ensureSubtitleVtt 不落盘，重试字幕直接报错；开启时正常写 .vns/subs", async () => {
+  const inst = makeInstance();
+  inst.settings = Object.assign({}, inst.settings, { subtitleEnabled: false });
+  let touched = 0;
+  const guardVault = {
+    adapter: {
+      exists: async () => { touched += 1; return false; },
+      mkdir: async () => { touched += 1; },
+      read: async () => { touched += 1; return ""; },
+      write: async () => { touched += 1; },
+    },
+    getAbstractFileByPath: () => { touched += 1; return null; },
+  };
+  inst.app = { vault: guardVault, workspace: {}, metadataCache: {} };
+  const link = { kind: "bilibili", url: "https://www.bilibili.com/video/BV1xxxxxxxxx", page: 1 };
+  assert.strictEqual(await inst.saveSubtitleVtt(link, "WEBVTT\n\n00:00.000 --> 00:01.000\nhi"), "");
+  await inst.saveNoteTranscript({ path: "Clippings/a.md", basename: "a" }, link, [[0, "hi"]]);
+  assert.strictEqual(await inst.ensureSubtitleVtt(link), "");
+  assert.strictEqual(touched, 0, "关闭后不碰任何文件/目录");
+  let err = "";
+  try { await inst.retryActiveVideoSubtitle(null); } catch (e) { err = String((e && e.message) || e); }
+  assert.ok(/字幕生成已在设置里关闭/.test(err), err);
+  // 开启：正常写 .vns/subs/<key>.vtt
+  inst.settings.subtitleEnabled = true;
+  const store = {};
+  inst.app = {
+    vault: {
+      adapter: {
+        exists: async (pth) => Object.prototype.hasOwnProperty.call(store, pth) || pth === ".vns" || pth === ".vns/subs",
+        mkdir: async (pth) => { store[pth] = store[pth] || ""; },
+        read: async (pth) => store[pth] || "",
+        write: async (pth, text) => { store[pth] = String(text); },
+      },
+    },
+    workspace: {},
+    metadataCache: {},
+  };
+  const saved = await inst.saveSubtitleVtt(link, "WEBVTT\n\n00:00.000 --> 00:01.000\nhi");
+  assert.ok(/^\.vns\/subs\/.+\.vtt$/.test(saved), saved);
+  assert.ok(store[saved].includes("WEBVTT"));
 });
 
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */

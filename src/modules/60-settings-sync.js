@@ -502,6 +502,7 @@ display() {
     modelSetting("note", "省钱模型（分段提炼用）", "cheapModel", "留空＝与深度笔记相同");
     sub("note", "其他选项", "", { fold: true });
     toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
+    toggle("note", "字幕生成", "subtitleEnabled", "");
 
     let translateRow = null;
     const syncTranslate = () => { if (translateRow) hideWhen(translateRow, () => !!s.autoTranslate); };
