@@ -251,54 +251,85 @@ function kbIndexStats(index) {
  * BM25 排序：标题/小节命中加权、整词全命中加分、原短语出现再加分。
  * 不建倒排索引——单次查询直接扫块（视频笔记规模下毫秒级），省掉同步维护索引的复杂度。
  */
-function kbRankChunks(chunks, query, opts = {}) {
-  const limit = Math.max(1, Math.floor(Number(opts.limit) || 12));
-  const q = String(query || "").trim();
-  const allTerms = kbTokens(q);
-  // 超长问题只取前 40 个词：全库索引（几万块）时词越多扫描越慢，后面的词多半是重复的疑问句
-  const terms = allTerms.length > 40 ? allTerms.slice(0, 40) : allTerms;
-  if (!q || !terms.length || !Array.isArray(chunks) || !chunks.length) return [];
-  const phrase = q.toLowerCase().replace(/\s+/g, " ");
+/** 查询词：去重后最多 40 个（长问题后面的词多半是重复疑问句，截掉避免全库扫描过慢） */
+function kbTermsForQuery(query) {
+  const all = kbTokens(String(query || "").trim());
+  return all.length > 40 ? all.slice(0, 40) : all;
+}
 
-  const docs = [];
-  let totalLen = 0;
-  for (const c of chunks) {
+/** 归一化预处理：每个块的 title / heading / 小写全文只算一次，检索复用 */
+function kbPrepareChunks(chunks) {
+  const out = [];
+  for (const c of Array.isArray(chunks) ? chunks : []) {
     const title = String(c.title || "").toLowerCase();
     const heading = String(c.heading || "").toLowerCase();
-    const body = String(c.text || "").toLowerCase();
-    const all = `${title}\n${heading}\n${body}`;
-    const len = Math.max(1, all.length);
-    totalLen += len;
-    docs.push({ c, title, heading, body, all, len });
+    const all = title + "\n" + heading + "\n" + String(c.text || "").toLowerCase();
+    out.push({ c, title, heading, all, len: Math.max(1, all.length) });
   }
-  const N = docs.length;
+  return out;
+}
+
+/** 单个词的全量倒排（块号 + 词频）：第一次遇到该词时扫一遍 prep，供后续检索复用 */
+function kbBuildPosting(prep, term) {
+  const idx = [];
+  const tf = [];
+  const t = String(term || "");
+  if (t && Array.isArray(prep)) {
+    for (let i = 0; i < prep.length; i += 1) {
+      const n = kbOccurrences(prep[i].all, t);
+      if (n) { idx.push(i); tf.push(n); }
+    }
+  }
+  return { idx, tf, df: idx.length };
+}
+
+/**
+ * 用倒排打分：只遍历命中的块（postings 可传「term → {idx,tf}」或与 terms 对齐的数组）。
+ * 平均长度按 prep 全量算；评分公式与整表扫版本完全一致（BM25 k1=1.2 b=0.75、标题/小节加权、全词/短语加成）。
+ */
+function kbRankFromPostings(prep, terms, postings, opts = {}) {
+  const list = Array.isArray(terms) ? terms : [];
+  const N = Array.isArray(prep) ? prep.length : 0;
+  if (!N || !list.length) return [];
+  const limit = Math.max(1, Math.floor(Number(opts.limit) || 12));
+  const phrase = String(opts.phrase || "").toLowerCase().replace(/\s+/g, " ");
+  let totalLen = 0;
+  for (const d of prep) totalLen += d.len;
   const avg = totalLen / N || 1;
-
-  const df = Object.create(null);
-  for (const t of terms) {
-    let n = 0;
-    for (const d of docs) if (d.all.indexOf(t) >= 0) n += 1;
-    df[t] = n;
+  const df = [];
+  const cand = new Map(); // 块号 -> 各词的 tf 数组（稀疏）
+  for (let k = 0; k < list.length; k += 1) {
+    const t = list[k];
+    const p = typeof postings === "function" ? postings(t) : (Array.isArray(postings) ? postings[k] : (postings && postings[t]));
+    df.push(p && p.idx ? p.idx.length : 0);
+    if (!p || !p.idx || !p.idx.length) continue;
+    for (let j = 0; j < p.idx.length; j += 1) {
+      const ci = p.idx[j];
+      let row = cand.get(ci);
+      if (!row) { row = new Array(list.length); cand.set(ci, row); }
+      row[k] = p.tf[j];
+    }
   }
-
   const k1 = 1.2;
   const b = 0.75;
   const hits = [];
-  for (const d of docs) {
+  for (const [ci, tfs] of cand) {
+    const d = prep[ci];
     let score = 0;
     let matched = 0;
-    for (const t of terms) {
-      const tf = kbOccurrences(d.all, t);
+    for (let k = 0; k < list.length; k += 1) {
+      const tf = tfs[k];
       if (!tf) continue;
       matched += 1;
-      const dfi = df[t] || 0;
+      const t = list[k];
+      const dfi = df[k] || 0;
       const idf = Math.log(1 + (N - dfi + 0.5) / (dfi + 0.5));
       const boost = (d.title.indexOf(t) >= 0 ? 2 : 0) + (d.heading.indexOf(t) >= 0 ? 1 : 0);
       const tfw = tf + boost;
       score += idf * ((tfw * (k1 + 1)) / (tfw + k1 * (1 - b + (b * d.len) / avg)));
     }
     if (!matched) continue;
-    if (matched === terms.length) score *= 1.15;
+    if (matched === list.length) score *= 1.15;
     if (phrase.length >= 2 && d.all.indexOf(phrase) >= 0) score *= 1.25;
     if (score > 0) hits.push({ d, score });
   }
@@ -308,10 +339,47 @@ function kbRankChunks(chunks, query, opts = {}) {
     const c = h.d.c;
     out.push(Object.assign({}, c, {
       score: Math.round(h.score * 1000) / 1000,
-      snippet: kbSnippet(c.text, terms, opts.snippetLen),
+      snippet: kbSnippet(c.text, list, opts.snippetLen),
     }));
   }
   return out;
+}
+
+/** prep 上没有倒排缓存时的回退：现建每个词的倒排再打分（与整表扫结果一致） */
+function kbRankPrepared(prep, query, opts = {}) {
+  const q = String(query || "").trim();
+  const terms = kbTermsForQuery(q);
+  if (!q || !terms.length || !Array.isArray(prep) || !prep.length) return [];
+  const postings = terms.map((t) => kbBuildPosting(prep, t));
+  return kbRankFromPostings(prep, terms, postings, Object.assign({ phrase: q }, opts));
+}
+
+/** 面向调用方的整表入口（兼容旧签名）：内部走 prepared 预处理 + 单遍倒排 */
+function kbRankChunks(chunks, query, opts = {}) {
+  if (!Array.isArray(chunks) || !chunks.length || !String(query || "").trim()) return [];
+  return kbRankPrepared(kbPrepareChunks(chunks), query, opts);
+}
+
+/** 目录过滤列表：逗号/分号/换行分隔，统一斜杠、去首尾斜杠、小写 */
+function kbFolderList(raw) {
+  const out = [];
+  for (const part of String(raw || "").split(/[\n,;]+/)) {
+    const p = part.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+/** 知识库路径是否在范围内：exclude 优先；include 为空表示全部；按目录前缀匹配 */
+function kbPathAllowed(path, includeRaw, excludeRaw) {
+  const p = String(path || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+  if (!p) return false;
+  const inc = kbFolderList(includeRaw);
+  const exc = kbFolderList(excludeRaw);
+  const under = (folder) => p === folder || p.startsWith(folder + "/");
+  if (exc.some(under)) return false;
+  if (inc.length && !inc.some(under)) return false;
+  return true;
 }
 
 /* ---------------- 语义检索（1.9.22）：向量余弦 + 与 BM25 的混合排序 ---------------- */
@@ -440,6 +508,8 @@ module.exports = {
   KB_INDEX_V, KB_CHUNK_CHARS, KB_TRANSCRIPT_CHARS,
   kbPlatformLabel, kbShortPath, kbFormatStamp, kbTokens, kbChunkMarkdown, kbChunkTranscript,
   kbFindMarks, kbSnippet, kbFlattenIndex, kbIndexStats, kbRankChunks,
+  kbTermsForQuery, kbPrepareChunks, kbBuildPosting, kbRankFromPostings, kbRankPrepared,
+  kbFolderList, kbPathAllowed,
   kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge,
   kbPruneVectorItems,
 };

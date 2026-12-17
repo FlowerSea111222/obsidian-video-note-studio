@@ -59,4 +59,11 @@ function queueRetryable(items) {
   return (Array.isArray(items) ? items : []).filter((x) => x && x.state === "error");
 }
 
-module.exports = { queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable };
+/** 抖动：0.7–1.3 倍（rnd 0..1，未传用 Math.random），防止固定节奏被平台识别限流 */
+function queueJitterDelay(baseMs, rnd) {
+  const b = Math.max(0, Number(baseMs) || 0);
+  const r = Math.min(1, Math.max(0, Number.isFinite(Number(rnd)) ? Number(rnd) : Math.random()));
+  return Math.round(b * (0.7 + 0.6 * r));
+}
+
+module.exports = { queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable, queueJitterDelay };

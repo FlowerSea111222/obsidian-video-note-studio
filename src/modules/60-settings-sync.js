@@ -18,8 +18,25 @@ class VnsSettingTab extends PluginSettingTab {
     this.display();
   }
 
+  /** 文本输入防抖落盘：连续敲字只在停下 350ms 后保存一次（字节级输入不再每个字符写一次 data.json） */
+  scheduleSave() {
+    if (this._textSaveTimer) clearTimeout(this._textSaveTimer);
+    this._textSaveTimer = setTimeout(() => {
+      this._textSaveTimer = 0;
+      try { Promise.resolve(this.plugin.saveSettings()).catch(() => {}); } catch (e) { /* ignore */ }
+    }, 350);
+  }
+
+  /** 立刻把排队的文本保存落盘（离开设置页 / 失焦时调用，避免丢最后一个字符） */
+  flushPendingSave() {
+    if (this._textSaveTimer) { clearTimeout(this._textSaveTimer); this._textSaveTimer = 0; }
+    try { return Promise.resolve(this.plugin.saveSettings()).catch(() => {}); } catch (e) { return Promise.resolve(); }
+  }
+
   /** 离开设置页：下次打开从头开始（或滚到 _setSec），不沿用上次的滚动位置，平台展开区回到默认收起 */
   hide() {
+    this.flushPendingSave();
+    if (this._watchFolderTimer) { clearTimeout(this._watchFolderTimer); this._watchFolderTimer = 0; }
     this._rendered = false;
     this._platformOpen = null;
     this.dropKeyCapture();
@@ -275,8 +292,14 @@ display() {
       return paint;
     };
     const text = (id, name, key, desc, ph) => new Setting(sec(id)).setName(name).setDesc(desc || "")
-      .addText((t) => t.setPlaceholder(ph || "").setValue(s[key] ?? "")
-        .onChange(async (v) => { s[key] = v.trim(); await this.plugin.saveSettings(); }));
+      .addText((t) => {
+        const tt = t.setPlaceholder(ph || "").setValue(s[key] ?? "")
+          .onChange((v) => { s[key] = v.trim(); this.scheduleSave(); });
+        try {
+          if (tt && tt.inputEl && tt.inputEl.addEventListener) tt.inputEl.addEventListener("blur", () => { this.flushPendingSave(); });
+        } catch (e) { /* ignore */ }
+        return tt;
+      });
     /**
      * 密码型字段（API Key 这类）：磁盘上存密文，界面只显示状态、不回显明文。
      * 交互：粘贴 → 保存（立即加密落盘）→ 输入框清空；清除则删掉本机密文。
@@ -507,8 +530,20 @@ display() {
     // ---------- 知识库二期 / 批量队列 / 目录监听（1.9.22） ----------
     sub("note", "知识库、批量队列与目录监听", "知识库默认只索引视频笔记和逐字稿；需要时再打开下面的开关", { fold: true });
     toggle("note", "知识库：包含全部笔记（不只视频笔记）", "kbIncludeAll", "打开后普通 Markdown 笔记也进知识库索引；笔记多时索引更大、首次构建更慢（实测 3000 篇约 3 秒 / 索引约 110 MB，语义检索仍只做视频笔记与逐字稿）");
-    toggle("note", "知识库：语义检索（向量）", "kbSemantic", "需要模型接口支持 /embeddings；不支持或失败时自动退回关键词检索，状态行会写明原因");
+    text("note", "知识库：只包含这些目录（逗号/换行分隔，留空=全部）", "kbFolders", "按目录前缀过滤（如 ai, 长视频）；普通笔记要进索引仍需打开「包含全部笔记」", "留空=不限制");
+    text("note", "知识库：排除这些目录（逗号/换行分隔）", "kbExcludeFolders", "这些目录里的笔记不进索引（优先于包含）；如 公务员考试", "例如 公务员考试");
+    toggle("note", "知识库：语义检索（向量）", "kbSemantic", "需要模型接口支持 /embeddings；不支持或失败时自动退回关键词检索，状态行会写明原因（冷却按 30s 起指数退避）");
     text("note", "知识库：向量模型（可选）", "kbEmbedModel", "留空用当前笔记模型（magpie 路由下用 magpie 模型）；例如 text-embedding-3-small", "留空＝当前笔记模型");
+    new Setting(sec("note")).setName("测试向量接口")
+      .setDesc("用当前向量模型请求一次 /embeddings，看返回维度或具体报错（不落盘）")
+      .addButton((b) => b.setButtonText("测试").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const v = await this.plugin.kbEmbedTexts(["测试"]);
+          vnsNotice(v && v[0] ? `向量接口可用：返回 ${v[0].length} 维` : "向量接口返回空结果", 8000);
+        } catch (e) { vnsNotice("向量接口不可用：" + ((e && e.message) || e), 14000); }
+        finally { b.setDisabled(false); }
+      }));
     new Setting(sec("note")).setName("批量队列：每条间隔（秒）")
       .setDesc("跨收藏夹统一队列两条之间等多久，默认 2 秒（0–60）；太快容易触发平台风控")
       .addText((t) => t.setPlaceholder("2").setValue(String(s.queueDelaySec == null ? 2 : s.queueDelaySec))
@@ -517,11 +552,40 @@ display() {
           s.queueDelaySec = Number.isFinite(n) ? Math.max(0, Math.min(60, Math.round(n))) : 2;
           await this.plugin.saveSettings();
         }));
+    new Setting(sec("note")).setName("批量队列：B站每条间隔（秒）")
+      .setDesc("队列里下一条是 B站收藏时等的秒数（0–60，默认 3）；B站翻页/接口更容易限流")
+      .addText((t) => t.setPlaceholder("3").setValue(String(s.queueBiliDelaySec == null ? 3 : s.queueBiliDelaySec))
+        .onChange(async (v) => {
+          const n = Number(String(v || "").trim());
+          s.queueBiliDelaySec = Number.isFinite(n) ? Math.max(0, Math.min(60, Math.round(n))) : 3;
+          await this.plugin.saveSettings();
+        }));
     toggle("note", "目录监听：启动时自动开始", "watchEnabled", "监听下面的文件夹：新视频/音频自动本地转录并生成笔记（只扫第一层，不递归）", () => { if (this.plugin.restartWatch) this.plugin.restartWatch(); });
     new Setting(sec("note")).setName("目录监听：文件夹（本机绝对路径）")
       .setDesc("把本地视频/音频丢进这个文件夹，插件每 15 秒扫一次并自动生成笔记；留空=关闭。命令「目录监听：立即扫描一次」可手动触发")
-      .addText((t) => t.setPlaceholder("D:\\Videos\\待转笔记").setValue(s.watchFolder || "")
-        .onChange(async (v) => { s.watchFolder = v.trim(); await this.plugin.saveSettings(); if (this.plugin.restartWatch) this.plugin.restartWatch(); }));
+      .addText((t) => {
+        const tt = t.setPlaceholder("D:\\Videos\\待转笔记").setValue(s.watchFolder || "")
+          .onChange((v) => {
+            s.watchFolder = v.trim();
+            this.scheduleSave();
+            if (this._watchFolderTimer) clearTimeout(this._watchFolderTimer);
+            this._watchFolderTimer = setTimeout(() => {
+              this._watchFolderTimer = 0;
+              this.flushPendingSave();
+              try { if (this.plugin.restartWatch) this.plugin.restartWatch(); } catch (e) { /* ignore */ }
+            }, 600);
+          });
+        try {
+          if (tt && tt.inputEl && tt.inputEl.addEventListener) tt.inputEl.addEventListener("blur", () => {
+            if (this._watchFolderTimer) { clearTimeout(this._watchFolderTimer); this._watchFolderTimer = 0; }
+            this.flushPendingSave();
+            try { if (this.plugin.restartWatch) this.plugin.restartWatch(); } catch (e) { /* ignore */ }
+          });
+        } catch (e) { /* ignore */ }
+        return tt;
+      });
+    toggle("note", "目录监听：递归子目录（最多 3 层）", "watchRecursive", "默认只扫文件夹第一层；打开后下探最多 3 层子目录（跳过隐藏目录）");
+    text("note", "目录监听：扩展名（逗号分隔，留空=默认音视频）", "watchExts", "如 mp4,mkv,mp3,wav；留空用默认列表（mp4/mkv/mov/m4v/webm/avi/flv/ts/mp3/m4a/wav/flac/aac/ogg/opus/m4b）", "留空=默认列表");
 
     // ---------- ② 播放与阅读：播放器行为 + 视频源与登录 + PDF/阅读器 ----------
     sub("play", "播放器行为", "");

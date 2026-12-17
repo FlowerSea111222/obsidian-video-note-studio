@@ -58,20 +58,19 @@ const DEFAULT_SETTINGS = {
   asrGlossary: "",
   linkAutoFill: true,  // 正文只有一条抖音链接时，打开笔记自动生成内容
   termFix: true,   // 转录后按术语表做本地纠错（只改差一两个字的写法，不花 token）
-  asrProofread: true,
   asrWorker: true,  // 常驻转录进程：模型只加载一次（占 2–3 GB 显存，空闲 10 分钟自动退出）
   localOcr: true,   // 字幕转写优先用本地 OCR（0 token）；装不上自动退回视觉模型
   asrProofreadAll: false,   // true = 所有段都送模型校对；默认只校对 Whisper 标记为「拿不准」的段，省 token
   asrProofreadModel: "",
   noteModel: "",
   cheapModel: "",     // 省钱模型：分段提炼这类简单活走它（留空 = 和深度笔记同一个模型）
-  noteMode: "auto",
+  // 1.10.1：noteMode / autoSummarize / deepNotes / autoTags / asrProofread 五个强制固定项不再放默认表，
+  // loadSettings 每次统一置位（老配置里存过的 false 也纠正）；运行时仍可读 this.settings.noteMode 等
   noteLen: "standard",   // 笔记长度：short 2500 / standard 6000 / deep 9000（只改 max_tokens 上限）
   noteTemp: 0.25,
   materialBudget: 26000,        // 笔记温度：默认就是老版本写死的 0.25   // 生成方式：auto 自动判断 / transcript 总是转录 / visual 总是读画面
   favSmartRoute: false, // 抖音收藏单条生成也走自动挑路（较慢，默认关）
   summaryCache: {},   // 摘要缓存 { key: { summary, at } }：同一视频重复生成笔记时直接复用
-  deepNotes: true,
   noteBodyTranscript: false,
   favAsrMaxMin: 30,
   lastAsrError: "",
@@ -82,7 +81,6 @@ const DEFAULT_SETTINGS = {
   magpieEnabled: false,
   magpieBaseUrl: "http://127.0.0.1:3425/v1",
   magpieModel: "auto/deepseek-v4.1-flash",
-  autoSummarize: true,
   autoTranslate: false,
   translateTo: "zh",
   autoCanvas: false,
@@ -90,7 +88,6 @@ const DEFAULT_SETTINGS = {
   ocrFolder: "Clippings/OCR",
   bookFolder: "Books",
   clipperCompat: true,
-  autoTags: true,          // 笔记属性里自动生成平台/关键词标签，方便检索
   clipperTags: "clippings",
   habitNote: "_meta/使用习惯.md",
   habitEnabled: true,
@@ -130,6 +127,12 @@ const DEFAULT_SETTINGS = {
   queueDelaySec: 2,      // 跨收藏夹统一队列每条之间的等待秒数（0–60）
   watchFolder: "",       // 目录监听：本机视频/音频文件夹（绝对路径）
   watchEnabled: false,   // 目录监听：启动时自动开着
+  // 1.10.1：知识库目录范围 / 批量队列 B站间隔 / 目录监听递归与扩展名
+  kbFolders: "",          // 知识库只索引这些目录（逗号/换行分隔，留空=不限制；目录前缀匹配）
+  kbExcludeFolders: "",   // 知识库排除这些目录（优先于包含）
+  queueBiliDelaySec: 3,   // 统一队列里 B站 条目之间的间隔（秒，0–60）
+  watchRecursive: false,  // 目录监听是否下探子目录（最多 3 层）
+  watchExts: "",          // 目录监听自定义扩展名（逗号分隔；留空=默认音视频列表）
 };
 
 const PICK_PLAY_SRC = `((v)=>{const o=[];const p=(u)=>{if(typeof u==="string"&&u.indexOf("http")===0&&u.indexOf("douyin-pc-web/")<0&&u.indexOf("/uuu_")<0&&o.indexOf(u)<0)o.push(u)};((v.play_addr_h264||{}).url_list||[]).forEach(p);((v.play_addr||{}).url_list||[]).forEach(p);((v.download_addr||{}).url_list||[]).forEach(p);(v.bit_rate||[]).slice().sort((a,b)=>Number(b.bit_rate||0)-Number(a.bit_rate||0)).forEach((br)=>((br.play_addr||{}).url_list||[]).forEach(p));return o[0]||""})`;

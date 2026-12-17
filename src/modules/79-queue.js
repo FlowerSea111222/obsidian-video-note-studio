@@ -92,8 +92,12 @@ class VnsQueueModal extends Modal {
       this.rowByKey.clear();
       this.setStatus(force ? "正在刷新收藏夹列表…" : "正在读取收藏夹：抖音读本地缓存，B站登录后联网取…");
       let src = null;
-      try { src = await this.plugin.collectQueueSources({ forceBili: !!force }); }
-      catch (e) { src = { douyin: [], bili: [], notes: [], errors: ["读取失败：" + ((e && e.message) || e)] }; }
+      try {
+        src = await this.plugin.collectQueueSources({
+          forceBili: !!force,
+          onProgress: (t) => { if (!this._closed) this.setStatus(String(t || "")); },
+        });
+      } catch (e) { src = { douyin: [], bili: [], notes: [], errors: ["读取失败：" + ((e && e.message) || e)] }; }
       if (this._closed) return;
       this.items = [].concat(src.douyin || [], src.bili || []);
       this.notes = src.notes || [];

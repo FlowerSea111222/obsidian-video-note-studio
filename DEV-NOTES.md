@@ -1411,3 +1411,69 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 - 真实设置窗（CDP，target「设置 - Obsidian」）共 85 个 `.setting-item-name`，新增「开发者诊断」「字幕转写抽帧间隔（秒）」「后台预取收藏夹个数」「选片时反查所属收藏夹」「批量队列：每条间隔（秒）」全部渲染。
 - 真实 vault：`kbSyncIndex`（7 篇 / 12 份逐字稿 / 81 块 / rebuilt=0）、`kbSearch`、`openWorkbench`、`collectQueueSources`（1103 条）、`buildConceptNotes`（27 词条 + 索引）、`watchScanOnce({dryRun:true})`（3 文件 → 挑 2 媒体）全部通过；本地文件直转笔记路径 CDP 验证。
 - 测试：契约 354（新增 R50 四条）、行为 168（新增 kbPruneVectorItems + watcher 改动 force / reset 断言）、冒烟 33、联网 16、抽帧 7、代理 20、设置页行为 21、lint:ui 0、事实块一致。
+
+## 54. 1.10.1：性能与稳定性优化批（倒排缓存 / 队列缓存进度 / 设置防抖 / 监听重试 / 概念增量 / 弹窗记忆 / 清理遗留）（2026-12-17）
+
+按审计列出的优化清单逐项落地，全部配自动化测试：
+
+### 知识库检索
+- 新增 `kbTermsForQuery`（取前 40 词）、`kbPrepareChunks`（title/heading/正文小写 + 拼 all，只做一次）、`kbBuildPosting`（单词全量倒排 idx/tf/df）、`kbRankFromPostings`（单遍倒排 BM25，与旧公式同分同序）、`kbRankPrepared` / `kbRankChunks` 包装。
+- 插件侧 `kbPrepFor(index)` 按 `built:docs.length` 缓存预处理与 `Map` 倒排（`kbPostingFor`，上限 256 词 / 300 万单元，超过只算不缓存）；索引变（同步/强制重建）自动重置。
+- `kbSearch` 改走倒排；语义路径用 `prep.map(p=>p.c)` 复用块，不再重新 flatten。旧测试/直接调用仍可用 `kbRankChunks`。
+- 实测全库（3000 篇 / 96.8 MB / 97,185 块）：首次构建 2.8 s / 索引 108.8 MB；典型查询 **0.42 → 0.316 s**，同查询第二次 **0.014 s**（倒排缓存命中）；37 字长问题 **1.28 → 0.45 s**；无改动重同步 10 ms。倒排缓存内存代价：词条单元 300 万上限，避免常驻过大。
+- 目录范围：`kbFolderList` / `kbPathAllowed(path, includeRaw, excludeRaw)`（大小写不敏感、斜杠归一、前缀整段匹配、排除优先）；`kbSyncIndex` 对笔记先过 `kbPathAllowed(f.path, settings.kbFolders, settings.kbExcludeFolders)`；设置区新增两行文本。面板逐字稿不受目录限制。
+
+### 语义检索
+- `kbSemanticSearch` 查询向量缓存（`_kbVecQ`，key = 模型名 + 查询，最多 50 条）；成功时清空 `_kbEmbedFails` / `_kbEmbedDown`。
+- 失败冷却：`_kbEmbedFails` 递增，`until = min(30 分钟, 30 s × 2^(fails-1))`；`kbEnsureVectors` 按 `until` 判断；`saveSettings` 仍立即清。
+- 设置新增「测试向量接口」按钮（`kbEmbedTexts(["测试"]) → 返回 N 维 / 报错`），弹窗检索/问模型挂 `plugin._kbVecProgress` 显示 `语义向量：embedding x/y…`。
+
+### 队列
+- `biliFavCachePath` = `.vns/bili-fav-cache.json`，`loadBiliFavCache/saveBiliFavCache`；`collectQueueSources` 优先用 30 分钟内缓存（note 里说明），过期/强制刷新才联网；`biliFavCollectFolders` 用 `mapLimit(folders, 2)` 并发、每页 150 ms、`onProgress(text)` 逐夹逐页报进度，跳过 `invalid / audio / 无 bvid`；结果（含失败原因）返回 `{items, errors}`，取回后写缓存。
+- 弹窗 `loadSources` 把 `onProgress` 接到状态行。
+- 队列间隔：`queueBiliDelaySec`（默认 3 s）与 `queueDelaySec`（2 s）按**下一条平台**取，等待加 `queueJitterDelay(base, Math.random())` 0.7–1.3 倍抖动。
+- `queueStart` 开头检查 `this._job && this._job.running`（如收藏墙批量生成在跑）→ 拒绝并提示「已有任务在跑…」，不再覆盖控制台 job。
+- `maybePromptResumeQueue()`：onLayoutReady 后 9 s 执行，有 pending/running 条目则弹 15 s 可点通知「统一队列还有 N 条未完成：点这里打开继续」（10 分钟去重）。
+
+### 设置防抖
+- VnsSettingTab 新增 `scheduleSave()`（350 ms 防抖）与 `flushPendingSave()`；`hide()` 里先刷盘并清 watch 计时器。
+- `text()` 助手改为同步更新 `s[key]` + `scheduleSave()`，并在 inputEl blur 时刷盘（测试桩无 inputEl 时跳过）。
+- 「目录监听：文件夹」：onChange 只更新值 + 350 ms 调度保存 + **600 ms 后才 flush + restartWatch**；失焦立即 flush + restart。
+
+### 目录监听
+- `watchPickNew(entries, state, {minSize, now, minAgeMs, maxFails, exts})`：媒体后缀可自定义（`watchExtRe` 逗号/空白分隔、默认列表 `WATCH_DEFAULT_EXTS`）；`now - mtimeMs < minAgeMs`（默认 4000）跳过刚落盘文件；同指纹失败条目仅在 `fails < maxFails` 且 `now >= nextAt` 时重选（retry 标记）。
+- `watchRetryPlan(fails, now)`：10 分钟 → 1 小时两档，达到 3 次 exhausted（不再自动重试）；`watchScanOnce` 失败记 `fails/nextAt/err`，成功清 `fails=0`；`force` 仅用于改动过的文件；超过 2 GB（`maxBytes`，测试可传小值）记失败「文件超过 N MB 上限」。
+- 递归：`watchRecursive` 时 `addEntries` 下探最多 3 层（跳过隐藏目录）；`watchExts` 自定义扩展名。
+- `watchPruneState(files, 2000)` 在 `saveWatchState` 写盘前按 `at` 淘汰最旧。
+
+### 概念词条
+- `.vns/concept-scan.json`（`conceptStatePath` / `loadConceptState` / `saveConceptState`）：`files[path] = {sig, concepts}` 按 `mtime:size` 增量，未改笔记不重读（`stats.read` 记录实际重读数）；删除已不在 vault 的条目。
+- 术语消失：`state.terms`（上次术语表）与 `state.archived` 合并，旧词条文件存在就进 `archived`；`conceptIndexMarkdown(rows, {notes, archived})` 底部渲染「## 不再出现的旧词条（文件保留，未删除）」；文件不删除。恢复出现时会从 archived 移除（currentTerms 优先）。
+- 解析：`conceptCleanTerm` + `parseConceptLine`（列表标记必需；支持 `- **术语**：解释`、`- **术语：**解释`、`- 【术语】解释`、`- 术语：解释`、`1. / 1、`；标题兼容 `关键/核心/主要概念` + 尾部冒号）。`exist` 判断改为鸭子类型（`path/extension`），便于 harness 测试。
+- 实测（真实 vault，1.10.1 首跑）：解析器收敛后状态 v2 全量重读 read=7 → 27 词条 created=0 / updated=1 / unchanged=26；二跑 read=0 / unchanged=27，目录仍 27 个文件。
+- **解析器坑（首版修掉）**：`conceptCleanTerm` 最初把所有末尾右括号剥掉 → `临界点（critical point）` 被截成 `临界点（critical point`，还新建了 4 个重复词条文件；改为只剥「整段被 【】/[]/（）包住」的外层，且冒号在术语中（`**margin-right: auto**`）取冒号前为术语、冒号后并入解释。删除误建的 4 个文件（`临界点（critical point.md` / `升华（sublimation.md` / `相图（phase diagram.md` / `margin-right- auto.md`）；状态版本 `v:1 → v:2` 让缓存因解析规则变更自动失效全量重扫。
+- 注意：已归档旧词条只从索引底部列一次（状态文件记着），若手动删除状态文件则归档列表清空但概念文件仍在。
+
+### 知识库弹窗
+- 构造函数加 `limit=12` / `_lastQuery`；`onOpen` 填回 `plugin._kbLastQuery`；`runSearch(more)` 换查询重置 limit=12，同查询「显示更多」+12；结果区末尾在 `results.length >= limit` 时出「显示更多（+12）」按钮（`.vns-kb-more`，走 `vns-btn`）。`runAsk` 传 `noSync: true`（ensureIndex(false) 已同步过），并复用 `_kbLastQuery` 记忆。语义进度复用 `_kbVecProgress`。
+
+### 设置 / 代码清理
+- `DEFAULT_SETTINGS` 去掉 5 个强制固定项：`autoSummarize / deepNotes / autoTags / asrProofread / noteMode`（`loadSettings` 的 1.2.3 迁移循环仍每次置位；老配置 false 被纠正）；行为测试改为断言它们不在 DEFAULT_SETTINGS 且 loadSettings 后为预期值。新增默认：`kbFolders / kbExcludeFolders / queueBiliDelaySec / watchRecursive / watchExts`。
+- 删除 5 个死方法：`VideoNoteStudio.modelStatusText`、`tagFavPoints`、`loginDouyinFromGallery`、`hlsProxyUrl`、`DouyinFavGalleryModal.coverFor`；同步删掉 C3/C5/D6 契约（保留 C4/C6 对 parseFavPoints 的覆盖）。设置测试桩上的 `modelStatusText` 保留（无害；不再有生产引用）。
+- HLS：`hls.light.min.js` 本来就在插件目录按需读取（`src/main.js` 内校验 sha 后读盘），不内联进 main.js，故未动打包；release 仍随附件 297 KB。
+
+### 测试
+- 行为 168 → **180**：新增 collectQueueSources 缓存/进度/音频跳过、queueStart 与运行中 job 互斥、queueJitterDelay、watchExtRe/RetryPlan/PruneState/PickNew 边界、kbPathAllowed/kbFolderList、kbPrepareChunks/BuildPosting/RankFromPostings 与旧 kbRankChunks 同分同序、kbSearch 目录排除 + 倒排缓存复用、generateNoteAuto 本地文件无播放器路径（含空转录报错）、buildConceptNotes 增量缓存 + 归档列表 + 强制重建、解析放宽 / 归档索引。语义测试改为断言查询向量缓存命中 0 请求。
+- 契约 354 → **357**（R51 五条合并断言按纯源码计数规则带 `.length ===` 不增加冒烟上限；R44 / R49 适配固定项与概念索引参数）。
+- 冒烟 33 / 联网 16 / 抽帧 7 / 代理 20 / 设置页 21 全部通过；lint:ui 0；事实块一致。
+- 全库压测再跑：`_test/scale-kb.cjs`（3000 篇 / 96.8 MB / 97,185 块）→ 首次 0.316 s / 二次 0.014 s / 长问题 0.45 s。
+
+### 真机验证（1.10.1，CDP + 真实 vault）
+- 概念：首跑 read=7 / updated=1 / unchanged=26 / created=0 → 27 文件；二跑 read=0 / unchanged=27。
+- 队列：强制拉 B站 23 个收藏夹 2 路并发 11.9 s（progress 逐夹逐页可见），跳过音频/失效后 B站 913 + 抖音 149；写入 `.vns/bili-fav-cache.json`；弹窗第二次打开 **212 ms** 出列表（状态「共 1062 条，未生成 1057 条」）。
+- 知识库：小库同查询 9 ms / 0 ms（倒排缓存 4 词）；全库压测见上。
+- 监听：刚落盘 dry-run picked=0（稳定窗口生效），now+10 s 后 picked=2。
+- 设置：渲染测试通过（新增 kbFolders / kbExcludeFolders / 测试向量接口 / B站间隔 / 递归 / 扩展名行），设置行为 21 通过。
+
+### 版本
+- 1.10.1（上一次发版 1.9.26；中间 1.9.23–1.9.25 是并发工作台 UI 改动）。发版：commit + push + CI 三平台 + Release，vault 部署 1.10.1。

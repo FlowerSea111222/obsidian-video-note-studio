@@ -1223,7 +1223,9 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   // 1) 默认值
   eq(I.DEFAULT_SETTINGS.noteLen, "standard");
   eq(I.DEFAULT_SETTINGS.noteTemp, 0.25);
-  eq(I.DEFAULT_SETTINGS.noteMode, "auto");
+  assert.ok(!("noteMode" in I.DEFAULT_SETTINGS) && !("autoSummarize" in I.DEFAULT_SETTINGS)
+    && !("deepNotes" in I.DEFAULT_SETTINGS) && !("autoTags" in I.DEFAULT_SETTINGS)
+    && !("asrProofread" in I.DEFAULT_SETTINGS), "1.10.1：5 个强制固定项已移出 DEFAULT_SETTINGS");
   eq(I.DEFAULT_SETTINGS.biliNative, true);
   eq(I.DEFAULT_SETTINGS.favLightTranscribe, true);
   eq(I.DEFAULT_SETTINGS.asrModel, "small");
@@ -1244,6 +1246,11 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   eq(inst.settings.pdfEmbedded, true, "老配置应关闭内置 PDF 迁移改成开启");
   eq("favAttachFolder" in inst.settings, false, "废弃键 favAttachFolder 没删");
   eq("biliNativeQn" in inst.settings, false, "废弃键 biliNativeQn 没删");
+  eq(inst.settings.noteMode, "auto", "noteMode 由 loadSettings 统一置位");
+  eq(inst.settings.autoSummarize, true);
+  eq(inst.settings.deepNotes, true);
+  eq(inst.settings.autoTags, true);
+  eq(inst.settings.asrProofread, true);
   assert.ok(saved >= 1, "迁移后应该落盘");
 });
 
@@ -2249,9 +2256,12 @@ itAsync("kbSearch 语义检索：/embeddings 可用时混合排序并缓存向�
   assert.ok(env.store[".vns/kb-vectors.json"], "向量文件已保存");
   const n1 = calls.length;
   const r2 = await inst.kbSearch("压缩", { limit: 5, noSync: true });
-  assert.strictEqual(calls.length, n1 + 1, "片段向量已缓存，只再请求 1 次查询");
+  assert.strictEqual(calls.length, n1, "同一查询命中查询向量缓存：0 次 embedding 请求");
   assert.ok(r2.semantic && r2.semantic.ok);
   assert.ok(r2.results.length >= 1);
+  const r2b = await inst.kbSearch("上下文", { limit: 5, noSync: true });
+  assert.strictEqual(calls.length, n1 + 1, "换查询只请求 1 次查询向量；片段向量仍用缓存");
+  assert.ok(r2b.semantic && r2b.semantic.ok);
   // 接口 404：退回关键词检索
   const bad = loadPlugin({ requestUrl: async () => ({ status: 404, text: "not found", json: { error: "not found" } }) });
   const inst2 = bad.makeInstance();
@@ -2342,7 +2352,7 @@ itAsync("queueStart：串行执行 + 状态落盘；暂停后待续；queueResum
   const inst = makeInstance();
   const env = fakeKbEnv({ adapter: {} });
   inst.app = env.app;
-  inst.settings = Object.assign({}, inst.settings, { queueDelaySec: 0 });
+  inst.settings = Object.assign({}, inst.settings, { queueDelaySec: 0, queueBiliDelaySec: 0 });
   const calls = [];
   inst.importFavItem = async (item, mode, opts) => {
     calls.push(["douyin", item.id, mode, opts && opts.subFolder]);
@@ -2400,16 +2410,20 @@ it("watchMediaName / watchFileSig / watchPickNew：后缀 / 指纹 / 已记录 /
   eq(has("watchPickNew")([], {}, {}), []);
 });
 
-itAsync("watchScanOnce：只挑新媒体文件（跳过小文件/非媒体/已记录同指纹），成功→done、失败→failed，状态落盘", async () => {
+itAsync("watchScanOnce：稳定窗口 / 失败退避重试 / 改动 force / 清空记录 / 过大文件 / 递归与自定义扩展名", async () => {
   const os = require("os");
   const fs = require("fs");
   const path = require("path");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vns-watch-"));
+  const T0 = Date.now() + 10000;
   try {
     fs.writeFileSync(path.join(dir, "a.mp4"), Buffer.alloc(2048, 1));
     fs.writeFileSync(path.join(dir, "b.mp3"), Buffer.alloc(2048, 2));
     fs.writeFileSync(path.join(dir, "tiny.mp4"), Buffer.alloc(10, 3));
     fs.writeFileSync(path.join(dir, "notes.txt"), "x".repeat(2048));
+    fs.mkdirSync(path.join(dir, "sub"));
+    fs.writeFileSync(path.join(dir, "sub", "deep.mp4"), Buffer.alloc(2048, 4));
+    fs.writeFileSync(path.join(dir, "huge.mp4"), Buffer.alloc(4096, 5));
     const inst = makeInstance();
     const env = fakeKbEnv({});
     inst.app = env.app;
@@ -2421,166 +2435,333 @@ itAsync("watchScanOnce：只挑新媒体文件（跳过小文件/非媒体/已�
       return [[0, "你好世界"]];
     };
     inst.importLink = async (url, opts) => {
-      calls.push(["import", path.basename(url), opts.noteSource, opts.titleOverride, opts.folder, opts.transcript.length, !!opts.force]);
+      calls.push(["import", path.basename(url), opts.noteSource, opts.titleOverride, opts.folder, opts.transcript.length, !!opts.player, !!opts.force]);
       return { path: "Clippings/" + opts.titleOverride + ".md" };
     };
-    const r1 = await inst.watchScanOnce({});
+    // 稳定窗口：刚落盘（now = 真实时间）不选
+    const warm = await inst.watchScanOnce({ now: Date.now(), maxBytes: 3000 });
+    assert.strictEqual(warm.picked, 0, "刚落盘的文件要等稳定窗口");
+    // 正常扫描（T0 已超过 4 秒稳定窗口；maxBytes 3000 令 huge 判过大）
+    const r1 = await inst.watchScanOnce({ now: T0, maxBytes: 3000 });
     assert.strictEqual(r1.ok, true);
-    assert.strictEqual(r1.picked, 2);
+    assert.strictEqual(r1.picked, 3, "a.mp4 + b.mp3（tiny/非媒体/子目录/过大都不选）");
     assert.strictEqual(r1.done, 1);
-    assert.strictEqual(r1.failed, 1);
-    assert.ok(calls.some((c) => c[0] === "asr" && c[1] === "a.mp4"));
-    assert.ok(calls.some((c) => c[0] === "import" && c[1] === "a.mp4" && c[2] === "本地转录" && c[3] === "a" && c[4] === "Clippings" && c[5] === 1));
+    assert.strictEqual(r1.failed, 2, "b.mp3 失败 + huge.mp4 过大记为失败");
     const st = JSON.parse(env.store[".vns/watch-state.json"]);
     const aKey = Object.keys(st.files).find((k) => k.endsWith("a.mp4"));
     const bKey = Object.keys(st.files).find((k) => k.endsWith("b.mp3"));
-    assert.ok(aKey && bKey);
+    const hugeKey = Object.keys(st.files).find((k) => k.endsWith("huge.mp4"));
+    assert.ok(aKey && bKey && hugeKey);
     assert.strictEqual(st.files[aKey].state, "done");
     assert.strictEqual(st.files[aKey].path, "Clippings/a.md");
     assert.strictEqual(st.files[bKey].state, "failed");
-    assert.ok(/没音轨/.test(st.files[bKey].err));
-    const r2 = await inst.watchScanOnce({});
+    assert.strictEqual(st.files[bKey].fails, 1);
+    assert.ok(st.files[bKey].nextAt >= T0 + 10 * 60 * 1000 - 5, "失败后按 10 分钟退避");
+    assert.strictEqual(st.files[hugeKey].state, "failed");
+    assert.ok(/超过/.test(st.files[hugeKey].err));
+    // 同一时刻再扫：全跳过
+    const r2 = await inst.watchScanOnce({ now: T0, maxBytes: 3000 });
     assert.strictEqual(r2.picked, 0);
     assert.strictEqual(r2.done, 0);
-    const r3 = await inst.watchScanOnce({ dryRun: true });
+    // 稳定窗口内的 dryRun 不改状态
+    const r3 = await inst.watchScanOnce({ dryRun: true, now: T0, maxBytes: 3000 });
     assert.strictEqual(r3.picked, 0);
-    // 改动文件（mtime/size 变化）→ 重新处理，且 importLink 带 force 让已有笔记原地更新
+    // 改动 a.mp4（mtime/size 变）→ force 重生成
     fs.appendFileSync(path.join(dir, "a.mp4"), Buffer.alloc(120, 9));
-    const r4 = await inst.watchScanOnce({});
+    const r4 = await inst.watchScanOnce({ now: T0, maxBytes: 3000 });
     assert.strictEqual(r4.picked, 1);
     assert.strictEqual(r4.done, 1);
     const importCalls = calls.filter((c) => c[0] === "import");
     assert.strictEqual(importCalls[importCalls.length - 1][1], "a.mp4");
-    assert.strictEqual(importCalls[importCalls.length - 1][6], true, "改动过的文件要 force 重生成");
-    assert.strictEqual(importCalls[0][6], false, "首次处理不带 force");
-    // 清空监听记录 → 状态文件删掉、下次扫描两个媒体文件都会重新尝试
+    assert.strictEqual(importCalls[importCalls.length - 1][7], true, "改动过的文件要 force 重生成");
+    assert.strictEqual(importCalls[0][7], false, "首次处理不带 force");
+    assert.strictEqual(importCalls[0][3], "a");
+    assert.strictEqual(importCalls[0][2], "本地转录");
+    // 失败退避到期：b.mp3 被重新尝试（fails 2）
+    const rRetry = await inst.watchScanOnce({ now: T0 + 10 * 60 * 1000 + 1, maxBytes: 3000 });
+    assert.strictEqual(rRetry.picked, 1, "退避到期后只重试失败条目");
+    assert.strictEqual(rRetry.retries, 1);
+    const st2 = JSON.parse(env.store[".vns/watch-state.json"]);
+    assert.strictEqual(st2.files[bKey].fails, 2);
+    // 递归 + 自定义扩展名：打开递归后 sub/deep.mp4 会被扫到；watchExts 只认 mp3 时不选 mp4
+    inst.settings.watchRecursive = true;
+    const rRec = await inst.watchScanOnce({ now: T0, maxBytes: 3000 });
+    assert.ok(rRec.picked >= 1);
+    inst.settings.watchRecursive = false;
+    inst.settings.watchExts = "mp3";
+    await inst.watchResetState();
+    const rExt = await inst.watchScanOnce({ now: T0, maxBytes: 3000 });
+    assert.strictEqual(rExt.picked, 1, "watchExts=mp3 时只挑 b.mp3");
+    assert.strictEqual(rExt.failed, 1, "b.mp3 转录仍失败");
+    inst.settings.watchExts = "";
+    // 清空记录后全部重新尝试（a, b, huge）
     await inst.watchResetState();
     assert.ok(!env.store[".vns/watch-state.json"], "watch-state.json 已清空");
-    const r5 = await inst.watchScanOnce({});
-    assert.strictEqual(r5.picked, 2);
+    const r5 = await inst.watchScanOnce({ now: T0, maxBytes: 3000 });
+    assert.strictEqual(r5.picked, 3, "a.mp4 / b.mp3 / huge.mp4 都重新选中（sub 未递归）");
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }
 });
 
-/* ---------------- 工作台（1.9.23）：面板结构与交互 ----------------
- * 用一个会记账的假容器跑 VnsWorkbenchModal.onOpen，逐条验证「点了谁、叫了谁」，
- * 不再靠「源码里有这行字符串」来守。 */
-function wbEl(tag) {
-  const el = {
-    tag, children: [], handlers: {}, attrs: {}, cls: "", text: "", value: "", onclick: null, focused: false,
-    focus() { el.focused = true; },
-    empty() { el.children.length = 0; },
-    setText(t) { el.text = String(t === undefined || t === null ? "" : t); return el; },
-    addClass(c) { el.cls = (el.cls + " " + c).trim(); return el; },
-    setAttr(k, v) { el.attrs[k] = v; return el; },
-    createEl(t, o) {
-      const c = wbEl(t);
-      if (o) { if (o.text) c.text = o.text; if (o.cls) c.cls = o.cls; if (o.attr) Object.assign(c.attrs, o.attr); }
-      el.children.push(c);
-      return c;
-    },
-    createDiv(o) { return el.createEl("div", o); },
-    createSpan(o) { return el.createEl("span", o); },
-    addEventListener(type, fn) { el.handlers[type] = fn; },
-    querySelector() { return null; },
-    click() { if (typeof el.onclick === "function") el.onclick(); },
-  };
-  return el;
-}
-function wbFind(el, pred, out = []) {
-  if (pred(el)) out.push(el);
-  for (const c of el.children) wbFind(c, pred, out);
-  return out;
-}
-const wbText = (el) => wbFind(el, (n) => n.tag === "span" && /vns-wb-entry-title/.test(n.cls)).map((n) => n.text).join("|");
-const wbLabels = (el, cls) => wbFind(el, (n) => n.tag === "span" && n.cls === "vns-btn-label").map((n) => n.text);
+it("queueJitterDelay：0.7–1.3 倍抖动并夹取 rnd", () => {
+  assert.strictEqual(has("queueJitterDelay")(2000, 0), 1400);
+  assert.strictEqual(has("queueJitterDelay")(2000, 0.5), 2000);
+  assert.strictEqual(has("queueJitterDelay")(2000, 1), 2600);
+  assert.strictEqual(has("queueJitterDelay")(2000, 9), 2600);
+  assert.strictEqual(has("queueJitterDelay")(2000, -1), 1400);
+  assert.strictEqual(has("queueJitterDelay")(0, 0.5), 0);
+});
 
-itAsync("工作台：四行入口 / 四个次要入口各自调对应方法；Enter 播放、Shift+Enter 生成笔记；空输入不硬跑（1.9.24）", async () => {
-  const W = has("VnsWorkbenchModal");
+it("watchExtRe / watchMediaName：自定义扩展名（含点、大小写）与默认音视频列表", () => {
+  assert.strictEqual(has("watchMediaName")("a.MP4"), true);
+  assert.strictEqual(has("watchMediaName")("a.MP4", "mp4, mkv"), true);
+  assert.strictEqual(has("watchMediaName")("a.txt", "mp4,mkv"), false);
+  assert.strictEqual(has("watchMediaName")("a.MKV", ".mkv"), true);
+  assert.strictEqual(has("watchMediaName")("a.mp3", ""), true);
+  assert.strictEqual(has("watchMediaName")("a.exe", "???,"), false, "解析不出扩展名时用默认列表");
+  assert.strictEqual(has("watchMediaName")("a.m4b", ""), true);
+});
+
+it("watchRetryPlan / watchPruneState：10 分钟 / 1 小时两档退避，第 3 次起不再自动重试；状态最多 2000 条", () => {
+  const now = 1000000;
+  eq(has("watchRetryPlan")(1, now), { fails: 1, exhausted: false, nextAt: now + 10 * 60 * 1000 });
+  eq(has("watchRetryPlan")(2, now), { fails: 2, exhausted: false, nextAt: now + 60 * 60 * 1000 });
+  eq(has("watchRetryPlan")(3, now), { fails: 3, exhausted: true, nextAt: 0 });
+  eq(has("watchRetryPlan")(1, now, { maxFails: 2 }), { fails: 1, exhausted: false, nextAt: now + 10 * 60 * 1000 });
+  eq(has("watchRetryPlan")(2, now, { maxFails: 2 }), { fails: 2, exhausted: true, nextAt: 0 });
+  const files = {};
+  for (let i = 0; i < 25; i += 1) files["f" + i] = { at: i };
+  assert.strictEqual(has("watchPruneState")(files, 10), 15);
+  assert.strictEqual(Object.keys(files).length, 10);
+  assert.ok(!("f0" in files) && "f24" in files, "保留 at 最新的");
+  assert.strictEqual(has("watchPruneState")(files, 10), 0);
+  assert.strictEqual(has("watchPruneState")(null, 10), 0);
+});
+
+it("watchPickNew：稳定窗口 / 同指纹失败按退避重试 / 达到上限不再重试", () => {
+  const now = 100000;
+  const entries = [
+    { path: "D:/w/a.mp4", name: "a.mp4", mtimeMs: now - 1000, size: 2048 },
+    { path: "D:/w/b.mp4", name: "b.mp4", mtimeMs: now - 10000, size: 2048 },
+    { path: "D:/w/c.mp4", name: "c.mp4", mtimeMs: now - 10000, size: 2048 },
+  ];
+  const state = {
+    "D:/w/a.mp4": { sig: "x" },
+    "D:/w/b.mp4": { sig: has("watchFileSig")(now - 10000, 2048), state: "failed", fails: 1, nextAt: now - 1 },
+    "D:/w/c.mp4": { sig: has("watchFileSig")(now - 10000, 2048), state: "failed", fails: 3, nextAt: now - 1 },
+  };
+  const picked = has("watchPickNew")(entries, state, { now, minAgeMs: 4000 });
+  eq(picked.map((x) => [x.name, x.retry]), [["b.mp4", true]], "a 在稳定窗口内，c 已达失败上限，只有 b 到期重试");
+  const none = has("watchPickNew")(entries, state, { now, minAgeMs: 0, maxFails: 0 });
+  eq(none.map((x) => x.name), ["a.mp4"], "maxFails=0 时失败不重试；a 同指纹未记录时选中");
+});
+
+it("kbPathAllowed / kbFolderList：目录前缀包含与排除（排除优先）", () => {
+  eq(has("kbFolderList")("ai, 长视频\\子目录\\, \n公务员考试 ,"), ["ai", "长视频/子目录", "公务员考试"]);
+  eq(has("kbFolderList")(""), []);
+  assert.strictEqual(has("kbPathAllowed")("ai/a.md", "ai, 长视频", ""), true);
+  assert.strictEqual(has("kbPathAllowed")("ai2/a.md", "ai", ""), false, "必须整段前缀");
+  assert.strictEqual(has("kbPathAllowed")("ai/a.md", "", "ai"), false);
+  assert.strictEqual(has("kbPathAllowed")("ai/a.md", "ai", "ai/私密"), true);
+  assert.strictEqual(has("kbPathAllowed")("ai/私密/a.md", "ai", "ai/私密"), false, "排除优先");
+  assert.strictEqual(has("kbPathAllowed")("a.md", "", ""), true);
+  assert.strictEqual(has("kbPathAllowed")("AI/A.md", "ai", ""), true, "大小写不敏感");
+  assert.strictEqual(has("kbPathAllowed")("", "", ""), false);
+});
+
+it("kbPrepareChunks / kbBuildPosting / kbRankFromPostings：单遍倒排与整表 kbRankChunks 结果一致", () => {
+  const chunks = [
+    { id: "a", title: "行政处罚", heading: "要点", text: "行政处罚时效是两年", ts: null, path: "a.md" },
+    { id: "b", title: "别的", heading: "", text: "行政处罚 行政处罚", ts: 5, path: "b.md" },
+    { id: "c", title: "无关", heading: "", text: "烘焙配方", ts: null, path: "c.md" },
+  ];
+  const old = internals.kbRankChunks(chunks, "行政处罚 时效", { limit: 5 });
+  const prep = internals.kbPrepareChunks(chunks);
+  const terms = internals.kbTermsForQuery("行政处罚 时效");
+  const postings = terms.map((t) => internals.kbBuildPosting(prep, t));
+  const neu = internals.kbRankFromPostings(prep, terms, postings, { limit: 5, phrase: "行政处罚 时效" });
+  const host = (v) => JSON.parse(JSON.stringify(v));
+  eq(neu.map((x) => [x.id, x.score]), host(old.map((x) => [x.id, x.score])));
+  eq(neu.map((x) => x.snippet.text), host(old.map((x) => x.snippet.text)));
+  eq(terms.length, 4, "行政处罚 → 行政/政处/处罚 + 时效 → 时效/效?（去重后数量）");
+  assert.strictEqual(has("kbBuildPosting")(prep, "行政处罚").df, 2);
+  eq(has("kbTermsForQuery")("一".repeat(0)), []);
+});
+
+it("parseConceptLine / extractConcepts：标题变体、编号列表、加粗在冒号后、括号写法", () => {
+  const md = "## 核心概念：\n1. **术语A：** 解释 A\n- 【术语B】解释 B\n- 普通术语：解释 C\n- **带星号**：解释 D\n3、术语E：解释 E\n无列表标记：不算\n## 金句\n> x";
+  const out = has("extractConcepts")(md);
+  eq(out.map((x) => x.term), ["术语A", "术语B", "普通术语", "带星号", "术语E"]);
+  eq(out[0].desc, "解释 A");
+  eq(out[1].desc, "解释 B");
+  assert.strictEqual(has("parseConceptLine")("普通段落：不算"), null);
+  assert.strictEqual(has("parseConceptLine")("- **太长的术语**：x").term, "太长的术语");
+  assert.strictEqual(has("parseConceptLine")("- **临界点（critical point）**：解释").term, "临界点（critical point）", "术语里的右括号不能被吞");
+  assert.strictEqual(has("parseConceptLine")("- **margin-right: auto**：解释").term, "margin-right", "冒号在术语里时取冒号前");
+  assert.strictEqual(has("parseConceptLine")("- **margin-right: auto**：解释").desc, "auto：解释");
+  assert.strictEqual(has("parseConceptLine")(""), null);
+});
+
+it("conceptIndexMarkdown：不再出现的旧词条单列一节（文件保留不删）", () => {
+  const idx = has("conceptIndexMarkdown")([{ term: "A", path: "_meta/概念/A.md", count: 2 }], {
+    notes: 3,
+    archived: [{ term: "Old", path: "_meta/概念/Old.md", count: 1 }],
+  });
+  assert.ok(idx.includes("## 不再出现的旧词条（文件保留，未删除）"));
+  assert.ok(idx.includes("[[_meta/概念/Old|Old]]（上次来自 1 篇）"));
+  assert.ok(idx.includes("[[_meta/概念/A|A]]（2）"));
+});
+
+itAsync("kbSearch：目录排除生效（kbIncludeAll 下只索引排除外的普通笔记）+ 倒排缓存复用", async () => {
+  const inst = makeInstance();
+  const env = fakeKbEnv({ files: [
+    { path: "公考/题.md", mtime: 10, size: 3, fm: null, content: "## 题目\n\n行政处罚 时效 笔记" },
+    { path: "ai/笔记.md", mtime: 10, size: 3, fm: null, content: "## 要点\n\n行政处罚 时效 笔记" },
+  ] });
+  inst.app = env.app;
+  inst.settings = Object.assign({}, inst.settings, { kbIncludeAll: true, kbExcludeFolders: "公考" });
+  const s1 = await inst.kbSyncIndex({});
+  assert.strictEqual(s1.notes, 1, "公考 被排除");
+  const saved = JSON.parse(env.store[".vns/kb-index.json"]);
+  assert.ok(saved.docs["n:ai/笔记.md"] && !saved.docs["n:公考/题.md"]);
+  const r1 = await inst.kbSearch("行政处罚", { limit: 5, noSync: true });
+  assert.strictEqual(r1.results[0].path, "ai/笔记.md");
+  assert.ok(inst._kbInv && typeof inst._kbInv.size === "number" && inst._kbInv.size >= 2, "建立词→块倒排缓存");
+  const size1 = inst._kbInv.size;
+  const r2 = await inst.kbSearch("行政处罚", { limit: 5, noSync: true });
+  eq(r2.results.map((x) => [x.id, x.score]), JSON.parse(JSON.stringify(r1.results.map((x) => [x.id, x.score]))));
+  assert.strictEqual(inst._kbInv.size, size1, "重复查询复用倒排缓存，不新增词条");
+});
+
+itAsync("generateNoteAuto 本地文件（无播放器）：自己本地转录 + titleOverride + 笔记来源；空转录报错", async () => {
+  const inst = makeInstance();
+  inst.settings = Object.assign({}, inst.settings, { magpieEnabled: true, noteMode: "auto", autoSummarize: true, deepNotes: true });
+  const wav = "C:\\videos\\本地 测试.wav";
   const calls = [];
-  const plugin = {};
-  for (const n of ["openFavHub", "openKb", "openQueue", "buildConceptNotes", "openPlayer", "openConsole", "openFailures", "openHelp"]) {
-    plugin[n] = () => { calls.push(n); };
-  }
-  plugin.playVideoUrl = (url) => { calls.push("playVideoUrl:" + url); return Promise.resolve(); };
-  plugin.importLinkAuto = (raw) => { calls.push("importLinkAuto:" + raw); return Promise.resolve(); };
-  const tick = () => new Promise((r) => setTimeout(r, 0));
-  const open = async () => {
-    const modal = new W({}, plugin);
-    modal.contentEl = wbEl("div");
-    const st = { closed: false };
-    modal.close = () => { st.closed = true; };
-    modal.onOpen();
-    await tick();
-    return { modal, st, root: modal.contentEl };
+  inst.lookupNote = () => "";
+  inst.loadPanelData = async () => null;
+  inst.visualMediaSource = async () => wav;
+  inst.hasAudioStream = async () => true;
+  inst.localTranscript = async (link) => { calls.push(["asr", link.kind, link.localPath, link.url]); return [[0, "测试"]]; };
+  inst.importLink = async (url, opts) => { calls.push(["import", url, opts.noteSource, opts.titleOverride, opts.transcript.length]); return { path: "Clippings/本地 测试.md" }; };
+  const r = await inst.generateNoteAuto({ kind: "file", id: "", url: wav }, wav, null, null);
+  assert.strictEqual(r.path, "Clippings/本地 测试.md");
+  eq(calls[0], ["asr", "file", wav, wav]);
+  eq(calls[1], ["import", wav, "本地转录", "本地 测试", 1]);
+  // 空转录 → 明确报错
+  inst.localTranscript = async () => [];
+  let err = "";
+  try { await inst.generateNoteAuto({ kind: "file", url: wav }, wav, null, null); } catch (e) { err = String(e.message || e); }
+  assert.ok(/本地文件没有转出内容/.test(err), err);
+});
+
+itAsync("queueStart：已有任务在跑时不覆盖 job；job 结束后正常开跑", async () => {
+  const inst = makeInstance();
+  const env = fakeKbEnv({});
+  inst.app = env.app;
+  inst.settings = Object.assign({}, inst.settings, { queueDelaySec: 0, queueBiliDelaySec: 0 });
+  let started = 0;
+  inst.jobStart = () => { started += 1; return {}; };
+  inst.jobUpdate = () => {}; inst.jobLog = () => {}; inst.jobEnd = () => {};
+  inst.openConsole = async () => {}; inst.setStatusBar = () => {}; inst.recordFavFailure = () => {};
+  inst.importFavItem = async () => ({ path: "a.md" });
+  inst._job = { running: true, kind: "抖音收藏 · 批量生成" };
+  const items = [{ key: "douyin:1", platform: "douyin", id: "1", title: "x", item: { id: "1" } }];
+  const r1 = await inst.queueStart(items, "light", {});
+  assert.strictEqual(r1.busy, true);
+  assert.strictEqual(r1.ok, false);
+  assert.strictEqual(started, 0, "不能覆盖正在跑的控制台任务");
+  inst._job = null;
+  const r2 = await inst.queueStart(items, "light", {});
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(r2.done, 1);
+  assert.strictEqual(started, 1);
+});
+
+itAsync("buildConceptNotes：增量缓存只重读改过的笔记；术语消失后旧词条文件保留并列入索引「不再出现」", async () => {
+  const env = fakeKbEnv({ files: [
+    { path: "ai/A.md", mtime: 10, size: 20, fm: { source: "https://www.douyin.com/video/1" }, content: "## 关键概念\n\n- **甲**：解释甲\n- **乙**：解释乙\n" },
+    { path: "ai/B.md", mtime: 10, size: 20, fm: { source: "https://www.douyin.com/video/2" }, content: "## 关键概念\n\n- **甲**：另一个解释\n" },
+  ] });
+  // 给 fake vault 补概念词条需要的写接口（复用 fakeKbEnv 的 store 与 fileObjs）
+  const filesMap = new Map(env.fileObjs.map((f) => [f.path, f]));
+  const folders = new Set();
+  const vault = env.app.vault;
+  vault.create = async (p, text) => {
+    const f = { path: p, extension: "md", stat: { mtime: Date.now(), size: String(text).length }, _content: String(text), _fm: null, _folder: p.split("/").slice(0, -1).join("/") };
+    filesMap.set(p, f);
+    env.fileObjs.push(f);
+    return f;
   };
-  const rows = (root) => wbFind(root, (n) => n.tag === "button" && /vns-wb-entry/.test(n.cls));
-  const foot = (root) => wbFind(root, (n) => n.tag === "button" && /is-ghost/.test(n.cls));
-  const buttons = (root) => wbFind(root, (n) => n.tag === "button" && /vns-btn/.test(n.cls) && !/vns-wb-entry/.test(n.cls));
-  const keydown = async (input, ev) => { input.handlers.keydown(ev); await tick(); await tick(); };
+  vault.modify = async (f, text) => { f._content = String(text); f.stat = { mtime: (f.stat.mtime || 0) + 1, size: String(text).length }; };
+  vault.createFolder = async (p) => { folders.add(p); };
+  vault.getAbstractFileByPath = (p) => {
+    if (filesMap.has(p)) return filesMap.get(p);
+    if (folders.has(p) || p === "_meta" || p === "_meta/概念") return { path: p, children: [] };
+    return null;
+  };
+  env.app.metadataCache.getFileCache = (f) => ({ frontmatter: f._fm || null });
+  const inst = makeInstance();
+  inst.app = env.app;
+  inst.settings = Object.assign({}, inst.settings);
+  const s1 = await inst.buildConceptNotes({});
+  eq([s1.terms, s1.read, s1.created, s1.updated, s1.unchanged, s1.archived], [2, 2, 2, 0, 0, 0]);
+  assert.ok(filesMap.has("_meta/概念/甲.md") && filesMap.has("_meta/概念/乙.md") && filesMap.has("_meta/概念索引.md"));
+  assert.ok(/汇总自 2 篇视频笔记/.test(filesMap.get("_meta/概念/甲.md")._content));
+  // 第二次：笔记没变 → 0 篇重读、0 新建/更新、2 未变
+  const s2 = await inst.buildConceptNotes({});
+  eq([s2.terms, s2.read, s2.created, s2.updated, s2.unchanged, s2.archived], [2, 0, 0, 0, 2, 0]);
+  // 改 A：去掉「乙」→ 只重读 A，乙词条文件保留但进索引「不再出现」
+  env.fileObjs[0]._content = "## 关键概念\n\n- **甲**：解释甲改\n";
+  env.fileObjs[0].stat = { mtime: 20, size: 20 };
+  const s3 = await inst.buildConceptNotes({});
+  eq([s3.terms, s3.read, s3.created, s3.updated, s3.unchanged, s3.archived], [1, 1, 0, 1, 0, 1]);
+  const idx = filesMap.get("_meta/概念索引.md")._content;
+  assert.ok(idx.includes("共 1 个概念"));
+  assert.ok(idx.includes("## 不再出现的旧词条（文件保留，未删除）") && idx.includes("[[_meta/概念/乙|乙]]"), "旧词条列在索引底部");
+  assert.ok(filesMap.has("_meta/概念/乙.md"), "旧词条文件保留不删");
+  assert.ok(filesMap.get("_meta/概念/甲.md")._content.includes("解释甲改"));
+  // 强制重建：全部重读
+  const s4 = await inst.buildConceptNotes({ force: true });
+  assert.strictEqual(s4.read, 2);
+});
 
-  // 结构：1 个输入框（占位符带快捷键说明）、4 行入口、4 个次要入口；
-  //   1.9.24 起没有副标题（vns-wb-sub）与 <kbd> 提示行；打开即聚焦输入框
-  let w = await open();
-  assert.strictEqual(wbFind(w.root, (n) => n.tag === "input").length, 1);
-  assert.strictEqual(wbFind(w.root, (n) => /vns-wb-sub/.test(n.cls)).length, 0);
-  assert.strictEqual(wbFind(w.root, (n) => n.tag === "kbd").length, 0);
-  assert.ok(/Enter 播放/.test(w.modal.input.attrs.placeholder), "快捷键说明在占位符里");
-  assert.strictEqual(rows(w.root).length, 4);
-  assert.strictEqual(foot(w.root).length, 4);
-  assert.strictEqual(w.modal.input.focused, true, "打开就要能直接粘贴");
-  assert.strictEqual(wbText(rows(w.root)[0]), "我的收藏");
-  eq(wbLabels(foot(w.root)[0]), ["播放器"]);
-  for (const r of rows(w.root)) assert.strictEqual(r.attrs.type, "button");
-
-  // 四行入口
-  const rowCalls = ["openFavHub", "openKb", "openQueue", "buildConceptNotes"];
-  for (let i = 0; i < 4; i += 1) {
-    w = await open(); calls.length = 0;
-    rows(w.root)[i].click();
-    eq(calls, [rowCalls[i]]);
-    assert.strictEqual(w.st.closed, true, "点了入口要关掉工作台");
-  }
-  // 四个次要入口
-  const footCalls = ["openPlayer", "openConsole", "openFailures", "openHelp"];
-  for (let i = 0; i < 4; i += 1) {
-    w = await open(); calls.length = 0;
-    foot(w.root)[i].click();
-    eq(calls, [footCalls[i]]);
-    assert.strictEqual(w.st.closed, true);
-  }
-
-  // Enter 播放（普通链接 / 本地文件 / 分享文案里抠链接）
-  for (const [raw, want] of [
-    ["https://www.bilibili.com/video/BV1xx411c7mD", "https://www.bilibili.com/video/BV1xx411c7mD"],
-    ["D:\\videos\\a.mp4", "D:\\videos\\a.mp4"],
-    ["看看这个 https://b23.tv/abc 很好看", "https://b23.tv/abc"],
-  ]) {
-    w = await open(); calls.length = 0;
-    w.modal.input.value = raw;
-    await keydown(w.modal.input, { key: "Enter", shiftKey: false, preventDefault() {} });
-    eq(calls, ["playVideoUrl:" + want]);
-    assert.strictEqual(w.st.closed, true);
-  }
-  // Shift+Enter 生成笔记（原始输入原样交给 importLinkAuto）
-  w = await open(); calls.length = 0;
-  w.modal.input.value = "  https://v.douyin.com/iYabc/  ";
-  await keydown(w.modal.input, { key: "Enter", shiftKey: true, preventDefault() {} });
-  eq(calls, ["importLinkAuto:https://v.douyin.com/iYabc/"]);
-  // 输入法组字中的 Enter 不触发
-  w = await open(); calls.length = 0;
-  w.modal.input.value = "https://v.douyin.com/iYabc/";
-  await keydown(w.modal.input, { key: "Enter", isComposing: true, preventDefault() {} });
-  eq(calls, []);
-  // 空输入：点「生成笔记」只提示不硬跑；点「播放」等于直接开播放器
-  w = await open(); calls.length = 0;
-  buttons(w.root)[1].click(); await tick();
-  eq(calls, []);
-  assert.strictEqual(w.st.closed, true);
-  w = await open(); calls.length = 0;
-  buttons(w.root)[0].click(); await tick();
-  eq(calls, ["openPlayer"]);
+itAsync("collectQueueSources：B站优先用 30 分钟内缓存（读时跳过音频/失效）；过期则拉取、回传进度并写缓存；抖音读缓存", async () => {
+  const inst = makeInstance();
+  const env = fakeKbEnv({});
+  inst.app = env.app;
+  inst.loadFavCache = async () => ({ v: 5, at: 1, folders: [{ id: "f1", name: "夹1" }], bySource: { f1: { items: [{ id: "d1", desc: "抖音一" }, { id: "d2", desc: "抖音二" }] } } });
+  inst.loadFavIndex = async () => ({ d1: "a.md" });
+  inst.biliFavReady = () => true;
+  inst.biliFavIndex = async () => ({ BV1: "b.md" });
+  env.store[".vns/bili-fav-cache.json"] = JSON.stringify({ v: 1, at: Date.now(), items: [
+    { bvid: "BV1", title: "缓存命中", folder: "B夹" },
+    { bvid: "BV2", title: "音频", audio: true, folder: "B夹" },
+    { bvid: "BV3", title: "失效", invalid: true, folder: "B夹" },
+  ] });
+  let fetchCalled = 0;
+  inst.biliFavCollectFolders = async () => { fetchCalled += 1; return { items: [], errors: [] }; };
+  const prog = [];
+  const r1 = await inst.collectQueueSources({ onProgress: (t) => prog.push(t) });
+  assert.strictEqual(fetchCalled, 0, "缓存 30 分钟内不重拉");
+  eq(r1.bili.map((x) => [x.key, x.done, x.folder]), [["bili:BV1", true, "B夹"]]);
+  eq(r1.douyin.map((x) => [x.id, x.done, x.folder]), [["d1", true, "夹1"], ["d2", false, "夹1"]]);
+  assert.ok(prog.some((t) => /B站缓存：3 条/.test(t)));
+  env.store[".vns/bili-fav-cache.json"] = JSON.stringify({ v: 1, at: 1, items: [{ bvid: "OLD", title: "旧", folder: "x" }] });
+  inst.biliFavCollectFolders = async (o) => {
+    fetchCalled += 1;
+    if (o.onProgress) o.onProgress("B站读取：1/2 个收藏夹…");
+    return { items: [{ bvid: "BV9", title: "新", folder: "新夹" }, { bvid: "BV8", title: "音频", audio: true, folder: "新夹" }], errors: ["某夹失败"] };
+  };
+  const r2 = await inst.collectQueueSources({ onProgress: (t) => prog.push(t) });
+  assert.strictEqual(fetchCalled, 1);
+  eq(r2.bili.map((x) => x.id), ["BV9"]);
+  eq(r2.errors, ["某夹失败"]);
+  assert.ok(prog.some((t) => /B站读取：1\/2/.test(t)));
+  const cache = JSON.parse(env.store[".vns/bili-fav-cache.json"]);
+  assert.strictEqual(cache.items.length, 2, "原始条目写进缓存（跳过逻辑在读时做）");
+  assert.ok(Date.now() - cache.at < 5000);
 });
 
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */

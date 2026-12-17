@@ -633,10 +633,6 @@ class DouyinFavGalleryModal extends Modal {
   /** 收藏夹正文兜底：接口没返回条目时，退回“页面 DOM 取 id + 逐条取详情”的老路子 */
   /** @deprecated 会抓到页面上任意 /video/ 链接（含别的夹/全部收藏），收藏夹模式已不再调用 */
   /* ---------- 列表渲染 ---------- */
-  coverFor(item) {
-    return item.cover || (item.imgs && item.imgs[0]) || "";
-  }
-
   /** 点卡片：有笔记就打开，没有就先生成；同时弹出播放器 */
   async openItem(item) {
     if (this.busy) return;

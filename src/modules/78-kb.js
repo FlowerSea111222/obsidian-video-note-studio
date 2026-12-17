@@ -14,6 +14,8 @@ class VnsKnowledgeModal extends Modal {
     this.answering = false;
     this.lastAnswer = null;
     this.askedQuery = "";
+    this.limit = 12;
+    this._lastQuery = "";
     this._closed = false;
   }
 
@@ -38,6 +40,7 @@ class VnsKnowledgeModal extends Modal {
       cls: "vns-kb-input",
       attr: { type: "search", maxlength: "300", placeholder: "搜主题 / 关键词，或直接问一个问题…（Enter 检索，Shift+Enter 问模型）", "aria-label": "知识库搜索与提问" },
     });
+    try { this.input.value = String(this.plugin._kbLastQuery || ""); } catch (e) { /* ignore */ }
     this.searchBtn = row.createEl("button", { cls: "vns-btn", text: "检索", attr: { type: "button" } });
     this.askBtn = row.createEl("button", { cls: "vns-btn is-accent", text: "问模型", attr: { type: "button", "aria-label": "让模型根据检索到的片段综合回答" } });
     this.searchBtn.onclick = () => this.runSearch();
@@ -118,18 +121,24 @@ class VnsKnowledgeModal extends Modal {
     }
   }
 
-  async runSearch() {
+  async runSearch(more) {
     const q = String((this.input && this.input.value) || "").trim();
     if (!q) { try { this.input.focus(); } catch (e) { /* ignore */ } return; }
     if (this.busy || this.answering) return;
+    if (!more || this._lastQuery !== q) { this.limit = 12; this._lastQuery = q; }
     this.busy = true;
     this.query = q;
+    try { this.plugin._kbLastQuery = q; } catch (e) { /* ignore */ }
     this.searchBtn.disabled = true;
     try {
       await this.ensureIndex(false);
       if (this._closed) return;
-      this.setStatus("检索中…");
-      const res = await this.plugin.kbSearch(q, { limit: 12, noSync: true });
+      this.setStatus(more ? "加载更多…" : "检索中…");
+      const oldProg = this.plugin._kbVecProgress;
+      this.plugin._kbVecProgress = (p) => { if (!this._closed && p && p.total) this.setStatus(`语义向量：embedding ${p.done}/${p.total}…`); };
+      let res = null;
+      try { res = await this.plugin.kbSearch(q, { limit: this.limit, noSync: true }); }
+      finally { this.plugin._kbVecProgress = oldProg; }
       if (this._closed) return;
       if (res && res.stats) { this.stats = res.stats; this.showStats(); }
       this.results = (res && res.results) || [];
@@ -138,7 +147,9 @@ class VnsKnowledgeModal extends Modal {
       let tail = "";
       if (sem && sem.ok === false) tail = `（语义检索不可用：${String(sem.error || "").slice(0, 44)}；已用关键词）`;
       else if (sem && sem.ok) tail = "（关键词 + 语义）";
-      this.setStatus(this.results.length ? `找到 ${this.results.length} 条相关片段${tail}` : `没有找到相关片段：换个说法，或先「重建索引」${tail}`);
+      this.setStatus(this.results.length
+        ? `找到 ${this.results.length} 条相关片段${tail}${this.results.length >= this.limit ? "（可点下方「显示更多」）" : ""}`
+        : `没有找到相关片段：换个说法，或先「重建索引」${tail}`);
     } catch (e) {
       this.setStatus("检索失败：" + ((e && e.message) || e));
     } finally {
@@ -160,13 +171,16 @@ class VnsKnowledgeModal extends Modal {
     this.askBtn.disabled = true;
     this.askBtn.textContent = "回答中…";
     if (this.answerEl) this.answerEl.empty();
+    try { this.plugin._kbLastQuery = q; } catch (e) { /* ignore */ }
     try {
       await this.ensureIndex(false);
       if (this._closed) return;
       this.setStatus("检索相关片段…");
-      const res = await this.plugin.kbAsk(q, {
-        onStatus: (t) => this.setStatus(t),
-      });
+      const oldProg = this.plugin._kbVecProgress;
+      this.plugin._kbVecProgress = (p) => { if (!this._closed && p && p.total) this.setStatus(`语义向量：embedding ${p.done}/${p.total}…`); };
+      let res = null;
+      try { res = await this.plugin.kbAsk(q, { onStatus: (t) => this.setStatus(t), noSync: true }); }
+      finally { this.plugin._kbVecProgress = oldProg; }
       if (this._closed) return;
       if (res && res.stats) { this.stats = res.stats; this.showStats(); }
       this.results = (res && res.hits) || [];
@@ -251,6 +265,10 @@ class VnsKnowledgeModal extends Modal {
     if (!this.results.length) return;
     box.createDiv({ cls: "vns-kb-results-head", text: `相关片段（${this.results.length}）` });
     for (const hit of this.results) this.renderHit(box, hit);
+    if (this.results.length >= (this.limit || 12)) {
+      const more = box.createEl("button", { cls: "vns-btn vns-kb-more", text: "显示更多（+12）", attr: { type: "button" } });
+      more.onclick = () => { this.runSearch(true); };
+    }
   }
 
   renderHit(box, hit) {

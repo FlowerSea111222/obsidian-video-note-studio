@@ -2878,6 +2878,8 @@ class VideoNoteStudio extends Plugin {
       setTimeout(() => { this.ensureHiddenWv().catch(() => {}); }, 4000);
       // 目录监听：watchEnabled 且填了文件夹时，每 15 秒扫一次（启动 3 秒后再开始）
       setTimeout(() => { try { this.restartWatch(); } catch (e) { /* ignore */ } }, 3000);
+      // 统一队列：上次有未完成条目就在启动后提醒一次
+      setTimeout(() => { this.maybePromptResumeQueue().catch(() => {}); }, 9000);
     });
     this.registerInterval(window.setInterval(() => this.maybeTimerSync(), 60 * 1000));
     this.registerEvent(this.app.vault.on("rename", (f, old) => this.reindexFile(f, old)));
@@ -3050,19 +3052,6 @@ class VideoNoteStudio extends Plugin {
       }
     } catch (e) { /* ignore */ }
     return total;
-  }
-
-  modelStatusText(model) {
-    const name = String(model || "small").trim() || "small";
-    if (this.localModelDirReady(name)) {
-      const mb = Math.round(this.modelDirBytes(name) / 1048576);
-      return `当前模型 ${name}：已下载并启用（${mb} MB）`;
-    }
-    if (this.hfCachedModel(name)) {
-      return `当前模型 ${name}：已在 faster-whisper 缓存中，可直接转录（不必重复下载）`;
-    }
-    const hint = VOICE_MODEL_HINT[name];
-    return `当前模型 ${name}：尚未下载${hint ? `（约 ${hint} MB）` : ""}，首次转录会自动联网拉取，也可点右边「下载模型」提前下好`;
   }
 
   async hfModelFiles(model) {
@@ -7140,24 +7129,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /** 把要点行首的 [mm:ss] 换成可点击的播放定位链接（模型未给时间戳时原样保留） */
-  tagFavPoints(text, url) {
-    const toSec = (s) => {
-      const p = String(s).replace(/：/g, ":").split(":").map((x) => parseInt(x, 10));
-      if (p.some((x) => !Number.isFinite(x))) return null;
-      if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
-      if (p.length === 2) return p[0] * 60 + p[1];
-      return null;
-    };
-    return String(text || "").split("\n").map((line) => {
-      const m = line.match(/^\s*[-*+]\s*\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*(.*)$/);
-      if (!m) return line;
-      const t = toSec(m[1]);
-      if (t === null) return line;
-      return `- [${m[1]}](obsidian://vns?u=${encodeURIComponent(url)}&t=${t}) ${m[2]}`;
-    }).join("\n");
-  }
-
   /** 去掉行首时间戳，正文只留提炼文字（时间戳交给播放器面板） */
   plainPoints(text) {
     const clean = (s) => String(s || "").replace(/^[-*+]\s+/, "").trim();
@@ -7579,6 +7550,7 @@ class VideoNoteStudio extends Plugin {
       const fm = metaOf(f);
       const isMedia = this.kbIsMediaNote(fm);
       if (!isMedia && !includeAll) continue;
+      if (!kbPathAllowed(f.path, this.settings.kbFolders, this.settings.kbExcludeFolders)) continue;
       const docId = "n:" + f.path;
       seenNote.add(docId);
       const st = f.stat || {};
@@ -7807,7 +7779,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 只为视频笔记 / 逐字稿算向量（media !== false）；文本没变（hash 相同）就复用旧向量 */
   async kbEnsureVectors(chunks) {
-    if (this._kbEmbedDown && Date.now() - this._kbEmbedDown.at < 5 * 60 * 1000) throw new Error(this._kbEmbedDown.msg);
+    if (this._kbEmbedDown && Date.now() < Number(this._kbEmbedDown.until || 0)) throw new Error(this._kbEmbedDown.msg);
     const cfg = this.kbEmbedConfig();
     let store = await this.kbLoadVectors();
     if (!store || store.model !== cfg.model) store = { v: 1, model: cfg.model, updated: 0, items: {} };
@@ -7847,24 +7819,69 @@ class VideoNoteStudio extends Plugin {
     if (!media.length) return { results: [], info: { skipped: "no-media" } };
     const { vectors, model, embedded, mediaCount } = await this.kbEnsureVectors(media);
     if (!Object.keys(vectors).length) throw new Error("还没有可用的向量（向量接口没返回结果）");
-    const qv = (await this.kbEmbedTexts([query]))[0];
+    // 查询向量缓存：同一问题连搜/连续追问不重复 embed（最多 50 条，模型名一起做键）
+    const cfgModel = this.kbEmbedConfig().model;
+    const qkey = `${cfgModel}|\n|${String(query || "").slice(0, 300)}`;
+    const qcache = this._kbVecQ || (this._kbVecQ = new Map());
+    let qv = qcache.get(qkey) || null;
+    if (!qv) {
+      qv = (await this.kbEmbedTexts([query]))[0];
+      if (qcache.size >= 50) qcache.delete(qcache.keys().next().value);
+      qcache.set(qkey, qv);
+    }
     if (!qv || !qv.length) throw new Error("查询向量为空");
+    this._kbEmbedFails = 0;
+    this._kbEmbedDown = null;
     const results = kbSemanticRank(media, vectors, qv, { limit: 24 });
     return { results, info: { model, embedded, mediaCount, count: Object.keys(vectors).length } };
   }
 
-  /** 检索：先增量同步索引，再按 BM25 排序；开了语义检索就融合向量余弦分数 */
+  /**
+   * 预处理缓存：flatten + 小写只做一次（索引没变就复用）；同时重置轻量倒排缓存。
+   * 全库模式下 9.7 万块也能在百毫秒级检索。
+   */
+  kbPrepFor(index) {
+    const docs = index && index.docs ? index.docs : {};
+    const key = `${Number(index && index.built) || 0}:${Object.keys(docs).length}`;
+    if (this._kbPrep && this._kbPrep.key === key) return this._kbPrep.prep;
+    const prep = kbPrepareChunks(kbFlattenIndex(index));
+    this._kbPrep = { key, prep };
+    this._kbInv = new Map();
+    this._kbInvCells = 0;
+    this._kbInvKey = key;
+    return prep;
+  }
+
+  /** 词 → 块号/词频 的轻量倒排缓存（最多 256 个词 / 300 万单元，超限只算不缓存） */
+  kbPostingFor(term) {
+    if (!this._kbInv) { this._kbInv = new Map(); this._kbInvCells = 0; }
+    const inv = this._kbInv;
+    if (inv.has(term)) return inv.get(term);
+    const prep = this._kbPrep ? this._kbPrep.prep : [];
+    const p = kbBuildPosting(prep, term);
+    if (inv.size < 256 && (this._kbInvCells || 0) + p.df <= 3000000) {
+      inv.set(term, p);
+      this._kbInvCells = (this._kbInvCells || 0) + p.df;
+    }
+    return p;
+  }
+
+  /** 检索：先增量同步索引；用预处理缓存 + 词→块倒排算 BM25，只遍历命中的块；开了语义检索再融合向量分数 */
   async kbSearch(query, opts) {
     opts = opts || {};
     const q = String(query || "").trim().slice(0, 300);
     if (!q) return { query: "", results: [], stats: null, semantic: null };
     if (!opts.noSync) await this.kbSyncIndex({ force: !!opts.force });
     const index = (await this.kbLoadIndex()) || { v: KB_INDEX_V, built: 0, docs: {} };
-    const chunks = kbFlattenIndex(index);
-    const results = kbRankChunks(chunks, q, { limit: opts.limit || 12, snippetLen: opts.snippetLen || 180 });
+    const prep = this.kbPrepFor(index);
+    const terms = kbTermsForQuery(q);
+    const results = (terms.length && prep.length)
+      ? kbRankFromPostings(prep, terms, (t) => this.kbPostingFor(t), { limit: opts.limit || 12, snippetLen: opts.snippetLen || 180, phrase: q })
+      : [];
     let semantic = null;
     if (this.settings.kbSemantic && !opts.noSemantic) {
       try {
+        const chunks = prep.map((p) => p.c);
         const sem = await this.kbSemanticSearch(q, chunks);
         if (sem.results && sem.results.length) {
           const merged = kbHybridMerge(results, sem.results, { limit: opts.limit || 12, snippetLen: opts.snippetLen || 180, terms: kbTokens(q) });
@@ -7873,7 +7890,10 @@ class VideoNoteStudio extends Plugin {
         semantic = Object.assign({ ok: true, empty: true }, sem.info || {});
       } catch (e) {
         const msg = String((e && e.message) || e);
-        this._kbEmbedDown = { at: Date.now(), msg };
+        const fails = Number(this._kbEmbedFails || 0) + 1;
+        this._kbEmbedFails = fails;
+        const until = Date.now() + Math.min(30 * 60 * 1000, 30000 * Math.pow(2, fails - 1));
+        this._kbEmbedDown = { at: Date.now(), until, msg };
         semantic = { ok: false, error: msg };
       }
     }
@@ -7968,20 +7988,24 @@ class VideoNoteStudio extends Plugin {
 
   async saveWatchState(state) {
     try {
+      const st = state || { v: 1, files: {} };
+      if (st.files && typeof st.files === "object") watchPruneState(st.files, 2000);
+      st.v = 1;
       const adapter = this.app.vault.adapter;
       if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
-      await adapter.write(this.watchStatePath(), JSON.stringify(state));
+      await adapter.write(this.watchStatePath(), JSON.stringify(st));
     } catch (e) { console.debug("[vns] 监听状态保存失败", e && e.message); }
   }
 
   /**
-   * 扫一次监听文件夹（只第一层）：新出现的视频 / 音频 → 本地转录 → 生成笔记（落收件箱目录）。
-   * 已处理过且指纹（mtime:size）没变的跳过；失败的下次不自动重试（等文件改动或手动扫描时 sig 变化）。
+   * 扫一次监听文件夹（默认第一层，可开递归最多 3 层）：新出现的视频 / 音频 → 本地转录 → 生成笔记（落收件箱目录）。
+   * 1.10.1：刚落盘 4 秒内的文件先跳过（防转录半截文件）；超过 2GB 不自动转录；失败按 10 分钟 / 1 小时退避自动重试，
+   * 3 次后不再自动重试（等文件改动或清空记录）；状态文件最多留 2000 条。
    */
   async watchScanOnce(opts) {
     opts = opts || {};
     const dir = String((this.settings && this.settings.watchFolder) || "").trim();
-    const out = { ok: false, dir, found: 0, picked: 0, done: 0, failed: 0, skipped: 0, errors: [] };
+    const out = { ok: false, dir, found: 0, picked: 0, retries: 0, done: 0, failed: 0, skipped: 0, errors: [] };
     if (!dir) { out.error = "还没设置监听文件夹（设置 → 笔记 → 知识库、批量队列与目录监听）"; return out; }
     if (!nodeFs || !nodePath) { out.error = "当前环境读不了本机目录"; return out; }
     let isDir = false;
@@ -7992,23 +8016,44 @@ class VideoNoteStudio extends Plugin {
     try {
       const state = await this.loadWatchState();
       const files = state.files || (state.files = {});
-      let names = [];
-      try { names = nodeFs.readdirSync(dir); } catch (e) { out.error = "读目录失败：" + ((e && e.message) || e); return out; }
+      const extsRaw = String((this.settings && this.settings.watchExts) || "");
+      const recursive = !!(this.settings && this.settings.watchRecursive);
       const entries = [];
-      for (const name of names) {
-        const abs = nodePath.join(dir, name);
-        try { const st = nodeFs.statSync(abs); if (st.isFile()) entries.push({ path: abs, name, mtimeMs: st.mtimeMs, size: st.size }); } catch (e) { /* ignore */ }
-      }
+      const addEntries = (folder, depth) => {
+        let names = [];
+        try { names = nodeFs.readdirSync(folder); } catch (e) { if (depth === 0) throw e; return; }
+        for (const name of names) {
+          if (String(name).startsWith(".")) continue;
+          const abs = nodePath.join(folder, name);
+          let st = null;
+          try { st = nodeFs.statSync(abs); } catch (e) { continue; }
+          if (st.isDirectory()) { if (recursive && depth < 3) addEntries(abs, depth + 1); continue; }
+          if (st.isFile()) entries.push({ path: abs, name, mtimeMs: st.mtimeMs, size: st.size });
+        }
+      };
+      try { addEntries(dir, 0); } catch (e) { out.error = "读目录失败：" + ((e && e.message) || e); return out; }
       out.found = entries.length;
-      const todo = watchPickNew(entries, files, { minSize: 1024 });
+      const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now();
+      const maxBytes = Number.isFinite(Number(opts.maxBytes)) ? Number(opts.maxBytes) : 2 * 1024 * 1024 * 1024;
+      const todo = watchPickNew(entries, files, {
+        minSize: 1024, now, minAgeMs: opts.minAgeMs == null ? 4000 : Number(opts.minAgeMs) || 0, exts: extsRaw,
+      });
       out.picked = todo.length;
-      out.skipped = entries.filter((e) => watchMediaName(e.name)).length - todo.length;
+      out.retries = todo.filter((t) => t.retry).length;
+      out.skipped = entries.filter((e) => watchMediaName(e.name, extsRaw)).length - todo.length;
       for (const t of todo) {
-        if (opts.dryRun) { out.done += 0; out.pending = (out.pending || 0) + 1; continue; }
+        if (opts.dryRun) { out.pending = (out.pending || 0) + 1; continue; }
         const base = String(t.name).replace(/\.[^.]+$/, "");
         const prevRec = files[t.path];
         const isModified = !!(prevRec && prevRec.sig && prevRec.sig !== t.sig);
-        files[t.path] = { sig: t.sig, state: "running", at: Date.now(), title: base };
+        if (Number(t.size) > maxBytes) {
+          files[t.path] = { sig: t.sig, state: "failed", at: Date.now(), title: base, fails: WATCH_MAX_FAILS, err: `文件超过 ${Math.round(maxBytes / 1048576)} MB 上限，未自动转录` };
+          out.failed += 1;
+          out.errors.push(`${base}：文件过大`);
+          await this.saveWatchState(state);
+          continue;
+        }
+        files[t.path] = Object.assign({}, prevRec, { sig: t.sig, state: "running", at: Date.now(), title: base });
         await this.saveWatchState(state);
         try {
           const link = { kind: "file", id: t.path, url: t.path, title: base, localPath: t.path };
@@ -8016,10 +8061,12 @@ class VideoNoteStudio extends Plugin {
           if (!transcript || !transcript.length) throw new Error("本地转录没有结果（检查本地转录环境 / 文件里是否有人声）");
           const folderRaw = String((this.settings && this.settings.inboxFolder) || "Clippings").replace(/^\/+|\/+$/g, "");
           const file = await this.importLink(t.path, { transcript, noteSource: "本地转录", titleOverride: base, folder: folderRaw || undefined, dedupe: true, force: isModified, onProgress: opts.onProgress });
-          files[t.path] = { sig: t.sig, state: "done", at: Date.now(), title: base, path: file && file.path ? file.path : "" };
+          files[t.path] = { sig: t.sig, state: "done", at: Date.now(), title: base, path: file && file.path ? file.path : "", fails: 0 };
           out.done += 1;
         } catch (e) {
-          files[t.path] = Object.assign({}, files[t.path], { sig: t.sig, state: "failed", at: Date.now(), err: String((e && e.message) || e).slice(0, 300) });
+          const fails = (Number(prevRec && prevRec.fails) || 0) + 1;
+          const plan = watchRetryPlan(fails, now);
+          files[t.path] = Object.assign({}, files[t.path], { sig: t.sig, state: "failed", at: Date.now(), fails: plan.fails, nextAt: plan.nextAt, err: String((e && e.message) || e).slice(0, 300) });
           out.failed += 1;
           out.errors.push(`${base}：${String((e && e.message) || e).slice(0, 80)}`);
         }
@@ -8115,9 +8162,78 @@ class VideoNoteStudio extends Plugin {
     };
   }
 
-  /** 收集两个平台的收藏条目（抖音读本地缓存；B站登录后在线取每夹最多 20 页/400 条） */
+  biliFavCachePath() { return ".vns/bili-fav-cache.json"; }
+
+  async loadBiliFavCache() {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(this.biliFavCachePath()))) return { v: 1, at: 0, items: [] };
+      const data = JSON.parse((await adapter.read(this.biliFavCachePath())) || "{}");
+      if (data && data.v === 1 && Array.isArray(data.items)) return { v: 1, at: Number(data.at) || 0, items: data.items };
+    } catch (e) { /* ignore */ }
+    return { v: 1, at: 0, items: [] };
+  }
+
+  async saveBiliFavCache(items) {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
+      await adapter.write(this.biliFavCachePath(), JSON.stringify({ v: 1, at: Date.now(), items: Array.isArray(items) ? items : [] }));
+    } catch (e) { console.debug("[vns] B站收藏缓存保存失败", e && e.message); }
+  }
+
+  /** 拉全部 B站收藏夹条目（每夹最多 20 页 / 400 条；2 个收藏夹并发、每页隔 150ms；跳过音频与失效项；带进度回调） */
+  async biliFavCollectFolders(opts) {
+    opts = opts || {};
+    const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+    const folders = await this.biliFavFolders(!!opts.forceFolders);
+    const items = [];
+    const errors = [];
+    const seen = new Set();
+    let count = 0;
+    let doneFolders = 0;
+    const totalFolders = folders.length;
+    const report = (folder, page) => {
+      if (!onProgress) return;
+      try { onProgress(`B站读取：${doneFolders}/${totalFolders} 个收藏夹${folder ? `（${String(folder).slice(0, 12)}${page ? ` 第${page}页` : ""}，累计 ${count} 条）` : ""}…`); } catch (e) { /* ignore */ }
+    };
+    report("", 0);
+    await mapLimit(folders, 2, async (f) => {
+      const fid = String(f.id || "");
+      if (!fid) { doneFolders += 1; return; }
+      let capped = false;
+      for (let pn = 1; pn <= 20; pn += 1) {
+        let page = null;
+        try { page = await this.biliFavPage(fid, pn, 20); }
+        catch (e) { errors.push(`B站收藏夹「${f.title}」第 ${pn} 页失败：${(e && e.message) || e}`); break; }
+        for (const it of page.items || []) {
+          if (!it || it.invalid || it.audio || !it.bvid) continue;
+          const key = String(it.bvid);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          items.push(Object.assign({}, it, { folder: f.title || page.folderTitle || "" }));
+          count += 1;
+        }
+        report(f.title, pn);
+        if (!page.hasMore) break;
+        if (pn === 20) capped = true;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      if (capped) errors.push(`B站收藏夹「${f.title}」超过 400 条，只取了前 400 条`);
+      doneFolders += 1;
+      report("", 0);
+    });
+    return { items, errors };
+  }
+
+  /**
+   * 收集两个平台的收藏条目（抖音读本地缓存；B站优先用 30 分钟内的缓存，否则并发拉取并写缓存；
+   * opts.onProgress(text) 给界面推进度；B站音频/失效项跳过）。
+   */
   async collectQueueSources(opts) {
     opts = opts || {};
+    const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+    const report = (t) => { if (onProgress) { try { onProgress(t); } catch (e) { /* ignore */ } } };
     const out = { douyin: [], bili: [], notes: [], errors: [] };
     try {
       const cache = await this.loadFavCache();
@@ -8141,38 +8257,40 @@ class VideoNoteStudio extends Plugin {
         }
       }
       if (!out.douyin.length) out.notes.push("抖音收藏缓存还是空的：先在「我的收藏」里打开一次抖音收藏（会自动缓存）");
+      report(`抖音缓存：${out.douyin.length} 条`);
     } catch (e) { out.errors.push("抖音收藏缓存读取失败：" + ((e && e.message) || e)); }
     if (this.biliFavReady()) {
       try {
-        const folders = await this.biliFavFolders(!!opts.forceBili);
         const idx = await this.biliFavIndex();
-        const seen = new Set();
-        for (const f of folders) {
-          const fid = String(f.id || "");
-          if (!fid) continue;
-          let got = 0;
-          let capped = false;
-          for (let pn = 1; pn <= 20; pn += 1) {
-            let page = null;
-            try { page = await this.biliFavPage(fid, pn, 20); }
-            catch (e) { out.errors.push(`B站收藏夹「${f.title}」第 ${pn} 页失败：${(e && e.message) || e}`); break; }
-            for (const it of page.items || []) {
-              if (!it || it.invalid) continue;
-              const key = queueKey("bili", it.bvid || it.aid);
-              if (seen.has(key)) continue;
-              seen.add(key);
-              out.bili.push({
-                key, platform: "bili", id: String(it.bvid || it.aid),
-                title: String(it.title || "").slice(0, 80), folder: f.title || page.folderTitle || "",
-                done: !!(it.bvid && idx[it.bvid]), item: it,
-              });
-              got += 1;
-            }
-            if (!page.hasMore) break;
-            if (pn === 20) capped = true;
-          }
-          out.notes.push(`B站「${f.title}」读取 ${got} 条${capped ? "（只取前 400 条）" : ""}`);
+        let rawItems = [];
+        let fromCache = false;
+        const cache = await this.loadBiliFavCache();
+        const fresh = !!(cache && cache.at && Date.now() - cache.at < 30 * 60 * 1000 && cache.items.length);
+        if (!opts.forceBili && fresh) {
+          rawItems = cache.items;
+          fromCache = true;
+          report(`B站缓存：${rawItems.length} 条（30 分钟内有效，点「刷新列表」强制更新）`);
+        } else {
+          report("B站读取：准备中…");
+          const got = await this.biliFavCollectFolders({ forceFolders: !!opts.forceBili, onProgress: report });
+          rawItems = got.items || [];
+          for (const er of got.errors || []) out.errors.push(er);
+          await this.saveBiliFavCache(rawItems);
+          report(`B站读取完成：${rawItems.length} 条，已写缓存`);
         }
+        const seen = new Set();
+        for (const it of rawItems) {
+          if (!it || it.invalid || it.audio || !it.bvid) continue;
+          const key = queueKey("bili", it.bvid);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.bili.push({
+            key, platform: "bili", id: String(it.bvid),
+            title: String(it.title || "").slice(0, 80), folder: String(it.folder || ""),
+            done: !!idx[it.bvid], item: it,
+          });
+        }
+        if (!fromCache) out.notes.push(`B站：${out.bili.length} 条（已跳过音频/失效项）`);
       } catch (e) { out.errors.push("B站收藏夹读取失败：" + ((e && e.message) || e)); }
     } else {
       out.notes.push("B站未登录：只列出抖音收藏（B站可在 设置 → 播放与阅读 → B站登录）");
@@ -8189,8 +8307,14 @@ class VideoNoteStudio extends Plugin {
     const incoming = (Array.isArray(items) ? items : []).filter((x) => x && x.key && x.item);
     if (!incoming.length) { vnsNotice("队列里没有可处理的条目", 5000); return { ok: false }; }
     if (this._queueRun && this._queueRun.running) { vnsNotice("队列正在运行中", 4000); return { ok: false, busy: true }; }
+    if (this._job && this._job.running) {
+      vnsNotice(`已有任务在跑（${String(this._job.kind || "任务")}）：等它结束或在控制台停止后再开队列`, 8000);
+      return { ok: false, busy: true };
+    }
     const state = queueNormalizeState({ mode, items: incoming });
-    const delayMs = queueDelayMs(this.settings.queueDelaySec);
+    const delayFor = (platform) => queueDelayMs(platform === "bili"
+      ? (this.settings.queueBiliDelaySec == null ? 3 : this.settings.queueBiliDelaySec)
+      : this.settings.queueDelaySec);
     const run = { running: true, paused: false, state };
     this._queueRun = run;
     const list = state.items;
@@ -8221,7 +8345,11 @@ class VideoNoteStudio extends Plugin {
         }
         await this.saveQueueState(state);
         if (run.paused) break;
-        if (i < list.length - 1 && delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+        const nextIt = list[i + 1];
+        if (nextIt) {
+          const baseDelay = delayFor(nextIt.platform);
+          if (baseDelay > 0) await new Promise((r) => setTimeout(r, queueJitterDelay(baseDelay, Math.random())));
+        }
       }
       if (run.paused) this.jobLog("队列已暂停（未跑完的会留在队列里，可继续）");
     } catch (e) {
@@ -8235,6 +8363,20 @@ class VideoNoteStudio extends Plugin {
     const summary = { ok: true, done: ok, failed: fail, paused: !!run.paused, stats: queueStats(state.items) };
     vnsNotice(`统一队列：成功 ${ok}${fail ? ` / 失败 ${fail}` : ""}${run.paused ? "（已暂停，可继续）" : ""}`, 8000);
     return summary;
+  }
+
+  /** 启动后提醒：上次统一队列还有没跑完的条目（点通知打开队列继续） */
+  async maybePromptResumeQueue() {
+    try {
+      if (this._queueRun && this._queueRun.running) return;
+      if (this._queuePromptedAt && Date.now() - this._queuePromptedAt < 10 * 60 * 1000) return;
+      const st = await this.loadQueueState();
+      const pending = queueResumable(st.items);
+      if (!pending.length) return;
+      this._queuePromptedAt = Date.now();
+      const n = vnsNotice(`统一队列还有 ${pending.length} 条未完成：点这里打开继续`, 15000);
+      try { n.messageEl.style.cursor = "pointer"; n.messageEl.onclick = () => { try { n.hide(); } catch (e) { /* ignore */ } this.openQueue(); }; } catch (e) { /* ignore */ }
+    } catch (e) { /* ignore */ }
   }
 
   queuePause() {
@@ -8265,27 +8407,64 @@ class VideoNoteStudio extends Plugin {
 
   /* ================= 概念词条 / 知识图谱（1.9.22） ================= */
 
+  conceptStatePath() { return ".vns/concept-scan.json"; }
+
+  async loadConceptState() {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(this.conceptStatePath()))) return { v: 2, files: {}, terms: {}, archived: {} };
+      const data = JSON.parse((await adapter.read(this.conceptStatePath())) || "{}");
+      if (data && data.v === 2 && data.files && typeof data.files === "object") {
+        return { v: 2, files: data.files, terms: data.terms && typeof data.terms === "object" ? data.terms : {}, archived: data.archived && typeof data.archived === "object" ? data.archived : {} };
+      }
+    } catch (e) { /* ignore */ }
+    return { v: 2, files: {}, terms: {}, archived: {} };
+  }
+
+  async saveConceptState(state) {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
+      state.v = 2;
+      await adapter.write(this.conceptStatePath(), JSON.stringify(state));
+    } catch (e) { console.debug("[vns] 概念扫描状态保存失败", e && e.message); }
+  }
+
   /**
    * 扫所有视频笔记的「关键概念 / 概念」小节，按术语汇总到 `_meta/概念/<术语>.md`，
-   * 并更新 `_meta/概念索引.md`（MOC）。重复执行只更新有变化的词条。
+   * 并更新 `_meta/概念索引.md`（MOC）。
+   * 1.10.1：按 mtime:size 缓存每篇笔记抽到的概念（`.vns/concept-scan.json`），没改的笔记不再重读；
+   * 术语不再出现时旧词条文件保留（不删用户可能手改的文件），在索引底部「不再出现的旧词条」里列出。
    */
-  async buildConceptNotes() {
+  async buildConceptNotes(opts) {
+    opts = opts || {};
     const files = this.app.vault.getMarkdownFiles() || [];
+    const state = opts.force ? { v: 2, files: {}, terms: {}, archived: {} } : await this.loadConceptState();
+    const cacheFiles = state.files || (state.files = {});
     const groups = new Map();
-    let notesRead = 0;
+    const seenFiles = new Set();
+    let notesWithConcepts = 0;
+    let readCount = 0;
     for (const f of files) {
       if (!f || !f.path || f.path.startsWith(".vns/") || f.path.startsWith("_meta/")) continue;
       let fm = null;
       try { fm = this.app.metadataCache.getFileCache(f)?.frontmatter || null; } catch (e) { fm = null; }
       if (!this.kbIsMediaNote(fm)) continue;
-      let text = "";
-      try { text = await this.app.vault.cachedRead(f); }
-      catch (e) { try { text = await this.app.vault.read(f); } catch (e2) { text = ""; } }
-      const concepts = extractConcepts(text);
-      if (!concepts.length) continue;
-      notesRead += 1;
+      seenFiles.add(f.path);
+      const st = f.stat || {};
+      const sig = `${Math.floor(Number(st.mtime) || 0)}:${Number(st.size) || 0}`;
+      let rec = cacheFiles[f.path];
+      if (!rec || rec.sig !== sig || !Array.isArray(rec.concepts)) {
+        let text = "";
+        try { text = await this.app.vault.cachedRead(f); } catch (e) { try { text = await this.app.vault.read(f); } catch (e2) { text = ""; } }
+        rec = { sig, concepts: extractConcepts(text) };
+        cacheFiles[f.path] = rec;
+        readCount += 1;
+      }
+      if (!rec.concepts.length) continue;
+      notesWithConcepts += 1;
       const title = String((fm && fm.title) || f.basename || f.path);
-      for (const c of concepts) {
+      for (const c of rec.concepts) {
         const key = conceptNormKey(c.term);
         if (!key) continue;
         let g = groups.get(key);
@@ -8293,9 +8472,12 @@ class VideoNoteStudio extends Plugin {
         if (!g.entries.some((e) => e.path === f.path)) g.entries.push({ path: f.path, title, desc: c.desc });
       }
     }
+    for (const pth of Object.keys(cacheFiles)) if (!seenFiles.has(pth)) delete cacheFiles[pth];
     if (!groups.size) {
+      state.terms = {};
+      await this.saveConceptState(state);
       vnsNotice("还没有可汇总的概念：先生成几篇带「关键概念」小节的视频笔记", 7000);
-      return { terms: 0, notes: 0, created: 0, updated: 0, unchanged: 0 };
+      return { terms: 0, notes: 0, read: readCount, created: 0, updated: 0, unchanged: 0, archived: 0 };
     }
     const dir = "_meta/概念";
     await ensureFolder(this.app, "_meta");
@@ -8305,6 +8487,7 @@ class VideoNoteStudio extends Plugin {
     let unchanged = 0;
     const usedNames = new Set();
     const indexRows = [];
+    const currentTerms = {};
     const sorted = Array.from(groups.values()).sort((a, b) => a.term.localeCompare(b.term, "zh-Hans-CN"));
     for (const g of sorted) {
       g.entries.sort((a, b) => String(a.title).localeCompare(String(b.title), "zh-Hans-CN") || String(a.path).localeCompare(String(b.path)));
@@ -8318,7 +8501,7 @@ class VideoNoteStudio extends Plugin {
       const path = normalizePath(`${dir}/${name}.md`);
       const md = conceptNoteMarkdown(g.term, g.entries);
       const exist = this.app.vault.getAbstractFileByPath(path);
-      if (exist instanceof TFile) {
+      if (exist && typeof exist.path === "string" && exist.path === path && typeof exist.extension === "string") {
         const old = await this.app.vault.read(exist);
         if (old === md) unchanged += 1;
         else { await this.app.vault.modify(exist, md); updated += 1; }
@@ -8326,19 +8509,41 @@ class VideoNoteStudio extends Plugin {
         await this.app.vault.create(path, md);
         created += 1;
       }
+      const key = conceptNormKey(g.term);
+      currentTerms[key] = { term: g.term, path, count: g.entries.length };
       indexRows.push({ term: g.term, path, count: g.entries.length });
     }
+    // 已不再出现的旧词条：文件保留，索引里单列一节
+    const prevTerms = state.terms && typeof state.terms === "object" ? state.terms : {};
+    const prevArchived = state.archived && typeof state.archived === "object" ? state.archived : {};
+    const nextArchived = {};
+    for (const k of Object.keys(prevArchived)) {
+      if (currentTerms[k]) continue;
+      const a = prevArchived[k];
+      if (a && a.term && a.path && this.app.vault.getAbstractFileByPath(a.path)) nextArchived[k] = a;
+    }
+    for (const k of Object.keys(prevTerms)) {
+      if (currentTerms[k]) continue;
+      const old = prevTerms[k];
+      if (old && old.term && old.path && this.app.vault.getAbstractFileByPath(old.path)) {
+        nextArchived[k] = { term: old.term, path: old.path, count: Number(old.count) || 1 };
+      }
+    }
+    const archived = Object.keys(nextArchived).map((k) => nextArchived[k]);
+    state.terms = currentTerms;
+    state.archived = nextArchived;
     const idxPath = normalizePath("_meta/概念索引.md");
-    const idxMd = conceptIndexMarkdown(indexRows, { notes: notesRead });
+    const idxMd = conceptIndexMarkdown(indexRows, { notes: notesWithConcepts, archived });
     const idxExist = this.app.vault.getAbstractFileByPath(idxPath);
-    if (idxExist instanceof TFile) {
+    if (idxExist && typeof idxExist.path === "string" && idxExist.path === idxPath && typeof idxExist.extension === "string") {
       const old = await this.app.vault.read(idxExist);
       if (old !== idxMd) await this.app.vault.modify(idxExist, idxMd);
     } else {
       await this.app.vault.create(idxPath, idxMd);
     }
-    const stats = { terms: groups.size, notes: notesRead, created, updated, unchanged };
-    vnsNotice(`概念词条已更新：${groups.size} 个概念（新建 ${created} / 更新 ${updated} / 未变 ${unchanged}）`, 7000);
+    await this.saveConceptState(state);
+    const stats = { terms: groups.size, notes: notesWithConcepts, read: readCount, created, updated, unchanged, archived: archived.length };
+    vnsNotice(`概念词条已更新：${groups.size} 个概念（新建 ${created} / 更新 ${updated} / 未变 ${unchanged}${archived.length ? ` / 旧词条 ${archived.length}` : ""}）`, 7000);
     try { await this.app.workspace.getLeaf("tab").openFile(this.app.vault.getAbstractFileByPath(idxPath)); } catch (e) { /* ignore */ }
     return stats;
   }
@@ -8462,12 +8667,6 @@ class VideoNoteStudio extends Plugin {
     const it = item || {};
     const c = it.cover || it.coverUrl || (it.video && it.video.cover) || "";
     return c ? String(c).replace(/^http:/, "https:") : "";
-  }
-
-  /** 收藏页里点「登录抖音」：走统一的 cookie 探测（扫码即完成） */
-  loginDouyinFromGallery(view) {
-    if (view && view.loginFromGallery) return view.loginFromGallery();
-    return this.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main");
   }
 
   /** 使用帮助 / 更多功能：一个面板收掉所有「不常用但有用」的动作 */
@@ -8835,14 +9034,6 @@ class VideoNoteStudio extends Plugin {
       try { wv.remove(); } catch (e) { /* ignore */ }
       try { box.remove(); } catch (e) { /* ignore */ }
     }
-  }
-
-  /** 把网盘 m3u8 变成本机可播地址（走 ensureMediaProxy 的 /hls） */
-  async hlsProxyUrl(target) {
-    await this.ensureMediaProxy();
-    const port = this._mediaProxyPort;
-    if (!port || !this._proxyToken) throw new Error("本机媒体服务没起来");
-    return `http://127.0.0.1:${port}/hls?t=${this._proxyToken}&u=${encodeURIComponent(target)}`;
   }
 
   /** 把页面里取到的播放列表文本交给本机服务，拿回一个本机播放列表地址 */
@@ -11490,11 +11681,12 @@ module.exports.__internals = {
   KB_INDEX_V, KB_CHUNK_CHARS, KB_TRANSCRIPT_CHARS,
   kbPlatformLabel, kbShortPath, kbFormatStamp, kbTokens, kbChunkMarkdown, kbChunkTranscript,
   kbFindMarks, kbSnippet, kbFlattenIndex, kbIndexStats, kbRankChunks,
+  kbTermsForQuery, kbPrepareChunks, kbBuildPosting, kbRankFromPostings, kbRankPrepared, kbFolderList, kbPathAllowed,
   // 概念词条 / 知识图谱（1.9.22）
-  conceptNormKey, conceptSafeName, extractConcepts, conceptNoteMarkdown, conceptIndexMarkdown,
+  conceptNormKey, conceptSafeName, conceptCleanTerm, parseConceptLine, extractConcepts, conceptNoteMarkdown, conceptIndexMarkdown,
   // 批量队列 / 目录监听 / 语义检索（1.9.22）
-  VnsQueueModal, queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable,
-  WATCH_MEDIA_RE, watchMediaName, watchFileSig, watchPickNew,
+  VnsQueueModal, queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable, queueJitterDelay,
+  WATCH_DEFAULT_EXTS, WATCH_MEDIA_RE, WATCH_RETRY_BACKOFF_MS, WATCH_MAX_FAILS, watchExtRe, watchMediaName, watchFileSig, watchRetryPlan, watchPickNew, watchPruneState,
   kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge, kbPruneVectorItems,
 };
 

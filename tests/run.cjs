@@ -172,14 +172,11 @@ for (const [k, v] of Object.entries(fixtures)) {
 }
 
 /* ---------------- C. 时间戳文本解析 ---------------- */
-const parserClass = new Function(`class Q {\n${["plainPoints", "tagFavPoints", "parseFavPoints"].map(sliceMethod).join("\n")}\n}\nreturn new Q();`)();
+const parserClass = new Function(`class Q {\n${["plainPoints", "parseFavPoints"].map(sliceMethod).join("\n")}\n}\nreturn new Q();`)();
 {
   // C1/C2（plainPoints 剥时间戳）已由 tests/behavior.cjs 真调用覆盖，此处不再重复
-  const tagged = parserClass.tagFavPoints("- [00:35] 第一条要点", "https://www.douyin.com/video/123");
-  ok("[契约·结构] C3 tagFavPoints 生成可点链接", tagged.indexOf("obsidian://vns?") >= 0 && tagged.indexOf("t=35") >= 0, tagged.slice(0, 120));
   const rows = parserClass.parseFavPoints("- [00:35] 甲\n- [01:15] 乙");
   ok("[契约·结构] C4 parseFavPoints 返回 [秒, 文本]", rows.length === 2 && rows[0][0] === 35 && rows[1][0] === 75 && rows[1][1] === "乙", JSON.stringify(rows));
-  ok("[契约·结构] C5 tagFavPoints 保留无时间戳的行", parserClass.tagFavPoints("- 没有时间戳的行", "https://x").indexOf("没有时间戳的行") >= 0);
   ok("[契约·结构] C6 parseFavPoints 忽略非列表行", parserClass.parseFavPoints("普通段落\n- [00:10] 列表行").length === 1);
 }
 
@@ -243,8 +240,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "model.bin"), Buffer.alloc(2 * 1024 * 1024, 1));
   ok("[契约·结构] D5 有 model.bin 时 ready=true", t.localModelDirReady("small") === true);
-  ok("[契约·结构] D6 状态文案提示已启用", /已下载并启用/.test(t.modelStatusText("small")), t.modelStatusText("small"));
-
   const fakeHome = path.join(tmpRoot, "hfhome");
   const snap = path.join(fakeHome, "hub", "models--Systran--faster-whisper-medium", "snapshots", "abc");
   fs.mkdirSync(snap, { recursive: true });
@@ -1357,7 +1352,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   /* ---------------- R44 笔记属性自动标签 ---------------- */
   {
     ok("R44 默认开：属性里带平台标签与模型关键词",
-      /autoTags: true,/.test(srcAll)
+      /autoTags !== false/.test(srcAll)
+      && /for \(const k of \["autoSummarize", "deepNotes", "autoTags", "asrProofread"\]\) this\.settings\[k\] = true;/.test(srcAll)
       && /const plat = platformTag\(link\);/.test(srcAll)
       && /normalizeTags\(this\._tagSection\(parts && parts\.summary\), /.test(srcAll));
     ok("R44 「## 标签」不进正文，只进 frontmatter",
@@ -1620,8 +1616,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /collectQueueSources\(opts\) \{/.test(src)
       && /async queueStart\(items, mode, opts\) \{/.test(src)
       && /queuePause\(\) \{/.test(src) && /async queueResume\(opts\) \{/.test(src)
-      && /const delayMs = queueDelayMs\(this\.settings\.queueDelaySec\);/.test(src)
-      && /queueDelaySec: 2/.test(srcAll)
+      && /const delayFor = \(platform\) => queueDelayMs\(platform === "bili"/.test(src)
+      && /queueDelaySec: 2/.test(srcAll) && /queueBiliDelaySec: 3/.test(srcAll)
       && /setName\("批量队列：每条间隔/.test(syncSrc)
       && /queueNormalizeState\(/.test(src) && /queueStats\(/.test(src)
       && /\.vns-q-modal \{ width: min\(760px, 94vw\)/.test(queueCss)
@@ -1630,7 +1626,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /cmd: "watch-scan"/.test(more49) && /cmd: "watch-toggle"/.test(more49)
       && /watchStatePath\(\) \{ return "\.vns\/watch-state\.json"; \}/.test(src)
       && /async watchScanOnce\(opts\) \{/.test(src)
-      && /const todo = watchPickNew\(entries, files, \{ minSize: 1024 \}\);/.test(src)
+      && /const todo = watchPickNew\(entries, files, \{/.test(src)
       && /const link = \{ kind: "file", id: t\.path, url: t\.path, title: base, localPath: t\.path \};/.test(src)
       && /noteSource: "本地转录", titleOverride: base, folder: folderRaw \|\| undefined, dedupe: true, force: isModified/.test(src)
       && /if \(opts && opts\.titleOverride\) meta\.title = String\(opts\.titleOverride\);/.test(src)
@@ -1642,7 +1638,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /cmd: "build-concepts"/.test(more49)
       && /extractConcepts\(text\)/.test(src)
       && /conceptNoteMarkdown\(g\.term, g\.entries\)/.test(src)
-      && /conceptIndexMarkdown\(indexRows, \{ notes: notesRead \}\)/.test(src)
+      && /conceptIndexMarkdown\(indexRows, \{ notes: notesWithConcepts, archived \}\)/.test(src)
       && /const dir = "_meta\/概念";/.test(src)
       && /_meta\/概念索引\.md/.test(src));
     ok("[契约·结构] R49 新增纯函数（语义/概念/队列/监听）集中在 src/lib 并导出给行为测试",
@@ -1685,6 +1681,79 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /"check-deps": "检查依赖与环境"/.test(constsR50)
       && /"watch-reset": "清空目录监听记录"/.test(constsR50)
       && /kbPruneVectorItems/.test(src));
+  }
+  /* ---------------- R51 1.10.1 优化批：倒排/目录范围 / 队列进度缓存 / 设置防抖 / 监听增强 / 概念增量 / 弹窗记忆 / 死代码清理 ---------------- */
+  {
+    const syncR51 = readFileSync("src/modules/60-settings-sync.js");
+    const constsR51 = readFileSync("src/modules/00-constants.js");
+    const kbModalR51 = readFileSync("src/modules/78-kb.js");
+    const queueModalR51 = readFileSync("src/modules/79-queue.js");
+    ok("[契约·结构] R51 知识库：预处理缓存 + 词→块倒排 + 目录包含/排除 + 语义退避/查询向量缓存/测试按钮",
+      (src.match(/  kbPrepFor\(index\) \{/g) || []).length === 1
+      && /  kbPostingFor\(term\) \{/.test(src)
+      && /const results = \(terms\.length && prep\.length\)\s*\n\s*\? kbRankFromPostings\(prep, terms, \(t\) => this\.kbPostingFor\(t\), \{ limit: opts\.limit \|\| 12, snippetLen: opts\.snippetLen \|\| 180, phrase: q \}\)/.test(src)
+      && /kbPathAllowed\(f\.path, this\.settings\.kbFolders, this\.settings\.kbExcludeFolders\)/.test(src)
+      && /kbFolders: "",/.test(constsR51) && /kbExcludeFolders: "",/.test(constsR51)
+      && /"知识库：只包含这些目录/.test(syncR51) && /"知识库：排除这些目录/.test(syncR51)
+      && /"测试向量接口"/.test(syncR51) && /this\.plugin\.kbEmbedTexts\(\["测试"\]\)/.test(syncR51)
+      && /Math\.min\(30 \* 60 \* 1000, 30000 \* Math\.pow\(2, fails - 1\)\)/.test(src)
+      && /this\._kbVecQ \|\| \(this\._kbVecQ = new Map\(\)\)/.test(src)
+      && /kbPrepareChunks, kbBuildPosting, kbRankFromPostings/.test(readFileSync("src/modules/00a-imports.js")));
+    ok("[契约·结构] R51 队列：B站缓存/并发收集/进度回调/跳过音频；启动续跑提醒；运行中任务互斥；分平台间隔+抖动",
+      /biliFavCachePath\(\) \{ return "\.vns\/bili-fav-cache\.json"; \}/.test(src)
+      && /async biliFavCollectFolders\(opts\) \{/.test(src)
+      && /await mapLimit\(folders, 2, async \(f\) => \{/.test(src)
+      && /it\.invalid \|\| it\.audio \|\| !it\.bvid/.test(src)
+      && /onProgress: \(t\) => \{ if \(!this\._closed\) this\.setStatus\(String\(t \|\| ""\)\); \}/.test(queueModalR51)
+      && /async maybePromptResumeQueue\(\) \{/.test(src)
+      && /统一队列还有 \$\{pending\.length\} 条未完成：点这里打开继续/.test(src)
+      && /if \(this\._job && this\._job\.running\) \{/.test(src)
+      && /已有任务在跑/.test(src)
+      && /queueJitterDelay\(baseDelay, Math\.random\(\)\)/.test(src)
+      && /queueBiliDelaySec: 3/.test(constsR51)
+      && /"批量队列：B站每条间隔（秒）"/.test(syncR51)
+      && /maybePromptResumeQueue\(\)\.catch/.test(src));
+    ok("[契约·结构] R51 设置输入防抖（350ms + 失焦/离开刷盘；watchFolder 600ms 后才重启监听）；固定 5 项移出 DEFAULT_SETTINGS",
+      /scheduleSave\(\) \{/.test(syncR51) && /flushPendingSave\(\) \{/.test(syncR51)
+      && /this\._textSaveTimer = setTimeout\(\(\) => \{/.test(syncR51)
+      && /hide\(\) \{\s*\n\s*this\.flushPendingSave\(\);/.test(syncR51)
+      && /s\.watchFolder = v\.trim\(\);\s*\n\s*this\.scheduleSave\(\);/.test(syncR51)
+      && /this\._watchFolderTimer = setTimeout\(\(\) => \{/.test(syncR51)
+      && /s\[key\] = v\.trim\(\); this\.scheduleSave\(\);/.test(syncR51)
+      && !/autoSummarize: true/.test(constsR51) && !/deepNotes: true/.test(constsR51) && !/autoTags: true/.test(constsR51)
+      && !/asrProofread: true/.test(constsR51) && !/noteMode: "auto"/.test(constsR51));
+    ok("[契约·结构] R51 目录监听：落盘稳定检测 / 2GB 上限 / 失败退避重试 / 状态最多 2000 条 / 递归子目录 / 自定义扩展名",
+      (src.match(/async watchScanOnce\(opts\) \{/g) || []).length === 1
+      && /minAgeMs: opts\.minAgeMs == null \? 4000 : Number\(opts\.minAgeMs\) \|\| 0/.test(src)
+      && /2 \* 1024 \* 1024 \* 1024/.test(src) && /文件超过 \$\{Math\.round\(maxBytes \/ 1048576\)\} MB 上限/.test(src)
+      && /watchRetryPlan\(fails, now\)/.test(src)
+      && /watchPruneState\(st\.files, 2000\)/.test(src)
+      && /const addEntries = \(folder, depth\) => \{/.test(src)
+      && /if \(recursive && depth < 3\) addEntries\(abs, depth \+ 1\)/.test(src)
+      && /const extsRaw = String\(\(this\.settings && this\.settings\.watchExts\) \|\| ""\)/.test(src)
+      && /watchRecursive: false/.test(constsR51) && /watchExts: "",/.test(constsR51)
+      && /"目录监听：递归子目录（最多 3 层）"/.test(syncR51) && /"目录监听：扩展名（逗号分隔/.test(syncR51));
+    ok("[契约·结构] R51 概念词条增量缓存 + 旧词条归档列表 + 解析放宽；知识库弹窗记忆查询 / 加载更多 / 问答不再重复同步 / 向量进度",
+      (src.match(/async buildConceptNotes\(opts\) \{/g) || []).length === 1
+      && /conceptStatePath\(\) \{ return "\.vns\/concept-scan\.json"; \}/.test(src)
+      && /async loadConceptState\(\) \{/.test(src) && /async saveConceptState\(state\) \{/.test(src)
+      && /let rec = cacheFiles\[f\.path\];/.test(src) && /rec = \{ sig, concepts: extractConcepts\(text\) \};/.test(src)
+      && /state\.archived = nextArchived;/.test(src)
+      && /conceptIndexMarkdown\(indexRows, \{ notes: notesWithConcepts, archived \}\)/.test(src)
+      && /const archived = \(Array\.isArray\(opts && opts\.archived\)/.test(readFileSync("src/lib/concepts.js"))
+      && /function parseConceptLine\(line\) \{/.test(readFileSync("src/lib/concepts.js"))
+      && /async runSearch\(more\) \{/.test(kbModalR51) && /显示更多（\+12）/.test(kbModalR51)
+      && /this\.plugin\._kbLastQuery = q;/.test(kbModalR51)
+      && /this\.plugin\.kbAsk\(q, \{ onStatus: \(t\) => this\.setStatus\(t\), noSync: true \}\)/.test(kbModalR51)
+      && /this\.plugin\._kbVecProgress = \(p\) =>/.test(kbModalR51)
+      && /if \(this\.results\.length >= \(this\.limit \|\| 12\)\)/.test(kbModalR51));
+    ok("[契约·结构] R51 已删除未使用的遗留方法（modelStatusText / tagFavPoints / loginDouyinFromGallery / hlsProxyUrl / coverFor）",
+      (src.match(/  modelStatusText\(/g) || []).length === 0
+      && (src.match(/  tagFavPoints\(/g) || []).length === 0
+      && (src.match(/  loginDouyinFromGallery\(/g) || []).length === 0
+      && (src.match(/  async hlsProxyUrl\(/g) || []).length === 0
+      && (readFileSync("src/modules/50-gallery.js").match(/  coverFor\(/g) || []).length === 0
+      && !/modelStatusText|tagFavPoints|loginDouyinFromGallery|hlsProxyUrl|coverFor/.test(src));
   }
   /* ---------------- 断言分类守卫 ---------------- */
   {
