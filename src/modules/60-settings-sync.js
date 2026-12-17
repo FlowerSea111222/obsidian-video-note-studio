@@ -496,10 +496,7 @@ display() {
             await this.plugin.saveSettings();
           });
       });
-    modelSetting("note", "深度笔记模型", "noteModel", "");
-    sub("note", "模型备选", "", { fold: true });
-    modelSetting("note", "备用模型", "fallbackModel", "");
-    modelSetting("note", "省钱模型（分段提炼用）", "cheapModel", "留空＝与深度笔记相同");
+    // 模型选择项统一在「模型 API」分区（深度笔记 / 备用 / 省钱 / 校对 / 向量 / Whisper）
     sub("note", "其他选项", "", { fold: true });
     toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
     toggle("note", "字幕生成", "subtitleEnabled", "");
@@ -537,17 +534,6 @@ display() {
     text("note", "知识库：只包含这些目录（逗号/换行分隔，留空=全部）", "kbFolders", "按目录前缀过滤（如 ai, 长视频）；普通笔记要进索引仍需打开「包含全部笔记」", "留空=不限制");
     text("note", "知识库：排除这些目录（逗号/换行分隔）", "kbExcludeFolders", "这些目录里的笔记不进索引（优先于包含）；如 公务员考试", "例如 公务员考试");
     toggle("note", "知识库：语义检索（向量）", "kbSemantic", "需要模型接口支持 /embeddings；不支持或失败时自动退回关键词检索，状态行会写明原因（冷却按 30s 起指数退避）");
-    text("note", "知识库：向量模型（可选）", "kbEmbedModel", "留空用当前笔记模型（magpie 路由下用 magpie 模型）；例如 text-embedding-3-small", "留空＝当前笔记模型");
-    new Setting(sec("note")).setName("测试向量接口")
-      .setDesc("用当前向量模型请求一次 /embeddings，看返回维度或具体报错（不落盘）")
-      .addButton((b) => b.setButtonText("测试").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const v = await this.plugin.kbEmbedTexts(["测试"]);
-          vnsNotice(v && v[0] ? `向量接口可用：返回 ${v[0].length} 维` : "向量接口返回空结果", 8000);
-        } catch (e) { vnsNotice("向量接口不可用：" + ((e && e.message) || e), 14000); }
-        finally { b.setDisabled(false); }
-      }));
     new Setting(sec("note")).setName("批量队列：每条间隔（秒）")
       .setDesc("跨收藏夹统一队列两条之间等多久，默认 2 秒（0–60）；太快容易触发平台风控")
       .addText((t) => t.setPlaceholder("2").setValue(String(s.queueDelaySec == null ? 2 : s.queueDelaySec))
@@ -994,11 +980,8 @@ display() {
           .addText((t) => t.setPlaceholder("python").setValue(s.pythonPath || "")
             .onChange(async (v) => { s.pythonPath = v.trim(); await this.plugin.saveSettings(); }));
       },
-      // Whisper 模型行：模型选择 + 存放目录
+      // 模型存放目录（Whisper 模型选择已移到「模型 API」分区）
       model: (fold) => {
-        new Setting(fold).setName("Whisper 模型")
-          .setDesc("越大越准也越慢；有 GPU 再上 large-v3")
-          .addDropdown((d) => { for (const [v, l] of WHISPER_MODELS) d.addOption(v, l); d.setValue(String(s.asrModel || "small")); d.onChange(async (v) => { s.asrModel = v; await this.plugin.saveSettings(); }); });
         new Setting(fold).setName("模型存放目录")
           .setDesc("留空＝~/.vns/models")
           .addText((t) => t.setPlaceholder("").setValue(s.modelDir || "")
@@ -1036,7 +1019,6 @@ display() {
       "默认只校对拿不准的段，省 token");
     toggle("asr", "常驻转录进程（第二次起更快）", "asrWorker",
       "下次少等 10–35 秒；占 2–3 GB 显存，空闲 10 分钟退出");
-    modelSetting("asr", "校对用的模型", "asrProofreadModel", "");
     text("asr", "自动转录时长上限（分钟）", "favAsrMaxMin",
       "", "30");
     sub("asr", "画面文字（本地 OCR）", "");
@@ -1131,6 +1113,27 @@ display() {
       modelSetting("api", "对话模型", "llmModel", "");
     }
     // 「视觉模型」设置行已删除（1.8.16）：视频读画面、图片 / PDF OCR 都只走本地 OCR，不再有按图计费的路径
+
+    // 各功能使用的模型（原来散在笔记 / 转录分区，统一收到模型 API）
+    sub("api", "各功能使用的模型", "", { fold: true });
+    modelSetting("api", "深度笔记模型", "noteModel", "");
+    modelSetting("api", "备用模型", "fallbackModel", "");
+    modelSetting("api", "省钱模型（分段提炼用）", "cheapModel", "留空＝与深度笔记相同");
+    modelSetting("api", "校对用的模型", "asrProofreadModel", "");
+    text("api", "知识库：向量模型（可选）", "kbEmbedModel", "留空用当前笔记模型（magpie 路由下用 magpie 模型）；例如 text-embedding-3-small", "留空＝当前笔记模型");
+    new Setting(sec("api")).setName("测试向量接口")
+      .setDesc("用当前向量模型请求一次 /embeddings，看返回维度或具体报错（不落盘）")
+      .addButton((b) => b.setButtonText("测试").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const v = await this.plugin.kbEmbedTexts(["测试"]);
+          vnsNotice(v && v[0] ? `向量接口可用：返回 ${v[0].length} 维` : "向量接口返回空结果", 8000);
+        } catch (e) { vnsNotice("向量接口不可用：" + ((e && e.message) || e), 14000); }
+        finally { b.setDisabled(false); }
+      }));
+    new Setting(sec("api")).setName("Whisper 模型")
+      .setDesc("越大越准也越慢；有 GPU 再上 large-v3")
+      .addDropdown((d) => { for (const [v, l] of WHISPER_MODELS) d.addOption(v, l); d.setValue(String(s.asrModel || "small")); d.onChange(async (v) => { s.asrModel = v; await this.plugin.saveSettings(); }); });
 
     // 一个「测试连接」：按当前路由（magpie / 直连）发一条最短消息，不再分两条各测一遍
     new Setting(sec("api")).setName("测试连接").setDesc("")
