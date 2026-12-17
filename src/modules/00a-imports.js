@@ -53,7 +53,7 @@ const {
   KB_INDEX_V, KB_CHUNK_CHARS, KB_TRANSCRIPT_CHARS,
   kbPlatformLabel, kbShortPath, kbFormatStamp, kbTokens, kbChunkMarkdown,
   kbChunkTranscript, kbFindMarks, kbSnippet, kbFlattenIndex, kbIndexStats, kbRankChunks,
-  kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge,
+  kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge, kbPruneVectorItems,
 } = require("./lib/kb.js");
 // 概念词条 / 知识图谱（1.9.22）：从笔记「关键概念」抽词条并汇总，见 lib/concepts.js
 const { conceptNormKey, conceptSafeName, extractConcepts, conceptNoteMarkdown, conceptIndexMarkdown } = require("./lib/concepts.js");

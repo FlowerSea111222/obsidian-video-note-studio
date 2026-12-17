@@ -137,6 +137,9 @@ const PICK_PLAY_SRC = `((v)=>{const o=[];const p=(u)=>{if(typeof u==="string"&&u
 const HABIT_LABELS = {
   "open-player": "打开播放器",
   "open-workbench": "打开工作台",
+  "open-console": "打开任务控制台",
+  "check-deps": "检查依赖与环境",
+  "watch-reset": "清空目录监听记录",
   "queue-open": "批量队列",
   "watch-scan": "目录监听扫描",
   "watch-toggle": "目录监听开关",

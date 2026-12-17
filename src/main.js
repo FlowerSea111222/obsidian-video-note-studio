@@ -2805,6 +2805,7 @@ class VideoNoteStudio extends Plugin {
     cmd("queue-open", "常用 · 批量队列（跨收藏夹统一转录/生成）", () => this.openQueue());
     cmd("watch-scan", "高级 · 目录监听：立即扫描一次", () => this.watchScanAndNotify());
     cmd("watch-toggle", "高级 · 目录监听：开始 / 停止", () => this.toggleWatch());
+    cmd("watch-reset", "高级 · 目录监听：清空处理记录（重新尝试全部）", () => this.watchResetState());
     cmd("export-anki", "高级 · 把当前笔记的金句导出为 Anki CSV", () => this.exportQuotesToAnki());
     cmd("ask-video", "高级 · 就当前视频提问（基于逐字稿）", () => this.askAboutVideo());
     cmd("summarize-note", "高级 · 用模型总结当前笔记", () => this.summarizeCurrentNote());
@@ -2928,6 +2929,8 @@ class VideoNoteStudio extends Plugin {
     this._pdfViewerMod = null;
     try { if (this._watchTimer) clearInterval(this._watchTimer); } catch (e) { /* ignore */ }
     this._watchTimer = null;
+    try { if (this._watchInitTimer) clearTimeout(this._watchInitTimer); } catch (e) { /* ignore */ }
+    this._watchInitTimer = null;
     try { if (this._biliFavTimer) clearTimeout(this._biliFavTimer); } catch (e) { /* ignore */ }
     try { if (this._biliFavT) clearTimeout(this._biliFavT); } catch (e) { /* ignore */ }
   }
@@ -3914,7 +3917,7 @@ class VideoNoteStudio extends Plugin {
       "favswitch", "favopen", "favgen", "favfoldertest", "probe", "selftest", "fav", "diag", "favdiag", "secretset", "perfprobe", "ctlauto", "notectl", "ctlwatch", "ctlstat"]);
     const cmd = (params && params.cmd) || "";
     if (DEBUG_CMDS.has(cmd) && !this.settings.debugMode) {
-      vnsNotice("这是开发诊断命令，请先在「Video Note Studio → 高级」里打开「开发诊断模式」", 6000);
+      vnsNotice("这是开发诊断命令，请先在 设置 → 支持与反馈 → 开发者诊断 里打开「开发诊断模式」", 6000);
       return;
     }
     if (params && params.cmd === "upgrade") { const r = await this.upgradeDouyinNotes(); try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-upgrade.json"), JSON.stringify(r)); } catch (e) {} return; }
@@ -7810,13 +7813,14 @@ class VideoNoteStudio extends Plugin {
     if (!store || store.model !== cfg.model) store = { v: 1, model: cfg.model, updated: 0, items: {} };
     const items = store.items || (store.items = {});
     const media = (chunks || []).filter((c) => c && c.media !== false && c.text);
+    const pruned = kbPruneVectorItems(items, media.map((c) => c.id));
     const todo = [];
     for (const c of media) {
       const h = kbTextHash(c.text || "");
       const it = items[c.id];
       if (!it || it.h !== h || !it.d) todo.push({ c, h });
     }
-    if (todo.length) {
+    if (todo.length || pruned) {
       const BATCH = 16;
       for (let i = 0; i < todo.length; i += BATCH) {
         const batch = todo.slice(i, i + BATCH);
@@ -7852,7 +7856,7 @@ class VideoNoteStudio extends Plugin {
   /** 检索：先增量同步索引，再按 BM25 排序；开了语义检索就融合向量余弦分数 */
   async kbSearch(query, opts) {
     opts = opts || {};
-    const q = String(query || "").trim();
+    const q = String(query || "").trim().slice(0, 300);
     if (!q) return { query: "", results: [], stats: null, semantic: null };
     if (!opts.noSync) await this.kbSyncIndex({ force: !!opts.force });
     const index = (await this.kbLoadIndex()) || { v: KB_INDEX_V, built: 0, docs: {} };
@@ -8002,6 +8006,8 @@ class VideoNoteStudio extends Plugin {
       for (const t of todo) {
         if (opts.dryRun) { out.done += 0; out.pending = (out.pending || 0) + 1; continue; }
         const base = String(t.name).replace(/\.[^.]+$/, "");
+        const prevRec = files[t.path];
+        const isModified = !!(prevRec && prevRec.sig && prevRec.sig !== t.sig);
         files[t.path] = { sig: t.sig, state: "running", at: Date.now(), title: base };
         await this.saveWatchState(state);
         try {
@@ -8009,7 +8015,7 @@ class VideoNoteStudio extends Plugin {
           const transcript = await this.localTranscript(link, (ev) => { if (typeof opts.onProgress === "function") { try { opts.onProgress({ file: base, ev }); } catch (e) { /* ignore */ } } });
           if (!transcript || !transcript.length) throw new Error("本地转录没有结果（检查本地转录环境 / 文件里是否有人声）");
           const folderRaw = String((this.settings && this.settings.inboxFolder) || "Clippings").replace(/^\/+|\/+$/g, "");
-          const file = await this.importLink(t.path, { transcript, noteSource: "本地转录", titleOverride: base, folder: folderRaw || undefined, dedupe: true, onProgress: opts.onProgress });
+          const file = await this.importLink(t.path, { transcript, noteSource: "本地转录", titleOverride: base, folder: folderRaw || undefined, dedupe: true, force: isModified, onProgress: opts.onProgress });
           files[t.path] = { sig: t.sig, state: "done", at: Date.now(), title: base, path: file && file.path ? file.path : "" };
           out.done += 1;
         } catch (e) {
@@ -8036,6 +8042,16 @@ class VideoNoteStudio extends Plugin {
     return r;
   }
 
+  /** 清空目录监听记录：之前失败 / 跳过的文件下次扫描会全部重新尝试（可能在第一次就失败的坏文件上重复跑，谨慎用） */
+  async watchResetState() {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (await adapter.exists(this.watchStatePath())) await adapter.remove(this.watchStatePath());
+    } catch (e) { console.debug("[vns] 清空监听记录失败", e && e.message); }
+    vnsNotice("已清空目录监听记录：下次扫描会重新尝试所有媒体文件", 7000);
+    return true;
+  }
+
   toggleWatch() {
     if (!this.settings.watchFolder) { vnsNotice("先到 设置 → 笔记 → 知识库、批量队列与目录监听 填监听文件夹", 8000); return; }
     this.settings.watchEnabled = !this.settings.watchEnabled;
@@ -8048,12 +8064,14 @@ class VideoNoteStudio extends Plugin {
   restartWatch() {
     try { if (this._watchTimer) clearInterval(this._watchTimer); } catch (e) { /* ignore */ }
     this._watchTimer = null;
+    try { if (this._watchInitTimer) clearTimeout(this._watchInitTimer); } catch (e) { /* ignore */ }
+    this._watchInitTimer = null;
     if (!this.settings || !this.settings.watchEnabled) return;
     if (!String(this.settings.watchFolder || "").trim()) return;
     const tick = () => { this.watchScanOnce({}).catch(() => {}); };
     this._watchTimer = setInterval(tick, 15000);
     try { if (typeof this._watchTimer.unref === "function") this._watchTimer.unref(); } catch (e) { /* ignore */ }
-    setTimeout(tick, 1500);
+    this._watchInitTimer = setTimeout(tick, 1500);
   }
 
   /* ================= 跨收藏夹统一队列：限速 + 断点续跑（1.9.22） ================= */
@@ -10748,7 +10766,21 @@ class VideoNoteStudio extends Plugin {
       throw new Error("这个视频没有音轨、画面里也没有读到字幕：生成不了笔记。"
         + "想再试一次，用命令面板（Ctrl+P）的「读画面文字」");
     }
-    if (link.kind === "file") return this.importLink(url, Object.assign({}, base, { noteSource: "本地文件" }));
+    if (link.kind === "file") {
+      const absPath = nodePath && nodePath.isAbsolute(String(link.url || "")) ? String(link.url) : "";
+      const baseName = absPath ? nodePath.basename(absPath).replace(/\.[^.]+$/, "") : "";
+      const titleOverride = baseName || undefined;
+      // 播放器里加载着的文件已有音频上下文，沿用原来的转录分支；工作台 / 命令贴路径时没有播放器，这里直接本地转录
+      if (!(player && player.link && player.link.url === url)) {
+        if (!absPath) throw new Error("找不到这个本地文件：" + url);
+        report({ stage: "本地转录（Whisper）" });
+        const localLink = { kind: "file", id: absPath, url, title: titleOverride || absPath, localPath: absPath };
+        const tr = await this.localTranscript(localLink, report, { quiet: true }).catch(() => []);
+        if (!tr || !tr.length) throw new Error("本地文件没有转出内容：检查本地转录环境（设置 → 转录与环境）或文件是否有人声");
+        return this.importLink(url, Object.assign({}, base, { transcript: tr, noteSource: "本地转录", titleOverride }));
+      }
+      return this.importLink(url, Object.assign({}, base, { noteSource: "本地文件", titleOverride }));
+    }
 
     report({ stage: "找平台字幕" });
     const subs = await this.fetchTranscript(link).catch(() => []);
@@ -11463,7 +11495,7 @@ module.exports.__internals = {
   // 批量队列 / 目录监听 / 语义检索（1.9.22）
   VnsQueueModal, queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable,
   WATCH_MEDIA_RE, watchMediaName, watchFileSig, watchPickNew,
-  kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge,
+  kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge, kbPruneVectorItems,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

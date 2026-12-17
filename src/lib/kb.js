@@ -424,9 +424,20 @@ function kbHybridMerge(bm25, semantic, opts = {}) {
   return arr.slice(0, limit);
 }
 
+/** 清掉向量存储里已经没有对应片段的旧条目（只删 items 里的键，返回删掉的个数） */
+function kbPruneVectorItems(items, keepIds) {
+  const keep = new Set(Array.isArray(keepIds) ? keepIds : []);
+  let removed = 0;
+  for (const k of Object.keys(items || {})) {
+    if (!keep.has(k)) { delete items[k]; removed += 1; }
+  }
+  return removed;
+}
+
 module.exports = {
   KB_INDEX_V, KB_CHUNK_CHARS, KB_TRANSCRIPT_CHARS,
   kbPlatformLabel, kbShortPath, kbFormatStamp, kbTokens, kbChunkMarkdown, kbChunkTranscript,
   kbFindMarks, kbSnippet, kbFlattenIndex, kbIndexStats, kbRankChunks,
   kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge,
+  kbPruneVectorItems,
 };

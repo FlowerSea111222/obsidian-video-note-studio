@@ -2203,8 +2203,11 @@ select.vns-model-select option { text-align: center; }
 .vns-fav-hub-tip { margin-top: 10px; font-size: var(--vns-fs-smaller); color: var(--text-muted); text-align: center; }
 
 /* ==================== 21. 收藏界面：头部/功能条整合 ==================== */
-/* 图标按钮：外观交给原生 .clickable-icon（透明底 + 悬停高亮），这里只定尺寸 */
-.vns-fav-icon-btn {
+/* 图标按钮：外观交给原生 .clickable-icon（透明底 + 悬停高亮），这里只定尺寸。
+   选择器带元素名提级：压过 §9 `.vns-fav-tools button`（0,1,1）的 padding 0 10px /
+   1px 边框——那套是给带文字的按钮用的，30px 图标钮被它挤得只剩 10px 内容宽，
+   图标会被活活压扁（1.9.25 前问号只有 8.7px 宽就是这个原因） */
+button.vns-fav-icon-btn {
   width: 30px; height: 30px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border: 0;
@@ -2213,8 +2216,9 @@ select.vns-model-select option { text-align: center; }
   cursor: var(--cursor);
   transition: background-color var(--vns-speed) var(--vns-ease), color var(--vns-speed) var(--vns-ease);
 }
-.vns-fav-icon-btn:hover { color: var(--text-normal); box-shadow: none; }
-.vns-fav-icon-btn svg { width: 15px; height: 15px; }
+button.vns-fav-icon-btn:hover { color: var(--text-normal); box-shadow: none; }
+/* 16px = 原生 --icon-m：跟 vns-btn 的图标一个尺寸（1.9.25 前是 15px，看着比旁边图标小一号） */
+button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 .vns-fav-foot .vns-fav-hint { margin-left: auto; }
 
 /* ============================================================================
@@ -2931,8 +2935,8 @@ select.vns-model-select option { text-align: center; }
 .vns-help-foot { color: var(--text-faint); font-size: 0.8em; margin-top: 10px; }
 
 /* 图标按钮强调态（未登录时「登录抖音」） */
-.vns-fav-icon-btn.is-accent { color: var(--interactive-accent); }
-.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
+button.vns-fav-icon-btn.is-accent { color: var(--interactive-accent); }
+button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 
 /* 模板编辑 */
 .vns-tpl-modal { max-width: 680px; }

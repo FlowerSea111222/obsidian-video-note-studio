@@ -60,6 +60,7 @@ const VNS_MORE_GROUPS = [
     items: [
       { label: "目录监听：立即扫描一次", cmd: "watch-scan", hint: "扫监听文件夹里的新视频/音频，自动转录并生成笔记" },
       { label: "目录监听：开始 / 停止", cmd: "watch-toggle", hint: "开关每 15 秒一次的自动扫描（启动时按设置里的开关决定）" },
+      { label: "目录监听：清空处理记录", cmd: "watch-reset", hint: "清空 .vns/watch-state.json，下次扫描重新尝试所有文件（可能重跑失败项）" },
       { label: "知识库：重建索引", cmd: "kb-rebuild", hint: "批量改过笔记或逐字稿后强制重扫" },
       { label: "检查依赖与环境（缺什么点哪里）", cmd: "check-deps", primary: true, hint: "PDF 引擎 / 转录 / OCR / yt-dlp 一次看全" },
       { label: "失败清单（可重试）", cmd: "open-failures", primary: true },
