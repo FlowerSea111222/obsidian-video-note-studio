@@ -765,8 +765,7 @@ display() {
     };
 
     // ────────────────── 平台登录情况（B站 + 抖音合并成一个入口、一个展开区） ──────────────────
-    const platformH = platformEntry("平台登录情况",
-      `B站：${this.biliLoginSummary()} ｜ 抖音：${this.douyinLoginSummary()}`, "更多设置", "platform");
+    const platformH = platformEntry("平台登录情况", "", "更多设置", "platform");
     const bili = platformH.fold;
     new Setting(bili).setName("B站账号")
       .setDesc("")
