@@ -1352,3 +1352,13 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
 **测试/文档**：契约 350（新增 R48 适配 + R49 合并 2 条：R49 一条大接线断言带 .length === 绕开 smoke 纯源码计数阈值 160，另一条纯函数文件/导出）；行为 166（新增语义/全库/概念/队列纯函数+runner/监听扫描三组）。注意 smoke 的纯源码字符串断言上限 160 是棘轮：新增契约断言务必合并。
 
 **发版**：版本 1.9.22；发版走 `node tools/release-github.mjs`（临时 USERPROFILE 里的 auth.json 从 `~/.git-credentials` token 生成）；CI 门禁通过后自动建 tag/Release 并上传资产。
+
+## 50. 1.9.23：工作台界面重做（Obsidian 原生设置页观感，2026-12-17）
+
+- **范围**：只管左侧栏唯一入口「Video Note Studio 工作台」弹窗（`src/modules/82-workbench.js` + `src/styles.css` 工作台一节）；功能与入口集合不变。
+- **旧版问题**：每张卡片各自描边 + 图标套灰底方块 + 四宫格在 640px 里挤成两列糊住；输入框和按钮被占位符里的快捷键提示挤到截断；按钮被原生 `button` 规则拉高。
+- **新版结构**（`VnsWorkbenchModal.onOpen`）：副标题 → 贴链接卡片（`vns-wb-head` 图标 + 标题/提示，`vns-wb-row` 输入框 + `vns-wb-actions` 两个 `vnsButton`，`vns-wb-keys` 原生 `<kbd>` 提示）→ 功能列表（`vns-wb-list` 里 4 个 `<button class="vns-wb-entry">`，行间用 `--setting-items-divider-*` 细线，右侧 chevron）→ `vns-wb-foot` 四个 `is-ghost` 次要入口。
+- **样式**：卡片底色/圆角直接用 Obsidian 设置页变量 `--setting-items-background` / `--setting-items-radius` / `--setting-items-border-*`；按钮统一与减少动效两处白名单补进 `.vns-wb button.vns-btn` / `.vns-wb button.is-accent` / `.vns-wb *`；不写死任何颜色，`npm run lint:ui` 0 违规。
+- **交互细节**：打开即聚焦输入框；Enter 播放、Shift+Enter 生成笔记（中文输入法组字中不触发）；空输入点「生成笔记」只提示、点「播放」直接开播放器；窄窗（400px）下 `vns-wb-actions` 整体换行，输入框与按钮不会错位。
+- **测试**：`tests/behavior.cjs` 新增 1 条异步行为测试，用记账假容器跑 `VnsWorkbenchModal.onOpen`，验证 4 行入口 / 4 个次要入口的路由、Enter / Shift+Enter / 组字态 / 空输入；行为测试 166 → 167。真机 CDP 截图在暗/亮主题、400px 窄窗、Tab 焦点环、鼠标悬停下均验收通过（无横向溢出，按钮 30px 高、列表行 61px、输入框 30px）。
+- **发版**：`manifest.json` / `package.json` / `versions.json` 升到 1.9.23，README 与 CHANGELOG 记 1.9.23 条目，README 事实块重算。

@@ -2436,6 +2436,123 @@ itAsync("watchScanOnce：只挑新媒体文件（跳过小文件/非媒体/已�
   }
 });
 
+/* ---------------- 工作台（1.9.23）：面板结构与交互 ----------------
+ * 用一个会记账的假容器跑 VnsWorkbenchModal.onOpen，逐条验证「点了谁、叫了谁」，
+ * 不再靠「源码里有这行字符串」来守。 */
+function wbEl(tag) {
+  const el = {
+    tag, children: [], handlers: {}, attrs: {}, cls: "", text: "", value: "", onclick: null, focused: false,
+    focus() { el.focused = true; },
+    empty() { el.children.length = 0; },
+    setText(t) { el.text = String(t === undefined || t === null ? "" : t); return el; },
+    addClass(c) { el.cls = (el.cls + " " + c).trim(); return el; },
+    setAttr(k, v) { el.attrs[k] = v; return el; },
+    createEl(t, o) {
+      const c = wbEl(t);
+      if (o) { if (o.text) c.text = o.text; if (o.cls) c.cls = o.cls; if (o.attr) Object.assign(c.attrs, o.attr); }
+      el.children.push(c);
+      return c;
+    },
+    createDiv(o) { return el.createEl("div", o); },
+    createSpan(o) { return el.createEl("span", o); },
+    addEventListener(type, fn) { el.handlers[type] = fn; },
+    querySelector() { return null; },
+    click() { if (typeof el.onclick === "function") el.onclick(); },
+  };
+  return el;
+}
+function wbFind(el, pred, out = []) {
+  if (pred(el)) out.push(el);
+  for (const c of el.children) wbFind(c, pred, out);
+  return out;
+}
+const wbText = (el) => wbFind(el, (n) => n.tag === "span" && /vns-wb-entry-title/.test(n.cls)).map((n) => n.text).join("|");
+const wbLabels = (el, cls) => wbFind(el, (n) => n.tag === "span" && n.cls === "vns-btn-label").map((n) => n.text);
+
+itAsync("工作台：四行入口 / 四个次要入口各自调对应方法；Enter 播放、Shift+Enter 生成笔记；空输入不硬跑（1.9.23）", async () => {
+  const W = has("VnsWorkbenchModal");
+  const calls = [];
+  const plugin = {};
+  for (const n of ["openFavHub", "openKb", "openQueue", "buildConceptNotes", "openPlayer", "openConsole", "openFailures", "openHelp"]) {
+    plugin[n] = () => { calls.push(n); };
+  }
+  plugin.playVideoUrl = (url) => { calls.push("playVideoUrl:" + url); return Promise.resolve(); };
+  plugin.importLinkAuto = (raw) => { calls.push("importLinkAuto:" + raw); return Promise.resolve(); };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const open = async () => {
+    const modal = new W({}, plugin);
+    modal.contentEl = wbEl("div");
+    const st = { closed: false };
+    modal.close = () => { st.closed = true; };
+    modal.onOpen();
+    await tick();
+    return { modal, st, root: modal.contentEl };
+  };
+  const rows = (root) => wbFind(root, (n) => n.tag === "button" && /vns-wb-entry/.test(n.cls));
+  const foot = (root) => wbFind(root, (n) => n.tag === "button" && /is-ghost/.test(n.cls));
+  const buttons = (root) => wbFind(root, (n) => n.tag === "button" && /vns-btn/.test(n.cls) && !/vns-wb-entry/.test(n.cls));
+  const keydown = async (input, ev) => { input.handlers.keydown(ev); await tick(); await tick(); };
+
+  // 结构：1 个输入框、4 行入口、4 个次要入口、3 个 kbd；打开即聚焦输入框
+  let w = await open();
+  assert.strictEqual(wbFind(w.root, (n) => n.tag === "input").length, 1);
+  assert.strictEqual(rows(w.root).length, 4);
+  assert.strictEqual(foot(w.root).length, 4);
+  assert.strictEqual(wbFind(w.root, (n) => n.tag === "kbd").length, 3);
+  assert.strictEqual(w.modal.input.focused, true, "打开就要能直接粘贴");
+  assert.strictEqual(wbText(rows(w.root)[0]), "我的收藏");
+  eq(wbLabels(foot(w.root)[0]), ["播放器"]);
+  for (const r of rows(w.root)) assert.strictEqual(r.attrs.type, "button");
+
+  // 四行入口
+  const rowCalls = ["openFavHub", "openKb", "openQueue", "buildConceptNotes"];
+  for (let i = 0; i < 4; i += 1) {
+    w = await open(); calls.length = 0;
+    rows(w.root)[i].click();
+    eq(calls, [rowCalls[i]]);
+    assert.strictEqual(w.st.closed, true, "点了入口要关掉工作台");
+  }
+  // 四个次要入口
+  const footCalls = ["openPlayer", "openConsole", "openFailures", "openHelp"];
+  for (let i = 0; i < 4; i += 1) {
+    w = await open(); calls.length = 0;
+    foot(w.root)[i].click();
+    eq(calls, [footCalls[i]]);
+    assert.strictEqual(w.st.closed, true);
+  }
+
+  // Enter 播放（普通链接 / 本地文件 / 分享文案里抠链接）
+  for (const [raw, want] of [
+    ["https://www.bilibili.com/video/BV1xx411c7mD", "https://www.bilibili.com/video/BV1xx411c7mD"],
+    ["D:\\videos\\a.mp4", "D:\\videos\\a.mp4"],
+    ["看看这个 https://b23.tv/abc 很好看", "https://b23.tv/abc"],
+  ]) {
+    w = await open(); calls.length = 0;
+    w.modal.input.value = raw;
+    await keydown(w.modal.input, { key: "Enter", shiftKey: false, preventDefault() {} });
+    eq(calls, ["playVideoUrl:" + want]);
+    assert.strictEqual(w.st.closed, true);
+  }
+  // Shift+Enter 生成笔记（原始输入原样交给 importLinkAuto）
+  w = await open(); calls.length = 0;
+  w.modal.input.value = "  https://v.douyin.com/iYabc/  ";
+  await keydown(w.modal.input, { key: "Enter", shiftKey: true, preventDefault() {} });
+  eq(calls, ["importLinkAuto:https://v.douyin.com/iYabc/"]);
+  // 输入法组字中的 Enter 不触发
+  w = await open(); calls.length = 0;
+  w.modal.input.value = "https://v.douyin.com/iYabc/";
+  await keydown(w.modal.input, { key: "Enter", isComposing: true, preventDefault() {} });
+  eq(calls, []);
+  // 空输入：点「生成笔记」只提示不硬跑；点「播放」等于直接开播放器
+  w = await open(); calls.length = 0;
+  buttons(w.root)[1].click(); await tick();
+  eq(calls, []);
+  assert.strictEqual(w.st.closed, true);
+  w = await open(); calls.length = 0;
+  buttons(w.root)[0].click(); await tick();
+  eq(calls, ["openPlayer"]);
+});
+
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */
 (async () => {
   for (const job of asyncJobs) {
