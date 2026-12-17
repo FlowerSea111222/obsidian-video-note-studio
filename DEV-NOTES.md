@@ -1487,3 +1487,7 @@ const isShown = (r) => r.offsetParent && !r.closest("details:not([open])") && r.
   - 两个按钮 `buttonEl` 设 `title` / `aria-label`「左键改键；右键清除」，监听 `contextmenu` 时 preventDefault + stopPropagation 后调用原 clearKey / clearMouse（`Promise.resolve(onClear())` 等落盘）。
   - 测试桩 `addButton` 补了最小 `buttonEl`（setAttribute / addEventListener / fire），设置页行为测试改为断言每行仅 2 个按钮、tooltip 含右键清除、右键清键盘/清鼠标生效。
 - 第二批删掉的说明（用户截图框选）：自定义提示词模板折叠（留空或改坏就用内置模板）、测试本地转录（检查 Python 与转录依赖）、首次使用引导（重新查看安装引导）、自动转录时长上限（超时不自动转录；GPU 可放宽到 120）、清空使用习惯（清空后习惯统计重新积累）——均改 `setDesc("")` / `sub(..., "", ...)`，真实设置窗按 name 读 `.setting-item-description` 均为空、正文无旧文案。
+- **三目录合并（1.10.3，用户截图 OCR 目录 / 拆书目录 / 剪藏标签）**：旧的三行 `text("note", "OCR 目录", "ocrFolder")` / `拆书目录 (bookFolder)` / `剪藏标签 (clipperTags)` 换成一个 `OCR / 拆书 / 剪藏目录` 输入：
+  - 显示值：三项值相同（如当前配置都是 `Clippings`）就显示该值；旧配置不一致时退回显示 `ocrFolder`；`DEFAULT_SETTINGS` 的 `ocrFolder` / `bookFolder` / `clipperTags` 默认统一为 `Clippings`。
+  - 输入回调：`dir = v.trim() || "Clippings"`，同时写 `s.ocrFolder = s.bookFolder = s.clipperTags = dir` 并 `saveSettings()`；OCR 笔记、拆书章节与 Web Clipper 标签都用这个目录 / 值。
+  - 测试：`settings-behavior.cjs` 新增「OCR / 拆书 / 剪藏目录合并为一个输入」（22 通过），设置渲染、契约 357、冒烟 33、lint 0 通过；旧三行名称不出现在设置页。

@@ -333,6 +333,26 @@ itAsync("改 noteModel 文本会写进 settings", async () => {
   assert.ok(Object.values(settings).includes("gpt-4o") || saved >= 1, "新值要写进 settings 或触发保存");
 });
 
+itAsync("OCR / 拆书 / 剪藏目录合并为一个输入：改一次同步三项，旧的三个设置行不出现", async () => {
+  settings.ocrFolder = "Clippings"; settings.bookFolder = "Clippings"; settings.clipperTags = "Clippings";
+  const tab = freshTab();
+  tab.display();
+  const row = byName("OCR / 拆书 / 剪藏目录");
+  assert.ok(row, "要有合并后的目录行");
+  assert.strictEqual(row.texts.length, 1, "合并成一个输入框");
+  assert.ok(!byName("OCR 目录") && !byName("拆书目录") && !byName("剪藏标签"), "旧的三个设置行不再出现");
+  assert.strictEqual(row.texts[0].value, "Clippings");
+  saved = 0;
+  await row.texts[0].onChange("笔记/剪藏");
+  assert.strictEqual(settings.ocrFolder, "笔记/剪藏");
+  assert.strictEqual(settings.bookFolder, "笔记/剪藏");
+  assert.strictEqual(settings.clipperTags, "笔记/剪藏");
+  assert.ok(saved >= 1, "改目录要落盘");
+  await row.texts[0].onChange("   ");
+  assert.strictEqual(settings.ocrFolder, "Clippings", "清空回落到默认 Clippings");
+  delete settings.ocrFolder; delete settings.bookFolder; delete settings.clipperTags;
+});
+
 /* ---------------- 4. 密钥不回显 ---------------- */
 // API Key 行只在「直连模型服务」路由下才画（magpie 路由不需要 Key），所以这组用 magpieEnabled=false
 function freshDirectTab() {

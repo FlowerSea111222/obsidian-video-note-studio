@@ -53,7 +53,7 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 | B站扫码登录 | 播放器或设置里点「B站登录」，手机扫码；登录后可用账号画质 |
 | magpie 本地网关 | 设置里开「使用 magpie 路由」，走本机网关，无需 API Key |
 | 简繁统一 | 转录/摘要/翻译/拆书统一输出简体（Whisper 经 OpenCC） |
-| Web Clipper 兼容 | 沿用 `source/created/tags: clippings`，另有命令补全旧剪藏 |
+| Web Clipper 兼容 | 沿用 `source/created/tags: clippings`（标签跟随「OCR / 拆书 / 剪藏目录」一个设置，默认 `Clippings`；三项目录值同步），另有命令补全旧剪藏 |
 | 使用习惯 | 自动统计命令频次，一条命令导出成笔记 |
 | 分享短链解析 | `v.douyin.com`、`b23.tv` 自动展开；整段分享文案也能抠出链接 |
 

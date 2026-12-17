@@ -439,9 +439,25 @@ display() {
     mount = inboxFold;   // 后续目录项挂进折叠区
     text("note", "内容主目录", "contentRoot", "视频笔记与关联资源归档位置", "Clippings");
     text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
-    text("note", "OCR 目录", "ocrFolder", "", "Clippings/OCR");
-    text("note", "拆书目录", "bookFolder", "", "Books");
-    text("note", "剪藏标签", "clipperTags", "", "clippings");
+    // OCR / 拆书 / 剪藏以前是三个独立设置（ocrFolder / bookFolder / clipperTags），界面上三行都写 Clippings；
+    // 合并成一行：改这里把三个值一起同步成同一个目录，旧配置三个值不一样时先显示 OCR 目录的值，改了才统一
+    {
+      const sharedOut = (() => {
+        const a = String(s.ocrFolder == null ? "Clippings" : s.ocrFolder);
+        const b = String(s.bookFolder == null ? "Clippings" : s.bookFolder);
+        const c = String(s.clipperTags == null ? "Clippings" : s.clipperTags);
+        return a === b && b === c ? a : (a || "Clippings");
+      })();
+      new Setting(sec("note")).setName("OCR / 拆书 / 剪藏目录").setDesc("")
+        .addText((t) => t.setPlaceholder("Clippings").setValue(sharedOut)
+          .onChange(async (v) => {
+            const dir = String(v || "").trim() || "Clippings";
+            s.ocrFolder = dir;
+            s.bookFolder = dir;
+            s.clipperTags = dir;
+            await this.plugin.saveSettings();
+          }));
+    }
     // 收藏夹笔记的去向（原来散在「收藏夹」分区与「B站与抖音」窗口里）：也是笔记存哪儿，统一收到这里。
     // 这几条不用 text()：各自的清空兜底与缓存索引重读要原样保留
     new Setting(sec("note")).setName("收藏笔记目录")

@@ -85,10 +85,10 @@ const DEFAULT_SETTINGS = {
   translateTo: "zh",
   autoCanvas: false,
   canvasFolder: "Canvas",
-  ocrFolder: "Clippings/OCR",
-  bookFolder: "Books",
+  ocrFolder: "Clippings",   // OCR / 拆书 / 剪藏目录合并为一个设置（三个 key 同步）
+  bookFolder: "Clippings",
   clipperCompat: true,
-  clipperTags: "clippings",
+  clipperTags: "Clippings",
   habitNote: "_meta/使用习惯.md",
   habitEnabled: true,
   habits: { counters: {}, events: [] },
