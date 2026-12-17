@@ -1313,6 +1313,8 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   inst.loadData = async () => ({
     biliNative: false, favAttachFolder: "抖音收藏/附件", biliNativeQn: 80,
     favFolder: "抖音收藏", pdfEmbedded: false, llmApiKey: "sk-plain",
+    clipperCompat: false, favCoverCache: false, favPrefetch: false, favGuessFolder: false, localOcr: false,
+    linkAutoFill: true,
   });
   inst.saveSettings = async () => { saved += 1; };
   inst.app = { vault: { adapter: {} }, workspace: {} };
@@ -1328,6 +1330,12 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   eq(inst.settings.deepNotes, true);
   eq(inst.settings.autoTags, true);
   eq(inst.settings.asrProofread, true);
+  eq(inst.settings.clipperCompat, true, "1.10.3：Web Clipper 兼容固定开启");
+  eq(inst.settings.favCoverCache, true, "1.10.3：收藏夹封面缓存固定开启");
+  eq(inst.settings.favPrefetch, true, "1.10.3：收藏夹后台预取固定开启");
+  eq(inst.settings.favGuessFolder, true, "1.10.3：选片反查收藏夹固定开启");
+  eq(inst.settings.localOcr, true, "1.10.3：本地 OCR 固定开启");
+  eq("linkAutoFill" in inst.settings, false, "已删除的链接即笔记残留键要清掉");
   assert.ok(saved >= 1, "迁移后应该落盘");
 });
 

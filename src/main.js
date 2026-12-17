@@ -3268,6 +3268,8 @@ class VideoNoteStudio extends Plugin {
     // 1.2.3：这五个开关从设置页撤下、行为固定为「开」（老配置里存过 false 的一并纠正）
     for (const k of ["autoSummarize", "deepNotes", "autoTags", "asrProofread"]) this.settings[k] = true;
     this.settings.noteMode = "auto";
+    // 1.10.3：以下四项固定开启（设置页不再提供开关），老配置里存过的 false 一并纠正
+    for (const k of ["clipperCompat", "favCoverCache", "favPrefetch", "favGuessFolder", "localOcr"]) this.settings[k] = true;
     this._coverIndex = null;
     this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();

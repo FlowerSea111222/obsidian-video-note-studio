@@ -507,7 +507,6 @@ display() {
     modelSetting("note", "省钱模型（分段提炼用）", "cheapModel", "留空＝与深度笔记相同");
     sub("note", "其他选项", "", { fold: true });
     toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
-    toggle("note", "兼容 Web Clipper 剪藏", "clipperCompat", "");
 
     let translateRow = null;
     const syncTranslate = () => { if (translateRow) hideWhen(translateRow, () => !!s.autoTranslate); };
@@ -899,16 +898,7 @@ display() {
     new Setting(dy).setName("立即同步")
       .setDesc("按当前设置拉一次收藏")
       .addButton((b) => b.setButtonText("同步收藏").setCta().onClick(() => this.plugin.openFavSync()));
-    // 收藏夹加速是收藏墙/收藏夹（抖音）的加速项，随收藏同步设置放在一起
-    // 合并开关：一个开关同时控制「封面缓存」与「后台预取」
-    new Setting(dy).setName("收藏夹加速（缓存 + 预取）")
-      .setDesc("封面缓存到本地，打开秒出；后台预取最近用过的收藏夹第 1 页")
-      .addToggle((t) => t.setValue(s.favCoverCache !== false && s.favPrefetch !== false)
-        .onChange(async (v) => {
-          s.favCoverCache = v;
-          s.favPrefetch = v;
-          await this.plugin.saveSettings();
-        }));
+    // 收藏夹加速（封面缓存 + 后台预取）固定开启，不再提供开关；预取个数仍可调
     new Setting(dy).setName("后台预取收藏夹个数")
       .setDesc("打开收藏窗口后预取最近用过的几个收藏夹的第 1 页（1–12，默认 6）")
       .addText((t) => t.setPlaceholder("6").setValue(String(s.favPrefetchMax == null ? 6 : s.favPrefetchMax))
@@ -917,12 +907,6 @@ display() {
           s.favPrefetchMax = Number.isFinite(n) ? Math.max(1, Math.min(12, n)) : 6;
           await this.plugin.saveSettings();
         }));
-    new Setting(dy).setName("选片时反查所属收藏夹")
-      .setDesc("「全部收藏」里选中的视频，尽量找回它属于哪个收藏夹（关闭可少发几次请求）")
-      .addToggle((t) => t.setValue(s.favGuessFolder !== false).onChange(async (v) => {
-        s.favGuessFolder = v;
-        await this.plugin.saveSettings();
-      }));
     openIfRemembered(biliH, "bili");
     openIfRemembered(dyH, "douyin");
     // 外部跳转（体检「B站登录」、B站收藏夹窗口的登录按钮）进来时把 B站条目展开
@@ -1061,8 +1045,6 @@ display() {
     text("asr", "自动转录时长上限（分钟）", "favAsrMaxMin",
       "", "30");
     sub("asr", "画面文字（本地 OCR）", "");
-    toggle("asr", "用本地 OCR 读画面文字", "localOcr",
-      "字幕转写 + 读画面笔记都走它，0 token；关掉则这两条路都不通");
     text("asr", "读画面最多几帧", "visualOcrFrames", "按画面变化抽帧，6–60；越多覆盖越全、越慢", "24");
     new Setting(sec("asr")).setName("字幕转写抽帧间隔（秒）")
       .setDesc("画面里烧着字幕时每多少秒抽一帧（0.6–4，默认 1.2）；越小覆盖越全、越慢")

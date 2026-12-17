@@ -712,9 +712,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     /row\.id === "localocr" && \(!row\.ok \|\| failed\)/.test(srcAll)
     && /await plugin\.installOcrDeps\(\)/.test(srcAll)
     && /plugin\._localOcrOk = undefined/.test(srcAll));
-    ok("R45 画面文字分组的开关与帧数仍在原处",
-    /toggle\("asr", "用本地 OCR 读画面文字", "localOcr"/.test(srcAll)
-    && /text\("asr", "读画面最多几帧", "visualOcrFrames"/.test(srcAll));
+    ok("R45 画面文字分组：本地 OCR 固定开启（开关已去掉），帧数设置仍在原处",
+      !/toggle\("asr", "用本地 OCR 读画面文字", "localOcr"/.test(srcAll)
+      && /for \(const k of \["clipperCompat", "favCoverCache", "favPrefetch", "favGuessFolder", "localOcr"\]\) this\.settings\[k\] = true;/.test(srcAll)
+      && /text\("asr", "读画面最多几帧", "visualOcrFrames"/.test(srcAll));
   
   /* ---------------- R45 体验三件套 + 批量 OCR（1.9.1） ---------------- */
   // noticeHead 的「长提示只留第一句」已由 tests/behavior.cjs 真调用覆盖，这里只守「全部通知走 vnsNotice」
@@ -1188,9 +1189,9 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     ok("[契约·结构] N15b 判「画面里有没有字幕」也只认本地 OCR",
       /const rows = await this\.ocrSubtitleFrames\(src, total, \{ maxFrames: 3, /.test(srcAll)
       && !/if \(!this\.visualModelName\(\)\) return false;/.test(srcAll));
-    ok("[契约·结构] N15c 设置页有本地 OCR 开关与安装按钮",
+    ok("[契约·结构] N15c 本地 OCR 固定开启（不再有设置开关）+ 安装按钮仍在",
       /localOcr: true/.test(srcAll)
-      && /"用本地 OCR 读画面文字", "localOcr"/.test(srcAll)
+      && !/"用本地 OCR 读画面文字", "localOcr"/.test(srcAll)
       && /async installOcrDeps\(\)/.test(srcAll)
       && /\["rapidocr", "rapidocr-onnxruntime"\]/.test(srcAll));
     ok("[契约·结构] N15d 抽帧支持 pathsOnly（OCR 用，不转 base64、临时目录留给调用方删）",
@@ -1663,10 +1664,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /sub\("help", "开发者诊断"/.test(syncR50)
       && /请先在 设置 → 支持与反馈 → 开发者诊断 里打开「开发诊断模式」/.test(src)
       && !/Video Note Studio → 高级」里打开「开发诊断模式」/.test(src));
-    ok("[契约·结构] R50 之前只存在于代码的设置项补上界面：字幕转写抽帧间隔 / 预取收藏夹个数 / 选片反查收藏夹 / 队列间隔数值夹取",
+    ok("[契约·结构] R50 之前只存在于代码的设置项补上界面：字幕转写抽帧间隔 / 预取收藏夹个数 / 队列间隔数值夹取（选片反查收藏夹改为固定开启无开关）",
       /"字幕转写抽帧间隔（秒）"/.test(syncR50) && /visualSubtitleStep = Number\.isFinite/.test(syncR50)
       && /"后台预取收藏夹个数"/.test(syncR50) && /favPrefetchMax = Number\.isFinite/.test(syncR50)
-      && /"选片时反查所属收藏夹"/.test(syncR50) && /s\.favGuessFolder = v/.test(syncR50)
+      && !/"选片时反查所属收藏夹"/.test(syncR50) && !/s\.favGuessFolder = v/.test(syncR50)
       && /queueDelaySec = Number\.isFinite\(n\) \? Math\.max\(0, Math\.min\(60, Math\.round\(n\)\)\) : 2/.test(syncR50));
     ok("[契约·结构] R50 向量缓存清理旧条目 + 查询长度上限 300；监听目录支持清空记录与改动文件 force 重生成；缺的习惯标签补齐",
       /kbPruneVectorItems\(items, media\.map\(\(c\) => c\.id\)\)/.test(src)
@@ -1754,6 +1755,20 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && (src.match(/  async hlsProxyUrl\(/g) || []).length === 0
       && (readFileSync("src/modules/50-gallery.js").match(/  coverFor\(/g) || []).length === 0
       && !/modelStatusText|tagFavPoints|loginDouyinFromGallery|hlsProxyUrl|coverFor/.test(src));
+  }
+  /* ---------------- R52 1.10.3：四个固定开启选项（无设置开关，旧 false 纠正） ---------------- */
+  {
+    ok("[契约·结构] R52 兼容 Web Clipper / 收藏夹加速（缓存+预取）/ 选片反查收藏夹 / 本地 OCR：固定开启、设置页无开关、旧配置 false 在 loadSettings 被纠正",
+      (src.match(/for \(const k of \["clipperCompat", "favCoverCache", "favPrefetch", "favGuessFolder", "localOcr"\]\) this\.settings\[k\] = true;/g) || []).length === 1
+      && !/toggle\("note", "兼容 Web Clipper 剪藏"/.test(srcAll)
+      && !/setName\("收藏夹加速（缓存 \+ 预取）"\)/.test(srcAll)
+      && !/setName\("选片时反查所属收藏夹"\)/.test(srcAll)
+      && !/toggle\("asr", "用本地 OCR 读画面文字"/.test(srcAll)
+      && /if \(this\.settings\.clipperCompat\) tags\.push\(this\.settings\.clipperTags/.test(src)
+      && /if \(this\.settings\.favPrefetch === false\) return/.test(src)
+      && /if \(this\.settings\.favCoverCache === false\) return/.test(src)
+      && /if \(this\.settings\.favGuessFolder === false\) return/.test(src)
+      && /if \(this\.settings\.localOcr === false\) return "";/.test(srcAll));
   }
   /* ---------------- 断言分类守卫 ---------------- */
   {

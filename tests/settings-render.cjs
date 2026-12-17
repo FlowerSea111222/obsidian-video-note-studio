@@ -234,7 +234,7 @@ for (const magpie of [true, false]) {
     const foldBtn = (entry) => entry && entry.controlEl.children.find((n) => String(n.cls || "").split(/\s+/).includes("vns-platform-fold-btn"));
     const biliFold = folds[0] || null, dyFold = folds[1] || null;
     const biliRows = ["B站账号", "B站播放", "B站使用原生播放器", "B站收藏夹"];
-    const dyRows = ["抖音 Cookie", "同步模式", "轻量模式也转录（生成时间戳）", "每次同步条数", "翻页间隔（秒）", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "收藏夹加速（缓存 + 预取）"];
+    const dyRows = ["抖音 Cookie", "同步模式", "轻量模式也转录（生成时间戳）", "每次同步条数", "翻页间隔（秒）", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "后台预取收藏夹个数"];
     const foldChecks = [
       ["平台展开区恰好两个", folds.length === 2],
       ["B站展开区与「B站登录情况」条目同属一张大卡", sameGroup(biliFold, biliEntry)],
