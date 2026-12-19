@@ -199,12 +199,14 @@ class DouyinFavGalleryModal extends Modal {
       this.loadPage({ force: true });
     };
 
-    const logged = this.plugin.hasDouyinLogin();
-    const connectBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": logged ? "重新登录抖音" : "登录抖音" } });
-    setIcon(connectBtn, "log-in");
-    connectBtn.title = logged ? "抖音已登录 · 点这里重新登录" : "点这里扫码登录抖音（一次就行）";
-    if (!logged) connectBtn.createSpan({ text: "登录抖音" });
-    connectBtn.onclick = () => this.loginFromGallery();
+    this.connectBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "登录抖音" } });
+    this._paintConnectBtn();
+    this.connectBtn.onclick = () => this.loginFromGallery();
+    // 启动后补同步一次分区里的抖音登录会话（老版本漏抓 HttpOnly Cookie 的用户也能恢复登录态）
+    try {
+      const sync = this.plugin.syncDouyinCookiesFromSession;
+      if (typeof sync === "function") Promise.resolve(sync.call(this.plugin)).then(() => { try { this._paintConnectBtn(); } catch (e) { /* ignore */ } }).catch(() => {});
+    } catch (e) { /* ignore */ }
 
     this.gridEl = c.createDiv({ cls: "vns-fav-grid" });
 
@@ -225,16 +227,29 @@ class DouyinFavGalleryModal extends Modal {
   }
 
   /** 收藏页的「登录抖音」：拉起 cookie 探测，成功后自动重连并刷新列表 */
+  _paintConnectBtn() {
+    const btn = this.connectBtn;
+    if (!btn) return;
+    const logged = !!this.plugin.hasDouyinLogin();
+    try { if (typeof btn.empty === "function") btn.empty(); } catch (e) { /* ignore */ }
+    try { setIcon(btn, "log-in"); } catch (e) { /* ignore */ }
+    btn.setAttribute("aria-label", logged ? "重新登录抖音" : "登录抖音");
+    btn.title = logged ? "抖音已登录 · 点这里重新登录" : "点这里扫码登录抖音（一次就行）";
+    if (!logged) { try { btn.createSpan({ text: "登录抖音" }); } catch (e) { /* ignore */ } }
+  }
+
   async loginFromGallery() {
     this.setStatus("正在打开抖音登录窗口…扫码后会自动继续");
     try {
       const r = await this.plugin.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main");
       if (r && r.ok) {
         this.setStatus("登录成功，正在重新载入收藏…");
+        this._paintConnectBtn();
         // probeDouyinCookies 已在登录成功时刷新常驻收藏 webview；这里重新等它加载完再读收藏
         this.plugin._favSignerOk = false;
         await this.connect();
       } else {
+        this._paintConnectBtn();
         this.setStatus("还没登录成功：在登录窗口里完成抖音登录后再试");
       }
     } catch (e) {

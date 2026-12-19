@@ -464,6 +464,12 @@ class DouyinCaptureModal extends Modal {
     const started = Date.now();
     const poll = async () => {
       if (this.done || !this.wv) return;
+      // 这个窗口里也可能为了抓播放地址而现场登录：检测到登录就立刻保存并刷新收藏页
+      if (!this._loginSaved && this.plugin && typeof this.plugin.syncDouyinLoginFromView === "function") {
+        try {
+          if (await this.plugin.syncDouyinLoginFromView(wv)) this._loginSaved = true;
+        } catch (e) { /* ignore */ }
+      }
       try {
         await wv.executeJavaScript("(() => { const v = document.querySelector('video'); if (v && v.paused) { v.muted = true; const p = v.play(); if (p && p.catch) p.catch(() => {}); } return 1; })()", true);
       } catch (e) { /* ignore */ }
@@ -581,6 +587,10 @@ class DouyinCaptureModal extends Modal {
   onClose() {
     if (this.timer) clearTimeout(this.timer);
     if (this.hardTimer) clearTimeout(this.hardTimer);
+    // 用户手动关窗时可能已经扫完码（登录 Cookie 刚写入）：关窗前再补抓一次，避免「登录了却没检测到」
+    if (!this.done && this.wv && this.plugin && typeof this.plugin.syncDouyinLoginFromView === "function") {
+      try { this.plugin.syncDouyinLoginFromView(this.wv).catch(() => {}); } catch (e) { /* ignore */ }
+    }
     if (this.wv) { try { this.wv.remove(); } catch (e) { /* ignore */ } this.wv = null; }
     this.contentEl.empty();
     if (!this.done) {

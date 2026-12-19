@@ -6133,6 +6133,8 @@ class VideoNoteStudio extends Plugin {
   warmFavWebviews() {
     if (this._favWarm) return;
     this._favWarm = true;
+    // 启动后再补一次：有些环境启动瞬间分区会话还没就绪，这里兜底把抖音 Cookie 同步进设置
+    this.syncDouyinCookiesFromSession().catch(() => {});
     this.loadFavCache().then((c) => { if (c && c.at) this._favCache = c; }).catch(() => {});
     const { wv, fwv } = this.getFavWebviews();
     this.waitFavSigner(wv, 60000).then((ok) => { this._favSignerOk = ok; }).catch(() => {});
@@ -9648,13 +9650,23 @@ class VideoNoteStudio extends Plugin {
         const electron = require("electron");
         const remote = electron && electron.remote;
         const partition = (wv && typeof wv.getAttribute === "function" && wv.getAttribute("partition")) || DOUYIN_PARTITION;
-        const session = remote && remote.session && typeof remote.session.fromPartition === "function"
-          ? remote.session.fromPartition(partition)
+        const sessionApi = remote && remote.session ? remote.session : (electron && electron.session);
+        const session = sessionApi && typeof sessionApi.fromPartition === "function"
+          ? sessionApi.fromPartition(partition)
           : null;
         if (session && session.cookies) list = keep(await session.cookies.get({}));
       } catch (e) {
         console.debug("[vns] 读取抖音会话 Cookie 失败", e.message);
       }
+    }
+    if (!list.length && wv && typeof wv.getWebContentsId === "function") {
+      try {
+        const remote = require("electron").remote;
+        const wc = remote && remote.webContents && typeof remote.webContents.fromId === "function"
+          ? remote.webContents.fromId(wv.getWebContentsId())
+          : null;
+        if (wc && wc.session && wc.session.cookies) list = keep(await wc.session.cookies.get({}));
+      } catch (e) { /* ignore */ }
     }
     if (!list.length && wv && typeof wv.executeJavaScript === "function") {
       try {
@@ -9681,7 +9693,7 @@ class VideoNoteStudio extends Plugin {
     if (header) {
       this.settings.douyinCookieHeader = header;
       this.settings.douyinCookieAt = Date.now();
-      await this.saveSettings();
+      try { await this.saveSettings(); } catch (e) { console.debug("[vns] 保存抖音 Cookie 失败", e && e.message); }
       console.debug("[vns] 抖音 Cookie 已抓取", list.length, "条");
     }
     return header;
@@ -9732,6 +9744,33 @@ class VideoNoteStudio extends Plugin {
     return new Promise((resolve) => { modal.onDone = resolve; modal.open(); });
   }
 
+  /** 登录成功后：常驻的收藏 webview 还是旧页面，重置出签状态并刷新，同时让打开中的收藏窗更新登录按钮 */
+  refreshFavWebviewsAfterLogin() {
+    this._favSignerOk = false;
+    this._favFwvOk = false;
+    try {
+      if (this._favWv && typeof this._favWv.reload === "function") this._favWv.reload();
+      if (this._favFwv && typeof this._favFwv.reload === "function") this._favFwv.reload();
+    } catch (e) { /* ignore */ }
+    try {
+      if (this._galleryModal && typeof this._galleryModal._paintConnectBtn === "function") this._galleryModal._paintConnectBtn();
+    } catch (e) { /* ignore */ }
+  }
+
+  /**
+   * 任意内嵌抖音 webview 里登录后调用：检测会话 Cookie → 保存 → 刷新常驻收藏页。
+   * 供「同步抖音收藏」窗口（用户可直接在里面登录）以及登录窗口复用。
+   */
+  async syncDouyinLoginFromView(wv) {
+    let logged = false;
+    try { logged = await this.douyinViewLoggedIn(wv); } catch (e) { logged = false; }
+    if (!logged) return false;
+    const cookie = await this.harvestDouyinCookies(wv).catch(() => "");
+    if (!cookie || !this.douyinCookieHasSession(cookie)) return false;
+    this.refreshFavWebviewsAfterLogin();
+    return true;
+  }
+
   /** 打开抖音登录窗口：等到真的登录成功才保存 Cookie 并关窗 */
   async probeDouyinCookies(url) {
     const res = await this.captureDouyinMedia(
@@ -9739,13 +9778,7 @@ class VideoNoteStudio extends Plugin {
       { cookieOnly: true },
     );
     if (res && res.ok) {
-      // 常驻的收藏 webview 还是登录前的旧页面，刷新后才会带上新登录态
-      this._favSignerOk = false;
-      this._favFwvOk = false;
-      try {
-        if (this._favWv && typeof this._favWv.reload === "function") this._favWv.reload();
-        if (this._favFwv && typeof this._favFwv.reload === "function") this._favFwv.reload();
-      } catch (e) { /* ignore */ }
+      this.refreshFavWebviewsAfterLogin();
     }
     return res;
   }
@@ -11793,7 +11826,7 @@ module.exports.__internals = {
   // 网络超时 / 静默错误记录器（1.9.16）
   requestUrlTimeout, swallow,
   // 界面类：行为测试用桩对象直接调原型方法（收藏选片 / 弹窗）
-  DouyinFavGalleryModal, DouyinCaptureModal, VnsConsoleView, VoiceModelSetupModal, BiliLoginModal, TimeModal,
+  DouyinFavGalleryModal, DouyinFavSyncModal, DouyinCaptureModal, VnsConsoleView, VoiceModelSetupModal, BiliLoginModal, TimeModal,
   // 工作台（1.9.22）：唯一侧栏入口
   VnsWorkbenchModal,
   // 分集 / 课程归档纯函数（src/modules/13-*.js）

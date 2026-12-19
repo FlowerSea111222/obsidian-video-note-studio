@@ -1265,6 +1265,50 @@ itAsync("抖音清空登录：清设置 Cookie 并重新加载常驻收藏页", 
   assert.strictEqual(inst._favSignerOk, false);
 });
 
+itAsync("同步抖音收藏窗口：在里面登录后也能检测并保存登录状态", async () => {
+  const modals = internals;
+  const M = modals.DouyinFavSyncModal;
+  assert.ok(M, "DouyinFavSyncModal 应导出给行为测试");
+  let calls = 0;
+  const btn = {
+    text: "", title: "", attrs: {}, children: [],
+    empty() { this.text = ""; this.children = []; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    createSpan(o) { this.children.push((o && o.text) || ""); },
+  };
+  const logged = { on: true };
+  const fake = {
+    stopped: false,
+    _loginSaved: false,
+    _loginBusy: false,
+    _loginTimer: null,
+    wv: {},
+    hintEl: { text: "", setText(t) { this.text = t; } },
+    log() {},
+    plugin: {
+      hasDouyinLogin: () => logged.on,
+      syncDouyinLoginFromView: async () => { calls += 1; return logged.on; },
+    },
+    connectBtn: btn,
+  };
+  assert.strictEqual(await M.prototype.pollDouyinLogin.call(fake), true);
+  assert.strictEqual(fake._loginSaved, true);
+  assert.ok(/已检测到抖音登录/.test(fake.hintEl.text), fake.hintEl.text);
+  assert.strictEqual(await M.prototype.pollDouyinLogin.call(fake), false, "已保存后不再重复");
+  assert.strictEqual(calls, 1);
+  // 收藏窗口按钮：登录前后文案/aria 跟着状态变
+  const paint = modals.DouyinFavGalleryModal.prototype._paintConnectBtn;
+  logged.on = false;
+  paint.call(fake);
+  assert.strictEqual(btn.attrs["aria-label"], "登录抖音");
+  assert.ok(btn.children.includes("登录抖音"));
+  logged.on = true;
+  paint.call(fake);
+  assert.strictEqual(btn.attrs["aria-label"], "重新登录抖音");
+  assert.ok(!btn.children.includes("登录抖音"));
+  assert.ok(/已登录/.test(btn.title));
+});
+
 it("filterFavItems：搜索/筛选/排序与视图原逻辑一致", () => {
   const f = has("filterFavItems");
   const items = [

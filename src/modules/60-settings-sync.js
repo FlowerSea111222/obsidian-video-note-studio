@@ -1318,6 +1318,9 @@ class DouyinFavSyncModal extends Modal {
     this.opts = opts || {};
     this.stopped = false;
     this.wv = null;
+    this._loginTimer = null;
+    this._loginSaved = false;
+    this._loginBusy = false;
   }
 
   onOpen() {
@@ -1332,6 +1335,9 @@ class DouyinFavSyncModal extends Modal {
     this.wv.setAttribute("webpreferences", "backgroundThrottling=false");
     this.wv.className = "vns-webview";
     frame.appendChild(this.wv);
+    // 用户可以直接在这个窗口里登录抖音：轮询检测到登录后把 Cookie 存进设置并刷新收藏页
+    this._loginTimer = setInterval(() => { this.pollDouyinLogin().catch(() => {}); }, 1500);
+    this.pollDouyinLogin().catch(() => {});
     const actions = wrap.createDiv({ cls: "vns-fav-actions" });
     this.folderSel = actions.createEl("select", { cls: "dropdown vns-fav-folder" });
     this.folderSel.createEl("option", { value: "", text: "全部收藏" });
@@ -1370,6 +1376,35 @@ class DouyinFavSyncModal extends Modal {
     }
   }
 
+  onClose() {
+    if (this._loginTimer) { clearInterval(this._loginTimer); this._loginTimer = null; }
+    // 关窗前补抓一次：窗口里刚登录就关掉也不会丢登录态
+    if (this.wv && this.plugin && typeof this.plugin.syncDouyinLoginFromView === "function") {
+      try { this.plugin.syncDouyinLoginFromView(this.wv).catch(() => {}); } catch (e) { /* ignore */ }
+    }
+  }
+
+  /** 检测这个窗口里的抖音登录态；确认登录后保存 Cookie、刷新常驻收藏 webview，只成功一次 */
+  async pollDouyinLogin() {
+    if (this.stopped || this._loginSaved || this._loginBusy || !this.wv) return false;
+    const p = this.plugin;
+    if (typeof p.syncDouyinLoginFromView !== "function") return false;
+    this._loginBusy = true;
+    try {
+      const ok = await p.syncDouyinLoginFromView(this.wv);
+      if (!ok) return false;
+      this._loginSaved = true;
+      if (this._loginTimer) { clearInterval(this._loginTimer); this._loginTimer = null; }
+      if (this.hintEl) this.hintEl.setText("已检测到抖音登录，登录状态已保存。");
+      this.log("✅ 已检测到抖音登录，登录状态已保存");
+      return true;
+    } catch (e) {
+      return false;
+    } finally {
+      this._loginBusy = false;
+    }
+  }
+
   /** 读取收藏夹分类列表（切到「收藏夹」tab 读 DOM，再切回收藏页） */
   async loadFolders() {
     if (this.busy) { this.log("⏳ 正在同步，先停止再刷新分类"); return; }
@@ -1379,6 +1414,7 @@ class DouyinFavSyncModal extends Modal {
       this.setStatus("正在读取收藏夹分类…");
       const ok = await p.waitFavSigner(this.wv, 45000);
       if (!ok) { this.setStatus("没连上抖音：请先在下方窗口登录"); return; }
+      if (!this._loginSaved) await this.pollDouyinLogin();
       // 停在收藏页读：loadDouyinFolders 会自己点「收藏夹」tab。
       // （直接导航到 showSubTab 深链很容易掉进抖音「验证码中间页」，那是之前分类一直读不到的主因）
       let list = await p.loadDouyinFolders(this.wv);
@@ -1479,6 +1515,7 @@ class DouyinFavSyncModal extends Modal {
       return;
     }
     this.log("✅ 页面就绪，开始读取收藏列表");
+    if (!this._loginSaved) await this.pollDouyinLogin();
     const index = await p.loadFavIndex();
     let cursor = 0;
     let imported = 0;
