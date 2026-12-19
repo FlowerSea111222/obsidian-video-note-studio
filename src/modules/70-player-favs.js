@@ -3007,6 +3007,16 @@ class VideoPlayerView extends ItemView {
     const isCurrent = () => this.noteJobKey() === key;
     const startedAt = Date.now();
     const tot0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
+    // 任务控制台（右侧边栏）实时显示当前这条视频笔记的生成进度
+    const liveId = `player:${key}`;
+    const videoTitle = (this.link && (this.link.title || this.link.id)) || (this.urlInput && this.urlInput.value) || extractUrl(url) || url || "";
+    this.plugin.noteJobStart(liveId, `${title}：${String(videoTitle).slice(0, 80)}`, "准备中", "播放器");
+    let liveDone = false;
+    const finishLive = (patch) => {
+      if (liveDone) return;
+      liveDone = true;
+      try { this.plugin.noteJobFinish(liveId, patch); } catch (e) { /* ignore */ }
+    };
     this.updateNoteBtn();
     this.beginProgress(title);
     this._statusNoteJob = job;
@@ -3015,32 +3025,39 @@ class VideoPlayerView extends ItemView {
     });
     try {
       const file = await run((ev) => {
+        const stage = (ev && (ev.stage || ev.message)) || "处理中";
+        const pct = ev && ev.total ? ` ${Math.min(100, Math.round(((ev.done || 0) * 100) / ev.total))}%` : "";
+        try { this.plugin.noteJobUpdate(liveId, { stage: stage + pct }); } catch (e) { /* ignore */ }
         if (isCurrent()) {
           if (!this._prog) this.beginProgress(title);
           this.updateProgress(ev);
         }
         if (this._statusNoteJob !== job) return;
-        const stage = (ev && (ev.stage || ev.message)) || "处理中";
-        const pct = ev && ev.total ? ` ${Math.min(100, Math.round(((ev.done || 0) * 100) / ev.total))}%` : "";
         this.plugin.setStatusBar(`${title}中 · ${stage}${pct}`);
       });
       if (file?.path) {
+        finishLive({ state: "done", stage: "完成", path: file.path });
         if (isCurrent()) {
           this.notePath = file.path;
           this.endProgress(`笔记生成好了：${file.path}`);
         }
         await this.plugin.stampNoteCost(file.path, startedAt, job.sharedCost ? null : tot0);
         vnsNotice(`笔记生成好了：${file.path}\n（本次用时写在笔记底部）`, 7000);
-      } else if (isCurrent()) {
-        this.endProgress(file
-          ? `已有笔记：${this.notePath || ""}`
-          : "没能生成笔记：先确认链接能打开、抖音已登录，再试一次");
+      } else {
+        finishLive({ state: "error", msg: "没有生成笔记" });
+        if (isCurrent()) {
+          this.endProgress(file
+            ? `已有笔记：${this.notePath || ""}`
+            : "没能生成笔记：先确认链接能打开、抖音已登录，再试一次");
+        }
       }
     } catch (e) {
       const msg = (e && e.message) || String(e);
+      finishLive({ state: "error", msg });
       if (isCurrent()) this.endProgress(`${title}没成：${msg}`);
       vnsNotice(`${title}没成：${msg}\n下一步：点底部状态栏回到播放器重试，或者把模式切成「轻量」再试一次。`, 12000);
     } finally {
+      if (!liveDone) finishLive({ state: "error", msg: "生成中断" });
       this.noteJobs.delete(key);
       this.updateNoteBtn();
       if (this._statusNoteJob === job) {
@@ -3478,8 +3495,26 @@ class BiliFavModal extends Modal {
     const label = btn ? btn.textContent : "";
     if (btn) { btn.disabled = true; btn.textContent = "生成中…"; }
     this.setStatus(`正在生成笔记：${String(item.title || "").slice(0, 24)}…`);
+    const folderTitle = this.folderTitle || (this.currentFolder() || {}).title || "未分类";
+    const liveId = `bili:${item.bvid || item.aid || item.url || item.title}`;
+    this.plugin.noteJobStart(liveId, `生成笔记：${String(item.title || "B站视频").slice(0, 80)}`, "准备中", "B站收藏");
+    let liveDone = false;
+    const finishLive = (patch) => {
+      if (liveDone) return;
+      liveDone = true;
+      try { this.plugin.noteJobFinish(liveId, patch); } catch (e) { /* ignore */ }
+    };
     try {
-      const file = await this.plugin.biliFavNote(item, this.folderTitle || (this.currentFolder() || {}).title || "未分类", { force: !!force });
+      const file = await this.plugin.biliFavNote(item, folderTitle, {
+        force: !!force,
+        onProgress: (ev) => {
+          const stage = (ev && (ev.stage || ev.message)) || "处理中";
+          const pct = ev && ev.total ? ` ${Math.min(100, Math.round(((ev.done || 0) * 100) / ev.total))}%` : "";
+          try { this.plugin.noteJobUpdate(liveId, { stage: stage + pct }); } catch (e) { /* ignore */ }
+        },
+      });
+      if (file && file.path) finishLive({ state: "done", stage: "完成", path: file.path });
+      else finishLive({ state: "error", msg: "没有生成笔记" });
       if (file && item.bvid) {
         this.done[item.bvid] = { p: file.path, at: Date.now() };
         this.selected.delete(item.bvid);
@@ -3493,9 +3528,11 @@ class BiliFavModal extends Modal {
       }
     } catch (e) {
       const msg = (e && e.message) || String(e);
+      finishLive({ state: "error", msg });
       vnsNotice("生成失败：" + msg, 8000);
       this.setStatus("生成失败：" + msg);
     } finally {
+      if (!liveDone) finishLive({ state: "error", msg: "生成中断" });
       if (btn) { btn.disabled = false; btn.textContent = label || "生成笔记"; }
     }
   }
@@ -3512,6 +3549,18 @@ class BiliFavModal extends Modal {
     this.updateSelInfo();
     // 生成期间锁住卡片上的按钮与复选框，否则同一个条目能被点两次并发跑
     const unlock = this.lockGrid(true);
+    const tok0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
+    const folderTitle = this.folderTitle || "未分类";
+    // 任务控制台：与抖音批量一致，右侧边栏实时显示这一批 B站视频笔记的进度
+    const jobItems = list.map((it) => Object.assign({}, it, { __vnsBili: true, __folder: folderTitle }));
+    this.plugin.openConsole().catch(() => {});
+    this.plugin.jobStart({
+      kind: "B站收藏 · 批量生成",
+      total: jobItems.length,
+      list: jobItems,
+      names: jobItems.map((it) => String(it.title || "B站视频")),
+      mode: "bili",
+    });
     let ok = 0;
     const failed = [];
     try {
@@ -3522,9 +3571,17 @@ class BiliFavModal extends Modal {
       await mapLimit(list, conc, async (item) => {
         if (this.cancelled) return;
         started += 1;
+        const rowKey = item.bvid || item.aid;
+        this.plugin.jobUpdate(rowKey, { state: "running", stage: "读取字幕 / 生成" });
         this.setStatus(`批量生成 ${started}/${list.length}：${String(item.title || "").slice(0, 20)}…`);
         try {
-          const file = await this.plugin.biliFavNote(item, this.folderTitle || "未分类");
+          const file = await this.plugin.biliFavNote(item, folderTitle, {
+            onProgress: (ev) => {
+              const stage = (ev && (ev.stage || ev.message)) || "处理中";
+              const pct = ev && ev.total ? ` ${Math.min(100, Math.round(((ev.done || 0) * 100) / ev.total))}%` : "";
+              this.plugin.jobUpdate(rowKey, { stage: stage + pct });
+            },
+          });
           // selected 的键既可能是 bvid 也可能是 aid，两个都清，否则计数虚高
           const doneKey = item.bvid || item.aid;
           if (file && doneKey) {
@@ -3532,11 +3589,15 @@ class BiliFavModal extends Modal {
             this.selected.delete(item.bvid);
             this.selected.delete(item.aid);
             ok += 1;
+            this.plugin.jobUpdate(doneKey, { state: "done", stage: "完成", path: file.path || "" });
+          } else {
+            this.plugin.jobUpdate(rowKey, { state: "error", stage: "", msg: "没有生成笔记" });
           }
         } catch (e) {
           const msg = (e && e.message) || String(e);
           console.debug("[vns] B站收藏批量生成失败", msg);
           failed.push({ item, msg });
+          this.plugin.jobUpdate(item.bvid || item.aid, { state: "error", stage: "", msg });
         }
       });
       if (this.cancelled) this.setStatus(`已停止：已完成 ${ok} / ${list.length}`);
@@ -3551,6 +3612,11 @@ class BiliFavModal extends Modal {
       this.cancelled = false;
       unlock();
       this.updateSelInfo();   // 内部会按 selected.size 决定 disabled，不再重复写
+      try {
+        const tok1 = (this.plugin.settings.tokenUsage || {}).total || {};
+        const used = Math.max(0, (Number(tok1.input || 0) + Number(tok1.output || 0)) - (Number(tok0.input || 0) + Number(tok0.output || 0)));
+        this.plugin.jobEnd({ tokens: used });
+      } catch (e) { /* ignore */ }
     }
   }
 

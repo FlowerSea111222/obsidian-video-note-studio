@@ -36,11 +36,17 @@ class VnsConsoleView extends ItemView {
     root.addClass("vns-console");
 
     const job = this.plugin.jobState ? this.plugin.jobState() : null;
+    const noteJobs = this.plugin.noteJobState ? this.plugin.noteJobState() : [];
+    const activeNotes = noteJobs.filter((r) => r && r.state === "running");
     const head = root.createDiv({ cls: "vns-console-head" });
     const title = head.createDiv({ cls: "vns-console-title" });
     title.setText(job && !job.idle ? job.kind : "任务控制台");
     const openBtn = head.createEl("button", { cls: "vns-console-btn", text: "打开选片界面" });
     openBtn.onclick = () => { try { this.plugin.closeConsole(); this.plugin.openFavGallery(); } catch (e) { /* ignore */ } };
+
+    // 单条视频笔记正在生成时（播放器 / 收藏夹 / 贴链接）也在控制台实时显示；
+    // 批量任务运行时只额外显示正在跑的单条，避免把最近完成记录混进批量队列。
+    if (activeNotes.length || (!job || job.idle)) this.renderNoteJobs(root, noteJobs);
 
     // P0：平台健康（有问题的平台排在最上面，带「去修复」）
     let healthRows = [];
@@ -64,9 +70,11 @@ class VnsConsoleView extends ItemView {
     }
 
     if (!job || job.idle) {
-      const empty = root.createDiv({ cls: "vns-console-empty" });
-      empty.createDiv({ text: "现在没有任务在跑。" });
-      empty.createDiv({ cls: "vns-console-hint", text: "在「抖音收藏」里选几条视频点「生成笔记」，这里会显示每一条的进度。" });
+      if (!noteJobs.length) {
+        const empty = root.createDiv({ cls: "vns-console-empty" });
+        empty.createDiv({ text: "现在没有任务在跑。" });
+        empty.createDiv({ cls: "vns-console-hint", text: "在播放器或收藏夹里点「生成笔记」，这里会显示正在生成和最近的每一条进度。" });
+      }
       this.renderRecent(root);
       return;
     }
@@ -132,6 +140,31 @@ class VnsConsoleView extends ItemView {
     }
 
     this.renderRecent(root);
+  }
+
+  renderNoteJobs(root, notes) {
+    if (!notes || !notes.length) return;
+    const active = notes.filter((r) => r && r.state === "running").length;
+    const box = root.createDiv({ cls: "vns-console-live" });
+    box.createDiv({ cls: "vns-console-sub", text: active ? `正在生成的视频笔记（${active}）` : "视频笔记生成记录" });
+    const list = box.createDiv({ cls: "vns-console-list" });
+    for (const row of notes) {
+      const item = list.createDiv({ cls: "vns-console-item is-" + (row.state || "running") });
+      item.createDiv({ cls: "vns-console-item-title", text: row.title || "视频笔记" });
+      const meta = item.createDiv({ cls: "vns-console-item-meta" });
+      meta.createSpan({ text: VnsConsoleView.stateText(row.state) });
+      if (row.stage && row.stage !== VnsConsoleView.stateText(row.state)) meta.createSpan({ text: " · " + row.stage });
+      if (row.source) meta.createSpan({ text: " · " + row.source });
+      if (row.state === "error" && row.msg) item.createDiv({ cls: "vns-console-item-err", text: row.msg });
+      if (row.path) {
+        const open = item.createEl("a", { cls: "vns-console-link", text: "打开笔记" });
+        open.onclick = (ev) => {
+          ev.preventDefault();
+          const f = this.app.vault.getAbstractFileByPath(row.path);
+          if (f) this.app.workspace.getLeaf(false).openFile(f);
+        };
+      }
+    }
   }
 
   renderRecent(root) {

@@ -112,8 +112,8 @@ class VnsSettingTab extends PluginSettingTab {
   }
   douyinLoginSummary() {
     let info = "";
-    try { info = this.plugin.douyinCookieHeader() ? this.plugin.douyinCookieInfo() : ""; } catch (e) { /* ignore */ }
-    return info ? `已有 Cookie（${info}）` : "还没有 Cookie，点「重新抓取」登录后自动收";
+    try { info = this.plugin.hasDouyinLogin() ? this.plugin.douyinCookieInfo() : ""; } catch (e) { /* ignore */ }
+    return info ? `已登录抖音（${info}）` : "未登录，点「重新抓取」打开登录窗口扫码登录";
   }
 
   /**
@@ -807,12 +807,12 @@ display() {
     // 抖音的设置与 B站 共用上面同一个展开区
     const dy = platformH.fold;
     new Setting(dy).setName("抖音 Cookie")
-      .setDesc("登录后自动收 Cookie，过期再抓")
+      .setDesc("点「重新抓取」打开抖音登录窗口，扫码登录成功后自动保存 Cookie")
       .addButton((b) => b.setButtonText("重新抓取").setCta().onClick(async () => {
         b.setDisabled(true);
         try {
           const r = await this.plugin.probeDouyinCookies();
-          vnsNotice(r && r.cookie ? `已抓取抖音 Cookie：${this.plugin.douyinCookieInfo()}` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
+          vnsNotice(r && r.ok ? `抖音已登录，Cookie 已保存：${this.plugin.douyinCookieInfo()}` : "还没登录成功：在登录窗口里完成扫码登录后再试", 8000);
           afterLogin();
         } catch (e) {
           vnsNotice(`抓取失败：${e.message}`, 8000);

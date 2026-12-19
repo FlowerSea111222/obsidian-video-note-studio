@@ -1169,6 +1169,68 @@ it("hasLlm / douyinCookieInfo：模型可用性与 Cookie 描述", () => {
   assert.ok(/KB/.test(e.douyinCookieInfo()), e.douyinCookieInfo());
 });
 
+it("hasDouyinLogin：匿名 Cookie 不算登录，有 sessionid 才算", () => {
+  const anon = makeInstance({ douyinCookieHeader: "ttwid=1; s_v_web_id=verify_x; odin_tt=abc" });
+  assert.strictEqual(anon.douyinCookieHasSession(anon.settings.douyinCookieHeader), false);
+  assert.strictEqual(anon.hasDouyinLogin(), false, "只有匿名 Cookie 时不应显示已登录");
+  const logged = makeInstance({ douyinCookieHeader: "ttwid=1; sessionid=abc123; sid_tt=abc123; uid_tt=9" });
+  assert.strictEqual(logged.hasDouyinLogin(), true);
+  assert.strictEqual(anon.douyinCookieHasSession([{ name: "sessionid", value: "x" }]), true);
+  assert.strictEqual(anon.douyinCookieHasSession({ sessionid_ss: "x" }), true);
+  assert.strictEqual(anon.douyinCookieHasSession(""), false);
+  assert.strictEqual(anon.douyinCookieHasSession(null), false);
+});
+
+itAsync("抖音登录窗口：未登录不关窗；检测到登录才保存 Cookie 并返回 ok", async () => {
+  const M = internals.DouyinCaptureModal;
+  const mk = (loggedIn, cookieHeader) => {
+    const status = { text: "" };
+    const fetched = [];
+    const modal = Object.create(M.prototype);
+    Object.assign(modal, {
+      done: false,
+      wv: {},
+      statusEl: { setText: (t) => { status.text = String(t); } },
+      plugin: {
+        douyinViewLoggedIn: async () => loggedIn,
+        harvestDouyinCookies: async () => { fetched.push(1); return cookieHeader; },
+        douyinCookieHasSession: (h) => h === "sessionid=1",
+      },
+      results: [],
+    });
+    modal.finish = (res) => { modal.done = true; modal.results.push(res); };
+    return { modal, status, fetched };
+  };
+  // 还没登录：手动点「已登录，完成」不关窗，只提示
+  const a = mk(false, "");
+  assert.strictEqual(await a.modal.finishDouyinLogin(true), false);
+  assert.strictEqual(a.modal.done, false, "没登录时不能关窗");
+  assert.ok(/还没检测到登录/.test(a.status.text), a.status.text);
+  // 登录成功：轮询检测到会话 Cookie → 保存并完成
+  const b = mk(true, "sessionid=1");
+  assert.strictEqual(await b.modal.finishDouyinLogin(false), true);
+  assert.strictEqual(b.modal.done, true);
+  eq(b.modal.results[0], { ok: true, cookie: "sessionid=1", mediaUrl: "" });
+  assert.strictEqual(b.fetched.length, 1);
+});
+
+itAsync("probeDouyinCookies：登录成功后刷新常驻收藏 webview；取消/未登录不误判成功", async () => {
+  const inst = makeInstance();
+  const reloaded = [];
+  inst._favWv = { reload: () => reloaded.push("wv") };
+  inst._favFwv = { reload: () => reloaded.push("fwv") };
+  inst._favSignerOk = true;
+  inst._favFwvOk = true;
+  inst.captureDouyinMedia = async () => ({ ok: true, cookie: "sessionid=1", mediaUrl: "" });
+  const ok = await inst.probeDouyinCookies();
+  assert.strictEqual(ok.ok, true);
+  eq(reloaded, ["wv", "fwv"]);
+  assert.strictEqual(inst._favSignerOk, false, "登录后要重新等 webview 出签");
+  inst.captureDouyinMedia = async () => ({ ok: false, cookie: "", mediaUrl: "" });
+  const bad = await inst.probeDouyinCookies();
+  assert.strictEqual(bad.ok, false);
+});
+
 
 it("filterFavItems：搜索/筛选/排序与视图原逻辑一致", () => {
   const f = has("filterFavItems");
@@ -1501,6 +1563,66 @@ it("VoiceModelSetupModal.fmtMB：字节转 MB 保留一位小数", () => {
   assert.strictEqual(f.call({}, 1048576), "1.0 MB");
   assert.strictEqual(f.call({}, 1572864), "1.5 MB");
   assert.strictEqual(f.call({}, "abc"), "NaN MB");
+});
+
+it("任务控制台（右侧边栏）：单条视频笔记生成时能显示标题、阶段与状态", () => {
+  const inst = makeInstance();
+  inst.health = { rows: () => [] };
+  inst.recentFavNotes = () => [];
+  inst.noteJobStart("player:BV1", "生成笔记：MCP 和 CLI 的区别", "准备中", "播放器");
+  inst.noteJobUpdate("player:BV1", { stage: "转录字幕 40%" });
+  const view = Object.create(internals.VnsConsoleView.prototype);
+  view.plugin = inst;
+  view.app = { vault: { getAbstractFileByPath: () => null }, workspace: { getLeaf: () => ({ openFile: async () => {} }) } };
+  const tree = () => {
+    const node = {
+      cls: "", text: "", children: [],
+      empty() { this.text = ""; this.children = []; },
+      addClass(c) { this.cls = `${this.cls} ${c}`.trim(); },
+      setText(t) { this.text = String(t); },
+      createDiv(o) { return this._mk("div", o); },
+      createSpan(o) { return this._mk("span", o); },
+      createEl(tag, o) { return this._mk(tag, o); },
+      _mk(tag, o) { const c = tree(); c.tag = tag; c.cls = (o && o.cls) || ""; c.text = (o && o.text != null) ? String(o.text) : ""; this.children.push(c); return c; },
+    };
+    return node;
+  };
+  const collect = (n) => [n.text, ...n.children.flatMap(collect)].filter(Boolean);
+  view.contentEl = tree();
+  view.render();
+  let texts = collect(view.contentEl);
+  assert.ok(texts.includes("正在生成的视频笔记（1）"), texts.join("|"));
+  assert.ok(texts.includes("生成笔记：MCP 和 CLI 的区别"));
+  assert.ok(texts.includes("进行中"));
+  assert.ok(texts.includes(" · 转录字幕 40%"));
+  assert.ok(texts.includes(" · 播放器"));
+  assert.ok(!texts.includes("现在没有任务在跑。"), "有单条笔记在生成时不应显示空状态");
+  inst.noteJobFinish("player:BV1", { state: "error", msg: "没网" });
+  view.render();
+  texts = collect(view.contentEl);
+  assert.ok(texts.includes("失败") && texts.includes("没网"), texts.join("|"));
+  // 可同时登记多条（切集时旧任务继续跑），正在跑的统一显示
+  inst.noteJobStart("bili:BV2", "生成笔记：第二条视频", "准备中", "B站收藏");
+  inst.noteJobState();
+  eq(inst.noteJobState().map((r) => [r.id, r.state]), [["bili:BV2", "running"], ["player:BV1", "error"]]);
+});
+
+it("jobStart / cancelJob / clearJob：B站条目用 bvid 做行 id，停止与清空覆盖单条记录", () => {
+  const inst = makeInstance();
+  inst.health = { rows: () => [] };
+  inst.recentFavNotes = () => [];
+  const job = inst.jobStart({ kind: "B站收藏 · 批量生成", list: [{ bvid: "BV1xx411c7mD", title: "视频一" }], names: ["视频一"], mode: "bili" });
+  assert.strictEqual(job.items[0].id, "BV1xx411c7mD", "B站条目没有 id 时用 bvid 作行 id");
+  inst._biliFavModal = { cancelled: false };
+  inst.cancelJob();
+  assert.strictEqual(job.cancelled, true);
+  assert.strictEqual(inst._biliFavModal.cancelled, true);
+  inst.noteJobStart("x", "正在生成", "处理中");
+  inst.noteJobFinish("old", { state: "error" });
+  inst.noteJobFinish("x", { state: "done", path: "a.md" });
+  inst.clearJob();
+  eq(inst.noteJobState(), []);
+  assert.strictEqual(inst.jobState().idle, true);
 });
 
 it("13-bili-episodes：biliEpisodes 过滤非法 bvid，选集链接带分 P 参数", () => {

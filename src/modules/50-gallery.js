@@ -231,10 +231,11 @@ class DouyinFavGalleryModal extends Modal {
       const r = await this.plugin.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main");
       if (r && r.ok) {
         this.setStatus("登录成功，正在重新载入收藏…");
-        this.plugin._favSignerOk = true;
+        // probeDouyinCookies 已在登录成功时刷新常驻收藏 webview；这里重新等它加载完再读收藏
+        this.plugin._favSignerOk = false;
         await this.connect();
       } else {
-        this.setStatus("还没登录成功：在窗口里扫码并停在抖音首页，再点一次「登录抖音」");
+        this.setStatus("还没登录成功：在登录窗口里完成抖音登录后再试");
       }
     } catch (e) {
       this.setStatus(`登录没成：${(e && e.message) || e}`);
@@ -793,6 +794,14 @@ class DouyinFavGalleryModal extends Modal {
     const startedAt = Date.now();
     const tot0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
     const label = btn ? btn.getText() : "";
+    const liveId = `douyin:${item.id}`;
+    this.plugin.noteJobStart(liveId, `生成笔记：${this.plugin.favTitle(item)}`, "抓文案 / 转录 / 生成", "抖音收藏");
+    let liveDone = false;
+    const finishLive = (patch) => {
+      if (liveDone) return;
+      liveDone = true;
+      try { this.plugin.noteJobFinish(liveId, patch); } catch (e) { /* ignore */ }
+    };
     if (btn) { btn.setText("处理中…"); btn.disabled = true; }
     try {
       this.setStatus(`正在生成：${this.plugin.favTitle(item)}（${this.mode === "heavy" ? "下载视频 + 转录，可能要几分钟" : "轻量"}）`);
@@ -808,13 +817,16 @@ class DouyinFavGalleryModal extends Modal {
       await this.plugin.saveFavIndex(this.index);
       this.selected.delete(item.id);
       await this.plugin.stampNoteCost(path, startedAt, tot0);
+      finishLive({ state: "done", stage: "完成", path: path || "" });
       this.setStatus(`笔记生成好了：${path}`);
       vnsNotice(`笔记生成好了：${path}\n（用时和 token 消耗写在笔记顶部）`, 6000);
     } catch (e) {
       const msg = (e && e.message) || String(e);
+      finishLive({ state: "error", msg });
       this.setStatus(`这条没成：${msg}｜双击卡片可以重试，或换「轻量」模式`);
       vnsNotice(`这条没成：${msg}\n下一步：双击卡片重试，或把模式切成「轻量」。`, 10000);
     } finally {
+      if (!liveDone) finishLive({ state: "error", msg: "生成中断" });
       this.busy = false;
       this.plugin.setStatusBar("");
       if (btn) { btn.setText(label || "生成"); btn.disabled = false; }

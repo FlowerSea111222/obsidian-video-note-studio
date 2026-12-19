@@ -388,13 +388,32 @@ class DouyinCaptureModal extends Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.addClass("vns-douyin-modal");
-    contentEl.createEl("h3", { text: "抖音：抓取播放地址" });
+    const isLogin = !!this.opts.cookieOnly;
+    contentEl.createEl("h3", { text: isLogin ? "抖音：登录账号" : "抖音：抓取播放地址" });
     this.statusEl = contentEl.createDiv({
       cls: "vns-setting-note",
-      text: "正在打开抖音页面…首次可能需要登录 / 点一下播放键，抓到地址会自动关窗。",
+      text: isLogin
+        ? "正在打开抖音登录页…请在这个窗口里扫码或手机号登录；确认登录成功后才会自动完成并关窗。"
+        : "正在打开抖音页面…首次可能需要登录 / 点一下播放键，抓到地址会自动关窗。",
     });
     const actionRow = contentEl.createDiv({ cls: "vns-login-actions" });
-    actionRow.createEl("button", { text: "跳过，直接生成笔记" }).addEventListener("click", () => this.finish(null));
+    if (isLogin) {
+      const doneBtn = actionRow.createEl("button", { cls: "mod-cta", text: "已登录，完成" });
+      doneBtn.addEventListener("click", async () => {
+        if (doneBtn.disabled) return;
+        doneBtn.disabled = true;
+        try {
+          const okDone = await this.finishDouyinLogin(true);
+          if (!okDone) doneBtn.disabled = false;
+        } catch (e) {
+          doneBtn.disabled = false;
+          this.statusEl.setText(`读取登录状态失败：${(e && e.message) || e}`);
+        }
+      });
+      actionRow.createEl("button", { text: "取消" }).addEventListener("click", () => this.finish({ ok: false, cookie: "", mediaUrl: "" }));
+    } else {
+      actionRow.createEl("button", { text: "跳过，直接生成笔记" }).addEventListener("click", () => this.finish(null));
+    }
     const frame = contentEl.createDiv({ cls: "vns-douyin-frame" });
 
     const url = this.link.kind === "douyin" && this.link.id
@@ -413,10 +432,21 @@ class DouyinCaptureModal extends Modal {
       this.statusEl.setText(`页面加载失败：${ev && ev.errorDescription}`);
     });
     this.wv.style.height = "72vh";
-    this.hardTimer = setTimeout(() => this.finish(null, "超时75秒没抓到播放地址"), 80000);
+    if (isLogin) {
+      // 登录窗口不能几秒就自动关：给足扫码/手机号验证的时间，关闭时也不把匿名 Cookie 当登录成功
+      this.hardTimer = setTimeout(() => this.finish({ ok: false, cookie: "", mediaUrl: "" }, "登录超时，窗口已自动关闭；重新点「登录抖音」再试"), 10 * 60 * 1000);
+    } else {
+      this.hardTimer = setTimeout(() => this.finish(null, "超时75秒没抓到播放地址"), 80000);
+    }
   }
 
   afterReady() {
+    if (this._readyStarted) return;
+    this._readyStarted = true;
+    if (this.opts.cookieOnly) {
+      this.startDouyinLoginPoll();
+      return;
+    }
     const wv = this.wv;
     // 尽力自动播放（抖音可能要求一次用户手势）
     wv.executeJavaScript("(() => { const v = document.querySelector('video'); if (v) v.play().catch(() => {}); return 1; })()", true).catch(() => {});
@@ -426,11 +456,6 @@ class DouyinCaptureModal extends Modal {
       try {
         await wv.executeJavaScript("(() => { const v = document.querySelector('video'); if (v && v.paused) { v.muted = true; const p = v.play(); if (p && p.catch) p.catch(() => {}); } return 1; })()", true);
       } catch (e) { /* ignore */ }
-      if (this.opts.cookieOnly && Date.now() - started > 4000) {
-        const cookie = await this.plugin.harvestDouyinCookies(wv).catch(() => "");
-        this.finish({ cookie, mediaUrl: "" });
-        return;
-      }
       const st = await this.plugin.readDouyinState(wv);
       const media = st ? this.plugin.pickDouyinMedia(st) : "";
       const picked = media && /^https?:/i.test(media) ? media : "";
@@ -481,6 +506,42 @@ class DouyinCaptureModal extends Modal {
       this.timer = setTimeout(poll, 900);
     };
     this.timer = setTimeout(poll, 700);
+  }
+
+  /** 登录窗口：轮询会话 Cookie，真的检测到登录才保存并完成（不再 4 秒后无条件关窗） */
+  startDouyinLoginPoll() {
+    const tick = async () => {
+      if (this.done || !this.wv) return;
+      let logged = false;
+      try { logged = await this.plugin.douyinViewLoggedIn(this.wv); } catch (e) { logged = false; }
+      if (logged) {
+        await this.finishDouyinLogin(false);
+        return;
+      }
+      this.statusEl.setText("等待登录：请在窗口里扫码或手机号登录抖音；登录成功后会自动完成。");
+      this.timer = setTimeout(tick, 1200);
+    };
+    this.timer = setTimeout(tick, 900);
+  }
+
+  /** 检查登录态并保存 Cookie；没登录时返回 false（窗口保持打开） */
+  async finishDouyinLogin(manual) {
+    if (this.done || !this.wv) return false;
+    let logged = false;
+    try { logged = await this.plugin.douyinViewLoggedIn(this.wv); } catch (e) { logged = false; }
+    if (!logged) {
+      if (manual) this.statusEl.setText("还没检测到登录：请先在窗口里完成抖音登录（扫码或手机号），再点「已登录，完成」。");
+      return false;
+    }
+    this.statusEl.setText("已检测到登录，正在保存 Cookie…");
+    const cookie = await this.plugin.harvestDouyinCookies(this.wv).catch(() => "");
+    const ok = !!(cookie && this.plugin.douyinCookieHasSession(cookie));
+    if (!ok) {
+      if (manual) this.statusEl.setText("还没读到登录 Cookie，请稍等几秒后再点「已登录，完成」。");
+      return false;
+    }
+    this.finish({ ok: true, cookie, mediaUrl: "" });
+    return true;
   }
 
   finish(result, tip) {

@@ -2839,9 +2839,9 @@ class VideoNoteStudio extends Plugin {
     cmd("upgrade-douyin-notes", "高级 · 抖音笔记：为正文补播放器", () => this.upgradeDouyinNotes());
     cmd("strip-douyin-titles", "高级 · 抖音笔记：去掉正文里重复的标题", () => this.stripNoteTitleDuplicates());
     cmd("sync-douyin-fav", "兼容 · 抖音一键同步收藏（自动最近 N 条）", () => this.openFavSync());
-    cmd("douyin-cookie", "高级 · 抖音：打开页面抓取 Cookie", async () => {
+    cmd("douyin-cookie", "高级 · 抖音：打开登录窗口", async () => {
       const r = await this.probeDouyinCookies();
-      vnsNotice(r && r.cookie ? `抖音 Cookie 已更新（${this.douyinCookieInfo()}）` : "没抓到 Cookie，试试在窗口里登录一次", 8000);
+      vnsNotice(r && r.ok ? `抖音已登录，Cookie 已保存（${this.douyinCookieInfo()}）` : "还没登录成功：在登录窗口里完成扫码登录后再试", 8000);
     });
 
     this.app.workspace.onLayoutReady(() => {
@@ -3526,9 +3526,9 @@ class VideoNoteStudio extends Plugin {
 
     // 8) 登录态（抖音/B站 只影响收藏夹）
     const biliOk = !!(this.settings.biliCookies && this.settings.biliCookies.SESSDATA);
-    const douyinOk = !!String(this.settings.douyinCookieHeader || "").trim();
+    const douyinOk = this.hasDouyinLogin();
     push("accounts", "账号登录（B站 / 抖音）", biliOk || douyinOk,
-      `B站：${biliOk ? ((this.settings.biliUser && this.settings.biliUser.uname) || "已登录") : "未登录"} ｜ 抖音：${douyinOk ? "已抓 Cookie" : "未登录"}（只影响「我的收藏」）`,
+      `B站：${biliOk ? ((this.settings.biliUser && this.settings.biliUser.uname) || "已登录") : "未登录"} ｜ 抖音：${douyinOk ? "已登录" : "未登录"}（只影响「我的收藏」）`,
       { desc: "登录后才能同步收藏夹", optional: true, action: "accounts" });
 
     return rows;
@@ -6301,6 +6301,7 @@ class VideoNoteStudio extends Plugin {
       folder, from: "bili-fav",
       dedupe: true,                       // 同一个视频只留一篇笔记（已存在就打开）
       force: !!(opts && opts.force),      // 「重新生成」：原地替换自动区段，手写内容保留
+      onProgress: opts && opts.onProgress,
     });
     if (file && item.bvid) {
       const idx = await this.biliFavIndex();
@@ -6352,6 +6353,59 @@ class VideoNoteStudio extends Plugin {
     return this._job || { idle: true };
   }
 
+  /* ---- 单条视频笔记的生成进度：任务控制台实时显示（批量任务走 _job，互不覆盖） ---- */
+  noteJobStart(id, title, stage, source) {
+    if (!this._noteJobs) this._noteJobs = new Map();
+    const key = String(id || "") || `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    this._noteJobs.set(key, {
+      id: key,
+      title: String(title || "视频笔记"),
+      state: "running",
+      stage: String(stage || "准备中"),
+      source: String(source || ""),
+      msg: "",
+      path: "",
+      startedAt: Date.now(),
+      endedAt: 0,
+    });
+    this.refreshConsole();
+    return key;
+  }
+
+  noteJobUpdate(id, patch) {
+    const row = this._noteJobs && this._noteJobs.get(String(id || ""));
+    if (!row || !patch) return;
+    Object.assign(row, patch);
+    this.refreshConsole();
+  }
+
+  noteJobFinish(id, patch) {
+    const row = this._noteJobs && this._noteJobs.get(String(id || ""));
+    if (!row) return;
+    const p = patch || {};
+    Object.assign(row, p);
+    row.state = p.state === "error" ? "error" : "done";
+    row.endedAt = Date.now();
+    if (!p.stage) row.stage = row.state === "done" ? "完成" : "失败";
+    this.refreshConsole();
+  }
+
+  noteJobState() {
+    if (!this._noteJobs) this._noteJobs = new Map();
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [k, r] of this._noteJobs) {
+      if (!r || (r.state !== "running" && (r.endedAt || r.startedAt || 0) < cutoff)) this._noteJobs.delete(k);
+    }
+    const rows = Array.from(this._noteJobs.values());
+    rows.sort((a, b) => {
+      const ar = a.state === "running" ? 0 : 1;
+      const br = b.state === "running" ? 0 : 1;
+      if (ar !== br) return ar - br;
+      return ar === 0 ? (a.startedAt || 0) - (b.startedAt || 0) : (b.endedAt || 0) - (a.endedAt || 0);
+    });
+    return rows;
+  }
+
   /** 开一个任务。list 传收藏条目数组（可以是快照），names 传标题列表 */
   jobStart(opts) {
     const o = opts || {};
@@ -6369,7 +6423,7 @@ class VideoNoteStudio extends Plugin {
       cancelled: false,
       mode: o.mode || "",
       items: list.map((it, i) => ({
-        id: String((it && it.id) || ""),
+        id: String((it && (it.id || it.bvid || it.aid || it.key)) || ""),
         title: (o.names && o.names[i]) || (it && (it.title || it.desc)) || "",
         state: "queued",
         stage: "",
@@ -6430,11 +6484,15 @@ class VideoNoteStudio extends Plugin {
     if (!j) return;
     j.cancelled = true;
     if (this._galleryModal) this._galleryModal.cancelled = true;
+    if (this._biliFavModal) this._biliFavModal.cancelled = true;
     this.jobLog("收到停止请求");
   }
 
   clearJob() {
     this._job = null;
+    if (this._noteJobs) {
+      for (const [k, r] of this._noteJobs) if (!r || r.state !== "running") this._noteJobs.delete(k);
+    }
     this.refreshConsole();
   }
 
@@ -6454,6 +6512,7 @@ class VideoNoteStudio extends Plugin {
       if (leaf) await leaf.setViewState({ type: "vns-console", active: true });
     }
     if (leaf) this.app.workspace.revealLeaf(leaf);
+    this.refreshConsole();
     return leaf;
   }
 
@@ -6478,15 +6537,32 @@ class VideoNoteStudio extends Plugin {
       if (j.cancelled) break;
       this.jobUpdate(r.id, { state: "running", stage: "重新生成" });
       try {
-        const path = await this.importFavItem(r.item, j.mode || "light", { summarize: this.settings.autoSummarize });
-        if (path) {
-          this.jobUpdate(r.id, { state: "done", stage: "完成", path });
-          if (this._galleryModal && this._galleryModal.index) {
-            this._galleryModal.index[r.id] = path;
-            try { await this.saveFavIndex(this._galleryModal.index); } catch (e) { /* ignore */ }
+        const isBili = !!(r.item && (r.item.__vnsBili || r.item.bvid));
+        if (isBili) {
+          const file = await this.biliFavNote(r.item, r.item.__folder || "未分类", { force: true });
+          const path = (file && file.path) || "";
+          if (path) {
+            this.jobUpdate(r.id, { state: "done", stage: "完成", path });
+            const bm = this._biliFavModal;
+            if (bm) {
+              if (r.item.bvid) bm.done[r.item.bvid] = { p: path, at: Date.now() };
+              try { if (typeof bm.refreshCardDone === "function") bm.refreshCardDone(r.item.bvid); } catch (e) { /* ignore */ }
+              try { if (typeof bm.updateSelInfo === "function") bm.updateSelInfo(); } catch (e) { /* ignore */ }
+            }
+          } else {
+            this.jobUpdate(r.id, { state: "error", stage: "", msg: "没有生成笔记（没有文案或抓取失败）" });
           }
         } else {
-          this.jobUpdate(r.id, { state: "error", stage: "", msg: "没有生成笔记（没有文案或抓取失败）" });
+          const path = await this.importFavItem(r.item, j.mode || "light", { summarize: this.settings.autoSummarize });
+          if (path) {
+            this.jobUpdate(r.id, { state: "done", stage: "完成", path });
+            if (this._galleryModal && this._galleryModal.index) {
+              this._galleryModal.index[r.id] = path;
+              try { await this.saveFavIndex(this._galleryModal.index); } catch (e) { /* ignore */ }
+            }
+          } else {
+            this.jobUpdate(r.id, { state: "error", stage: "", msg: "没有生成笔记（没有文案或抓取失败）" });
+          }
         }
       } catch (e) {
         this.jobUpdate(r.id, { state: "error", stage: "", msg: (e && e.message) || String(e) });
@@ -8610,7 +8686,7 @@ class VideoNoteStudio extends Plugin {
   openHelp() { new VnsHelpModal(this.app, this).open(); }
 
   /** 抖音是否已登录（收藏夹 / 直链都靠这个 Cookie） */
-  hasDouyinLogin() { return !!(String(this.settings.douyinCookieHeader || "").trim()); }
+  hasDouyinLogin() { return this.douyinCookieHasSession(this.settings.douyinCookieHeader); }
 
   /** 1.5.0：抓抖音被 403/风控挡回时，主动告诉用户「登录大概率过期了」，而不是让人对着空列表猜 */
   notifyDouyinExpired(reason) {
@@ -9521,9 +9597,25 @@ class VideoNoteStudio extends Plugin {
     return ok(src) ? src : "";
   }
 
-  /** 从 webview 会话里抓抖音 Cookie（yt-dlp / 直链下载用） */
-  async harvestDouyinCookies(wv) {
-    let list = null;
+  /**
+   * Cookie 里有没有「已登录会话」。抖音未登录也会种一堆匿名 Cookie（ttwid / s_v_web_id 等），
+   * 只看有没有 Cookie 会把匿名态误判成登录态。sessionid / sessionid_ss / sid_tt 才代表已登录。
+   */
+  douyinCookieHasSession(raw) {
+    const keys = ["sessionid", "sessionid_ss", "sid_tt"];
+    const hit = (name) => keys.indexOf(String(name || "").trim()) >= 0;
+    if (!raw) return false;
+    if (Array.isArray(raw)) return raw.some((c) => hit(c && c.name));
+    if (typeof raw === "object") return Object.keys(raw).some(hit);
+    return String(raw).split(";").some((part) => {
+      const i = part.indexOf("=");
+      return i > 0 && hit(part.slice(0, i));
+    });
+  }
+
+  /** 读取 webview 会话里的抖音 Cookie（含 HttpOnly，比 document.cookie 全） */
+  async douyinViewCookieList(wv) {
+    let list = [];
     try {
       const wc = wv && typeof wv.getWebContents === "function" ? wv.getWebContents() : null;
       if (wc && wc.session && wc.session.cookies) {
@@ -9533,7 +9625,7 @@ class VideoNoteStudio extends Plugin {
     } catch (e) {
       console.debug("[vns] webview Cookie 读取失败", e.message);
     }
-    if (!list || !list.length) {
+    if (!list.length) {
       try {
         const raw = await wv.executeJavaScript("document.cookie", true);
         list = String(raw || "").split(";").map((s) => {
@@ -9542,6 +9634,18 @@ class VideoNoteStudio extends Plugin {
         }).filter(Boolean);
       } catch (e) { /* ignore */ }
     }
+    return list;
+  }
+
+  /** webview 是否已登录抖音（看会话 Cookie，不靠页面文案） */
+  async douyinViewLoggedIn(wv) {
+    const list = await this.douyinViewCookieList(wv);
+    return this.douyinCookieHasSession(list);
+  }
+
+  /** 从 webview 会话里抓抖音 Cookie（yt-dlp / 直链下载用） */
+  async harvestDouyinCookies(wv) {
+    const list = await this.douyinViewCookieList(wv);
     const header = (list || []).map((c) => `${c.name}=${c.value}`).join("; ");
     if (header) {
       this.settings.douyinCookieHeader = header;
@@ -9558,12 +9662,22 @@ class VideoNoteStudio extends Plugin {
     return new Promise((resolve) => { modal.onDone = resolve; modal.open(); });
   }
 
-  /** 只为拿 Cookie：打开抖音首页，抓完即关 */
+  /** 打开抖音登录窗口：等到真的登录成功才保存 Cookie 并关窗 */
   async probeDouyinCookies(url) {
-    return this.captureDouyinMedia(
+    const res = await this.captureDouyinMedia(
       { kind: "douyin", id: "", url: url || "https://www.douyin.com/" },
       { cookieOnly: true },
     );
+    if (res && res.ok) {
+      // 常驻的收藏 webview 还是登录前的旧页面，刷新后才会带上新登录态
+      this._favSignerOk = false;
+      this._favFwvOk = false;
+      try {
+        if (this._favWv && typeof this._favWv.reload === "function") this._favWv.reload();
+        if (this._favFwv && typeof this._favFwv.reload === "function") this._favFwv.reload();
+      } catch (e) { /* ignore */ }
+    }
+    return res;
   }
 
   async applyBiliCookies() {    const cookies = this.settings.biliCookies || {};
@@ -10616,7 +10730,28 @@ class VideoNoteStudio extends Plugin {
         link = detectLink(selected);
       }
     }
-    return this.generateNoteAuto(link, link.url || url, null, null);
+    const jobId = `auto:${canonicalUrl(link.url || url) || url}`;
+    const label = (link && (link.title || link.id)) || url;
+    this.noteJobStart(jobId, `生成笔记：${String(label).slice(0, 80)}`, "准备中", "链接");
+    let jobDone = false;
+    const finish = (patch) => {
+      if (jobDone) return;
+      jobDone = true;
+      try { this.noteJobFinish(jobId, patch); } catch (e) { /* ignore */ }
+    };
+    try {
+      const file = await this.generateNoteAuto(link, link.url || url, null, (ev) => {
+        const stage = (ev && (ev.stage || ev.message)) || "处理中";
+        const pct = ev && ev.total ? ` ${Math.min(100, Math.round(((ev.done || 0) * 100) / ev.total))}%` : "";
+        try { this.noteJobUpdate(jobId, { stage: stage + pct }); } catch (e) { /* ignore */ }
+      });
+      if (file && file.path) finish({ state: "done", stage: "完成", path: file.path });
+      else finish({ state: "error", msg: "没有生成笔记" });
+      return file;
+    } catch (e) {
+      finish({ state: "error", msg: (e && e.message) || String(e) });
+      throw e;
+    }
   }
 
   async importLink(rawUrl, opts = {}) {
@@ -11582,7 +11717,7 @@ module.exports.__internals = {
   // 网络超时 / 静默错误记录器（1.9.16）
   requestUrlTimeout, swallow,
   // 界面类：行为测试用桩对象直接调原型方法（收藏选片 / 弹窗）
-  DouyinFavGalleryModal, VoiceModelSetupModal, BiliLoginModal, TimeModal,
+  DouyinFavGalleryModal, DouyinCaptureModal, VnsConsoleView, VoiceModelSetupModal, BiliLoginModal, TimeModal,
   // 工作台（1.9.22）：唯一侧栏入口
   VnsWorkbenchModal,
   // 分集 / 课程归档纯函数（src/modules/13-*.js）

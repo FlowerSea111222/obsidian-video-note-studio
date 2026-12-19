@@ -3034,6 +3034,7 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-console-log { margin-top: 10px; }
 .vns-console-log pre { font-size: 11px; line-height: 1.4; max-height: 200px; overflow: auto; background: var(--background-primary-alt); padding: 6px 8px; border-radius: var(--radius-s); white-space: pre-wrap; }
 .vns-console-sub { font-weight: 600; margin: 12px 0 4px; }
+.vns-console-live { margin-bottom: 8px; }
 .vns-console-recent-row { font-size: var(--font-ui-smaller); line-height: 1.6; }
 .vns-console-empty { color: var(--text-muted); padding: 10px 0; }
 .vns-console-hint { font-size: var(--font-ui-smaller); margin-top: 4px; }
