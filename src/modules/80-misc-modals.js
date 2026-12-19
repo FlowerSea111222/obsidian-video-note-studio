@@ -250,6 +250,15 @@ class BiliLoginModal extends Modal {
       this.close();
       vnsNotice("已退出 B站登录");
     });
+    // 打开时顺手校验一次登录态：Cookie 过期/被踢下线则自动回到扫码登录界面
+    this.plugin.refreshBiliUser().then(async (u) => {
+      if (this.cancelled) return;
+      if (!u && !this.plugin.hasBiliLogin()) {
+        if (this.onChange) await this.onChange(false);
+        if (this.cancelled) return;
+        await this.startLogin().catch((e) => this.showError(e));
+      }
+    }).catch(() => {});
   }
 
   showError(error) {
@@ -270,6 +279,7 @@ class BiliLoginModal extends Modal {
     contentEl.createDiv({ cls: "vns-setting-note", text: "使用哔哩哔哩手机 App 扫码并确认。Cookie 仅保存在本机插件 data.json。" });
 
     const data = await this.plugin.requestJson("https://passport.bilibili.com/x/passport-login/web/qrcode/generate", this.plugin.biliHeaders());
+    if (this.cancelled) return;
     if (data.code !== 0 || !data.data || !data.data.qrcode_key) throw new Error(data.message || "二维码生成失败");
     this.qrcodeKey = data.data.qrcode_key;
     if (!qrGenerator) throw new Error("二维码组件缺失（内嵌库异常），请重新安装插件");
@@ -297,9 +307,10 @@ class BiliLoginModal extends Modal {
       // 有些版本把 Cookie 放在 hash 片段里：#SESSDATA=...
       const hash = (u.hash || "").replace(/^#/, "");
       if (hash.includes("SESSDATA")) {
-        for (const pair of hash.split("&")) {
-          const [k, v] = pair.split("=");
-          if (k && names.includes(decodeURIComponent(k)) && v) cookies[decodeURIComponent(k)] = decodeURIComponent(v);
+        const hp = new URLSearchParams(hash);
+        for (const name of names) {
+          const v = hp.get(name);
+          if (v && !cookies[name]) cookies[name] = v;
         }
       }
     } catch (e) { /* url 可能为空 */ }
@@ -393,7 +404,7 @@ class DouyinCaptureModal extends Modal {
     this.statusEl = contentEl.createDiv({
       cls: "vns-setting-note",
       text: isLogin
-        ? "正在打开抖音登录页…请在这个窗口里扫码或手机号登录；确认登录成功后才会自动完成并关窗。"
+        ? "正在打开抖音登录页…若页面没有弹出登录框，点页面右上角「登录」后用手机扫码或手机号登录；确认登录成功后才会自动完成并关窗。"
         : "正在打开抖音页面…首次可能需要登录 / 点一下播放键，抓到地址会自动关窗。",
     });
     const actionRow = contentEl.createDiv({ cls: "vns-login-actions" });

@@ -3277,6 +3277,7 @@ class VideoNoteStudio extends Plugin {
     this._coverIndex = null;
     this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();
+    await this.syncDouyinCookiesFromSession();
   }
   async saveSettings() {
     this._kbEmbedDown = null;   // 设置改过（可能刚填好向量模型）：允许语义检索重新尝试
@@ -6213,7 +6214,7 @@ class VideoNoteStudio extends Plugin {
   biliFavErr(j) {
     const code = Number((j && j.code) || 0);
     const msg = String((j && (j.message || j.msg)) || "");
-    if (code === -101) return new Error("B站没登录（或 Cookie 过期）：设置 → 播放与阅读 → B站 登录一下");
+    if (code === -101) return new Error("B站没登录（或 Cookie 过期）：设置 → 播放与阅读 → 平台登录情况 → B站账号 扫码登录");
     if (code === -403) return new Error(`B站拒绝了这次请求（${code} ${msg}）：可能是「隐私设置」不让别人看，或登录已过期`);
     if (code === -352 || code === -412) return new Error(`B站风控拦了一下（${code}）：等半分钟再试，或先在浏览器里打开一次 B站`);
     if (code === -404) return new Error(`打不开这个收藏夹（${code} ${msg}）`);
@@ -6228,7 +6229,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 收藏夹列表（5 分钟内复用，避免每次开窗都打接口） */
   async biliFavFolders(force) {
-    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 播放与阅读 → B站 登录一下");
+    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 播放与阅读 → 平台登录情况 → B站账号 扫码登录");
     const now = Date.now();
     if (!force && this._biliFolders && now - Number(this._biliFoldersAt || 0) < 5 * 60 * 1000) return this._biliFolders;
     const mid = encodeURIComponent(this.biliFavMid());
@@ -6254,7 +6255,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 单个收藏夹的一页（最多 20 条） */
   async biliFavPage(mediaId, pn, ps) {
-    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 播放与阅读 → B站 登录一下");
+    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 播放与阅读 → 平台登录情况 → B站账号 扫码登录");
     const id = encodeURIComponent(String(mediaId || ""));
     if (!id) throw new Error("没有收藏夹 id");
     const page = Math.max(1, parseInt(pn, 10) || 1);
@@ -8306,7 +8307,7 @@ class VideoNoteStudio extends Plugin {
         if (!fromCache) out.notes.push(`B站：${out.bili.length} 条（已跳过音频/失效项）`);
       } catch (e) { out.errors.push("B站收藏夹读取失败：" + ((e && e.message) || e)); }
     } else {
-      out.notes.push("B站未登录：只列出抖音收藏（B站可在 设置 → 播放与阅读 → B站登录）");
+    out.notes.push("B站未登录：只列出抖音收藏（B站可在 设置 → 播放与阅读 → 平台登录情况 → B站账号 扫码登录）");
     }
     return out;
   }
@@ -9613,19 +9614,49 @@ class VideoNoteStudio extends Plugin {
     });
   }
 
-  /** 读取 webview 会话里的抖音 Cookie（含 HttpOnly，比 document.cookie 全） */
+  /** 把 Cookie 列表拼成请求头（同名只留一条，避免 www 与 .douyin.com 重复） */
+  douyinCookieHeaderFromList(list) {
+    const seen = new Set();
+    const pairs = [];
+    for (const c of list || []) {
+      const n = String((c && c.name) || "").trim();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      pairs.push(`${n}=${c.value}`);
+    }
+    return pairs.join("; ");
+  }
+
+  /**
+   * 读取抖音会话 Cookie（含 HttpOnly）。Obsidian 1.15 的 <webview> 没有 getWebContents()，
+   * 只读 document.cookie 会漏掉 HttpOnly 的 sessionid / sessionid_ss / sid_tt（登录最关键的三条），
+   * 所以优先走 Electron remote.session.fromPartition(persist:vns-douyin)。
+   */
   async douyinViewCookieList(wv) {
     let list = [];
+    const keep = (all) => (all || []).filter((c) => String(c.domain || "").endsWith("douyin.com"));
     try {
       const wc = wv && typeof wv.getWebContents === "function" ? wv.getWebContents() : null;
       if (wc && wc.session && wc.session.cookies) {
-        const all = await wc.session.cookies.get({});
-        list = (all || []).filter((c) => String(c.domain || "").includes("douyin"));
+        list = keep(await wc.session.cookies.get({}));
       }
     } catch (e) {
       console.debug("[vns] webview Cookie 读取失败", e.message);
     }
     if (!list.length) {
+      try {
+        const electron = require("electron");
+        const remote = electron && electron.remote;
+        const partition = (wv && typeof wv.getAttribute === "function" && wv.getAttribute("partition")) || DOUYIN_PARTITION;
+        const session = remote && remote.session && typeof remote.session.fromPartition === "function"
+          ? remote.session.fromPartition(partition)
+          : null;
+        if (session && session.cookies) list = keep(await session.cookies.get({}));
+      } catch (e) {
+        console.debug("[vns] 读取抖音会话 Cookie 失败", e.message);
+      }
+    }
+    if (!list.length && wv && typeof wv.executeJavaScript === "function") {
       try {
         const raw = await wv.executeJavaScript("document.cookie", true);
         list = String(raw || "").split(";").map((s) => {
@@ -9646,7 +9677,7 @@ class VideoNoteStudio extends Plugin {
   /** 从 webview 会话里抓抖音 Cookie（yt-dlp / 直链下载用） */
   async harvestDouyinCookies(wv) {
     const list = await this.douyinViewCookieList(wv);
-    const header = (list || []).map((c) => `${c.name}=${c.value}`).join("; ");
+    const header = this.douyinCookieHeaderFromList(list);
     if (header) {
       this.settings.douyinCookieHeader = header;
       this.settings.douyinCookieAt = Date.now();
@@ -9654,6 +9685,45 @@ class VideoNoteStudio extends Plugin {
       console.debug("[vns] 抖音 Cookie 已抓取", list.length, "条");
     }
     return header;
+  }
+
+  /** 启动时从持久化抖音分区补全已保存的 Cookie（旧版只抓了 document.cookie，漏了 HttpOnly 登录 Cookie） */
+  async syncDouyinCookiesFromSession() {
+    try {
+      const list = await this.douyinViewCookieList(null);
+      if (!list.length || !this.douyinCookieHasSession(list)) return false;
+      const header = this.douyinCookieHeaderFromList(list);
+      if (!header || header === this.settings.douyinCookieHeader) return false;
+      this.settings.douyinCookieHeader = header;
+      this.settings.douyinCookieAt = Date.now();
+      await this.saveSettings();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** 退出抖音登录：同时清设置里的 Cookie 与持久化分区会话，避免「清空」后 webview 仍是旧账号 */
+  async clearDouyinLogin() {
+    this.settings.douyinCookieHeader = "";
+    this.settings.douyinCookieAt = 0;
+    await this.saveSettings();
+    this._favSignerOk = false;
+    this._favFwvOk = false;
+    try {
+      const electron = require("electron");
+      const remote = electron && electron.remote;
+      const session = remote && remote.session && typeof remote.session.fromPartition === "function"
+        ? remote.session.fromPartition(DOUYIN_PARTITION)
+        : null;
+      if (session && typeof session.clearStorageData === "function") {
+        await session.clearStorageData({ storages: ["cookies", "localstorage"] });
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (this._favWv && this._favWv.isConnected && typeof this._favWv.reload === "function") this._favWv.reload();
+      if (this._favFwv && this._favFwv.isConnected && typeof this._favFwv.reload === "function") this._favFwv.reload();
+    } catch (e) { /* ignore */ }
   }
 
   /** 用独立小窗打开抖音页面，抓播放地址 + Cookie（生成笔记时用） */
@@ -9707,6 +9777,12 @@ class VideoNoteStudio extends Plugin {
         this.settings.biliUser = { mid: res.data.mid || "", uname: res.data.uname || "" };
         await this.saveSettings();
         return this.settings.biliUser;
+      }
+      // 接口明确说没登录（SESSDATA 过期/被踢下线）：清掉过期 Cookie，UI 与收藏接口不再误报已登录
+      if (Number(res && res.code) === -101 || (res && res.data && res.data.isLogin === false)) {
+        this.settings.biliCookies = {};
+        this.settings.biliUser = null;
+        await this.saveSettings();
       }
     } catch (e) { console.debug("[vns] 获取 B站用户失败", e); }
     return null;

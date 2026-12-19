@@ -1231,6 +1231,39 @@ itAsync("probeDouyinCookies：登录成功后刷新常驻收藏 webview；取消
   assert.strictEqual(bad.ok, false);
 });
 
+itAsync("抖音 Cookie 从持久化分区同步：补回 HttpOnly sessionid，同名 Cookie 不重复", async () => {
+  const inst = makeInstance({ douyinCookieHeader: "s_v_web_id=old; ttwid=1", douyinCookieAt: 1 });
+  inst.saveSettings = async () => {};
+  inst.douyinViewCookieList = async () => ([
+    { name: "s_v_web_id", value: "new", domain: "www.douyin.com", httpOnly: false },
+    { name: "ttwid", value: "1", domain: ".douyin.com", httpOnly: true },
+    { name: "sessionid", value: "sess", domain: ".douyin.com", httpOnly: true },
+    { name: "sessionid_ss", value: "sess", domain: ".douyin.com", httpOnly: true },
+    { name: "s_v_web_id", value: "new", domain: ".douyin.com", httpOnly: false },
+  ]);
+  const changed = await inst.syncDouyinCookiesFromSession();
+  assert.strictEqual(changed, true);
+  assert.strictEqual(inst.hasDouyinLogin(), true, "补回 sessionid 后应识别为已登录");
+  const h = inst.settings.douyinCookieHeader;
+  assert.ok(h.includes("sessionid=sess") && h.includes("sessionid_ss=sess"), h);
+  assert.strictEqual(h.split("s_v_web_id=").length - 1, 1, "同名 Cookie 只保留一条");
+  assert.strictEqual(inst.settings.douyinCookieAt > 1, true, "同步后刷新抓取时间");
+});
+
+itAsync("抖音清空登录：清设置 Cookie 并重新加载常驻收藏页", async () => {
+  const inst = makeInstance({ douyinCookieHeader: "sessionid=x; ttwid=1", douyinCookieAt: Date.now() });
+  inst.saveSettings = async () => {};
+  let reloaded = 0;
+  inst._favWv = { isConnected: true, reload: () => { reloaded += 1; } };
+  inst._favFwv = { isConnected: true, reload: () => { reloaded += 1; } };
+  inst._favSignerOk = true;
+  await inst.clearDouyinLogin();
+  assert.strictEqual(inst.settings.douyinCookieHeader, "");
+  assert.strictEqual(inst.settings.douyinCookieAt, 0);
+  assert.strictEqual(inst.hasDouyinLogin(), false);
+  assert.strictEqual(reloaded, 2);
+  assert.strictEqual(inst._favSignerOk, false);
+});
 
 it("filterFavItems：搜索/筛选/排序与视图原逻辑一致", () => {
   const f = has("filterFavItems");
@@ -1539,9 +1572,29 @@ it("BiliLoginModal.parseBiliCookies：query、hash、Set-Cookie 三种形态都�
   eq(flat(fn.call({}, "https://passport.biligame.com/x/passport-login/web/crossDomain?SESSDATA=abc%2C123&DedeUserID=42&evil=1", [])),
     { SESSDATA: "abc,123", DedeUserID: "42" });
   eq(flat(fn.call({}, "https://www.bilibili.com/#SESSDATA=xyz&bili_jct=j1&x=2", [])), { SESSDATA: "xyz", bili_jct: "j1" });
+  eq(flat(fn.call({}, "https://www.bilibili.com/#SESSDATA=abc%3Ddef&bili_jct=j1", [])), { SESSDATA: "abc=def", bili_jct: "j1" }, "hash 里带 = 的值不能被截断");
   eq(flat(fn.call({}, "", ["SESSDATA=aaa; Path=/; HttpOnly", "bili_jct=bbb; Domain=.bilibili.com", "other=1"])),
     { SESSDATA: "aaa", bili_jct: "bbb" });
   eq(flat(fn.call({}, null, null)), {});
+});
+
+itAsync("refreshBiliUser：接口明确说没登录才清过期 Cookie；网络错误保留登录态", async () => {
+  const inst = makeInstance({ biliCookies: { SESSDATA: "old", DedeUserID: "1" }, biliUser: { mid: "1", uname: "旧用户" } });
+  inst.saveSettings = async () => {};
+  inst.requestJson = async () => ({ code: -101, data: { isLogin: false } });
+  assert.strictEqual(await inst.refreshBiliUser(), null);
+  assert.strictEqual(inst.hasBiliLogin(), false, "明确未登录时应清掉过期 Cookie");
+  assert.strictEqual(inst.settings.biliUser, null);
+  const inst2 = makeInstance({ biliCookies: { SESSDATA: "ok", DedeUserID: "2" }, biliUser: { mid: "2" } });
+  inst2.saveSettings = async () => {};
+  inst2.requestJson = async () => { throw new Error("网络挂了"); };
+  assert.strictEqual(await inst2.refreshBiliUser(), null);
+  assert.strictEqual(inst2.hasBiliLogin(), true, "网络错误不能把登录清掉");
+  const inst3 = makeInstance({ biliCookies: { SESSDATA: "ok", DedeUserID: "3" } });
+  inst3.saveSettings = async () => {};
+  inst3.requestJson = async () => ({ code: 0, data: { isLogin: true, mid: 3, uname: "新名字" } });
+  const u = await inst3.refreshBiliUser();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(u)), { mid: 3, uname: "新名字" });
 });
 
 it("TimeModal.parse：90 / 1:30 / 1:02:03 与非法输入", () => {

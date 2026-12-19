@@ -246,8 +246,8 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.10.6` |
-| 必需分发文件 | 4161 KB（`main.js` 724 KB + `styles.css` 91 KB + `pdfjs.pack` 3.27 MB） |
+| 版本 | `1.10.7` |
+| 必需分发文件 | 4163 KB（`main.js` 727 KB + `styles.css` 91 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.35 MB（另含 `hls.light.min.js`） |
 | 设置项 | 105 个 |
 | 命令面板条目 | 39 条 |
@@ -255,6 +255,14 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.10.7（2026-12-19）登录账号专项修复：抖音 HttpOnly Cookie / 退出登录 / B站过期登录态
+
+- **抖音登录 Cookie 抓取补全**：Obsidian 1.15 的 `<webview>` 没有 `getWebContents()`，旧逻辑退回 `document.cookie` 会漏掉 `HttpOnly` 的 `sessionid` / `sessionid_ss` / `sid_tt`，导致已登录却被判为未登录。改为通过 Electron `remote.session.fromPartition("persist:vns-douyin")` 读取完整 Cookie；启动时自动从持久化分区补全已保存 Cookie。
+- **抖音清空=真正退出登录**：设置页「清空」改用 `clearDouyinLogin()`，同时清 data.json Cookie 和持久化分区的 cookies / localStorage，并刷新常驻收藏 webview。
+- **B站过期登录态清理**：`refreshBiliUser()` 收到 `-101 / isLogin=false` 时清除过期 Cookie 与用户信息；打开 B站账号窗口时自动校验一次，过期直接回到扫码界面。修正 hash 形态 Cookie 中带 `=` 的值被截断的问题；播放器 B站登录按钮按 `hasBiliLogin()` 判断；登录引导文案更新为「播放与阅读 → 平台登录情况 → B站账号」。
+- **抖音登录窗口提示**：补充“页面没弹登录框时点右上角「登录」”，窗口保持到检测到登录成功或用户取消为止。
+- 测试：契约 **358**，行为 **194**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
 
 ### 1.10.6（2026-12-19）抖音登录修复 + 右侧任务控制台显示视频笔记生成进度
 

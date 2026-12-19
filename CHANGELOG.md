@@ -3,6 +3,14 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.10.7（2026-12-19）登录账号专项修复：抖音 HttpOnly Cookie / 退出登录 / B站过期登录态
+
+- **抖音登录 Cookie 抓取补全**：Obsidian 1.15 的 `<webview>` 没有 `getWebContents()`，旧逻辑退回 `document.cookie` 会漏掉 `HttpOnly` 的 `sessionid` / `sessionid_ss` / `sid_tt`，导致已登录却被判为未登录。改为通过 Electron `remote.session.fromPartition("persist:vns-douyin")` 读取完整 Cookie；启动时自动从持久化分区补全已保存 Cookie。
+- **抖音清空=真正退出登录**：设置页「清空」改用 `clearDouyinLogin()`，同时清 data.json Cookie 和持久化分区的 cookies / localStorage，并刷新常驻收藏 webview。
+- **B站过期登录态清理**：`refreshBiliUser()` 收到 `-101 / isLogin=false` 时清除过期 Cookie 与用户信息；打开 B站账号窗口时自动校验一次，过期直接回到扫码界面。修正 hash 形态 Cookie 中带 `=` 的值被截断的问题；播放器 B站登录按钮按 `hasBiliLogin()` 判断；登录引导文案更新为「播放与阅读 → 平台登录情况 → B站账号」。
+- **抖音登录窗口提示**：补充“页面没弹登录框时点右上角「登录」”，窗口保持到检测到登录成功或用户取消为止。
+- 测试：契约 **358**，行为 **194**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
 ### 1.10.6（2026-12-19）抖音登录修复 + 右侧任务控制台显示视频笔记生成进度
 
 - **抖音登录窗口修复**：登录窗口不再在页面加载 4 秒后自动关闭（用户还没扫码窗口就消失）；改为轮询真正的登录会话 Cookie（`sessionid` / `sessionid_ss` / `sid_tt`），只有检测到登录才保存 Cookie 并自动关窗；窗口可停留最多 10 分钟，新增「已登录，完成」「取消」按钮。未登录时点「已登录，完成」只提示不关窗，不保存匿名 Cookie。

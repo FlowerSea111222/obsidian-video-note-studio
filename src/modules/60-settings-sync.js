@@ -819,9 +819,13 @@ display() {
         } finally { b.setDisabled(false); }
       }))
       .addButton((b) => b.setButtonText("清空").onClick(async () => {
-        s.douyinCookieHeader = "";
-        s.douyinCookieAt = 0;
-        await this.plugin.saveSettings();
+        if (typeof this.plugin.clearDouyinLogin === "function") await this.plugin.clearDouyinLogin();
+        else {
+          s.douyinCookieHeader = "";
+          s.douyinCookieAt = 0;
+          await this.plugin.saveSettings();
+        }
+        vnsNotice("已清除抖音登录 Cookie，下次打开收藏需要重新登录", 6000);
         afterLogin();
       }));
     let lightRow = null;
@@ -1189,7 +1193,7 @@ display() {
       const bili = this.plugin.biliFavReady()
         ? `已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? `（${this.plugin.settings.biliUser.uname}）` : ""}`
         : "未登录";
-      const douyin = this.plugin.douyinCookieHeader() ? "有 Cookie" : "无 Cookie";
+      const douyin = this.plugin.hasDouyinLogin() ? "已登录" : (this.plugin.douyinCookieHeader() ? "未登录（只有匿名 Cookie）" : "未登录");
       const lines = [
         `Video Note Studio ${ver}`,
         `Obsidian ${(typeof window !== "undefined" && window.app && window.app.version) || (this.app && this.app.appVersion) || "?"}`,

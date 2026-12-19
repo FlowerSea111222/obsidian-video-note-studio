@@ -476,7 +476,7 @@ class VideoPlayerView extends ItemView {
   /** 同步 B站登录按钮显隐：已登录时完全隐藏，不打扰 */
   _syncBiliLoginBtn() {
     if (!this.biliLoginBtn) return;
-    const logged = !!(this.plugin.settings.biliCookies && Object.keys(this.plugin.settings.biliCookies).length);
+    const logged = !!this.plugin.hasBiliLogin();
     this.biliLoginBtn.style.display = logged ? "none" : "";
   }
 
