@@ -45,9 +45,13 @@ class VnsWorkbenchModal extends Modal {
     const go = async (mode) => {
       const raw = String((this.input && this.input.value) || "").trim();
       if (!raw) {
+        if (mode === "note") {
+          vnsNotice("先粘贴一个链接，再点「生成笔记」", 5000);
+          try { this.input && this.input.focus(); } catch (e) { /* ignore */ }
+          return;
+        }
         this.close();
-        if (mode === "play") await this.plugin.openPlayer();
-        else vnsNotice("先粘贴一个链接，再点「生成笔记」", 5000);
+        await this.plugin.openPlayer();
         return;
       }
       this.close();

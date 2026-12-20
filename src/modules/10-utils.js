@@ -690,15 +690,24 @@ function renderEnvPanel(plugin, host, foldContent) {
       }
       if (row.id === "llm" && !row.ok) mkAct("去配置", true, () => plugin.openSettingsTo("api"));
       if (row.id === "python" && !row.ok) mkAct("填 Python 路径", false, () => plugin.openSettingsTo("asr"));
-      if (row.id === "accounts" && !row.ok) {
-        mkAct("B站登录", true, () => { try { plugin.openSettingsTo("play"); } catch (e) { /* ignore */ } });
-        mkAct("抖音登录", true, () => plugin.openFavSync());
+      if (row.id === "accounts") {
+        const biliOn = typeof plugin.hasBiliLogin === "function" ? !!plugin.hasBiliLogin() : false;
+        const dyOn = typeof plugin.hasDouyinLogin === "function" ? !!plugin.hasDouyinLogin() : false;
+        if (!biliOn) mkAct("B站登录", true, () => { try { plugin.openSettingsTo("play"); } catch (e) { /* ignore */ } });
+        if (!dyOn) mkAct("抖音登录", true, async () => {
+          const r = await plugin.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main", { relogin: false });
+          if (r && r.ok) await rerender();
+          else vnsNotice("还没登录成功：在登录窗口里完成扫码登录后再试", 5000);
+        });
       }
     }
-    const missing = rows.filter((r) => !r.ok && !r.optional).length;
-    statusEl.setText(missing
-      ? `检测完成：${missing} 项必需组件缺失（其余缺的只是可选增强）`
-      : "检测完成：必需组件都就位");
+    const missingPdf = rows.filter((r) => r.id === "pdfjs" && !r.ok).length;
+    const missingSoft = rows.filter((r) => r.id !== "pdfjs" && !r.ok && !r.optional).length;
+    statusEl.setText(missingPdf
+      ? "检测完成：PDF 引擎尚未就绪（其余缺的多为可选增强）"
+      : (missingSoft
+        ? `检测完成：播放 / 笔记 / PDF 核心就绪；还有 ${missingSoft} 项转录 / OCR 增强未安装`
+        : "检测完成：播放 / 笔记 / PDF 核心组件都就位"));
   };
 
   const btn = card.createEl("button", { text: "重新检测" });

@@ -239,9 +239,12 @@ class DouyinFavGalleryModal extends Modal {
   }
 
   async loginFromGallery() {
-    this.setStatus("正在打开抖音登录窗口…扫码后会自动继续");
+    const wasLogged = this.plugin.hasDouyinLogin();
+    this.setStatus(wasLogged
+      ? "抖音已登录：要切换账号请在窗口里退出后重新扫码，不换账号可直接点「已登录，完成」"
+      : "正在打开抖音登录窗口…扫码后会自动继续");
     try {
-      const r = await this.plugin.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main");
+      const r = await this.plugin.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main", { relogin: wasLogged });
       if (r && r.ok) {
         this.setStatus("登录成功，正在重新载入收藏…");
         this._paintConnectBtn();

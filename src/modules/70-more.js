@@ -23,7 +23,7 @@ const VNS_MORE_GROUPS = [
       { label: "抖音收藏直开（旧入口）", cmd: "open-fav-gallery" },
       { label: "任务控制台（看批量进度/失败）", cmd: "open-console", hint: "右侧常驻面板" },
       { label: "B站收藏夹直开（旧入口）", cmd: "open-bili-fav" },
-      { label: "抓取抖音 Cookie", cmd: "douyin-cookie" },
+      { label: "抖音登录（打开登录窗口）", cmd: "douyin-cookie" },
     ],
   },
   {

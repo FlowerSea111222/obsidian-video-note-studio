@@ -2556,8 +2556,8 @@ class VnsHelpModal extends Modal {
       for (const line of lines) wrap.createDiv({ cls: "vns-help-sec-line", text: line });
     };
     sec("① 生成一篇笔记", [
-      "打开抖音/B站 视频 → 右侧播放器点「生成笔记」，等 1～3 分钟，笔记会自己出现在「抖音收藏」或「视频笔记」目录。",
-      "在「我的收藏」里：点一张卡片是预览，点「生成笔记」就生成；双击卡片直接生成。",
+      "从左侧「Video Note Studio 工作台」打开：贴链接或进「我的收藏」，也可以打开视频后在右侧播放器点「生成笔记」；等 1～3 分钟，笔记会落到设置的笔记目录（默认 Clippings / 收藏夹同名目录）。",
+      "在「我的收藏」里：点卡片可预览/播放，点「生成笔记」就生成；双击卡片直接生成。",
       "生成完，笔记顶部会写「本次生成：用时多久 · 花了多少 token」，不用猜。",
     ]);
     sec("② 想让笔记换个样子", [
@@ -2565,8 +2565,8 @@ class VnsHelpModal extends Modal {
       "改坏了点「恢复内置」再保存，不会丢东西。",
     ]);
     sec("③ 登录一次，之后免登录", [
-      "抖音：点顶栏「登录抖音」→ 弹窗里扫码 → 停在首页即自动登录，窗口自己关掉。",
-      "B站：在设置里配对一次 Cookie；过期会提示重新登录。",
+      "抖音：在工作台「我的收藏」窗口点右上角「登录抖音」→ 弹窗里扫码 → 确认登录成功后会自动保存并关窗。",
+      "B站：设置 → 播放与阅读 → 平台登录情况 → B站账号 扫码登录；过期会提示重新登录。",
     ]);
     sec("④ 失败了看哪里", [
       "底部状态栏显示进行到哪一步；弹窗会写清原因和下一步该点什么。",
@@ -2840,7 +2840,7 @@ class VideoNoteStudio extends Plugin {
     cmd("strip-douyin-titles", "高级 · 抖音笔记：去掉正文里重复的标题", () => this.stripNoteTitleDuplicates());
     cmd("sync-douyin-fav", "兼容 · 抖音一键同步收藏（自动最近 N 条）", () => this.openFavSync());
     cmd("douyin-cookie", "高级 · 抖音：打开登录窗口", async () => {
-      const r = await this.probeDouyinCookies();
+      const r = await this.probeDouyinCookies("", { relogin: this.hasDouyinLogin() });
       vnsNotice(r && r.ok ? `抖音已登录，Cookie 已保存（${this.douyinCookieInfo()}）` : "还没登录成功：在登录窗口里完成扫码登录后再试", 8000);
     });
 
@@ -2850,15 +2850,11 @@ class VideoNoteStudio extends Plugin {
       // 依赖自检：只读检查，缺件时给一句可执行的下一步（3 天一次）
       this._maybeSelfCheckDeps();
       // 全新安装：第一次打开弹一次欢迎页（老用户 loadSettings 已把 onboarded 置真）
-      if (this.settings.onboarded === false) {
-        setTimeout(() => {
-          // 1.5.0：欢迎页之后紧接着给三步向导（模型 / 登录 / 试一条），比长长的介绍页好使
-          try { new VnsWelcomeModal(this.app, this).open(); } catch (e) { console.debug("[vns] 欢迎页失败", e); }
+        if (this.settings.onboarded === false) {
           setTimeout(() => {
-            try { new VnsOnboardingModal(this.app, this).open(); } catch (e) { console.debug("[vns] 向导失败", e); }
-          }, 1200);
-        }, 1800);
-      }
+            try { new VnsWelcomeModal(this.app, this).open(); } catch (e) { console.debug("[vns] 欢迎页失败", e); }
+          }, 1800);
+        }
       // 稍等启动稳定后预热收藏页：等用户真去点选片时，页面已经登录好了
       setTimeout(() => { try { this.warmFavWebviews(); } catch (e) { /* ignore */ } }, 8000);
       // 预热「取直链」用的隐藏 webview：之后打开笔记只花一次 fetch 的时间
@@ -3511,7 +3507,7 @@ class VideoNoteStudio extends Plugin {
         ? "已解包并校验（插件目录/pdfjs/）"
         : hasPack
           ? "引擎包已就位（首次打开 PDF 时解包校验）"
-          : "缺 pdfjs.pack：PDF 阅读器打不开。重装插件，或把 pdfjs.pack 放进插件目录后点「修复引擎」";
+          : "尚未解包：首次打开 PDF 会自动获取引擎（设置里的地址 / npm 镜像）；也可点「修复引擎」立即下载";
     } catch (e) {
       pdfDetail = `检查失败：${(e && e.message) || e}`;
     }
@@ -3569,9 +3565,14 @@ class VideoNoteStudio extends Plugin {
           const res = await this.checkDependencies({ silent: true });
           this.settings.depCheckedAt = Date.now();
           this.saveSettings().catch(() => {});
-          const need = res.missingRequired.concat(res.missingOptional.filter((r) => ["localocr", "faster-whisper", "ytdlp", "python"].includes(r.id)));
+          const required = res.missingRequired || [];
+          const need = required.concat((res.missingOptional || []).filter((r) => ["localocr", "faster-whisper", "ytdlp", "python"].includes(r.id)));
           if (need.length) {
-            vnsNotice(`自检：${need.map((r) => r.name).join("、")} 未就位 → 设置 → 转录与环境 → 环境体检与安装（每行有按钮）`, 14000);
+            if (required.length) {
+              vnsNotice(`自检：${required.map((r) => r.name).join("、")} 缺失（影响对应功能）→ 设置 → 转录与环境 → 环境体检与安装 里修复`, 14000);
+            } else {
+              vnsNotice(`自检：本地转录 / OCR 增强尚未安装（${need.map((r) => r.name).join("、")}）——不影响播放与普通笔记，需要时到 设置 → 转录与环境 → 环境体检与安装 安装`, 12000);
+            }
           }
         } catch (e) { /* 自检失败不打扰 */ }
       }, 6000);
@@ -3584,18 +3585,14 @@ class VideoNoteStudio extends Plugin {
       const fs = nodeFs;
       const dir = this.pluginAbsDir();
       if (!dir) throw new Error("拿不到插件目录");
-      const pack = nodePath.join(dir, "pdfjs.pack");
       const outDir = nodePath.join(dir, "pdfjs");
-      if (!fs.existsSync(pack)) {
-        throw new Error("插件目录里没有 pdfjs.pack：请重新安装插件（或把 pdfjs.pack 放回插件目录）");
-      }
       try { fs.rmSync(outDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
       this._pdfjsLib = null;
       this._pdfViewerMod = null;
       this._pdfjsDir = "";
       if (this._pdfWorkerUrl) { try { URL.revokeObjectURL(this._pdfWorkerUrl); } catch (e) { /* ignore */ } this._pdfWorkerUrl = ""; }
       await this.ensurePdfjsFiles();
-      vnsNotice("PDF 引擎已重新解包并校验，可以再打开 PDF 了", 8000);
+      vnsNotice("PDF 引擎已就绪并校验，可以再打开 PDF 了", 8000);
       return true;
     } catch (e) {
       vnsNotice(`修复 PDF 引擎失败：${(e && e.message) || e}`, 12000);
@@ -7190,7 +7187,7 @@ class VideoNoteStudio extends Plugin {
     const isDefault = !raw || /^(未分类|默认收藏夹|全部收藏|默认|收藏夹|全部)$/.test(raw);
     if (isDefault) {
       // 只取收件箱设置的最后一段，避免设置成多级路径时又变成多层目录
-      const segs = String(this.settings.inboxFolder || "Clippings").replace(/\\/g, "/").split("/").filter(Boolean);
+      const segs = String(this.settings.contentRoot || this.settings.inboxFolder || "Clippings").replace(/\\/g, "/").split("/").filter(Boolean);
       return normalizePath(segs.length ? segs[segs.length - 1] : "Clippings") || "Clippings";
     }
     return this.favCategoryDir(raw);
@@ -8075,7 +8072,7 @@ class VideoNoteStudio extends Plugin {
           const link = { kind: "file", id: t.path, url: t.path, title: base, localPath: t.path };
           const transcript = await this.localTranscript(link, (ev) => { if (typeof opts.onProgress === "function") { try { opts.onProgress({ file: base, ev }); } catch (e) { /* ignore */ } } });
           if (!transcript || !transcript.length) throw new Error("本地转录没有结果（检查本地转录环境 / 文件里是否有人声）");
-          const folderRaw = String((this.settings && this.settings.inboxFolder) || "Clippings").replace(/^\/+|\/+$/g, "");
+          const folderRaw = String((this.settings && (this.settings.contentRoot || this.settings.inboxFolder)) || "Clippings").replace(/^\/+|\/+$/g, "");
           const file = await this.importLink(t.path, { transcript, noteSource: "本地转录", titleOverride: base, folder: folderRaw || undefined, dedupe: true, force: isModified, onProgress: opts.onProgress });
           files[t.path] = { sig: t.sig, state: "done", at: Date.now(), title: base, path: file && file.path ? file.path : "", fails: 0 };
           out.done += 1;
@@ -9616,6 +9613,26 @@ class VideoNoteStudio extends Plugin {
     });
   }
 
+  /** 会话 Cookie 指纹：用于判断「重新登录」窗口里是否真的换了登录会话（换账号/重新扫码） */
+  douyinCookieSessionSignature(raw) {
+    const keys = ["sessionid", "sessionid_ss", "sid_tt"];
+    const map = {};
+    const put = (n, v) => {
+      const name = String(n || "").trim();
+      if (keys.indexOf(name) >= 0) map[name] = String(v == null ? "" : v);
+    };
+    if (!raw) return "";
+    if (Array.isArray(raw)) for (const c of raw) put(c && c.name, c && c.value);
+    else if (typeof raw === "object") for (const k of Object.keys(raw)) put(k, raw[k]);
+    else {
+      for (const part of String(raw).split(";")) {
+        const i = part.indexOf("=");
+        if (i > 0) put(part.slice(0, i), part.slice(i + 1));
+      }
+    }
+    return keys.filter((k) => k in map).map((k) => `${k}=${map[k]}`).join("; ");
+  }
+
   /** 把 Cookie 列表拼成请求头（同名只留一条，避免 www 与 .douyin.com 重复） */
   douyinCookieHeaderFromList(list) {
     const seen = new Set();
@@ -9772,10 +9789,11 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 打开抖音登录窗口：等到真的登录成功才保存 Cookie 并关窗 */
-  async probeDouyinCookies(url) {
+  async probeDouyinCookies(url, opts) {
+    const o = opts || {};
     const res = await this.captureDouyinMedia(
       { kind: "douyin", id: "", url: url || "https://www.douyin.com/" },
-      { cookieOnly: true },
+      { cookieOnly: true, relogin: !!o.relogin },
     );
     if (res && res.ok) {
       this.refreshFavWebviewsAfterLogin();
@@ -10781,7 +10799,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   async retryActiveVideoSubtitle(player) {
-    if (this.settings.subtitleEnabled === false) throw new Error("字幕生成已在设置里关闭（设置 → 笔记 → 更多目录 → 字幕生成）");
+    if (this.settings.subtitleEnabled === false) throw new Error("字幕生成已在设置里关闭（设置 → 笔记 → 其他选项 → 字幕生成）");
     const path = player?.link && this.lookupNote(player.link.url);
     const file = player ? path && this.app.vault.getAbstractFileByPath(path) : this.app.workspace.getActiveFile();
     const source = file && this.noteSource(file);
@@ -11600,7 +11618,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   async enrichClippings() {
-    const folder = this.settings.inboxFolder;
+    const folder = this.settings.contentRoot || this.settings.inboxFolder;
     const files = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${folder}/`));
     let done = 0;
     for (const f of files) {

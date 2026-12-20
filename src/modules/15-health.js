@@ -14,7 +14,7 @@ const VNS_HEALTH_FIX = {
   "douyin:login": { title: "抖音登录态失效", fix: "点顶部「连接抖音 / 登录」重新扫码", where: "gallery" },
   "douyin:capture": { title: "抓不到可播放的视频", fix: "先点「重试失败项」；仍失败就重新连接抖音", where: "gallery" },
   "bili:login": { title: "B站登录态失效", fix: "设置 → 播放与阅读 → B站账号", where: "settings:play" },
-  "asr:missing": { title: "本地转录环境不可用", fix: "设置 → 转录与环境 → 下载中心", where: "settings:asr" },
+  "asr:missing": { title: "本地转录环境不可用", fix: "设置 → 转录与环境 → 环境体检与安装", where: "settings:asr" },
   "model:api": { title: "模型接口不可用", fix: "设置 → 模型 API → 测试连接", where: "settings:api" },
 };
 

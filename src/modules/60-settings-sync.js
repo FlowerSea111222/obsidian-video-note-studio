@@ -15,6 +15,7 @@ class VnsSettingTab extends PluginSettingTab {
     this._setSec = String(sec || "basic");
     this._jump = true;
     this._jumpOpenBili = this._setSec === "play";   // 「去登录 B站」跳过来：把 B站条目展开
+    this._jumpOpenAsr = this._setSec === "asr";      // 「打开环境体检与安装」跳过来：把体检面板展开
     this.display();
   }
 
@@ -276,6 +277,7 @@ display() {
         sum.createSpan({ text: title || "更多" });
         host = foldEl.createDiv({ cls: "vns-set-fold-body" });
         host.dataset.sec = id;   // sec(id) 按 mount.dataset.sec 认容器，折叠体里的行要挂进折叠体
+        host.foldEl = foldEl;    // 外部跳转（如「环境体检与安装」）可直接展开这一块
         if (desc) host.createDiv({ cls: "vns-set-group-desc", text: desc });
       } else if (desc) {
         host.createDiv({ cls: "vns-set-group-desc", text: desc });
@@ -807,11 +809,11 @@ display() {
     // 抖音的设置与 B站 共用上面同一个展开区
     const dy = platformH.fold;
     new Setting(dy).setName("抖音 Cookie")
-      .setDesc("点「重新抓取」打开抖音登录窗口，扫码登录成功后自动保存 Cookie")
+      .setDesc("点「重新抓取」打开抖音登录窗口；已登录时可在窗口里退出/切换账号，不换账号点「已登录，完成」即可")
       .addButton((b) => b.setButtonText("重新抓取").setCta().onClick(async () => {
         b.setDisabled(true);
         try {
-          const r = await this.plugin.probeDouyinCookies();
+          const r = await this.plugin.probeDouyinCookies("", { relogin: this.plugin.hasDouyinLogin() });
           vnsNotice(r && r.ok ? `抖音已登录，Cookie 已保存：${this.plugin.douyinCookieInfo()}` : "还没登录成功：在登录窗口里完成扫码登录后再试", 8000);
           afterLogin();
         } catch (e) {
@@ -914,6 +916,7 @@ display() {
     // ---------- ③ 转录与环境 ----------
     // 体检面板是排障用的：默认收起，页面短一截；首次安装 / 转录报错时点开即可
     const asrGroup = sub("asr", "环境体检与安装", "", { fold: true });
+    if (this._jumpOpenAsr && asrGroup && asrGroup.foldEl) { try { asrGroup.foldEl.open = true; } catch (e) { /* ignore */ } }
     // 体检面板内联回设置页：每行体检项可折叠展开，展开就地构建相关设置项
     const foldContent = {
       // yt-dlp 行：路径 + 优先字幕语言
@@ -1306,6 +1309,7 @@ display() {
     this._rendered = true;
     this._jump = false;
     this._jumpOpenBili = false;
+    this._jumpOpenAsr = false;
     if (keepScroll) this.restoreScroll(keepScroll);
   }
 

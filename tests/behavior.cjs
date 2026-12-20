@@ -1181,6 +1181,18 @@ it("hasDouyinLogin：匿名 Cookie 不算登录，有 sessionid 才算", () => {
   assert.strictEqual(anon.douyinCookieHasSession(null), false);
 });
 
+it("douyinCookieSessionSignature：换账号/重新扫码后会话指纹会变化", () => {
+  const inst = makeInstance();
+  const f = inst.douyinCookieSessionSignature.bind(inst);
+  const oldSig = f([{ name: "sessionid", value: "A" }, { name: "sid_tt", value: "T1" }, { name: "ttwid", value: "x" }]);
+  const sameSig = f("ttwid=x; sessionid=A; sid_tt=T1");
+  const newSig = f([{ name: "sessionid", value: "B" }, { name: "sid_tt", value: "T1" }]);
+  assert.strictEqual(oldSig, "sessionid=A; sid_tt=T1");
+  assert.strictEqual(sameSig, oldSig, "同一会话的不同表示应一致");
+  assert.notStrictEqual(newSig, oldSig, "换账号后会话指纹不同");
+  assert.strictEqual(f(""), "");
+});
+
 itAsync("抖音登录窗口：未登录不关窗；检测到登录才保存 Cookie 并返回 ok", async () => {
   const M = internals.DouyinCaptureModal;
   const mk = (loggedIn, cookieHeader) => {
@@ -1558,6 +1570,16 @@ it("favNoteDir：忽略收藏笔记父目录设置，始终只有一层文件夹
   assert.strictEqual(inst.favNoteDir("量化策略"), "量化策略", "命名夹直接根目录同名文件夹");
   inst.settings.inboxFolder = "归档/Clippings";
   assert.strictEqual(inst.favNoteDir(""), "Clippings", "收件箱设置写成多级也只取最后一段");
+});
+
+it("favNoteDir：设置页改了「内容主目录」后收藏默认目录也跟着走（不再卡在旧 Clippings）", () => {
+  const { makeInstance } = require("./harness.cjs").loadPlugin();
+  const inst = makeInstance();
+  inst.settings.inboxFolder = "Clippings";
+  inst.settings.contentRoot = "NoteArchive/视频";
+  assert.strictEqual(inst.favNoteDir(""), "视频", "默认分类取内容主目录最后一段");
+  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "视频");
+  assert.strictEqual(inst.favNoteDir("量化策略"), "量化策略");
 });
 
 /* ---------------- 界面类 / 注入脚本：盲区模块的行为测试 ---------------- */

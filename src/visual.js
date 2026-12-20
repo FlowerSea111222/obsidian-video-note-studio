@@ -508,7 +508,7 @@ module.exports = function build(h) {
     opts = opts || {};
     if (!link) throw new Error("先加载一个视频");
     if (this.settings.localOcr === false) {
-      throw new Error("本地 OCR 被关掉了：设置 → 转录与环境 → 画面文字（OCR）里打开它");
+      throw new Error("本地 OCR 已被关闭：设置 → 转录与环境 → 画面文字（本地 OCR） 里重新打开，或到 环境体检与安装 安装本地 OCR（rapidocr）");
     }
     const src = await this.visualMediaSource(link);
     if (!src) throw new Error("拿不到视频源：先用播放器打开它，或改成「本地文件」");

@@ -400,11 +400,14 @@ class DouyinCaptureModal extends Modal {
     const { contentEl } = this;
     contentEl.addClass("vns-douyin-modal");
     const isLogin = !!this.opts.cookieOnly;
+    const isRelogin = isLogin && !!this.opts.relogin;
     contentEl.createEl("h3", { text: isLogin ? "抖音：登录账号" : "抖音：抓取播放地址" });
     this.statusEl = contentEl.createDiv({
       cls: "vns-setting-note",
       text: isLogin
-        ? "正在打开抖音登录页…若页面没有弹出登录框，点页面右上角「登录」后用手机扫码或手机号登录；确认登录成功后才会自动完成并关窗。"
+        ? (isRelogin
+          ? "当前已登录抖音。若要切换账号，请在窗口里退出后重新扫码；不换账号可直接点「已登录，完成」。"
+          : "正在打开抖音登录页…若页面没有弹出登录框，点页面右上角「登录」后用手机扫码或手机号登录；确认登录成功后才会自动完成并关窗。")
         : "正在打开抖音页面…首次可能需要登录 / 点一下播放键，抓到地址会自动关窗。",
     });
     const actionRow = contentEl.createDiv({ cls: "vns-login-actions" });
@@ -435,6 +438,16 @@ class DouyinCaptureModal extends Modal {
     } catch (e) {
       this.statusEl.setText(`内嵌浏览器不可用：${e.message}`);
       return;
+    }
+    if (isRelogin) {
+      // 记住进入窗口时的登录会话，只有换了会话（换账号/重新扫码）才自动完成，否则等用户点「已登录，完成」
+      this._initialSession = "";
+      this._initialReady = (async () => {
+        try {
+          const list = await this.plugin.douyinViewCookieList(this.wv);
+          this._initialSession = this.plugin.douyinCookieSessionSignature(list);
+        } catch (e) { this._initialSession = ""; }
+      })();
     }
 
     this.wv.addEventListener("dom-ready", () => this.afterReady());
@@ -529,8 +542,24 @@ class DouyinCaptureModal extends Modal {
   startDouyinLoginPoll() {
     const tick = async () => {
       if (this.done || !this.wv) return;
+      if (this._initialReady) {
+        try { await this._initialReady; } catch (e) { /* ignore */ }
+        this._initialReady = null;
+      }
+      let list = [];
       let logged = false;
-      try { logged = await this.plugin.douyinViewLoggedIn(this.wv); } catch (e) { logged = false; }
+      try {
+        list = await this.plugin.douyinViewCookieList(this.wv);
+        logged = this.plugin.douyinCookieHasSession(list);
+      } catch (e) { logged = false; }
+      if (logged && this.opts.relogin) {
+        const sig = this.plugin.douyinCookieSessionSignature(list);
+        if (this._initialSession && sig === this._initialSession) {
+          this.statusEl.setText("当前已登录：要切换账号，请在窗口里退出抖音后重新扫码；不换账号就点「已登录，完成」。");
+          this.timer = setTimeout(tick, 1200);
+          return;
+        }
+      }
       if (logged) {
         await this.finishDouyinLogin(false);
         return;

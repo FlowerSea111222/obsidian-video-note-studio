@@ -11,16 +11,27 @@ class VnsOnboardingModal extends Modal {
   onOpen() {
     try { this.modalEl.addClass("vns-onb-modal"); } catch (e) { /* ignore */ }
     this.render();
+    // 用户去配模型/登录后回到这页，状态自动跟着更新
+    this._syncTimer = setInterval(() => {
+      try {
+        const hasModel = !!this.plugin.hasLlm();
+        const hasLogin = !!this.plugin.hasDouyinLogin();
+        if (hasModel !== this._shownModel || hasLogin !== this._shownLogin) this.render();
+      } catch (e) { /* ignore */ }
+    }, 1200);
   }
 
   render() {
     const c = this.contentEl;
     c.empty();
     const s = this.plugin.settings;
-    const hasModel = !!(String(s.llmEndpoint || "").trim() && String(s.llmModel || "").trim());
+    const hasModel = !!this.plugin.hasLlm();
     const hasLogin = this.plugin.hasDouyinLogin();
+    this._shownModel = hasModel;
+    this._shownLogin = hasLogin;
+    const modelLabel = s.magpieEnabled ? "magpie 路由" : String(s.llmModel || s.noteModel || "API").trim();
     c.createEl("h2", { cls: "vns-help-title", text: "三步开始用" });
-    c.createDiv({ cls: "vns-mset-lead", text: "只用做一次。做完这页就可以关掉——以后从左侧书签图标或命令「抖音收藏：打开选片界面」进入。" });
+    c.createDiv({ cls: "vns-mset-lead", text: "只用做一次。做完这页就可以关掉——以后从左侧工作台图标或命令「常用 · 打开工作台（贴链接 / 收藏 / 知识库）」进入。" });
     const list = c.createDiv({ cls: "vns-onb-list" });
     const row = (done, title, desc, btn, fn) => {
       const r = list.createDiv({ cls: "vns-onb-row" + (done ? " is-done" : "") });
@@ -33,9 +44,12 @@ class VnsOnboardingModal extends Modal {
         bt.onclick = async () => { try { await fn(); } finally { this.render(); } };
       }
     };
-    row(hasModel, "① 填好模型", hasModel ? `已配置：${s.llmModel}` : "随便填一个能用的地址+Key+模型名（DeepSeek / OpenAI / 本机都行）。填错会红字告诉你怎么改。", hasModel ? "改一下" : "去填模型", () => new VnsModelSetupModal(this.app, this.plugin).open());
-    row(hasLogin, "② 登录一次", hasLogin ? "已保存登录态，之后自动复用。" : "手机扫码，一次就行；过期了插件会提醒你重登。", hasLogin ? "重新登录" : "打开登录", () => this.plugin.openFavGallery && this.plugin.openFavGallery({ relogin: true }));
-    row(false, "③ 试生成一条", "进收藏页挑一条视频，点「生成」看笔记长什么样（15 秒到 2 分钟）。", "去挑一条", () => { this.close(); this.plugin.openFavGallery && this.plugin.openFavGallery(); });
+    row(hasModel, "① 填好模型", hasModel ? `已配置：${modelLabel}` : "随便填一个能用的地址+Key+模型名（DeepSeek / OpenAI / 本机都行）。填错会红字告诉你怎么改。", hasModel ? "改一下" : "去填模型", () => new VnsModelSetupModal(this.app, this.plugin, () => this.render()).open());
+    row(hasLogin, "② 登录一次", hasLogin ? "已保存登录态，之后自动复用。" : "手机扫码，一次就行；过期了插件会提醒你重登。", hasLogin ? "重新登录" : "打开登录", async () => {
+      const r = await this.plugin.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main", { relogin: hasLogin });
+      if (r && r.ok) vnsNotice("抖音登录成功，登录态已保存", 4000);
+    });
+    row(false, "③ 试生成一条", "进收藏页挑一条视频，点「生成笔记」看笔记长什么样（15 秒到 2 分钟）。", "去挑一条", () => { this.close(); this.plugin.openFavGallery && this.plugin.openFavGallery(); });
     const foot = c.createDiv({ cls: "vns-mset-actions" });
     const close = foot.createEl("button", { text: "知道了" });
     close.onclick = () => this.close();
@@ -43,7 +57,10 @@ class VnsOnboardingModal extends Modal {
     help.onclick = () => { this.close(); new VnsHelpModal(this.app, this.plugin).open(); };
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() {
+    if (this._syncTimer) { clearInterval(this._syncTimer); this._syncTimer = null; }
+    this.contentEl.empty();
+  }
 }
 
 class VnsTemplateModal extends Modal {

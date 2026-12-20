@@ -64,7 +64,7 @@ class VnsModelSetupModal extends Modal {
 
     testBtn.onclick = async () => {
       const key = String(keyInput.value || "").trim();
-      if (picked.id !== "magpie" && !key) {
+      if (picked.id !== "magpie" && !key && !String(s.llmApiKey || "").trim()) {
         status.setText("先把 API Key 粘进来（一般以 sk- 开头）");
         keyInput.focus();
         return;
@@ -83,7 +83,7 @@ class VnsModelSetupModal extends Modal {
       try {
         const reply = await chat(s, [{ role: "user", content: "只回复两个字：通了" }], { maxTokens: 16 });
         await this.plugin.saveSettings();
-        status.setText(`通得：${String(reply || "").slice(0, 20)}`);
+        status.setText(`测试通过：${String(reply || "").slice(0, 20)}`);
         status.addClass("is-ok");
         vnsNotice("模型已保存，现在可以直接生成笔记了", 6000);
         this.finished = true;
@@ -132,8 +132,8 @@ class VnsWelcomeModal extends Modal {
       body.createDiv({ cls: "vns-welcome-item-desc", text: desc });
       return body;
     };
-    item("play-circle", "贴个链接就能看", "命令面板搜「贴链接生成笔记」，或点左侧 play-circle 图标；B站 / 抖音 / 公众号 / 网页都行。");
-    item("bookmark", "我的收藏（抖音 / B站）", "点左侧书签图标。要先在设置里扫码登录对应平台，登录后才能读你的收藏夹。");
+    item("link", "贴个链接就能看", "命令面板搜「常用 · 贴链接生成笔记」，或点左侧「Video Note Studio 工作台」图标后把链接贴进去；B站 / 抖音 / 公众号 / 网页都行。");
+    item("bookmark", "我的收藏（抖音 / B站）", "从左侧「Video Note Studio 工作台」进入「我的收藏」。要先在 设置 → 播放与阅读 → 平台登录情况 里扫码登录对应平台，登录后才能读你的收藏夹。");
     item("file-text", "本地视频 / PDF / 文档", "播放器顶栏直接填磁盘路径（如 C:\\docs\\a.pdf）。PDF 支持拖选复制、复制本页/全文，扫描件可 OCR。");
 
     const envBox = c.createDiv({ cls: "vns-welcome-env" });
@@ -146,27 +146,32 @@ class VnsWelcomeModal extends Modal {
     });
     const envLine = envBox.createDiv({ cls: "vns-welcome-env-line", text: "正在检查额外文件…" });
     this.plugin.collectEnvStatus().then((rows) => {
-      const need = rows.filter((r) => !r.ok && !r.optional);
+      const missingPdf = rows.filter((r) => r.id === "pdfjs" && !r.ok);
+      const need = rows.filter((r) => !r.ok && !r.optional && r.id !== "pdfjs");
       const opt = rows.filter((r) => !r.ok && r.optional);
       if (!rows.length) { envLine.setText("暂时没检测到结果，可以到设置里点「重新检测」"); return; }
+      if (missingPdf.length) {
+        envLine.setText(`PDF 引擎尚未就绪：首次打开 PDF 会自动获取，也可到 设置 → 转录与环境 → 环境体检与安装 里点「修复引擎」立即下载`);
+        return;
+      }
       envLine.setText(
         need.length
-          ? `必需组件 ${need.length} 项缺失：${need.map((r) => r.name).join("、")}（设置 → 转录与环境 → 下载中心 里一键补）`
-          : `必需组件都就位${opt.length ? `；可选增强还差 ${opt.map((r) => r.name).join("、")}` : ""}`
+          ? `播放 / 笔记核心组件已就绪；转录 / OCR 增强未装：${need.map((r) => r.name).join("、")}（不影响播放与普通笔记；需要时到 设置 → 转录与环境 → 环境体检与安装 里补）`
+          : `播放 / 笔记核心组件已就绪${opt.length ? `；可选增强未装：${opt.map((r) => r.name).join("、")}` : ""}`
       );
-    }).catch(() => { envLine.setText("检查失败，可到设置 → 转录与环境 → 下载中心 里重试"); });
+    }).catch(() => { envLine.setText("检查失败，可到 设置 → 转录与环境 → 环境体检与安装 里重试"); });
 
     const actions = c.createDiv({ cls: "vns-welcome-actions" });
     if (!this.plugin.hasLlm()) {
       const mBtn = actions.createEl("button", { cls: "mod-cta", text: "配置模型（30 秒）" });
       mBtn.onclick = () => { this.close(); new VnsModelSetupModal(this.app, this.plugin).open(); };
     }
-    const env = actions.createEl("button", { cls: "mod-cta", text: "打开下载中心" });
+    const env = actions.createEl("button", { cls: "mod-cta", text: "打开环境体检与安装" });
     env.onclick = () => { this.close(); this.plugin.openSettingsTo("asr"); };
     const settingsBtn = actions.createEl("button", { text: "打开插件设置" });
     settingsBtn.onclick = () => { this.close(); this.plugin.openSettingsTo("note"); };
     const done = actions.createEl("button", { text: "开始用" });
-    done.onclick = () => this.close();
+    done.onclick = () => { this._openOnboardingNext = true; this.close(); };
   }
 
   onClose() {
@@ -175,6 +180,13 @@ class VnsWelcomeModal extends Modal {
       this.plugin.settings.onboarded = true;
       this.plugin.saveSettings();
     } catch (e) { /* ignore */ }
+    // 只有点「开始用」才接着弹三步向导；点「配置模型 / 环境体检 / 设置」或直接关窗都不叠弹窗
+    if (this._openOnboardingNext) {
+      this._openOnboardingNext = false;
+      setTimeout(() => {
+        try { new VnsOnboardingModal(this.app, this.plugin).open(); } catch (e) { /* ignore */ }
+      }, 300);
+    }
   }
 }
 
