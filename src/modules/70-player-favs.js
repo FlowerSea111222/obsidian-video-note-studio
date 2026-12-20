@@ -1251,6 +1251,8 @@ class VideoPlayerView extends ItemView {
    */
   async tryNetdiskNative(link, startAt, kind) {
     this.setStatus("解析网盘播放流…");
+    // 每次尝试重新取分区里的百度 Cookie：用户可能刚在内嵌页面登录/换号
+    try { this.plugin.resetBaiduCookieCache && this.plugin.resetBaiduCookieCache(); } catch (e) { /* ignore */ }
     const mode = kind || "play";
     this.showStageHint(mode === "share"
       ? "网盘分享链接：先看是不是你自己的分享，再在你网盘里找到这个文件取播放地址…"
@@ -1666,7 +1668,7 @@ class VideoPlayerView extends ItemView {
     link.url = url;
     this.stage.addClass("is-webview");
     const hint = link.kind === "netdisk"
-      ? `${netdiskSite(url)}分享页加载中（链接里带提取码时会自动解锁；点视频文件即可播放，需要登录就在页面里登录一次）…`
+      ? `${netdiskSite(url)}分享页加载中（链接里带提取码时会自动解锁；点视频文件即可播放，需要登录就在页面里登录一次；登录后重新打开这个链接即可切回插件播放器）…`
       : "网页加载中（内嵌浏览器，可播放被 iframe 拦截的视频）…";
     this.webviewWarnEl = this.stage.createDiv({ cls: "vns-webview-hint", text: hint });
     this.webviewEl = this.plugin.createDouyinWebview(this.stage, url, link.kind);

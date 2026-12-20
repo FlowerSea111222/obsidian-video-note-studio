@@ -41,7 +41,9 @@ class VnsOnboardingModal extends Modal {
       b.createDiv({ cls: "vns-onb-desc", text: desc });
       if (btn) {
         const bt = b.createEl("button", { cls: "mod-cta vns-onb-btn", text: btn });
-        bt.onclick = async () => { try { await fn(); } finally { this.render(); } };
+        bt.onclick = async () => {
+          try { await fn(); } catch (e) { vnsNotice(String((e && e.message) || e), 8000); } finally { this.render(); }
+        };
       }
     };
     row(hasModel, "① 填好模型", hasModel ? `已配置：${modelLabel}` : "随便填一个能用的地址+Key+模型名（DeepSeek / OpenAI / 本机都行）。填错会红字告诉你怎么改。", hasModel ? "改一下" : "去填模型", () => new VnsModelSetupModal(this.app, this.plugin, () => this.render()).open());

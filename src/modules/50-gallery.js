@@ -253,7 +253,7 @@ class DouyinFavGalleryModal extends Modal {
         await this.connect();
       } else {
         this._paintConnectBtn();
-        this.setStatus("还没登录成功：在登录窗口里完成抖音登录后再试");
+        this.setStatus(wasLogged ? "已保持当前抖音登录状态" : "还没登录成功：在登录窗口里完成抖音登录后再试");
       }
     } catch (e) {
       this.setStatus(`登录没成：${(e && e.message) || e}`);

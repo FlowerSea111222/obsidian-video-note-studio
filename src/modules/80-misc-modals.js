@@ -327,10 +327,22 @@ class BiliLoginModal extends Modal {
     return cookies;
   }
 
-  async poll(statusEl) {
+  async poll(statusEl, failures = 0) {
     if (this.cancelled) return;
     const pollUrl = `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(this.qrcodeKey)}`;
-    const res = await requestUrlTimeout({ url: pollUrl, method: "GET", headers: this.plugin.biliHeaders(), throw: false }, 8000);
+    let res;
+    try {
+      res = await requestUrlTimeout({ url: pollUrl, method: "GET", headers: this.plugin.biliHeaders(), throw: false }, 8000);
+    } catch (e) {
+      if (this.cancelled) return;
+      // 扫码过程中短暂的网络抖动不要直接终止登录，连续失败 3 次再报错
+      if (failures < 3) {
+        statusEl.setText("网络波动，重试中…");
+        this.pollTimer = setTimeout(() => { this.poll(statusEl, failures + 1).catch((err) => this.showError(err)); }, 2500);
+        return;
+      }
+      throw e;
+    }
     let data;
     try { data = res.json || JSON.parse(res.text || "{}"); } catch (e) { data = {}; }
     if (this.cancelled) return;

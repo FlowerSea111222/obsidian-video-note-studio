@@ -2840,8 +2840,11 @@ class VideoNoteStudio extends Plugin {
     cmd("strip-douyin-titles", "高级 · 抖音笔记：去掉正文里重复的标题", () => this.stripNoteTitleDuplicates());
     cmd("sync-douyin-fav", "兼容 · 抖音一键同步收藏（自动最近 N 条）", () => this.openFavSync());
     cmd("douyin-cookie", "高级 · 抖音：打开登录窗口", async () => {
-      const r = await this.probeDouyinCookies("", { relogin: this.hasDouyinLogin() });
-      vnsNotice(r && r.ok ? `抖音已登录，Cookie 已保存（${this.douyinCookieInfo()}）` : "还没登录成功：在登录窗口里完成扫码登录后再试", 8000);
+      const had = this.hasDouyinLogin();
+      const r = await this.probeDouyinCookies("", { relogin: had });
+      vnsNotice(r && r.ok
+        ? `抖音已登录，Cookie 已保存（${this.douyinCookieInfo()}）`
+        : (had ? "已保持当前抖音登录状态" : "还没登录成功：在登录窗口里完成扫码登录后再试"), 8000);
     });
 
     this.app.workspace.onLayoutReady(() => {
@@ -9000,6 +9003,12 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
+  /** 清掉网盘 Cookie 缓存：用户在内嵌页面刚登录/换号后，马上重试播放也要用上新 Cookie */
+  resetBaiduCookieCache() {
+    this._baiduCookie = "";
+    this._baiduCookieAt = 0;
+  }
+
   /**
    * 网盘播放地址必须现算：/api/streaming 的 sign / jsToken 是页面 JS 给的。
    * 所以开一个隐藏 webview 跑一次播放页，等它自己请求出 m3u8 就把它捞回来，页面随即销毁。
@@ -9720,13 +9729,27 @@ class VideoNoteStudio extends Plugin {
   async syncDouyinCookiesFromSession() {
     try {
       const list = await this.douyinViewCookieList(null);
-      if (!list.length || !this.douyinCookieHasSession(list)) return false;
-      const header = this.douyinCookieHeaderFromList(list);
-      if (!header || header === this.settings.douyinCookieHeader) return false;
-      this.settings.douyinCookieHeader = header;
-      this.settings.douyinCookieAt = Date.now();
-      await this.saveSettings();
-      return true;
+      // 读不到任何 Cookie（无 Electron 会话 / 分区还没起来）时不做判断，不能误清已保存的登录态
+      if (!list.length) return false;
+      if (this.douyinCookieHasSession(list)) {
+        const header = this.douyinCookieHeaderFromList(list);
+        if (!header || header === this.settings.douyinCookieHeader) return false;
+        this.settings.douyinCookieHeader = header;
+        this.settings.douyinCookieAt = Date.now();
+        await this.saveSettings();
+        return true;
+      }
+      // 分区里有匿名 Cookie 但没有会话 Cookie = 已经在 webview 里退出登录：
+      // 清掉设置里残留的旧登录 Cookie，避免界面一直显示「已登录」。
+      // 只认 Electron 会话返回的完整 Cookie（带 httpOnly 字段）；document.cookie 回退看不到 HttpOnly，不能据此清登录。
+      const authoritative = list.some((c) => c && typeof c === "object" && Object.prototype.hasOwnProperty.call(c, "httpOnly"));
+      if (authoritative && this.douyinCookieHasSession(this.settings.douyinCookieHeader)) {
+        this.settings.douyinCookieHeader = "";
+        this.settings.douyinCookieAt = 0;
+        await this.saveSettings();
+        return true;
+      }
+      return false;
     } catch (e) {
       return false;
     }
@@ -9877,12 +9900,8 @@ class VideoNoteStudio extends Plugin {
         : null;
       let list = [];
       if (fromPart && fromPart.cookies) {
-        // 网页在 persist:vns-web 分区里登录，登录态就在这个分区
+        // 只读插件自己的 persist:vns-web 分区，不碰 Obsidian 默认会话 / 其他插件留下的 Cookie
         list = await raceTimeout(fromPart.cookies.get({ url }), 1500, []);
-      }
-      if (!list.length && remote && typeof remote.getCurrentWebContents === "function") {
-        const wc = remote.getCurrentWebContents();
-        if (wc && wc.session && wc.session.cookies) list = await raceTimeout(wc.session.cookies.get({ url }), 1500, []);
       }
       return (list || []).map((c) => `${c.name}=${c.value}`).join("; ");
     } catch (e) { return ""; }
@@ -11618,7 +11637,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   async enrichClippings() {
-    const folder = this.settings.contentRoot || this.settings.inboxFolder;
+    const folder = this.settings.contentRoot || this.settings.inboxFolder || "Clippings";
     const files = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${folder}/`));
     let done = 0;
     for (const f of files) {

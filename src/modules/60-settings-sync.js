@@ -814,7 +814,9 @@ display() {
         b.setDisabled(true);
         try {
           const r = await this.plugin.probeDouyinCookies("", { relogin: this.plugin.hasDouyinLogin() });
-          vnsNotice(r && r.ok ? `抖音已登录，Cookie 已保存：${this.plugin.douyinCookieInfo()}` : "还没登录成功：在登录窗口里完成扫码登录后再试", 8000);
+          vnsNotice(r && r.ok
+            ? `抖音已登录，Cookie 已保存：${this.plugin.douyinCookieInfo()}`
+            : (this.plugin.hasDouyinLogin() ? "已保持当前抖音登录状态" : "还没登录成功：在登录窗口里完成扫码登录后再试"), 8000);
           afterLogin();
         } catch (e) {
           vnsNotice(`抓取失败：${e.message}`, 8000);
@@ -904,7 +906,17 @@ display() {
     // ---------- ④ 网盘链接（百度网盘） ----------
     // 用法与开关合在一行小字里：用户只想知道「贴链接就行」
     toggle("play", "网盘视频用插件播放器直连", "netdiskNative",
-      "自己的分享可完整播放；别人的未登录试看 90 秒");
+      "自己的分享可完整播放；别人的未登录试看 90 秒。需要完整播放/登录态时点下面「打开登录页」在内置页面登录一次");
+    new Setting(sec("play")).setName("百度网盘登录")
+      .setDesc("在内置页面里登录百度网盘一次，登录态保存在插件自己的分区；之后播放你的网盘文件会自动带上")
+      .addButton((b) => b.setButtonText("打开登录页").setCta().onClick(() => {
+        try {
+          Promise.resolve(this.plugin.openArticleReader("https://pan.baidu.com/"))
+            .catch((e) => vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000));
+        } catch (e) {
+          vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000);
+        }
+      }));
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放；两个折叠组合并成一个） ----------
     sub("play", "PDF 与阅读器", "", { fold: true });

@@ -1277,6 +1277,26 @@ itAsync("抖音清空登录：清设置 Cookie 并重新加载常驻收藏页", 
   assert.strictEqual(inst._favSignerOk, false);
 });
 
+itAsync("syncDouyinCookiesFromSession：分区已退出登录时清掉设置里的旧会话，读不到 Cookie 不误清", async () => {
+  const inst = makeInstance({ douyinCookieHeader: "sessionid=old; ttwid=1", douyinCookieAt: 123 });
+  inst.saveSettings = async () => {};
+  inst.douyinViewCookieList = async () => ([{ name: "ttwid", value: "1", httpOnly: true }]);
+  assert.strictEqual(await inst.syncDouyinCookiesFromSession(), true);
+  assert.strictEqual(inst.settings.douyinCookieHeader, "");
+  assert.strictEqual(inst.settings.douyinCookieAt, 0);
+  assert.strictEqual(inst.hasDouyinLogin(), false);
+  const inst2 = makeInstance({ douyinCookieHeader: "sessionid=keep; ttwid=1", douyinCookieAt: 456 });
+  inst2.saveSettings = async () => {};
+  inst2.douyinViewCookieList = async () => [];
+  assert.strictEqual(await inst2.syncDouyinCookiesFromSession(), false, "读不到分区 Cookie 时不能清登录");
+  assert.strictEqual(inst2.settings.douyinCookieHeader, "sessionid=keep; ttwid=1");
+  const inst3 = makeInstance({ douyinCookieHeader: "sessionid=keep; ttwid=1", douyinCookieAt: 9 });
+  inst3.saveSettings = async () => {};
+  inst3.douyinViewCookieList = async () => ([{ name: "ttwid", value: "1" }]);
+  assert.strictEqual(await inst3.syncDouyinCookiesFromSession(), false, "document.cookie 回退看不到 HttpOnly，不能清登录");
+  assert.strictEqual(inst3.settings.douyinCookieHeader, "sessionid=keep; ttwid=1");
+});
+
 itAsync("同步抖音收藏窗口：在里面登录后也能检测并保存登录状态", async () => {
   const modals = internals;
   const M = modals.DouyinFavSyncModal;

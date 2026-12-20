@@ -89,7 +89,10 @@ class VnsWorkbenchModal extends Modal {
       setCtlIcon(chev, "chevron-right");
       item.onclick = () => {
         try { this.close(); } catch (e) { /* ignore */ }
-        try { onClick(); } catch (e) { vnsNotice(String((e && e.message) || e), 8000); }
+        try {
+          const r = onClick();
+          if (r && typeof r.catch === "function") r.catch((e) => vnsNotice(String((e && e.message) || e), 8000));
+        } catch (e) { vnsNotice(String((e && e.message) || e), 8000); }
       };
     };
     mkEntry("bookmark", "我的收藏", "抖音 / B站收藏夹，按收藏夹选片生成笔记", () => this.plugin.openFavHub());
@@ -102,7 +105,13 @@ class VnsWorkbenchModal extends Modal {
     const mkFoot = (text, iconName, fn) => {
       const b = vnsButton(foot, text, "is-ghost", iconName);
       b.setAttr("type", "button");
-      b.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } fn(); };
+      b.onclick = () => {
+        try { this.close(); } catch (e) { /* ignore */ }
+        try {
+          const r = fn();
+          if (r && typeof r.catch === "function") r.catch((e) => vnsNotice(String((e && e.message) || e), 8000));
+        } catch (e) { vnsNotice(String((e && e.message) || e), 8000); }
+      };
       return b;
     };
     mkFoot("播放器", "tv", () => this.plugin.openPlayer());

@@ -24,6 +24,7 @@ const READER_SHADOW_CSS = [
 
 const DEFAULT_SETTINGS = {
   inboxFolder: "Clippings",
+  contentRoot: "Clippings",   // 内容主目录：视频笔记 / 关联资源 / 默认收藏笔记的落盘根目录
   ytDlpPath: "yt-dlp",
   asrEnabled: true,
   biliNative: true,   // 0.9.25 起默认用原生播放器（与抖音同一个组件），失败自动回退内嵌
