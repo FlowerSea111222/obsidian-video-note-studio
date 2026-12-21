@@ -345,6 +345,10 @@ module.exports = function build(h) {
     let lastErr = "";
 
     // ① 先走常驻 worker：模型已经加载好，第二次起省掉 10–35 秒
+    let webCookie = "";
+    if (link.kind === "youtube" || link.kind === "tiktok") {
+      try { webCookie = await this.webPlatformCookieHeader(link.kind); } catch (e) { webCookie = ""; }
+    }
     const workerReq = {
       cmd: "transcribe", url: link.url, model: modelArg, beam: 5,
       language: this.settings.asrLanguage || "",
@@ -361,6 +365,8 @@ module.exports = function build(h) {
       workerReq.cookie = this.biliCookieHeader();
     } else if (link.kind === "douyin" && this.douyinCookieHeader()) {
       workerReq.cookie = this.douyinCookieHeader();
+    } else if (webCookie) {
+      workerReq.cookie = webCookie;
     }
     const viaWorker = await this.asrWorkerCall(workerReq, 30 * 60 * 1000, { workerLost: true });
     const device = workerReq.device === "mps" && viaWorker?.workerLost ? "cpu" : workerReq.device;
@@ -400,6 +406,8 @@ module.exports = function build(h) {
           bridgeArgs.push("--cookie", this.biliCookieHeader());
         } else if (link.kind === "douyin" && this.douyinCookieHeader()) {
           bridgeArgs.push("--cookie", this.douyinCookieHeader());
+        } else if (webCookie) {
+          bridgeArgs.push("--cookie", webCookie);
         }
         const out = await runProcess(bin, bridgeArgs, workDir, 30 * 60 * 1000);
         const line = String(out).trim().split(/\r?\n/).filter(Boolean).pop() || "{}";

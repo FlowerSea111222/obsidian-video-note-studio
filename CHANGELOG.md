@@ -3,6 +3,16 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.11.1（2026-12-21）收藏目录 / 自定义 Frontmatter / AI 标签 / TikTok 平台 / 各平台登录入口与状态
+
+- **收藏笔记目录**：默认/未分类收藏直接使用完整的「内容主目录」（不再固定根目录 Clippings）；自定义内容主目录时命名收藏夹也收进该目录下；修正旧配置中 `contentRoot` 默认 Clippings 覆盖自定义 `inboxFolder` 的问题。
+- **自定义 Frontmatter**：新增设置「笔记 → 笔记内容 → 自定义 Frontmatter（每行 键: 值，支持 =）」，生成普通笔记和收藏笔记时追加（已有同名属性不覆盖），例如 `type: Clippings`。
+- **AI 标签**：抖音收藏笔记不再从视频文案的 `#话题` 提取标签，只使用模型摘要的 `## 标签`；文案保留但 `#` 已转义，Obsidian 不再把原文案标签识别为笔记标签。
+- **TikTok 平台支持**：识别 TikTok 视频链接与短链，补上内嵌播放、oEmbed 元数据、yt-dlp 字幕/转录与平台标签；YouTube 原有支持保留。
+- **登录入口与状态**：设置 → 平台登录情况新增 YouTube / TikTok 登录入口与清空；百度网盘登录增加登录状态检测与清空；设置页显示 B站、抖音、YouTube、TikTok、百度网盘当前登录状态；B站 Cookie 同时写入/清除当前窗口 session 与默认 session，修复 B站原页 iframe 可能拿不到登录态的问题；百度 Cookie 读取改为全域名过滤去重。
+- **Cookie 隔离**：YouTube/TikTok 登录与检测只使用插件自己的 `persist:vns-web` 分区，不读取 Obsidian 默认会话或其他软件 Cookie；传给 yt-dlp 时 YouTube 优先 youtube.com 域 Cookie。
+- 测试：契约 **358**，行为 **199**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
 ### 1.10.10（2026-12-20）登录途径与外部数据访问修复：抖音退出同步 / 百度网盘登录 / Cookie 隔离
 
 - **抖音退出登录同步**：`syncDouyinCookiesFromSession` 在持久化分区只剩匿名 Cookie（用户已在 WebView 退出）时清除设置里残留的登录 Cookie，避免界面继续显示已登录；仅在拿到 Electron 会话返回的完整 Cookie 列表时清理，读不到 Cookie 或只是 `document.cookie` 回退时不误清。

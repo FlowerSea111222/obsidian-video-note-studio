@@ -512,6 +512,13 @@ display() {
 
     sub("note", "笔记内容", "");
     toggle("note", "笔记正文附完整逐字稿", "noteBodyTranscript", "");
+    new Setting(sec("note")).setName("自定义 Frontmatter（每行 键: 值）")
+      .setDesc("生成笔记时追加到 frontmatter，例如：type: Clippings（也支持 键=值；已有同名属性不会被覆盖）")
+      .addTextArea((t) => {
+        t.inputEl.rows = 3; t.inputEl.addClass("vns-prompt-area");
+        t.setPlaceholder("type: Clippings").setValue(String(s.extraFrontmatter || ""))
+          .onChange(async (v) => { s.extraFrontmatter = v; await this.plugin.saveSettings(); });
+      });
 
     // 两个 10 行提示词模板：低频，收进折叠区，别挡在常用项前面
     sub("note", "自定义提示词模板", "", { fold: true });
@@ -770,7 +777,9 @@ display() {
     const platformH = platformEntry("平台登录情况", "", "更多设置", "platform");
     const bili = platformH.fold;
     new Setting(bili).setName("B站账号")
-      .setDesc("")
+      .setDesc(this.plugin.hasBiliLogin()
+        ? `当前已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? `：${this.plugin.settings.biliUser.uname}` : ""}`
+        : "未登录；扫码登录后播放器使用你的账号可用清晰度")
       .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "重新登录" : "扫码登录").setCta().onClick(() => {
         new BiliLoginModal(this.app, this.plugin, async () => afterLogin()).open();
       }));
@@ -809,7 +818,9 @@ display() {
     // 抖音的设置与 B站 共用上面同一个展开区
     const dy = platformH.fold;
     new Setting(dy).setName("抖音 Cookie")
-      .setDesc("点「重新抓取」打开抖音登录窗口；已登录时可在窗口里退出/切换账号，不换账号点「已登录，完成」即可")
+      .setDesc(this.plugin.hasDouyinLogin()
+        ? `已登录抖音（${this.plugin.douyinCookieInfo()}）；点「重新抓取」可退出 / 切换账号`
+        : "未登录；点「重新抓取」打开抖音登录窗口，扫码登录成功后自动保存 Cookie")
       .addButton((b) => b.setButtonText("重新抓取").setCta().onClick(async () => {
         b.setDisabled(true);
         try {
@@ -832,6 +843,33 @@ display() {
         vnsNotice("已清除抖音登录 Cookie，下次打开收藏需要重新登录", 6000);
         afterLogin();
       }));
+    const webLoginRow = (platform, label, url, desc) => {
+      let loginBtn = null;
+      const st = new Setting(dy).setName(`${label} 登录`).setDesc(desc)
+        .addButton((b) => {
+          loginBtn = b;
+          b.setButtonText("打开登录页").onClick(() => {
+            new WebSiteLoginModal(this.app, this.plugin, {
+              platform, loginUrl: url, onDone: () => afterLogin(),
+            }).open();
+          });
+        })
+        .addButton((b) => b.setButtonText("清空").onClick(async () => {
+          await this.plugin.clearWebPlatformLogin(platform);
+          vnsNotice(`已清除 ${label} 登录态`, 5000);
+          afterLogin();
+        }));
+      Promise.resolve(this.plugin.isWebPlatformLoggedIn(platform)).then((ok) => {
+        if (!ok) return;
+        try {
+          st.setDesc(`当前已登录 ${label}（Cookie 保存在插件自己的分区，不读取其他软件）`);
+          if (loginBtn) loginBtn.setButtonText("重新登录");
+        } catch (e) { /* ignore */ }
+      }).catch(() => {});
+      return st;
+    };
+    webLoginRow("youtube", "YouTube", "https://www.youtube.com/", "在内置网页里登录 YouTube 一次；抓字幕 / 本地转录时会带上登录态（年龄限制 / 私人视频可能用到）");
+    webLoginRow("tiktok", "TikTok", "https://www.tiktok.com/", "在内置网页里登录 TikTok 一次；抓字幕 / 本地转录时会带上登录态");
     let lightRow = null;
     const syncLight = () => { if (lightRow) repaintRow(lightRow, () => (s.favMode || "light") === "light"); };
     new Setting(dy).setName("同步模式")
@@ -907,16 +945,33 @@ display() {
     // 用法与开关合在一行小字里：用户只想知道「贴链接就行」
     toggle("play", "网盘视频用插件播放器直连", "netdiskNative",
       "自己的分享可完整播放；别人的未登录试看 90 秒。需要完整播放/登录态时点下面「打开登录页」在内置页面登录一次");
-    new Setting(sec("play")).setName("百度网盘登录")
-      .setDesc("在内置页面里登录百度网盘一次，登录态保存在插件自己的分区；之后播放你的网盘文件会自动带上")
-      .addButton((b) => b.setButtonText("打开登录页").setCta().onClick(() => {
-        try {
-          Promise.resolve(this.plugin.openArticleReader("https://pan.baidu.com/"))
-            .catch((e) => vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000));
-        } catch (e) {
-          vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000);
-        }
+    let baiduBtn = null;
+    const baiduRow = new Setting(sec("play")).setName("百度网盘登录")
+      .setDesc("检查登录状态…")
+      .addButton((b) => {
+        baiduBtn = b;
+        b.setButtonText("打开登录页").setCta().onClick(() => {
+          try {
+            Promise.resolve(this.plugin.openArticleReader("https://pan.baidu.com/"))
+              .catch((e) => vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000));
+          } catch (e) {
+            vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000);
+          }
+        });
+      })
+      .addButton((b) => b.setButtonText("清空").onClick(async () => {
+        await this.plugin.clearBaiduLogin();
+        vnsNotice("已清除百度网盘登录态", 5000);
+        afterLogin();
       }));
+    Promise.resolve(this.plugin.isBaiduLoggedIn()).then((ok) => {
+      try {
+        baiduRow.setDesc(ok
+          ? "当前已登录百度网盘（登录态保存在插件自己的分区）"
+          : "未登录；点「打开登录页」在内置页面里登录一次，之后播放你的网盘文件会自动带上登录态");
+        if (ok && baiduBtn) baiduBtn.setButtonText("重新登录");
+      } catch (e) { /* ignore */ }
+    }).catch(() => { try { baiduRow.setDesc("在内置页面里登录百度网盘一次，登录态保存在插件自己的分区；之后播放你的网盘文件会自动带上"); } catch (e) { /* ignore */ } });
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放；两个折叠组合并成一个） ----------
     sub("play", "PDF 与阅读器", "", { fold: true });

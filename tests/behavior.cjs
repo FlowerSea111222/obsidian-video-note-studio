@@ -448,6 +448,9 @@ it("detectLink：B站链接解析出 page", () => {
   eq(detectLink("https://example.com/2-1.mp4").kind, "direct");
   eq(detectLink("https://www.bilibili.com/video/BV1xx411c7mD?p=3").page, 3);
   eq(detectLink("https://www.bilibili.com/video/BV1xx411c7mD").page, 1);
+  eq(detectLink("https://www.tiktok.com/@someone/video/7312345678901234567").kind, "tiktok");
+  eq(detectLink("https://www.tiktok.com/@someone/video/7312345678901234567").id, "7312345678901234567");
+  eq(detectLink("https://vm.tiktok.com/ZMabc123/").kind, "short");
 });
 
 it("linkCacheKey：第 1 集沿用旧键，第 2 集起带 -p{n}", () => {
@@ -847,6 +850,8 @@ it("embedFor：B站按分集拼 page，YouTube 走 t 参数", () => {
   assert.ok(b1.indexOf("page=1") > 0 && b1.indexOf("autoplay=0") > 0, b1);
   const y = f({ kind: "youtube", id: "abc1234defg" }, 65);
   assert.ok(y.indexOf("youtube.com/embed/abc1234defg") > 0 && y.indexOf("start=65") > 0, y);
+  const tt = f({ kind: "tiktok", id: "7312345678901234567" });
+  assert.strictEqual(tt, "https://www.tiktok.com/embed/v2/7312345678901234567");
 });
 
 
@@ -1009,16 +1014,28 @@ it("buildNote：frontmatter + 自动区段 + 模板小节 + 模型关键词标�
   assert.ok(!/^  - Clippings$/m.test(md), "不再生成剪藏兼容标签");
   const mdNoTags = inst.buildNote(link, { title: "无标签" }, { summary: "## 要点\n- 只有要点", transcript: [] });
   assert.ok(!/^tags:/m.test(mdNoTags), "没有模型标签时不再输出空 tags 块");
+  inst.settings.extraFrontmatter = "type: Clippings\n来源=视频";
+  const mdExtra = inst.buildNote(link, { title: "自定义属性" }, { summary: "## 要点\n- 一条", transcript: [] });
+  assert.ok(/^type: Clippings$/m.test(mdExtra) && /^来源: 视频$/m.test(mdExtra), "自定义 Frontmatter 应追加");
 });
 
-it("buildFavNote：收藏笔记也带自动区段与 douyin_id/话题标签（不再带 douyin 平台标签）", () => {
+it("buildFavNote：标签来自 AI 摘要而不是视频文案的 #话题；自定义 Frontmatter 生效", () => {
   const { inst } = fakeVaultInstance();
+  inst.settings.extraFrontmatter = "type: Clippings\n来源=抖音";
   const item = { id: "7713097583358496019", type: "video", author: "李工", desc: "从零搭建量化策略 #python #量化" };
-  const md = inst.buildFavNote(item, { title: "从零搭建量化策略", transcript: [], summary: "" });
+  const md = inst.buildFavNote(item, { title: "从零搭建量化策略", transcript: [], summary: "## 要点\n- 要点\n\n## 标签\n量化策略\n教程" });
   assert.ok(md.indexOf('douyin_id: "7713097583358496019"') > 0, md.slice(0, 120));
   assert.ok(md.indexOf("<!-- vns:auto:start -->") > 0);
   assert.ok(!/^  - douyin$/m.test(md), "不再生成 douyin 平台标签");
-  assert.ok(md.indexOf("python") > 0, "简介里的话题没进标签");
+  assert.ok(/^  - 量化策略$/m.test(md) && /^  - 教程$/m.test(md), "应使用 AI 摘要的标签");
+  assert.ok(!/^  - (python|量化)$/m.test(md), "视频文案的 #话题不能当笔记标签");
+  assert.ok(md.includes("\\#python") && md.includes("\\#量化"), "正文文案里的 # 要转义，避免 Obsidian 当标签解析");
+  assert.ok(/^type: Clippings$/m.test(md) && /^来源: 抖音$/m.test(md), "自定义 Frontmatter 应追加到笔记");
+  // 已有同名属性不被自定义覆盖
+  inst.settings.extraFrontmatter = "douyin_id: HACK\ntype: Clippings";
+  const md2 = inst.buildFavNote(item, { title: "无标签", transcript: [], summary: "" });
+  assert.ok(md2.includes('douyin_id: "7713097583358496019"'));
+  assert.ok(!md2.includes("HACK"));
 });
 
 itAsync("makeCanvas：复用同名画布，只换插件节点、用户节点与坐标保留", () => {
@@ -1191,6 +1208,15 @@ it("douyinCookieSessionSignature：换账号/重新扫码后会话指纹会变�
   assert.strictEqual(sameSig, oldSig, "同一会话的不同表示应一致");
   assert.notStrictEqual(newSig, oldSig, "换账号后会话指纹不同");
   assert.strictEqual(f(""), "");
+});
+
+it("webPlatformLoggedIn：YouTube / TikTok 登录 Cookie 判定", () => {
+  const inst = makeInstance();
+  assert.strictEqual(inst.webPlatformLoggedIn("youtube", [{ name: "VISITOR_INFO1_LIVE", value: "1" }]), false);
+  assert.strictEqual(inst.webPlatformLoggedIn("youtube", [{ name: "SAPISID", value: "x" }]), true);
+  assert.strictEqual(inst.webPlatformLoggedIn("tiktok", [{ name: "ttwid", value: "1" }]), false);
+  assert.strictEqual(inst.webPlatformLoggedIn("tiktok", [{ name: "sessionid", value: "x" }]), true);
+  assert.strictEqual(inst.webPlatformCookieSignature("tiktok", [{ name: "sessionid", value: "x" }]), "sessionid=x");
 });
 
 itAsync("抖音登录窗口：未登录不关窗；检测到登录才保存 Cookie 并返回 ok", async () => {
@@ -1589,7 +1615,7 @@ it("favNoteDir：忽略收藏笔记父目录设置，始终只有一层文件夹
   assert.strictEqual(inst.favNoteDir("默认收藏夹"), "Clippings");
   assert.strictEqual(inst.favNoteDir("量化策略"), "量化策略", "命名夹直接根目录同名文件夹");
   inst.settings.inboxFolder = "归档/Clippings";
-  assert.strictEqual(inst.favNoteDir(""), "Clippings", "收件箱设置写成多级也只取最后一段");
+  assert.strictEqual(inst.favNoteDir(""), "归档/Clippings", "默认分类落在用户指定的收件箱目录（不再固定根目录 Clippings）");
 });
 
 it("favNoteDir：设置页改了「内容主目录」后收藏默认目录也跟着走（不再卡在旧 Clippings）", () => {
@@ -1597,9 +1623,9 @@ it("favNoteDir：设置页改了「内容主目录」后收藏默认目录也跟
   const inst = makeInstance();
   inst.settings.inboxFolder = "Clippings";
   inst.settings.contentRoot = "NoteArchive/视频";
-  assert.strictEqual(inst.favNoteDir(""), "视频", "默认分类取内容主目录最后一段");
-  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "视频");
-  assert.strictEqual(inst.favNoteDir("量化策略"), "量化策略");
+  assert.strictEqual(inst.favNoteDir(""), "NoteArchive/视频", "默认分类落在内容主目录");
+  assert.strictEqual(inst.favNoteDir("默认收藏夹"), "NoteArchive/视频");
+  assert.strictEqual(inst.favNoteDir("量化策略"), "NoteArchive/视频/量化策略", "自定义内容主目录时命名收藏夹也收进主目录下");
 });
 
 /* ---------------- 界面类 / 注入脚本：盲区模块的行为测试 ---------------- */

@@ -8,7 +8,7 @@ const KB_TRANSCRIPT_CHARS = 600;
 /** 平台代码 → 界面简称（对应 frontmatter.platform / platformOf 的返回值） */
 function kbPlatformLabel(code) {
   const c = String(code || "").toLowerCase();
-  const map = { bilibili: "B站", douyin: "抖音", youtube: "YouTube", weixin: "公众号", web: "网页", netdisk: "网盘", local: "本地" };
+const map = { bilibili: "B站", douyin: "抖音", youtube: "YouTube", tiktok: "TikTok", weixin: "公众号", web: "网页", netdisk: "网盘", local: "本地" };
   return map[c] || (code ? String(code) : "");
 }
 

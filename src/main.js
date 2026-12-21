@@ -3212,7 +3212,15 @@ class VideoNoteStudio extends Plugin {
   async loadSettings() {
     const raw = await this.loadData();
     this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
-    this.settings.contentRoot = raw?.contentRoot || raw?.inboxFolder || DEFAULT_SETTINGS.inboxFolder;
+    // 老配置可能只有 inboxFolder（旧「收件箱目录」）或 contentRoot 仍是默认 Clippings 而 inboxFolder 已自定义：
+    // 以前 contentRoot 优先会把用户指定过的目录吞回 Clippings，这里优先保留非默认值
+    {
+      const rawRoot = String(raw?.contentRoot || "").trim();
+      const rawInbox = String(raw?.inboxFolder || "").trim();
+      const pickRoot = rawRoot && (rawRoot !== "Clippings" || !rawInbox || rawInbox === "Clippings")
+        ? rawRoot : (rawInbox || rawRoot || DEFAULT_SETTINGS.inboxFolder);
+      this.settings.contentRoot = pickRoot || DEFAULT_SETTINGS.inboxFolder;
+    }
     // 1.7.1：删掉两个空开关（附件目录 / B站画质档位），老配置里的残留键也要清掉，
     // 否则设置页看着没了、data.json 里还留着，诊断和导出一看就前后矛盾
     delete this.settings.favAttachFolder;
@@ -3713,7 +3721,7 @@ class VideoNoteStudio extends Plugin {
     if (this.settings.subtitleEnabled === false) return "";
     const exist = await this.readSubtitleVtt(link).catch(() => "");
     if (exist) return this.noteSubtitlePath(link) || this.subtitleVttPath(link);
-    if (!["bilibili", "youtube"].includes(link && link.kind)) return "";
+    if (!["bilibili", "youtube", "tiktok"].includes(link && link.kind)) return "";
     const tr = await this.fetchTranscript(link).catch(() => []);
     if (!tr || !tr.length) return "";
     const again = await this.readSubtitleVtt(link).catch(() => "");
@@ -3857,7 +3865,7 @@ class VideoNoteStudio extends Plugin {
     if (/^(bilibili\.com|www\.bilibili\.com|player\.bilibili)/i.test(s)) s = `https://${s}`;
     if (!/^https?:\/\//i.test(s)) return null;
     const kind = detectLink(s).kind;
-    if (!["bilibili", "youtube", "douyin", "direct", "short"].includes(kind)) return null;
+    if (!["bilibili", "youtube", "tiktok", "douyin", "direct", "short"].includes(kind)) return null;
     return s;
   }
 
@@ -7099,12 +7107,16 @@ class VideoNoteStudio extends Plugin {
       `douyin_id: "${item.id}"`,
       `source: "${url}"`,
       `author: "${String(item.author || "").replace(/"/g, "'")}"`];
-    // 不再自动加平台标签（douyin / B站 等）；只保留文案里的话题标签
-    const favTagList = this.favTags(item);
-    if (favTagList.length) {
-      fm.push("tags:");
-      for (const t of favTagList) fm.push(`  - ${t}`);
+    // 标签只取模型「## 标签」小节（AI 分析生成）；视频文案自带的 #话题 不再当成笔记标签
+    const tags = [];
+    if (this.settings.autoTags !== false) {
+      for (const one of normalizeTags(this._tagSection(extra && extra.summary), 6)) if (!tags.includes(one)) tags.push(one);
     }
+    if (tags.length) {
+      fm.push("tags:");
+      for (const t of tags) fm.push(`  - ${t}`);
+    }
+    this._appendExtraFrontmatter(fm);
     fm.push("---", "");
 
     // 正文不再写「# 标题」：文件名/属性里已经有标题，重复一行既冗余，
@@ -7129,7 +7141,8 @@ class VideoNoteStudio extends Plugin {
     if (concept) body.push("## 关键概念", "", concept.trim(), "");
     const quote = sec.get("金句");
     if (quote) body.push("## 金句", "", quote.trim(), "");
-    if (item.desc) body.push("## 文案", "", String(item.desc).trim().slice(0, 4000), "");
+    // 视频文案保留，但把 #话题 转义，避免 Obsidian 把原文案里的 #标签 当成笔记标签
+    if (item.desc) body.push("## 文案", "", String(item.desc).trim().slice(0, 4000).replace(/#/g, "\\#"), "");
 
     if (extra.transcript && extra.transcript.length && this.settings.noteBodyTranscript === true) {
       // 没有概要/要点时不折叠，保证正文能看出讲了什么
@@ -7150,6 +7163,22 @@ class VideoNoteStudio extends Plugin {
     }
     // 收藏笔记也包自动区段：重新生成时只替换这段，手写内容不动
     return fm.join("\n") + wrapAutoBlock(body.join("\n")) + "\n";
+  }
+
+  /** 把设置里的自定义 Frontmatter 追加到 fm 行数组（已有同名属性不覆盖） */
+  _appendExtraFrontmatter(fm) {
+    if (!Array.isArray(fm)) return;
+    const extra = parseExtraFrontmatter(this.settings && this.settings.extraFrontmatter);
+    if (!extra.length) return;
+    const existing = new Set();
+    for (const line of fm) {
+      const m = /^([^\s:#][^:]*):/.exec(String(line || ""));
+      if (m) existing.add(m[1].trim());
+    }
+    for (const [k, v] of extra) {
+      if (existing.has(k)) continue;
+      fm.push(v === "" ? `${k}:` : `${k}: ${v}`);
+    }
   }
 
   /** 去掉行首时间戳，正文只留提炼文字（时间戳交给播放器面板） */
@@ -7188,12 +7217,15 @@ class VideoNoteStudio extends Plugin {
   favNoteDir(catName) {
     const raw = String(catName || "").replace(/[\u0000-\u001f]/g, "").trim();
     const isDefault = !raw || /^(未分类|默认收藏夹|全部收藏|默认|收藏夹|全部)$/.test(raw);
-    if (isDefault) {
-      // 只取收件箱设置的最后一段，避免设置成多级路径时又变成多层目录
-      const segs = String(this.settings.contentRoot || this.settings.inboxFolder || "Clippings").replace(/\\/g, "/").split("/").filter(Boolean);
-      return normalizePath(segs.length ? segs[segs.length - 1] : "Clippings") || "Clippings";
-    }
-    return this.favCategoryDir(raw);
+    // 默认/未分类收藏直接落「内容主目录」；用户指定了其它收件箱目录时不再在根目录造 Clippings
+    const rawRoot = String(this.settings.contentRoot || this.settings.inboxFolder || "Clippings")
+      .replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const root = (!rawRoot || /^[A-Za-z]:/.test(rawRoot) || rawRoot.split("/").includes(".."))
+      ? "Clippings" : (normalizePath(rawRoot) || "Clippings");
+    if (isDefault) return root;
+    const cat = this.favCategoryDir(raw);
+    // 自定义了内容主目录时，命名收藏夹也收进该目录下（默认 Clippings 保持旧的根目录同名文件夹规则）
+    return root !== "Clippings" ? normalizePath(`${root}/${cat}`) : cat;
   }
 
   /* ---------- 收藏夹归属：给「全部收藏」里选中的视频找回分类 ---------- */
@@ -8993,8 +9025,17 @@ class VideoNoteStudio extends Plugin {
     try {
       const remote = require("electron").remote;
       const ses = remote.session.fromPartition(WEB_PARTITION);
-      const list = await ses.cookies.get({ domain: ".baidu.com" });
-      const header = (list || []).map((c) => `${c.name}=${c.value}`).join("; ");
+      const all = await ses.cookies.get({});
+      const list = (all || []).filter((c) => String(c.domain || "").endsWith("baidu.com"));
+      const seen = new Set();
+      const pairs = [];
+      for (const c of list) {
+        const n = String(c.name || "").trim();
+        if (!n || seen.has(n)) continue;
+        seen.add(n);
+        pairs.push(`${n}=${c.value}`);
+      }
+      const header = pairs.join("; ");
       this._baiduCookie = header;
       this._baiduCookieAt = now;
       return header;
@@ -9007,6 +9048,41 @@ class VideoNoteStudio extends Plugin {
   resetBaiduCookieCache() {
     this._baiduCookie = "";
     this._baiduCookieAt = 0;
+  }
+
+  /** 百度网盘是否已登录：看 persist:vns-web 分区里是否有 BDUSS / STOKEN 会话 Cookie */
+  async isBaiduLoggedIn() {
+    try {
+      const electron = require("electron");
+      const remote = electron && electron.remote;
+      const sessionApi = remote && remote.session ? remote.session : (electron && electron.session);
+      const ses = sessionApi && typeof sessionApi.fromPartition === "function" ? sessionApi.fromPartition(WEB_PARTITION) : null;
+      if (!ses || !ses.cookies) return false;
+      const all = await ses.cookies.get({});
+      return (all || []).some((c) => String(c.domain || "").endsWith("baidu.com")
+        && (c.name === "BDUSS" || c.name === "STOKEN"));
+    } catch (e) { return false; }
+  }
+
+  /** 退出百度网盘登录（只清 baidu.com 域的 Cookie，不动阅读器里其它网站） */
+  async clearBaiduLogin() {
+    this.resetBaiduCookieCache();
+    try {
+      const electron = require("electron");
+      const remote = electron && electron.remote;
+      const sessionApi = remote && remote.session ? remote.session : (electron && electron.session);
+      const ses = sessionApi && typeof sessionApi.fromPartition === "function" ? sessionApi.fromPartition(WEB_PARTITION) : null;
+      if (!ses || !ses.cookies) return false;
+      const all = await ses.cookies.get({});
+      for (const c of all || []) {
+        if (!String(c.domain || "").endsWith("baidu.com")) continue;
+        try {
+          const url = `https://${String(c.domain || "").replace(/^\./, "")}${c.path || "/"}`;
+          await ses.cookies.remove(url, c.name);
+        } catch (e) { /* ignore */ }
+      }
+      return true;
+    } catch (e) { return false; }
   }
 
   /**
@@ -9421,7 +9497,7 @@ class VideoNoteStudio extends Plugin {
       headers: {
         "User-Agent": VNS_UA_MOBILE,
         "Accept-Language": "zh-CN,zh;q=0.9",
-        Referer: "https://www.douyin.com/",
+        Referer: /tiktok\.com/i.test(key) ? "https://www.tiktok.com/" : "https://www.douyin.com/",
       },
     }, 12000);
     const html = res.text || "";
@@ -9439,8 +9515,10 @@ class VideoNoteStudio extends Plugin {
       const idm = html.match(/\/video\/(\d{15,})/) || html.match(/"itemId"\s*:\s*"?(\d{15,})/) ||
         html.match(/\/share\/video\/(\d{15,})/) || html.match(/modal_id=(\d{15,})/);
       const bv = html.match(/bilibili\.com\/video\/(BV[0-9A-Za-z]{10})/);
+      const tt = html.match(/tiktok\.com\/(?:@[^"'\s/]+\/video|video)\/(\d{6,})/i) || html.match(/"id"\s*:\s*"(\d{6,})"/);
       if (idm) resolved = { kind: "douyin", id: idm[1], url: `https://www.douyin.com/video/${idm[1]}` };
       else if (bv) resolved = { kind: "bilibili", id: bv[1], page: 1, url: `https://www.bilibili.com/video/${bv[1]}` };
+      else if (tt) resolved = { kind: "tiktok", id: tt[1], url: `https://www.tiktok.com/@_/video/${tt[1]}` };
     }
     if (!resolved) throw new Error("短链解析失败：可能已过期，直接粘贴视频页链接试试");
 
@@ -9642,6 +9720,132 @@ class VideoNoteStudio extends Plugin {
     return keys.filter((k) => k in map).map((k) => `${k}=${map[k]}`).join("; ");
   }
 
+  /** YouTube / TikTok 登录态读 persist:vns-web 分区（与网页阅读器共用，不碰其他软件数据） */
+  async webLoginCookieList(platform) {
+    const suffixes = platform === "youtube" ? ["youtube.com", "google.com"] : (platform === "tiktok" ? ["tiktok.com"] : []);
+    if (!suffixes.length) return [];
+    try {
+      const electron = require("electron");
+      const remote = electron && electron.remote;
+      const sessionApi = remote && remote.session ? remote.session : (electron && electron.session);
+      const ses = sessionApi && typeof sessionApi.fromPartition === "function" ? sessionApi.fromPartition(WEB_PARTITION) : null;
+      if (ses && ses.cookies) {
+        const all = await ses.cookies.get({});
+        return (all || []).filter((c) => {
+          const d = String(c.domain || "");
+          return suffixes.some((s) => d.endsWith(s));
+        });
+      }
+    } catch (e) { /* ignore */ }
+    return [];
+  }
+
+  webPlatformCookieKeys(platform) {
+    if (platform === "youtube") return ["SID", "SAPISID", "LOGIN_INFO", "__Secure-1PSID", "__Secure-3PSID"];
+    if (platform === "tiktok") return ["sessionid", "sessionid_ss", "sid_tt"];
+    return [];
+  }
+
+  webPlatformLoggedIn(platform, list) {
+    const keys = this.webPlatformCookieKeys(platform);
+    if (!keys.length) return false;
+    const hit = (name) => keys.indexOf(String(name || "").trim()) >= 0;
+    if (Array.isArray(list)) return list.some((c) => hit(c && c.name));
+    if (list && typeof list === "object") return Object.keys(list).some(hit);
+    return String(list || "").split(";").some((part) => {
+      const i = part.indexOf("=");
+      return i > 0 && hit(part.slice(0, i));
+    });
+  }
+
+  webPlatformCookieSignature(platform, list) {
+    const keys = this.webPlatformCookieKeys(platform);
+    const map = {};
+    const put = (n, v) => {
+      const name = String(n || "").trim();
+      if (keys.indexOf(name) >= 0) map[name] = String(v == null ? "" : v);
+    };
+    if (Array.isArray(list)) for (const c of list) put(c && c.name, c && c.value);
+    else if (list && typeof list === "object") for (const k of Object.keys(list)) put(k, list[k]);
+    else {
+      for (const part of String(list || "").split(";")) {
+        const i = part.indexOf("=");
+        if (i > 0) put(part.slice(0, i), part.slice(i + 1));
+      }
+    }
+    return keys.filter((k) => k in map).map((k) => `${k}=${map[k]}`).join("; ");
+  }
+
+  webCookieHeaderFromList(list) {
+    const seen = new Set();
+    const pairs = [];
+    for (const c of list || []) {
+      const n = String((c && c.name) || "").trim();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      pairs.push(`${n}=${c.value}`);
+    }
+    return pairs.join("; ");
+  }
+
+  /** 给 yt-dlp 带上 YouTube / TikTok 登录 Cookie（优先 youtube.com 域，避免混入无关 google Cookie） */
+  async webPlatformCookieHeader(platform) {
+    const list = await this.webLoginCookieList(platform).catch(() => []);
+    let picked = list;
+    if (platform === "youtube") {
+      const yt = list.filter((c) => String(c.domain || "").endsWith("youtube.com"));
+      if (yt.length) picked = yt;
+    }
+    return this.webCookieHeaderFromList(picked);
+  }
+
+  /** 当前窗口 session + 默认 session（B站原页 iframe 用的是当前窗口 session，不只是 defaultSession） */
+  electronSessions() {
+    const out = [];
+    try {
+      const electron = require("electron");
+      const remote = electron && electron.remote;
+      try {
+        const wc = remote && typeof remote.getCurrentWebContents === "function" ? remote.getCurrentWebContents() : null;
+        if (wc && wc.session) out.push(wc.session);
+      } catch (e) { /* ignore */ }
+      try { if (remote && remote.session && remote.session.defaultSession) out.push(remote.session.defaultSession); } catch (e) { /* ignore */ }
+      try { if (electron && electron.session && electron.session.defaultSession) out.push(electron.session.defaultSession); } catch (e) { /* ignore */ }
+    } catch (e) { /* ignore */ }
+    return out.filter((s, i, a) => s && a.indexOf(s) === i);
+  }
+
+  /** 判断 YouTube / TikTok 当前是否已登录（读插件自己的 persist:vns-web 分区） */
+  async isWebPlatformLoggedIn(platform) {
+    const list = await this.webLoginCookieList(platform).catch(() => []);
+    return this.webPlatformLoggedIn(platform, list);
+  }
+
+  /** 清除 YouTube / TikTok 登录态（只删该平台域名 Cookie，不影响阅读器里其它网站登录） */
+  async clearWebPlatformLogin(platform) {
+    const suffixes = platform === "youtube" ? ["youtube.com", "google.com"] : (platform === "tiktok" ? ["tiktok.com"] : []);
+    if (!suffixes.length) return false;
+    try {
+      const electron = require("electron");
+      const remote = electron && electron.remote;
+      const sessionApi = remote && remote.session ? remote.session : (electron && electron.session);
+      const ses = sessionApi && typeof sessionApi.fromPartition === "function" ? sessionApi.fromPartition(WEB_PARTITION) : null;
+      if (!ses || !ses.cookies) return false;
+      const all = await ses.cookies.get({});
+      for (const c of all || []) {
+        const d = String(c.domain || "");
+        if (!suffixes.some((s) => d.endsWith(s))) continue;
+        try {
+          const url = `https://${d.replace(/^\./, "")}${c.path || "/"}`;
+          await ses.cookies.remove(url, c.name);
+        } catch (e) { /* ignore */ }
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /** 把 Cookie 列表拼成请求头（同名只留一条，避免 www 与 .douyin.com 重复） */
   douyinCookieHeaderFromList(list) {
     const seen = new Set();
@@ -9827,14 +10031,15 @@ class VideoNoteStudio extends Plugin {
   async applyBiliCookies() {    const cookies = this.settings.biliCookies || {};
     if (!Object.keys(cookies).length) return false;
     try {
-      const electron = require("electron");
-      const session = electron.remote && electron.remote.session ? electron.remote.session.defaultSession : electron.session && electron.session.defaultSession;
-      if (!session) return false;
-      for (const [name, value] of Object.entries(cookies)) {
-        await session.cookies.set({
-          url: "https://www.bilibili.com/", domain: ".bilibili.com", path: "/",
-          name, value: String(value), secure: true,
-        });
+      const sessions = this.electronSessions();
+      if (!sessions.length) return false;
+      for (const session of sessions) {
+        for (const [name, value] of Object.entries(cookies)) {
+          await session.cookies.set({
+            url: "https://www.bilibili.com/", domain: ".bilibili.com", path: "/",
+            name, value: String(value), secure: true,
+          });
+        }
       }
       return true;
     } catch (e) {
@@ -9865,9 +10070,7 @@ class VideoNoteStudio extends Plugin {
   async clearBiliLogin() {
     const cookies = this.settings.biliCookies || {};
     try {
-      const electron = require("electron");
-      const session = electron.remote && electron.remote.session ? electron.remote.session.defaultSession : electron.session && electron.session.defaultSession;
-      if (session) {
+      for (const session of this.electronSessions()) {
         for (const name of Object.keys(cookies)) {
           try { await session.cookies.remove("https://www.bilibili.com/", name); } catch (e) { /* ignore */ }
         }
@@ -10023,6 +10226,14 @@ class VideoNoteStudio extends Plugin {
         const j = await this.requestJson(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(link.url)}`);
         meta.title = j.title || meta.title;
         meta.author = j.author_name || "";
+        return meta;
+      }
+      if (link.kind === "tiktok") {
+        try {
+          const j = await this.requestJson(`https://www.tiktok.com/oembed?url=${encodeURIComponent(link.url)}`);
+          meta.title = j.title || meta.title;
+          meta.author = j.author_name || "";
+        } catch (e) { /* oEmbed 不通不影响后续 yt-dlp 转录 */ }
         return meta;
       }
       if (link.kind === "douyin") return await this.douyinMeta(link, true);
@@ -10240,7 +10451,7 @@ class VideoNoteStudio extends Plugin {
       const source = this.noteSource(file);
       if (!source || this.lookupNote(source) !== file.path) continue;
       const link = detectLink(source);
-      if (!["bilibili", "youtube", "douyin", "direct"].includes(link.kind)) continue;
+      if (!["bilibili", "youtube", "tiktok", "douyin", "direct"].includes(link.kind)) continue;
       const current = this.noteParentFolder(file);
       const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
       let course = null;
@@ -10408,7 +10619,7 @@ class VideoNoteStudio extends Plugin {
     const dedupe = opts.dedupe !== false;
     const targetDir = opts.folder ? normalizePath(opts.folder) : meta.course
       ? await this.prepareCourseFolder(link, meta.course)
-      : ["bilibili", "youtube", "douyin", "direct"].includes(link?.kind)
+      : ["bilibili", "youtube", "tiktok", "douyin", "direct"].includes(link?.kind)
         ? this.videoCollectionFolder(link, meta.title) : this.videoNoteFolder();
     const hit = dedupe && url ? this.lookupNote(url) : "";
     const hitFile = hit ? this.app.vault.getAbstractFileByPath(hit) : null;
@@ -10549,7 +10760,7 @@ class VideoNoteStudio extends Plugin {
 
   async fetchTranscript(link) {
     if (!cp || !this.ytDlpCmd()) return [];
-    if (!["bilibili", "youtube", "douyin", "direct"].includes(link.kind)) return [];
+    if (!["bilibili", "youtube", "tiktok", "douyin", "direct"].includes(link.kind)) return [];
     const os = nodeOs;
     const pathApi = nodePath;
     const fs = nodeFs;
@@ -10564,6 +10775,10 @@ class VideoNoteStudio extends Plugin {
       if (link.kind === "douyin") {
         if (link.mediaUrl) return []; // 抖音没有平台字幕，直链在 localTranscript 里直接转录
         if (this.douyinCookieHeader()) args.push("--add-header", `Cookie: ${this.douyinCookieHeader()}`);
+      }
+      if (link.kind === "youtube" || link.kind === "tiktok") {
+        const ck = await this.webPlatformCookieHeader(link.kind).catch(() => "");
+        if (ck) args.push("--add-header", `Cookie: ${ck}`);
       }
       // B 站分集：yt-dlp 靠 URL 上的 p 参数区分集数，链接里没带就补上
       const subTarget = (link.kind === "bilibili" && (Number(link.page) || 1) > 1 && !/[?&]p=/.test(String(link.url)))
@@ -10801,7 +11016,7 @@ class VideoNoteStudio extends Plugin {
 
   async saveNoteTranscript(file, link, rows) {
     if (this.settings.subtitleEnabled === false) return;
-    if (!rows?.length || !["bilibili", "youtube", "douyin", "direct"].includes(link?.kind)) return;
+    if (!rows?.length || !["bilibili", "youtube", "tiktok", "douyin", "direct"].includes(link?.kind)) return;
     // 字幕 vtt 直接放笔记同层（单层文件夹；不再创建 _字幕 子文件夹）
     const folder = this.noteParentFolder(file);
     const current = this.app.metadataCache.getFileCache(file)?.frontmatter?.字幕;
@@ -11015,7 +11230,7 @@ class VideoNoteStudio extends Plugin {
         transcript = await this.localTranscript({ ...local, localPath }, report);
         if (transcript.length) opts.noteSource = "本地转录";
       }
-    } else if (["bilibili", "youtube", "douyin", "direct"].includes(link.kind)) {
+    } else if (["bilibili", "youtube", "tiktok", "douyin", "direct"].includes(link.kind)) {
       report({ stage: "找平台字幕" });
       const savedVtt = await this.readSubtitleVtt(link);
       transcript = savedVtt ? parseVtt(savedVtt) : await this.fetchTranscript(link);
@@ -11135,7 +11350,7 @@ class VideoNoteStudio extends Plugin {
     }
     const report = (ev) => { try { if (typeof onProgress === "function") onProgress(ev); } catch (e) { /* ignore */ } };
     const base = Object.assign({ player, onProgress: report }, extra || {});
-    const isVideo = !!link && ["bilibili", "youtube", "douyin", "direct", "file"].includes(link.kind);
+    const isVideo = !!link && ["bilibili", "youtube", "tiktok", "douyin", "direct", "file"].includes(link.kind);
 
     // 设置里可以强制一种方式；默认 auto 交给下面的判断
     const mode = String(this.settings.noteMode || "auto");
@@ -11261,6 +11476,7 @@ class VideoNoteStudio extends Plugin {
       fm.push("tags:");
       for (const t of tags) fm.push(`  - ${t}`);
     }
+    this._appendExtraFrontmatter(fm);
     fm.push("---", "");
 
     const body = [];
@@ -11648,7 +11864,7 @@ class VideoNoteStudio extends Plugin {
       const m = text.match(/^source:\s*"?([^"\n]+)"?/m);
       if (!m) continue;
       const link = detectLink(m[1]);
-      if (!["bilibili", "youtube", "douyin"].includes(link.kind)) continue;
+      if (!["bilibili", "youtube", "tiktok", "douyin"].includes(link.kind)) continue;
       link.url = m[1].trim();
       vnsNotice(`补全 ${f.basename}…`, 1500);
       const transcript = await this.fetchTranscript(link);
@@ -11856,7 +12072,7 @@ module.exports.__internals = {
   // 分集标识 / 笔记原地更新 / Canvas 复用（src/modules/12-note-merge.js）
   linkCacheKey, subtitleFileName, pageScopedTitle, frontmatterEnd,
   wrapAutoBlock, autoRegionOf, mergeAutoRegion, stripAutoRegion, isPluginCanvasNode, mergeCanvas,
-  canvasTextHeight, buildCanvasLayout,
+  canvasTextHeight, buildCanvasLayout, parseExtraFrontmatter,
   AUTO_MARK_START, AUTO_MARK_END, CANVAS_PLUGIN_PREFIX,
   // 链接归一化（分集 p 参数）也给测试用
   canonicalUrl, detectLink,

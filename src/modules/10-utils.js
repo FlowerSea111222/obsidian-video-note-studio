@@ -274,12 +274,14 @@ function platformOf(link) {
   if (kind === "bilibili") return "bilibili";
   if (kind === "douyin") return "douyin";
   if (kind === "youtube") return "youtube";
+  if (kind === "tiktok") return "tiktok";
   if (kind === "weixin") return "weixin";
   if (kind === "file") return "local";
   const u = String((link && link.url) || "");
   if (/bilibili\.com/i.test(u)) return "bilibili";
   if (/douyin\.com|iesdouyin/i.test(u)) return "douyin";
   if (/youtu\.?be/i.test(u)) return "youtube";
+  if (/tiktok\.com/i.test(u)) return "tiktok";
   if (/mp\.weixin\.qq\.com/i.test(u)) return "weixin";
   return "";
 }
@@ -363,7 +365,7 @@ function extractUrl(raw) {
   }
   const full = s.match(/https?:\/\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
   if (full) return full[0].replace(tail, "");
-  const bare = s.match(/(?:v\.douyin\.com|v\.iesdouyin\.com|www\.douyin\.com|douyin\.com|b23\.tv|bili2233\.cn|bilibili\.com|youtu\.be|youtube\.com|pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
+  const bare = s.match(/(?:v\.douyin\.com|v\.iesdouyin\.com|www\.douyin\.com|douyin\.com|b23\.tv|bili2233\.cn|bilibili\.com|youtu\.be|youtube\.com|tiktok\.com|vm\.tiktok\.com|vt\.tiktok\.com|pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
   if (bare) return `https://${bare[0].replace(tail, "")}`;
   return s.replace(tail, "");
 }
@@ -461,9 +463,12 @@ function detectLink(raw) {
       (m = url.match(/youtu\.be\/([0-9A-Za-z_-]{11})/))) {
     return { kind: "youtube", id: m[1], url };
   }
+  if ((m = url.match(/tiktok\.com\/(?:@[^\/\s]+\/video|video)\/(\d{6,})/i))) {
+    return { kind: "tiktok", id: m[1], url };
+  }
   const dyId = douyinIdOf(url);
   if (dyId) return { kind: "douyin", id: dyId, url: `https://www.douyin.com/video/${dyId}`, pageUrl: url };
-  if (/v\.douyin\.com|v\.iesdouyin\.com|b23\.tv|bili2233\.cn|bili22\.cn/.test(url)) return { kind: "short", id: "", url };
+  if (/v\.douyin\.com|v\.iesdouyin\.com|b23\.tv|bili2233\.cn|bili22\.cn|vm\.tiktok\.com|vt\.tiktok\.com|tiktok\.com\/t\//.test(url)) return { kind: "short", id: "", url };
   if (/mp\.weixin\.qq\.com/.test(url)) return { kind: "weixin", id: "", url };
   if (/(pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)/.test(url)) {
     // 传 raw 不是 url：提取码常常只写在分享文案里（「提取码：abcd」），不在链接上
@@ -486,6 +491,9 @@ function embedFor(link, startAt) {
   if (link.kind === "youtube") {
     return `https://www.youtube.com/embed/${link.id}?enablejsapi=1&rel=0`
       + `${t ? `&start=${t}&autoplay=1` : ""}`;
+  }
+  if (link.kind === "tiktok" && link.id) {
+    return `https://www.tiktok.com/embed/v2/${link.id}`;
   }
   if (link.kind === "douyin") {
     return `https://open.douyin.com/player/video?vid=${link.id}&autoplay=${auto}`;

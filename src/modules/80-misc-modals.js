@@ -361,11 +361,13 @@ class BiliLoginModal extends Modal {
       if (!cookies.SESSDATA) {
         // 最后一次机会：登录态可能已被 Electron 会话吸收，直接问会话要
         try {
-          const electron = require("electron");
-          const session = electron.remote && electron.remote.session ? electron.remote.session.defaultSession : (electron.session && electron.session.defaultSession);
-          if (session) {
+          const sessions = typeof this.plugin.electronSessions === "function"
+            ? this.plugin.electronSessions()
+            : [];
+          for (const session of sessions) {
+            if (!session || !session.cookies) continue;
             const all = await session.cookies.get({ domain: ".bilibili.com" });
-            for (const c of all) {
+            for (const c of all || []) {
               if (["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"].includes(c.name)) cookies[c.name] = c.value;
             }
           }
@@ -639,6 +641,123 @@ class DouyinCaptureModal extends Modal {
       const cb = this.onDone;
       this.onDone = null;
       if (cb) cb(null);
+    }
+  }
+}
+
+/* ============================ YouTube / TikTok 网页登录 ============================ */
+class WebSiteLoginModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.opts = opts || {};
+    this.done = false;
+    this.timer = null;
+    this.hardTimer = null;
+    this.wv = null;
+    this._pollStarted = false;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("vns-douyin-modal");
+    const platform = String(this.opts.platform || "");
+    const label = platform === "youtube" ? "YouTube" : (platform === "tiktok" ? "TikTok" : platform || "网页");
+    contentEl.createEl("h3", { text: `${label} 登录` });
+    this.statusEl = contentEl.createDiv({
+      cls: "vns-setting-note",
+      text: `正在打开 ${label} 登录页…请在这个窗口里登录；登录成功后会自动完成并关窗。`,
+    });
+    const actionRow = contentEl.createDiv({ cls: "vns-login-actions" });
+    const doneBtn = actionRow.createEl("button", { cls: "mod-cta", text: "已登录，完成" });
+    doneBtn.addEventListener("click", async () => {
+      if (doneBtn.disabled) return;
+      doneBtn.disabled = true;
+      try {
+        const ok = await this.finishLogin(true);
+        if (!ok) doneBtn.disabled = false;
+      } catch (e) {
+        doneBtn.disabled = false;
+        this.statusEl.setText(`读取登录状态失败：${(e && e.message) || e}`);
+      }
+    });
+    actionRow.createEl("button", { text: "取消" }).addEventListener("click", () => this.finish({ ok: false }));
+    const frame = contentEl.createDiv({ cls: "vns-douyin-frame" });
+    try {
+      this.wv = this.plugin.createDouyinWebview(frame, this.opts.loginUrl || "https://www.youtube.com/", "web");
+    } catch (e) {
+      this.statusEl.setText(`内嵌浏览器不可用：${e.message}`);
+      return;
+    }
+    this.wv.style.height = "72vh";
+    this.wv.addEventListener("did-fail-load", (ev) => {
+      if (ev && (ev.errorCode === -3 || ev.errorCode === 0)) return;
+      this.statusEl.setText(`页面加载失败：${ev && ev.errorDescription}`);
+    });
+    this.wv.addEventListener("dom-ready", () => { if (!this._pollStarted) { this._pollStarted = true; this.startPoll(); } });
+    this.hardTimer = setTimeout(() => this.finish({ ok: false }, "登录超时，窗口已自动关闭"), 10 * 60 * 1000);
+  }
+
+  async startPoll() {
+    const p = this.plugin;
+    const platform = this.opts.platform;
+    let initial = "";
+    try {
+      const list = await p.webLoginCookieList(platform);
+      initial = p.webPlatformCookieSignature(platform, list);
+    } catch (e) { initial = ""; }
+    const tick = async () => {
+      if (this.done || !this.wv) return;
+      let list = [];
+      try { list = await p.webLoginCookieList(platform); } catch (e) { /* ignore */ }
+      const logged = p.webPlatformLoggedIn(platform, list);
+      const sig = p.webPlatformCookieSignature(platform, list);
+      if (logged && (!initial || sig !== initial)) {
+        const ok = await this.finishLogin(false);
+        if (ok) return;
+      }
+      if (logged) this.statusEl.setText("当前已登录；如需切换账号，请先在页面里退出后重新登录；不换账号可直接点「已登录，完成」。");
+      else this.statusEl.setText("等待登录：请在窗口里完成登录，成功后会自动完成。");
+      this.timer = setTimeout(tick, 1500);
+    };
+    this.timer = setTimeout(tick, 1000);
+  }
+
+  async finishLogin(manual) {
+    if (this.done) return false;
+    const p = this.plugin;
+    const platform = this.opts.platform;
+    let list = [];
+    try { list = await p.webLoginCookieList(platform); } catch (e) { list = []; }
+    if (!p.webPlatformLoggedIn(platform, list)) {
+      if (manual) this.statusEl.setText("还没检测到登录：请先在窗口里完成登录，再点「已登录，完成」。");
+      return false;
+    }
+    this.statusEl.setText("已检测到登录，正在完成…");
+    this.finish({ ok: true, platform });
+    return true;
+  }
+
+  finish(result, tip) {
+    if (this.done) return;
+    this.done = true;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.hardTimer) { clearTimeout(this.hardTimer); this.hardTimer = null; }
+    this.close();
+    const cb = this.opts && this.opts.onDone;
+    if (cb) { try { cb(result || { ok: false }); } catch (e) { /* ignore */ } }
+    if (tip) vnsNotice(`登录：${tip}`, 6000);
+  }
+
+  onClose() {
+    if (this.timer) clearTimeout(this.timer);
+    if (this.hardTimer) clearTimeout(this.hardTimer);
+    if (this.wv) { try { this.wv.remove(); } catch (e) { /* ignore */ } this.wv = null; }
+    this.contentEl.empty();
+    if (!this.done) {
+      this.done = true;
+      const cb = this.opts && this.opts.onDone;
+      if (cb) { try { cb({ ok: false }); } catch (e) { /* ignore */ } }
     }
   }
 }

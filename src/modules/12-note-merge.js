@@ -190,4 +190,26 @@ function mergeCanvas(existing, pluginNodes, pluginEdges) {
   return { nodes: nodes.concat(userNodes), edges: (pluginEdges || []).concat(userEdges) };
 }
 
+/**
+ * 解析设置里的「自定义 Frontmatter」：每行 `键: 值`（也接受 `键=值`）。
+ * 返回 [[key, value], ...]，同名键只取第一条，非法键/空行/注释行忽略。
+ */
+function parseExtraFrontmatter(text) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = String(raw || "").trim();
+    if (!line || line.startsWith("#")) continue;
+    const i = line.search(/[:=]/);
+    if (i <= 0) continue;
+    const key = line.slice(0, i).trim();
+    const val = line.slice(i + 1).trim();
+    if (!/^[\w\u4e00-\u9fff][\w\u4e00-\u9fff.-]*$/.test(key)) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push([key, val]);
+  }
+  return out;
+}
+
 /* 导出走 src/main.js 的 __internals（见文件末尾） */
