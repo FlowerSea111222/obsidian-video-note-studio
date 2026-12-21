@@ -110,7 +110,7 @@ module.exports = function build(h) {
    */
   async extractKeyFrames(src, dur, opts) {
     opts = opts || {};
-    const maxFrames = Math.max(3, Math.min(240, Number(opts.maxFrames) || 60));
+    const maxFrames = Math.max(3, Math.min(1200, Number(opts.maxFrames) || 60));
     const wantStep = Math.max(0.5, Number(opts.step) || Math.max(2, (Number(dur) || 0) / maxFrames || 2));
     // 帧数有硬上限：长视频按原步长抽，会在前几分钟就把额度用光（后半段完全没覆盖，笔记只剩开头）。
     // 所以步长至少放到「刚好覆盖整段」——抽稀总比只覆盖开头强。
@@ -389,10 +389,10 @@ module.exports = function build(h) {
     const dur = Number(link.duration) || await this.probeMediaDuration(src);
     if (!dur) throw new Error("拿不到时长，字幕转写需要时长才能按时抽帧");
     const wantStep = Math.max(0.6, Math.min(4, Number(opts.step) || Number(this.settings.visualSubtitleStep) || 1.2));
-    // 抽帧硬上限 240（extractKeyFrames 里那一层）。按原步长算，20 分钟的视频只能覆盖前 4.8 分钟，
-    // 后半段字幕直接丢——所以这里先把步长拉到能盖住整段，再按实际步长抽。
-    const maxFrames = Math.max(10, Math.min(120, Math.ceil(dur / wantStep)));
+    // 按用户设置的步长覆盖整段；只有超长视频（>24 分钟 @1.2s）才在 1200 帧上限内放大步长，并明确提示实际步长
+    const maxFrames = Math.max(10, Math.min(1200, Math.ceil(dur / wantStep)));
     const stepSec = Math.max(wantStep, dur / maxFrames);
+    if (stepSec > wantStep + 0.05) vnsNotice(`视频较长（${Math.round(dur / 60)} 分钟），按每 ${stepSec.toFixed(1)}s 一帧抽字幕（共约 ${maxFrames} 帧）`, 8000);
     const report = this.progressReporter(opts);
 
     // ① 本地 OCR：0 token、不联网；没装就没法抄字幕
@@ -433,7 +433,7 @@ module.exports = function build(h) {
     const written = await this.writeAutoNote(link, meta, md, {
       folder: opts && opts.folder,
       force: !!(opts && opts.force),
-      dedupe: !(opts && opts.folder),
+      dedupe: true,
     });
     const path = written.path;
     const file = written.file;
@@ -471,7 +471,7 @@ module.exports = function build(h) {
     const written = await this.writeAutoNote(link, meta, md, {
       folder: opts && opts.folder,
       force: !!(opts && opts.force),
-      dedupe: !(opts && opts.folder),
+      dedupe: true,
     });
     const path = written.path;
     const file = written.file;

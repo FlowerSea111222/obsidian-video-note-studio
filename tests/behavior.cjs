@@ -3,7 +3,7 @@
 const assert = require("assert");
 const { loadPlugin } = require("./harness.cjs");
 
-const { internals, makeInstance, log } = loadPlugin();
+const { internals, makeInstance, log, obsidianStub } = loadPlugin();
 let pass = 0;
 const fails = [];
 const asyncJobs = [];
@@ -1730,13 +1730,13 @@ it("VoiceModelSetupModal.fmtMB：字节转 MB 保留一位小数", () => {
   assert.strictEqual(f.call({}, "abc"), "NaN MB");
 });
 
-it("任务控制台（右侧边栏）：单条视频笔记生成时能显示标题、阶段与状态", () => {
+it("任务中心（弹窗）：单条视频笔记生成时能显示标题、阶段与状态", () => {
   const inst = makeInstance();
   inst.health = { rows: () => [] };
   inst.recentFavNotes = () => [];
   inst.noteJobStart("player:BV1", "生成笔记：MCP 和 CLI 的区别", "准备中", "播放器");
   inst.noteJobUpdate("player:BV1", { stage: "转录字幕 40%" });
-  const view = Object.create(internals.VnsConsoleView.prototype);
+  const view = Object.create(internals.VnsTaskCenterModal.prototype);
   view.plugin = inst;
   view.app = { vault: { getAbstractFileByPath: () => null }, workspace: { getLeaf: () => ({ openFile: async () => {} }) } };
   const tree = () => {
@@ -3200,6 +3200,134 @@ itAsync("字幕生成开关：关闭时 saveSubtitleVtt / saveNoteTranscript / e
   const saved = await inst.saveSubtitleVtt(link, "WEBVTT\n\n00:00.000 --> 00:01.000\nhi");
   assert.ok(/^\.vns\/subs\/.+\.vtt$/.test(saved), saved);
   assert.ok(store[saved].includes("WEBVTT"));
+});
+
+/* ---------------- 1.11.2 修复回归 ---------------- */
+it("fitGlossary：术语前后空格/相邻汉字不被吞，也不产生重复尾字", () => {
+  const f = has("fitGlossary");
+  const g = "Figma\nAgent\nMCP\nCLI\nCodex\nObsidian\nClaude Code\nDeepSeek\nn8n\n工作流\n大模型\n知识库\n提示词";
+  assert.strictEqual(f("我们和 Obsidian 工具，还有很多功能", g), "我们和 Obsidian 工具，还有很多功能");
+  assert.strictEqual(f("用 Codex 和 Figma 做设计", g), "用 Codex 和 Figma 做设计");
+  assert.strictEqual(f("我常用 Claude Code 来写代码", g), "我常用 Claude Code 来写代码");
+  assert.strictEqual(f("这是 DeepSeek 的模型", g), "这是 DeepSeek 的模型");
+  assert.strictEqual(f("这个大模型，Prompt 提示词 很有用", g), "这个大模型，Prompt 提示词 很有用");
+  // 近似纠错仍生效：相邻互换、少一个字
+  assert.strictEqual(f("用 Cluade 和 Olama", "Claude、Ollama"), "用 Claude 和 Ollama");
+  assert.strictEqual(f("用 Cluade Code 写", "Claude Code"), "用 Claude Code 写");
+  // 英文术语嵌在更长的英文单词里不替换
+  assert.strictEqual(f("myObsidianx", "Obsidian"), "myObsidianx");
+});
+
+it("splitSections：代码块里的 ## 不当作小节标题", () => {
+  const f = has("splitSections");
+  const out = f("## 要点\n- a\n```md\n## 不是小节\n- b\n```\n## 概念\n- c");
+  eq(out.order, ["要点", "概念"]);
+  assert.ok(out.map["要点"].includes("## 不是小节"));
+  assert.ok(out.map["要点"].includes("- b"));
+  assert.strictEqual(out.map["概念"], "- c");
+});
+
+it("fmValue：反斜杠与双引号正确转义（Windows 路径不再写出非法 YAML）", () => {
+  const f = has("fmValue");
+  assert.strictEqual(f("C:\\Users\\test"), '"C:\\\\Users\\\\test"');
+  assert.strictEqual(f('a"b'), '"a\\"b"');
+  assert.strictEqual(f("a\nb"), '"a b"');
+});
+
+it("summaryCacheKey：切模型/切 magpie 路由/省钱模型都会换 key", () => {
+  const k = has("summaryCacheKey");
+  const base = makeInstance({ magpieEnabled: false, llmModel: "deepseek-chat", noteModel: "", cheapModel: "", llmApiKey: "x" });
+  const other = makeInstance({ magpieEnabled: false, llmModel: "gpt-4o", noteModel: "", cheapModel: "", llmApiKey: "x" });
+  assert.notStrictEqual(k(base.settings, { title: "t" }, "body", {}), k(other.settings, { title: "t" }, "body", {}));
+  const mag = makeInstance({ magpieEnabled: true, magpieModel: "m1", noteModel: "", llmModel: "deepseek-chat", cheapModel: "" });
+  const mag2 = makeInstance({ magpieEnabled: true, magpieModel: "m2", noteModel: "", llmModel: "deepseek-chat", cheapModel: "" });
+  assert.notStrictEqual(k(mag.settings, { title: "t" }, "body", {}), k(mag2.settings, { title: "t" }, "body", {}));
+  const cheap = makeInstance({ magpieEnabled: true, magpieModel: "m1", noteModel: "", llmModel: "x", cheapModel: "cheap-1" });
+  assert.notStrictEqual(k(mag.settings, { title: "t" }, "body", {}), k(cheap.settings, { title: "t" }, "body", {}));
+  const directCheap = makeInstance({ magpieEnabled: false, llmModel: "deepseek-chat", noteModel: "", cheapModel: "cheap-2", llmApiKey: "x" });
+  assert.notStrictEqual(k(base.settings, { title: "t" }, "body", {}), k(directCheap.settings, { title: "t" }, "body", {}));
+});
+
+it("parseVtt：相邻重复仍去重，但后面真正重复的台词保留", () => {
+  const f = has("parseVtt");
+  const vtt = ["WEBVTT", "", "00:00:01.000 --> 00:00:02.000", "对", "", "00:00:02.000 --> 00:00:03.000", "对", "",
+    "00:00:10.000 --> 00:00:11.000", "好的", "", "00:00:20.000 --> 00:00:21.000", "对", ""].join("\n");
+  eq(f(vtt), [[1, "对"], [10, "好的"], [20, "对"]]);
+});
+
+it("detectLink / canonicalUrl：B站 av、合集 bvid、YouTube live/embed、m3u8、host 锚定", () => {
+  const d = has("detectLink");
+  const c = has("canonicalUrl");
+  eq(d("https://www.bilibili.com/video/av170001").kind, "bilibili");
+  eq(d("https://www.bilibili.com/video/av170001").id, "av170001");
+  eq(d("https://www.bilibili.com/video/bv1xx411c7mD").id, "BV1xx411c7mD");
+  eq(d("https://www.bilibili.com/list/ml123?bvid=BV1xx411c7mD").kind, "bilibili");
+  eq(d("https://www.youtube.com/live/dQw4w9WgXcQ").kind, "youtube");
+  eq(d("https://www.youtube.com/embed/dQw4w9WgXcQ").kind, "youtube");
+  eq(d("https://cdn.example.com/a.m3u8").kind, "direct");
+  eq(d("https://cdn.example.com/a.mp4#t=10").kind, "direct");
+  eq(d("https://www.youtube.com/redirect?q=https://www.tiktok.com/@a/video/123456789").kind, "web");
+  eq(d("https://example.com/?u=https://www.bilibili.com/video/BV1xx411c7mD").kind, "web");
+  assert.strictEqual(c("https://youtu.be/dQw4w9WgXcQ?t=5"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.strictEqual(c("https://www.youtube.com/shorts/dQw4w9WgXcQ"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.strictEqual(c("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.ok(c("https://pan.baidu.com/share/init?surl=abc123").includes("surl=abc123"));
+  assert.strictEqual(c("https://www.douyin.com/discover?modal_id=7718405255385320754"), "https://www.douyin.com/video/7718405255385320754");
+  eq(d("[标题](https://b23.tv/AbCdEf)").kind, "short");
+  eq(d("[标题](https://b23.tv/AbCdEf)").url, "https://b23.tv/AbCdEf");
+  eq(d("see https://b23.tv/AbCdEf, thanks").url, "https://b23.tv/AbCdEf");
+});
+
+it("embedFor：B站 iframe 带时间戳，av 用 aid", () => {
+  const f = has("embedFor");
+  assert.ok(f({ kind: "bilibili", id: "BV1xx411c7mD", page: 2 }, 90).includes("&t=90"));
+  assert.ok(f({ kind: "bilibili", id: "av170001", page: 1 }, 0).includes("aid=170001"));
+});
+
+itAsync("rebuildIndex：TikTok/网页等类型也进索引（不再只认 B站/YouTube/抖音）", async () => {
+  const inst = makeInstance();
+  inst.noteIndex = new Map();
+  const files = [
+    { path: "a.md", extension: "md", url: "https://www.tiktok.com/@u/video/7300000000000000000" },
+    { path: "b.md", extension: "md", url: "https://www.bilibili.com/video/BV1xx411c7mD" },
+    { path: "c.md", extension: "md", url: "https://mp.weixin.qq.com/s/abc" },
+    { path: "d.md", extension: "md", url: "videos/local.mp4" },
+    { path: "e.md", extension: "md", url: "" },
+  ];
+  inst.app = {
+    vault: { getMarkdownFiles: () => files, getAbstractFileByPath: () => null },
+    metadataCache: { getFileCache: () => ({ frontmatter: {} }) },
+  };
+  inst.noteSource = (f) => f.url;
+  await inst.rebuildIndex();
+  assert.strictEqual(inst.noteIndex.size, 4, JSON.stringify(Array.from(inst.noteIndex.keys())));
+  assert.ok(inst.noteIndex.has("https://www.tiktok.com/video/7300000000000000000"));
+});
+
+itAsync("sanitizeProtocolUrl：库内相对路径/本地媒体文件放行，其它路径拒绝", async () => {
+  const fs = require("fs"), os = require("os"), path = require("path");
+  const inst = makeInstance();
+  const tf = new obsidianStub.TFile();
+  tf.path = "videos/a.mp4";
+  inst.app = {
+    vault: {
+      getAbstractFileByPath: (p) => (p === "videos/a.mp4" ? tf : null),
+      adapter: { getFullPath: (p) => (p ? "C:\\Vault\\" + String(p).replace(/\//g, "\\") : "C:\\Vault") },
+    },
+  };
+  assert.strictEqual(await inst.sanitizeProtocolUrl("videos/a.mp4"), "videos/a.mp4");
+  assert.strictEqual(await inst.sanitizeProtocolUrl("https://example.com/a.mp4"), "https://example.com/a.mp4");
+  assert.strictEqual(await inst.sanitizeProtocolUrl("../secret.txt"), "");
+  assert.strictEqual(await inst.sanitizeProtocolUrl("notes/readme.txt"), "");
+  assert.strictEqual(await inst.sanitizeProtocolUrl("C:\\Windows\\win.ini"), "");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vns-san-"));
+  const mp4 = path.join(tmp, "clip.mp4");
+  const txt = path.join(tmp, "secret.txt");
+  fs.writeFileSync(mp4, "x");
+  fs.writeFileSync(txt, "x");
+  assert.strictEqual(await inst.sanitizeProtocolUrl(mp4), mp4);
+  assert.strictEqual(await inst.sanitizeProtocolUrl(txt), "");
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 /* 异步用例统一收尾：先跑完 itAsync 队列，再统计总数并决定退出码 */

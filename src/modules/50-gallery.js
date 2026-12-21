@@ -125,7 +125,13 @@ class DouyinFavGalleryModal extends Modal {
       const saved = this.plugin.settings.favFolder;
       if (saved) {
         const opt = Array.from(this.folderSel.options || []).find((x) => x.value === saved);
-        if (opt) { this.folderSel.value = saved; this.source = saved; this.sourceName = String(opt.textContent || saved).trim(); }
+        if (opt) {
+          this.folderSel.value = saved;
+          this.source = saved;
+          this.sourceName = String(opt.textContent || saved).trim();
+          // 记住用户上次选的收藏夹：标记 picked，避免 maybeAutoPickFolder 又把源切到第一个
+          this.picked = true;
+        }
       }
     } catch (e) { /* ignore */ }
     this.folderSel.onchange = () => {
@@ -762,8 +768,13 @@ class DouyinFavGalleryModal extends Modal {
         st.createSpan({ text: this.plugin.favNum(item.comment) });
       }
 
-      // 双击卡片任意处 = 直接生成，不用先去勾选
-      card.ondblclick = () => { if (this.index[item.id]) return; this.generateOne(item, null); };
+      // 双击卡片空白处 = 直接生成；勾选框/缩略图/标题/按钮上的双击不触发（否则会误启动转录/摘要）
+      card.ondblclick = (ev) => {
+        if (ev && ev.target && ev.target.closest
+          && ev.target.closest("button, input, select, a, .vns-fav-thumb, .vns-fav-title, .vns-fav-check, .vns-fav-card-actions")) return;
+        if (this.index[item.id]) return;
+        this.generateOne(item, null);
+      };
       const acts = body.createDiv({ cls: "vns-fav-card-actions" });
       const one = acts.createEl("button", { cls: "is-accent", text: done ? "打开笔记" : "生成" });
       if (done) one.onclick = () => this.app.workspace.openLinkText(done, "", false);
@@ -854,6 +865,7 @@ class DouyinFavGalleryModal extends Modal {
 
   async generateSelected() {
     if (this.busy) return;
+    if (this.plugin._job && this.plugin._job.running) { vnsNotice("已有批量任务在运行，等它结束或到控制台停止后再开", 6000); return; }
     const ids = Array.from(this.selected);
     if (!ids.length) return;
     this.busy = true;
@@ -862,10 +874,9 @@ class DouyinFavGalleryModal extends Modal {
     let ok = 0;
     let fail = 0;
     const failed = [];
-    // 任务控制台：把这一批登记进去，右侧面板会实时显示队列/进度/失败
+    // 任务中心：把这一批登记进去，工作台 → 任务中心 可查看队列/进度/失败
     const jobList = ids.map((id) => this.byId.get(id)).filter(Boolean);
     const tok0 = (this.plugin.settings.tokenUsage || {}).total || {};
-    this.plugin.openConsole().catch(() => {});
     this.plugin.jobStart({
       kind: "抖音收藏 · 批量生成",
       total: jobList.length,

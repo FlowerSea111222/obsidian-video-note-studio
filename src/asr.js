@@ -254,6 +254,8 @@ module.exports = function build(h) {
 
   /** 往 worker 发一条请求（串行）；失败返回 null 让调用方走一次性进程 */
   async asrWorkerCall(req, timeoutMs, onWorkerLost = null) {
+    // 新请求开始就取消空闲回收：否则上一次留下的 10 分钟定时器会在本次转录中途把 worker 杀掉
+    if (this._asrIdleTimer) { clearTimeout(this._asrIdleTimer); this._asrIdleTimer = null; }
     const w = await this.ensureAsrWorker().catch(() => null);
     if (!w) return null;
     return new Promise((resolve) => {
@@ -417,7 +419,8 @@ module.exports = function build(h) {
       } catch (e) {
         lastErr = `${bin} → ${e.message}`;
         console.debug("[vns] 本地转录尝试失败", lastErr);
-        if (!/ENOENT|not found|不是内部或外部命令/i.test(e.message)) break;
+        // 找不到可执行文件、或这个 Python 没装 faster_whisper（例如只装过 yt-dlp 的插件 venv）时换下一个候选
+        if (!/ENOENT|not found|不是内部或外部命令|No module named|ModuleNotFoundError/i.test(e.message)) break;
       }
     }
     // 抖音直链要么是 CDN 占位片（有画面没音轨），要么已经过期：重新解析一次，换候选再试
@@ -432,7 +435,7 @@ module.exports = function build(h) {
           vnsNotice(`这条视频的直链像占位片或已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
           for (const u of cands) {
             link.mediaUrl = u;
-            const got = await this.localTranscript(link);
+            const got = await this.localTranscript(link, onProgress, opts);
             if (got && got.length) return got;
           }
         }
@@ -555,6 +558,22 @@ module.exports = function build(h) {
 
   /** 跑一批本地 OCR：优先常驻 worker（RapidOCR 也只初始化一次），失败再起一次性进程 */
   async runOcrBatch(paths, report) {
+    const all = Array.isArray(paths) ? paths : [];
+    // 长视频字幕帧可能上千张：分块 OCR，既避免一次性命令行过长，也能持续推进度
+    if (all.length > 200) {
+      const out = [];
+      for (let i = 0; i < all.length; i += 200) {
+        const chunk = all.slice(i, i + 200);
+        const got = await this.runOcrBatchChunk(chunk, report);
+        for (const row of got) out.push(row);
+        if (typeof report === "function") report({ stage: "本地 OCR 抄字幕", done: Math.min(all.length, i + chunk.length), total: all.length });
+      }
+      return out;
+    }
+    return this.runOcrBatchChunk(all, report);
+  },
+
+  async runOcrBatchChunk(paths, report) {
     const viaWorker = await this.asrWorkerCall({ cmd: "ocr", images: paths }, 20 * 60 * 1000);
     if (viaWorker && !viaWorker.error && Array.isArray(viaWorker.segments)) {
       this.touchAsrWorkerIdle();

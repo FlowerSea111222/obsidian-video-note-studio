@@ -1,23 +1,73 @@
-/* 任务控制台：右侧常驻面板，显示批量生成/单条生成的队列、进度、失败与日志 */
-
-class VnsConsoleView extends ItemView {
-  constructor(leaf, plugin) {
-    super(leaf);
+/* 任务中心（1.11.4）：批量/单条任务进度、日志、平台健康、最近生成 + 失败清单，合并成一个弹窗。
+ * 原来右侧边栏常驻的「任务控制台」视图已移除，改由工作台「任务中心」大类 / 命令面板打开。 */
+class VnsTaskCenterModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
     this.plugin = plugin;
+    this.tab = (opts && opts.tab) === "failures" ? "failures" : "tasks";
+    this._closed = false;
+    this._failModal = null;
   }
 
-  getViewType() { return "vns-console"; }
-  getDisplayText() { return "任务控制台"; }
-  getIcon() { return "activity"; }
-
   async onOpen() {
-    if (!this.plugin._consoleViews) this.plugin._consoleViews = new Set();
-    this.plugin._consoleViews.add(this);
+    this._closed = false;
+    try { this.modalEl.addClass("vns-task-modal"); } catch (e) { /* ignore */ }
+    try { this.titleEl.setText("任务中心"); } catch (e) { /* ignore */ }
+    const c = this.contentEl;
+    c.empty();
+    c.addClass("vns-task-center");
+    this.tabsEl = c.createDiv({ cls: "vns-task-tabs" });
+    this.bodyEl = c.createDiv({ cls: "vns-task-body" });
+    if (!this.plugin._taskCenterModals) this.plugin._taskCenterModals = new Set();
+    this.plugin._taskCenterModals.add(this);
     this.render();
   }
 
-  async onClose() {
-    if (this.plugin._consoleViews) this.plugin._consoleViews.delete(this);
+  onClose() {
+    this._closed = true;
+    try { if (this.plugin._taskCenterModals) this.plugin._taskCenterModals.delete(this); } catch (e) { /* ignore */ }
+    this.contentEl.empty();
+  }
+
+  setTab(tab) {
+    this.tab = tab === "failures" ? "failures" : "tasks";
+    this.render();
+  }
+
+  render() {
+    if (this._closed) return;
+    const c = this.contentEl;
+    if (!c) return;
+    // 没有经过 onOpen（例如测试直接 Object.create(prototype) 后调用 render）：直接渲染任务区
+    const hasTabs = this.tabsEl && this.bodyEl && (!c.contains || c.contains(this.tabsEl));
+    if (!hasTabs) {
+      c.empty();
+      this.renderTasks(c);
+      return;
+    }
+    this.renderTabs();
+    const body = this.bodyEl;
+    body.empty();
+    if (this.tab === "failures") this.renderFailures(body);
+    else this.renderTasks(body);
+  }
+
+  renderTabs() {
+    const t = this.tabsEl;
+    if (!t) return;
+    t.empty();
+    const mk = (key, label) => {
+      const b = t.createEl("button", {
+        cls: "vns-task-tab" + (this.tab === key ? " is-active" : ""),
+        text: label,
+        attr: { type: "button" },
+      });
+      b.onclick = () => this.setTab(key);
+      return b;
+    };
+    mk("tasks", "任务进度");
+    const failN = this._failModal && Array.isArray(this._failModal.list) ? this._failModal.list.length : 0;
+    mk("failures", failN ? `失败清单（${failN}）` : "失败清单");
   }
 
   /** 状态图标：排队/进行/完成/失败 */
@@ -29,10 +79,8 @@ class VnsConsoleView extends ItemView {
     return "排队";
   }
 
-  render() {
-    const root = this.contentEl;
+  renderTasks(root) {
     if (!root) return;
-    root.empty();
     root.addClass("vns-console");
 
     const job = this.plugin.jobState ? this.plugin.jobState() : null;
@@ -40,11 +88,11 @@ class VnsConsoleView extends ItemView {
     const activeNotes = noteJobs.filter((r) => r && r.state === "running");
     const head = root.createDiv({ cls: "vns-console-head" });
     const title = head.createDiv({ cls: "vns-console-title" });
-    title.setText(job && !job.idle ? job.kind : "任务控制台");
+    title.setText(job && !job.idle ? job.kind : "任务进度");
     const openBtn = head.createEl("button", { cls: "vns-console-btn", text: "打开选片界面" });
-    openBtn.onclick = () => { try { this.plugin.closeConsole(); this.plugin.openFavGallery(); } catch (e) { /* ignore */ } };
+    openBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } try { this.plugin.openFavGallery(); } catch (e) { /* ignore */ } };
 
-    // 单条视频笔记正在生成时（播放器 / 收藏夹 / 贴链接）也在控制台实时显示；
+    // 单条视频笔记正在生成时（播放器 / 收藏夹 / 贴链接）也在这里实时显示；
     // 批量任务运行时只额外显示正在跑的单条，避免把最近完成记录混进批量队列。
     if (activeNotes.length || (!job || job.idle)) this.renderNoteJobs(root, noteJobs);
 
@@ -117,8 +165,8 @@ class VnsConsoleView extends ItemView {
       const item = list.createDiv({ cls: "vns-console-item is-" + (row.state || "queued") });
       item.createDiv({ cls: "vns-console-item-title", text: row.title || row.id });
       const meta = item.createDiv({ cls: "vns-console-item-meta" });
-      meta.createSpan({ text: VnsConsoleView.stateText(row.state) });
-      if (row.stage && row.stage !== VnsConsoleView.stateText(row.state)) meta.createSpan({ text: " · " + row.stage });
+      meta.createSpan({ text: VnsTaskCenterModal.stateText(row.state) });
+      if (row.stage && row.stage !== VnsTaskCenterModal.stateText(row.state)) meta.createSpan({ text: " · " + row.stage });
       if (row.state === "error" && row.msg) {
         item.createDiv({ cls: "vns-console-item-err", text: row.msg });
       }
@@ -152,8 +200,8 @@ class VnsConsoleView extends ItemView {
       const item = list.createDiv({ cls: "vns-console-item is-" + (row.state || "running") });
       item.createDiv({ cls: "vns-console-item-title", text: row.title || "视频笔记" });
       const meta = item.createDiv({ cls: "vns-console-item-meta" });
-      meta.createSpan({ text: VnsConsoleView.stateText(row.state) });
-      if (row.stage && row.stage !== VnsConsoleView.stateText(row.state)) meta.createSpan({ text: " · " + row.stage });
+      meta.createSpan({ text: VnsTaskCenterModal.stateText(row.state) });
+      if (row.stage && row.stage !== VnsTaskCenterModal.stateText(row.state)) meta.createSpan({ text: " · " + row.stage });
       if (row.source) meta.createSpan({ text: " · " + row.source });
       if (row.state === "error" && row.msg) item.createDiv({ cls: "vns-console-item-err", text: row.msg });
       if (row.path) {
@@ -181,5 +229,26 @@ class VnsConsoleView extends ItemView {
         if (f) this.app.workspace.getLeaf(false).openFile(f);
       };
     }
+  }
+
+  /** 失败清单标签页：复用 90-failures.js 的渲染与重试逻辑 */
+  renderFailures(root) {
+    if (!this._failModal) {
+      // 复用失败清单弹窗的渲染/重试逻辑，但不打开它自己的 Modal，只借用它的内容区
+      const fm = new VnsFailureCenterModal(this.app, this.plugin);
+      fm.contentEl = root;
+      fm.close = () => this.close();
+      const orig = fm.render.bind(fm);
+      fm.render = () => {
+        if (this._closed || this.tab !== "failures") return;
+        orig();
+        try { this.renderTabs(); } catch (e) { /* ignore */ }
+      };
+      this._failModal = fm;
+      fm.onOpen().catch(() => {});
+      return;
+    }
+    this._failModal.contentEl = root;
+    this._failModal.render();
   }
 }

@@ -36,7 +36,7 @@ class VnsQueueModal extends Modal {
 
     const bar = c.createDiv({ cls: "vns-q-bar" });
     this.modeSel = bar.createEl("select", { cls: "dropdown", attr: { "aria-label": "抖音条目的生成模式" } });
-    this.modeSel.createEl("option", { text: "轻量（文案 + 封面）", attr: { value: "light" } });
+    this.modeSel.createEl("option", { text: "轻量（文案 + 本地转录）", attr: { value: "light" } });
     this.modeSel.createEl("option", { text: "重量（下载 + 转录）", attr: { value: "heavy" } });
     this.modeSel.value = "light";
     this.modeSel.onchange = () => { /* 启动时读取 */ };
@@ -69,10 +69,27 @@ class VnsQueueModal extends Modal {
     this.updateLiveUI();
     this._timer = setInterval(() => { if (!this._closed) this.updateLiveUI(); }, 900);
     await this.loadSources(false);
+    // 默认主动开始：读完收藏夹列表后不再干等（有上次未完成 → 自动继续；否则自动开始所有未生成条目）
+    if (this._closed) return;
+    const snap = this.plugin.queueSnapshot();
+    if (snap.running) { this.setStatus("队列正在运行中…"); return; }
+    const st = this.lastState;
+    const pending = st && st.items ? queueResumable(st.items) : [];
+    if (pending.length) {
+      this.setStatus(`自动继续上次队列（${pending.length} 条未完成）…`);
+      this._autoTimer = setTimeout(() => {
+        if (this._closed) return;
+        this.plugin.queueResume({}).catch((e) => this.setStatus("继续失败：" + ((e && e.message) || e)));
+      }, 800);
+    } else if (this.selected.size) {
+      this.setStatus(`自动开始队列：${this.selected.size} 条未生成（间隔 ${this.plugin.settings.queueDelaySec || 2} 秒）…`);
+      this._autoTimer = setTimeout(() => { if (!this._closed) this.startNew(); }, 800);
+    }
   }
 
   onClose() {
     this._closed = true;
+    if (this._autoTimer) { clearTimeout(this._autoTimer); this._autoTimer = null; }
     if (this._timer) { clearInterval(this._timer); this._timer = null; }
     if (this.plugin._queueOnChange === this._onChange) this.plugin._queueOnChange = null;
     this.rowByKey.clear();

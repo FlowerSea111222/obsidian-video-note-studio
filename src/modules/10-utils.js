@@ -291,12 +291,16 @@ function canonicalUrl(raw) {
   if (!s) return "";
   const link = detectLink(s);
   if (link.kind === "bilibili" && link.id) return biliVideoUrl(link.id, link.page);
+  // 同一视频的不同写法归一成同一个 key，否则去重索引会把它们当成两篇
+  if (link.kind === "youtube" && link.id) return `https://www.youtube.com/watch?v=${link.id}`;
+  if (link.kind === "douyin" && link.id) return `https://www.douyin.com/video/${link.id}`;
+  if (link.kind === "tiktok" && link.id) return `https://www.tiktok.com/video/${link.id}`;
   try {
     const u = new URL(s);
     u.hash = "";
     u.hostname = u.hostname.toLowerCase();
     // 只留下能定位视频的参数，其余（t/spm/share_* 等）全部丢掉
-    const keep = new Set(["v", "bvid", "aid", "p", "modal_id", "list"]);
+    const keep = new Set(["v", "bvid", "aid", "p", "modal_id", "list", "surl"]);
     const kept = [];
     for (const [k, v] of u.searchParams) {
       if (!keep.has(k)) continue;
@@ -316,7 +320,8 @@ function canonicalUrl(raw) {
 
 function parseVtt(text) {
   const out = [];
-  const seen = new Set();
+  // 只丢「相邻重复」（滚动字幕同一句连写两帧）；整段去重会把后面真正重复的台词（「对」「好的」）删掉
+  let lastLine = "";
   let t = 0;
   const rows = String(text || "").split(/\r?\n/);
   for (let k = 0; k < rows.length; k += 1) {
@@ -331,8 +336,8 @@ function parseVtt(text) {
     let clean = line.indexOf("<") >= 0 ? line.replace(VTT_TAG, "") : line;
     if (clean.indexOf("&") >= 0) clean = decodeEnt(clean);
     clean = clean.trim();
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
+    if (!clean || clean === lastLine) continue;
+    lastLine = clean;
     out.push([t, clean]);
   }
   return out;
@@ -359,15 +364,17 @@ function extractUrl(raw) {
   let s = String(raw || "").trim();
   if (!s) return s;
   const tail = /[\s，。！？、；：""''（）【】…《》<>]+$/u;
+  // 英文标点/括号紧跟在链接后面（Markdown 的 `[标题](url)`、`url, 后面`）不能算进 URL
+  const trimAscii = (u) => String(u || "").replace(/[)\],.;!?'"`]+$/g, "").replace(tail, "");
   if (/^(https?:\/\/|obsidian:\/\/|file:\/\/)/i.test(s)) {
     const lead = s.match(/^(https?:\/\/|obsidian:\/\/|file:\/\/)[^\s，。！？、；：""''（）【】…《》<>]+/i);
-    return lead ? lead[0] : s;
+    return lead ? trimAscii(lead[0]) : trimAscii(s);
   }
   const full = s.match(/https?:\/\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
-  if (full) return full[0].replace(tail, "");
-  const bare = s.match(/(?:v\.douyin\.com|v\.iesdouyin\.com|www\.douyin\.com|douyin\.com|b23\.tv|bili2233\.cn|bilibili\.com|youtu\.be|youtube\.com|tiktok\.com|vm\.tiktok\.com|vt\.tiktok\.com|pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
-  if (bare) return `https://${bare[0].replace(tail, "")}`;
-  return s.replace(tail, "");
+  if (full) return trimAscii(full[0]);
+  const bare = s.match(/(?:v\.douyin\.com|v\.iesdouyin\.com|www\.douyin\.com|douyin\.com|b23\.tv|bili2233\.cn|bili22\.cn|bilibili\.com|youtu\.be|youtube\.com|tiktok\.com|vm\.tiktok\.com|vt\.tiktok\.com|pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)\/[^\s，。！？、；：""''（）【】…《》<>]+/i);
+  if (bare) return `https://${trimAscii(bare[0])}`;
+  return trimAscii(s);
 }
 
 function transcriptLooksBad(rows, durSec) {
@@ -452,31 +459,62 @@ function mimeForPath(p) {
 
 function detectLink(raw) {
   const path = String(raw || "").trim();
-  if (/^(?:\/(?!\/)|file:\/\/)/i.test(path)) return { kind: "file", id: "", url: path };
+  if (/^(?:\/(?!\/)|file:\/\/|\\\\|[A-Za-z]:[\\/])/i.test(path)) return { kind: "file", id: "", url: path };
   const url = extractUrl(raw);
+  // 按 hostname 判定平台：不能用子串，否则 youtube.com/redirect?q=…tiktok… 会被认成 TikTok
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase(); } catch (e) {
+    const hm = /^([A-Za-z0-9.-]+\.[A-Za-z]{2,})(?:\/|$)/.exec(url);
+    host = hm ? hm[1].toLowerCase() : "";
+  }
+  const on = (d) => host === d || host.endsWith("." + d);
   let m;
-  if ((m = url.match(/bilibili\.com\/video\/(BV[0-9A-Za-z]{6,})/))) {
-    const p = url.match(/[?&]p=(\d+)/);
-    return { kind: "bilibili", id: m[1], page: p ? +p[1] : 1, url };
+  if (on("bilibili.com")) {
+    if ((m = url.match(/\/video\/(BV[0-9A-Za-z]{6,})/i))) {
+      const id = /^BV/.test(m[1]) ? m[1] : `BV${m[1].slice(2)}`;
+      const p = url.match(/[?&]p=(\d+)/);
+      return { kind: "bilibili", id, page: p ? +p[1] : 1, url };
+    }
+    if ((m = url.match(/\/video\/av(\d+)/i))) {
+      const p = url.match(/[?&]p=(\d+)/);
+      return { kind: "bilibili", id: `av${m[1]}`, page: p ? +p[1] : 1, url };
+    }
+    // 合集/列表页带 bvid / aid 参数：定位到其中那个视频
+    if ((m = url.match(/[?&]bvid=(BV[0-9A-Za-z]{6,})/i))) {
+      const id = /^BV/.test(m[1]) ? m[1] : `BV${m[1].slice(2)}`;
+      return { kind: "bilibili", id, page: 1, url: `https://www.bilibili.com/video/${id}` };
+    }
+    if ((m = url.match(/[?&]aid=(\d+)/))) {
+      return { kind: "bilibili", id: `av${m[1]}`, page: 1, url: `https://www.bilibili.com/video/av${m[1]}` };
+    }
   }
-  if ((m = url.match(/youtube\.com\/(?:watch\?.*v=|shorts\/)([0-9A-Za-z_-]{11})/)) ||
-      (m = url.match(/youtu\.be\/([0-9A-Za-z_-]{11})/))) {
-    return { kind: "youtube", id: m[1], url };
+  if (on("youtube.com") || on("youtu.be")) {
+    if ((m = url.match(/(?:[?&]v=|\/(?:shorts|live|embed|v)\/|\/youtu\.be\/)([0-9A-Za-z_-]{11})/))) {
+      return { kind: "youtube", id: m[1], url };
+    }
   }
-  if ((m = url.match(/tiktok\.com\/(?:@[^\/\s]+\/video|video)\/(\d{6,})/i))) {
-    return { kind: "tiktok", id: m[1], url };
+  if (on("tiktok.com")) {
+    if ((m = url.match(/\/(?:@[^\/\s]+\/)?(?:video|photo)\/(\d{6,})/i))) {
+      return { kind: "tiktok", id: m[1], url };
+    }
   }
-  const dyId = douyinIdOf(url);
-  if (dyId) return { kind: "douyin", id: dyId, url: `https://www.douyin.com/video/${dyId}`, pageUrl: url };
-  if (/v\.douyin\.com|v\.iesdouyin\.com|b23\.tv|bili2233\.cn|bili22\.cn|vm\.tiktok\.com|vt\.tiktok\.com|tiktok\.com\/t\//.test(url)) return { kind: "short", id: "", url };
-  if (/mp\.weixin\.qq\.com/.test(url)) return { kind: "weixin", id: "", url };
-  if (/(pan\.baidu\.com|aliyundrive\.com|alipan\.com|pan\.quark\.cn|123pan\.com|pan\.xunlei\.com|cloud\.189\.cn)/.test(url)) {
+  if (on("douyin.com") || on("iesdouyin.com")) {
+    const dyId = douyinIdOf(url);
+    if (dyId) return { kind: "douyin", id: dyId, url: `https://www.douyin.com/video/${dyId}`, pageUrl: url };
+  }
+  if (on("v.douyin.com") || on("v.iesdouyin.com") || on("b23.tv") || on("bili2233.cn") || on("bili22.cn")
+    || on("vm.tiktok.com") || on("vt.tiktok.com") || (on("tiktok.com") && /\/t\//.test(url))) {
+    return { kind: "short", id: "", url };
+  }
+  if (on("mp.weixin.qq.com")) return { kind: "weixin", id: "", url };
+  if (on("pan.baidu.com") || on("aliyundrive.com") || on("alipan.com") || on("pan.quark.cn")
+    || on("123pan.com") || on("pan.xunlei.com") || on("cloud.189.cn")) {
     // 传 raw 不是 url：提取码常常只写在分享文案里（「提取码：abcd」），不在链接上
     const share = netdiskShare(raw);
     return { kind: "netdisk", id: "", url: share.url, pwd: share.pwd, name: share.name };
   }
   if (/^[A-Za-z]:[\\/]/.test(url)) return { kind: "file", id: "", url };
-  if (/\.(mp4|webm|mkv|mov|m4v|mp3|m4a|flac|wav|ogg)(\?|$)/i.test(url)) return { kind: "direct", id: "", url };
+  if (/\.(mp4|webm|mkv|mov|m4v|mp3|m4a|flac|wav|ogg|m3u8|avi|ts|flv)(\?|#|$)/i.test(url)) return { kind: "direct", id: "", url };
   if (/^https?:\/\//i.test(url)) return { kind: "web", id: "", url };
   return { kind: "file", id: "", url };
 }
@@ -485,8 +523,9 @@ function embedFor(link, startAt) {
   const t = Math.max(0, Math.floor(startAt || 0));
   const auto = t > 0 ? 1 : 0;
   if (link.kind === "bilibili") {
-    return `https://player.bilibili.com/player.html?bvid=${link.id}&page=${link.page || 1}`
-      + `&high_quality=1&danmaku=0&autoplay=${auto}`;
+    const q = /^av\d+$/i.test(String(link.id || "")) ? `aid=${String(link.id).slice(2)}` : `bvid=${link.id}`;
+    return `https://player.bilibili.com/player.html?${q}&page=${link.page || 1}`
+      + `&high_quality=1&danmaku=0&autoplay=${auto}${t ? `&t=${t}` : ""}`;
   }
   if (link.kind === "youtube") {
     return `https://www.youtube.com/embed/${link.id}?enablejsapi=1&rel=0`
@@ -829,13 +868,15 @@ function pickRelevantTranscript(rows, question) {
 
 function summaryCacheKey(settings, meta, body, opts) {
   const tpl = opts && opts.article ? "a" : "v";
-  const model = settings.noteModel || settings.magpieModel || settings.llmModel || "";
+  // 实际用哪个模型/路由，键里就写哪个：切模型、切 magpie 后不能还吃旧缓存
+  const mode = settings.magpieEnabled ? "m" : "d";
+  const model = settings.noteModel || (settings.magpieEnabled ? settings.magpieModel : settings.llmModel) || "";
   const custom = String((opts && opts.article ? settings.promptDeepArticle : settings.promptDeep) || "").trim();
   // deepNotes 关掉后走的是简版模板，结果和深度笔记完全不同，必须算进 key
   const deep = settings.deepNotes !== false ? 1 : 0;
   // 自动标签也会改变输出（多一节「## 标签」），开关必须进 key，否则关掉后还吃老缓存
   const tags = settings.autoTags !== false ? 1 : 0;
-  return hashString(JSON.stringify([tpl, model, cheapModel(settings, ""), custom, deep, tags, meta && meta.title, opts && opts.withTimestamps ? 1 : 0, body.length, body]));
+  return hashString(JSON.stringify([tpl, mode, model, cheapModel(settings, ""), custom, deep, tags, meta && meta.title, opts && opts.withTimestamps ? 1 : 0, body.length, body]));
 }
 
 async function chat(settings, messages, opts = {}) {

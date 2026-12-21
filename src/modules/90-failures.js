@@ -18,6 +18,14 @@ function vnsSnapshotFavItem(item) {
     cover: pick(item.cover),
     pageUrl: pick(item.pageUrl || (`https://www.douyin.com/video/${item.id}`)),
     kind: pick(item.kind),
+    // 重试需要的字段：type 决定是否转录、imgs 决定图文帖图片、play 是直链、文件夹名决定落盘目录
+    type: item.type || "video",
+    play: pick(item.play),
+    dur: Number(item.dur) || 0,
+    imgs: Array.isArray(item.imgs) ? item.imgs.slice(0, 9) : [],
+    folderName: pick(item.folderName),
+    collectionName: pick(item.collectionName),
+    collectFolderName: pick(item.collectFolderName),
     stats: item.stats && typeof item.stats === "object" ? { digg: item.stats.digg, comment: item.stats.comment } : undefined,
   };
 }
@@ -112,12 +120,17 @@ class VnsFailureCenterModal extends Modal {
   async retryOne(f) {
     if (this.busy) return;
     if (!f.item) { vnsNotice("这条没有快照，请去收藏页重新挑一次"); return; }
+    if (this.plugin._job && this.plugin._job.running) { vnsNotice("批量任务正在运行，等它结束再重试", 6000); return; }
+    if (this.plugin._queueRun && this.plugin._queueRun.running) { vnsNotice("批量队列正在运行，等它结束再重试", 6000); return; }
     this.busy = true;
     this.render();
     try {
       await this.plugin.importFavItem(f.item, f.mode || "light", {
         summarize: this.plugin.settings.autoSummarize,
         transcribe: (f.mode || "light") === "heavy",
+        smart: true,
+        force: true,
+        subFolder: f.item.folderName || f.item.collectionName || f.item.collectFolderName || "",
       });
       await this.plugin.removeFavFailure(f);
       this.list = this.list.filter((x) => vnsFailKey(x) !== vnsFailKey(f));
@@ -136,6 +149,8 @@ class VnsFailureCenterModal extends Modal {
   /** 全部重试：串行跑，成功一条删一条，失败就地更新原因 */
   async retryAll() {
     if (this.busy) return;
+    if (this.plugin._job && this.plugin._job.running) { vnsNotice("批量任务正在运行，等它结束再重试", 6000); return; }
+    if (this.plugin._queueRun && this.plugin._queueRun.running) { vnsNotice("批量队列正在运行，等它结束再重试", 6000); return; }
     const queue = this.list.filter((f) => f.item);
     if (!queue.length) { vnsNotice("没有可重试的快照，请去收藏页重新挑一次"); return; }
     this.busy = true;
@@ -146,6 +161,9 @@ class VnsFailureCenterModal extends Modal {
         await this.plugin.importFavItem(f.item, f.mode || "light", {
           summarize: this.plugin.settings.autoSummarize,
           transcribe: (f.mode || "light") === "heavy",
+          smart: true,
+          force: true,
+          subFolder: f.item.folderName || f.item.collectionName || f.item.collectFolderName || "",
         });
         ok += 1;
         await this.plugin.removeFavFailure(f);

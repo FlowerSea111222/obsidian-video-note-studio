@@ -23,17 +23,34 @@ function splitSections(md) {
   const src = String(md || "").replace(/\r\n/g, "\n");
   const order = [];
   const map = {};
-  const re = /^##\s+(.+?)\s*$/gm;
-  let m;
+  const headingRe = /^##\s+(.+?)\s*$/;
+  let fence = "";
   let last = null;
-  let bodyAt = 0;
-  while ((m = re.exec(src))) {
-    if (last) map[last] = src.slice(bodyAt, m.index).trim();
-    last = m[1].trim();
-    bodyAt = re.lastIndex;
-    order.push(last);
+  let buf = [];
+  const flush = () => {
+    if (last !== null) map[last] = buf.join("\n").trim();
+    buf = [];
+  };
+  for (const line of src.split("\n")) {
+    const f = /^\s*(```+|~~~+)/.exec(line);
+    if (f) {
+      const marker = f[1][0] === "`" ? "```" : "~~~";
+      if (!fence) fence = marker;
+      else if (marker === fence) fence = "";
+    }
+    // 代码块里的「## 」不是小节标题，整段留在当前小节里
+    if (!fence) {
+      const m = headingRe.exec(line);
+      if (m) {
+        flush();
+        last = m[1].trim();
+        order.push(last);
+        continue;
+      }
+    }
+    if (last !== null) buf.push(line);
   }
-  if (last) map[last] = src.slice(bodyAt).trim();
+  flush();
   return {
     order,
     map,
@@ -67,7 +84,8 @@ function slug(name) {
 
 function fmValue(v) {
   if (v === null || v === undefined) return '""';
-  const s = String(v).replace(/"/g, "'").replace(/\r?\n/g, " ");
+  // 双引号 YAML 里反斜杠是转义符：Windows 路径、标题里的 \ 必须转义，否则 frontmatter 解析失败
+  const s = String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, " ");
   return `"${s}"`;
 }
 

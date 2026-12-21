@@ -397,6 +397,55 @@ def ocr_dir(paths, lang="ch", engine=None, generation=None):
 # 常驻模式下的模型缓存：同一个模型只加载一次
 _MODEL_CACHE = {}
 
+_MEMORY_ERROR_RE = re.compile(
+    r"bad allocation|bad_alloc|MemoryError|out of memory|alloc failed|cannot allocate"
+    r"|CUDA_ERROR_OUT_OF_MEMORY|CUBLAS_STATUS_ALLOC_FAILED|std::bad_alloc",
+    re.I,
+)
+
+
+def model_chain(name):
+    """主模型加载/运行内存不足时的降级链：large-v3 → medium → small → base。
+    本地模型路径或自定义模型名不做猜测，只试它自己。"""
+    base = str(name or "").strip()
+    if not base or os.path.exists(base) or "/" in base or "\\" in base:
+        return [base]
+    order = ["large-v3", "large-v2", "large-v1", "large", "medium", "small", "base", "tiny"]
+    if base not in order:
+        return [base]
+    chain = order[order.index(base):]
+    # "large" 是别名，避免和 large-v3 重复尝试
+    if base != "large" and "large" in chain:
+        chain = [x for x in chain if x != "large"]
+    if len(chain) <= 1:
+        return chain
+    # 降级时优先用已经下载在本地的模型，避免为了降级又去联网下一个 1.5 GB 的 medium
+    rest = chain[1:]
+    rest.sort(key=lambda x: (0 if _model_cached(x) else 1, order.index(x)))
+    return [chain[0]] + rest
+
+
+def _model_cached(name):
+    """这个模型权重是否已经在本地（HF 缓存或插件的 ~/.vns/models）。"""
+    try:
+        roots = []
+        for env in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+            v = os.environ.get(env)
+            if v:
+                roots.append(v)
+        hf_home = os.environ.get("HF_HOME")
+        if hf_home:
+            roots.append(os.path.join(hf_home, "hub"))
+        roots.append(os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub"))
+        repo = f"models--Systran--faster-whisper-{name}"
+        for r in roots:
+            if os.path.isdir(os.path.join(r, repo)):
+                return True
+        local = os.path.join(os.path.expanduser("~"), ".vns", "models", f"faster-whisper-{name}", "model.bin")
+        return os.path.isfile(local)
+    except Exception:
+        return False
+
 
 def get_model(name, want, cache=None):
     cache = _MODEL_CACHE if cache is None else cache
@@ -404,9 +453,23 @@ def get_model(name, want, cache=None):
     if key in cache:
         log(f"[asr] 复用已加载的模型 {name}")
         return cache[key]
-    m = load_model(name, want)
-    cache[key] = m
-    return m
+    last = None
+    for cand in model_chain(name):
+        try:
+            m = load_model(cand, want)
+            if cand != name:
+                log(f"[asr] 模型 {name} 内存不足，已降级为 {cand}")
+            cache[key] = m
+            return m
+        except Exception as exc:
+            if not _MEMORY_ERROR_RE.search(str(exc)):
+                raise
+            last = exc
+            log(f"[asr] 模型 {cand} 加载失败（内存不足）：{str(exc)[:160]}")
+    raise RuntimeError(
+        f"本地转录内存不足：无法加载模型 {name}（已尝试降级）。"
+        "请改用 small 模型、关闭其他占用内存的程序，或安装 GPU 依赖后重试。"
+    ) from last
 
 
 def transcribe_job(o, cache=None):
@@ -527,13 +590,25 @@ def transcribe_job(o, cache=None):
         except Exception as exc:
             msg = str(exc)
             cuda_error = device == "cuda" and re.search(r"cublas|cudnn|cannot be loaded|CUDA", msg, re.I)
-            if device != "mps" and not cuda_error:
+            mem_error = bool(_MEMORY_ERROR_RE.search(msg))
+            if device != "mps" and not cuda_error and not mem_error:
                 raise
-            device_label = "Apple Metal" if device == "mps" else "CUDA"
-            log(f"[asr] {device_label} 转录失败，改 CPU 重试：{msg[:200]}")
             models = _MODEL_CACHE if cache is None else cache
             models.pop((model_name, device_want.lower()), None)
-            model, device, compute = get_model(model_name, "cpu", cache)
+            if mem_error and device == "cpu":
+                # CPU 也内存不足：换更小的模型再试，而不是直接把 bad allocation 丢给用户
+                chain = model_chain(model_name)[1:]
+                if not chain:
+                    raise RuntimeError(
+                        f"本地转录内存不足：模型 {model_name} 无法运行。"
+                        "请改用 small 模型、关闭其他占用内存的程序后重试。"
+                    ) from exc
+                log(f"[asr] CPU 内存不足，改用更小模型 {chain[0]} 重试：{msg[:160]}")
+                model, device, compute = get_model(chain[0], "cpu", cache)
+            else:
+                device_label = "Apple Metal" if device == "mps" else ("GPU" if device == "cuda" else "CPU")
+                log(f"[asr] {device_label} 转录失败，改 CPU 重试：{msg[:200]}")
+                model, device, compute = get_model(model_name, "cpu", cache)
             models[(model_name, device_want.lower())] = (model, device, compute)
             items, info, low, used_vad = decode()
         if not fast:

@@ -2,6 +2,12 @@ function biliVideoUrl(id, page) {
   return `https://www.bilibili.com/video/${id}${page > 1 ? `?p=${page}` : ""}`;
 }
 
+/** 旧 av 链接的 id 形如 av170001：B站接口要用 aid=，不能塞进 bvid= */
+function biliIdQuery(id) {
+  const s = String(id || "");
+  return /^av\d+$/i.test(s) ? `aid=${s.slice(2)}` : `bvid=${s}`;
+}
+
 function biliEpisodes(data, id) {
   const parts = (data.pages || []).map((part) => ({
     url: biliVideoUrl(id, part.page),

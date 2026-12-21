@@ -69,7 +69,9 @@ function watchPickNew(entries, stateFiles, opts) {
     if (prev && prev.sig === sig) {
       const fails = Number(prev.fails) || 0;
       const due = !prev.nextAt || now >= Number(prev.nextAt);
-      if (!(prev.state === "failed" && fails < maxFails && due)) continue;
+      // 上次扫描中断留下的 running 记录（崩溃/退出）视为可重试，不能永远跳过这个文件
+      const staleRun = prev.state === "running";
+      if (!staleRun && !(prev.state === "failed" && fails < maxFails && due)) continue;
       retry = true;
     }
     out.push({ path: e.path, name, sig, size, retry, prevFails: Number(prev && prev.fails) || 0, mtimeMs });

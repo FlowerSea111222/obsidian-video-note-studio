@@ -135,7 +135,7 @@ const parseVttNew = new Function(`${decodeEntSrc}\n${vttConsts}\n${sliceFn("pars
 function parseVttRef(text) {
   const out = [];
   let t = 0;
-  const seen = new Set();
+  let lastLine = "";
   for (const raw of String(text || "").split(/\r?\n/)) {
     const line = raw.trim();
     if (line.includes("-->")) {
@@ -145,8 +145,8 @@ function parseVttRef(text) {
     }
     if (!line || /^\d+$/.test(line) || /^(WEBVTT|NOTE|Kind:|Language:)/.test(line)) continue;
     const clean = decodeEntFn(line.replace(/<[^>]+>/g, "")).trim();
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
+    if (!clean || clean === lastLine) continue;
+    lastLine = clean;
     out.push([t, clean]);
   }
   return out;
@@ -636,11 +636,12 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     && /if \(article\) await this\.openArticleReader\(url, \{ silent: true \}\)/.test(srcAll)
     && /const silent = !!\(opts && opts\.silent\)/.test(srcAll)
     && /active: !silent/.test(srcAll));
-  ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /promptDeepArticle: ""/.test(srcAll)
-    && /"视频笔记提示词模板"/.test(srcAll)
-    && /"文章笔记提示词模板"/.test(srcAll)
-    && /const custom = isArticle \? this\.settings\.promptDeepArticle : this\.settings\.promptDeep;/.test(srcAll)
-    && /await this\.summarize\(meta, bodyText, \{ article: isArticle, onProgress: report \}\)/.test(srcAll));
+ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /promptDeepArticle: ""/.test(srcAll)
+&& /"视频笔记提示词模板"/.test(srcAll)
+&& /"文章笔记提示词模板"/.test(srcAll)
+&& /const custom = isArticle \? this\.settings\.promptDeepArticle : this\.settings\.promptDeep;/.test(srcAll)
+&& /await this\.summarize\(meta, bodyText, \{/.test(srcAll)
+&& /withTimestamps: !isArticle && transcript\.length > 0/.test(srcAll));
   /* ---------------- R11 抖音收藏选片：默认选中第一个收藏夹并自动加载 ---------------- */
   ok("[契约·结构] R11 选片界面默认选中第一个收藏夹", /maybeAutoPickFolder\(list\)/.test(srcAll)
     && /if \(this\.picked\) return false;/.test(srcAll)
@@ -812,11 +813,16 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   ok("R26 追加前会去掉尾部空行，避免越积越多",
     /while \(lines\.length && String\(lines\[lines\.length - 1\]\)\.trim\(\) === ""\) lines\.pop\(\);/.test(src));
 
-  /* ---------------- R27 任务控制台（右侧常驻面板） ---------------- */
-  ok("R27 控制台是右侧 ItemView，注册为 vns-console",
-    /class VnsConsoleView extends ItemView/.test(src)
-    && /this\.registerView\("vns-console", \(leaf\) => new VnsConsoleView\(leaf, this\)\);/.test(src)
-    && /getViewType\(\) \{ return "vns-console"; \}/.test(src));
+  /* ---------------- R27 任务中心（弹窗：任务进度 + 失败清单） ---------------- */
+  ok("R27 任务中心是弹窗，右侧边栏不再注册 vns-console 视图",
+    /class VnsTaskCenterModal extends Modal/.test(src)
+    && !/registerView\("vns-console"/.test(src)
+    && !/setViewState\(\{ type: "vns-console"/.test(src)
+    && !/getRightLeaf\(/.test(src)
+    && /openTaskCenter\(tab\) \{/.test(src)
+    && /mkEntry\("activity", "任务中心"/.test(srcAll)
+    && !/mkFoot\("任务控制台"/.test(srcAll)
+    && !/mkFoot\("失败清单"/.test(srcAll));
   ok("R27 控制台有任务状态机：开始/更新/日志/结束/停止/清空",
     /jobStart\(opts\) \{/.test(src) && /jobUpdate\(id, patch\) \{/.test(src)
     && /jobLog\(text\) \{/.test(src) && /jobEnd\(extra\) \{/.test(src)
@@ -1108,10 +1114,10 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     /link,meta,base,form,input,textarea,select,button,svg,video,audio,canvas,math,template"/.test(srcAll)
     && /\(javascript\|data\):\/i\.test\(src\)/.test(srcAll)
     && !/wrap\.innerHTML = clean;/.test(srcAll));
-    ok("[契约·结构] N13f 抽帧步长会拉大以覆盖整段（长视频不再只抽到前几分钟）",
-      /const step = Math\.max\(wantStep, \(Number\(dur\) \|\| 0\) \/ maxFrames\);/.test(srcAll)
-      && /const wantStep = Math\.max\(0\.6, Math\.min\(4, Number\(opts\.step\)/.test(srcAll)
-      && /Math\.max\(10, Math\.min\(120, Math\.ceil\(dur \/ wantStep\)\)/.test(srcAll));   // 1.8.11 上限 240→120
+ok("[契约·结构] N13f 抽帧步长会拉大以覆盖整段（长视频不再只抽到前几分钟）",
+/const step = Math\.max\(wantStep, \(Number\(dur\) \|\| 0\) \/ maxFrames\);/.test(srcAll)
+&& /const wantStep = Math\.max\(0\.6, Math\.min\(4, Number\(opts\.step\)/.test(srcAll)
+&& /Math\.max\(10, Math\.min\(1200, Math\.ceil\(dur \/ wantStep\)\)/.test(srcAll));   // 1.11.2 上限 120→1200（超长才提示并放大步长）
     ok("[契约·结构] N13g 转录失败分得清「没人声」和「下载坏了」，并带出实际听到的那句",
       /这个视频基本没有人声/.test(srcAll) && /只听到「\$\{sample\}」/.test(srcAll)
       && !/多半拿到的是占位片或广告音轨`\);/.test(srcAll)
@@ -1126,10 +1132,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /params\.cmd === "import" && params\.u\) \{\n\s+const safe = await this\.sanitizeProtocolUrl/.test(srcAll)
       && /await this\.importLinkAuto\(safe\); return;/.test(srcAll));
     /* ---------------- R23 逻辑漏洞审计后的加固（用 includes 断言，避免正则转义坑） ---------------- */
-  ok("R23 协议入口只放行 http(s) 与库内文件",
-    src.includes("async sanitizeProtocolUrl(raw)")
-    && src.includes('if (!/^[A-Za-z]:[\\\\/]|^\\\\\\\\|^\\//.test(u)) return \"\";')
-    && src.includes("!lowAbs.startsWith(lowRoot + nodePath.sep)) return \"\";"));
+ok("R23 协议入口只放行 http(s)、库内文件与已存在的本地媒体文件",
+src.includes("async sanitizeProtocolUrl(raw)")
+&& src.includes('if (!/^[A-Za-z]:[\\\\/]|^\\\\\\\\|^\\//.test(u)) return \"\";')
+&& src.includes("if (af instanceof TFile) return af.path;")
+&& src.includes("if (!media || !nodeFs || !nodeFs.existsSync(abs)) return \"\";"));
   ok("R23 封面 id 白名单化、清理只删封面目录内文件",
     src.includes('.replace(/[^0-9A-Za-z_-]/g, \"\").slice(0, 64)')
     && src.includes('p.startsWith(base) && !p.includes(\"..\")'));
@@ -1440,11 +1447,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   }
 
 ﻿  /* ---------------- R37 B站分集 / 字幕落盘 / 笔记原地更新（1.9.3） ---------------- */
-  ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P1",
-    /async biliPageList\(link\)/.test(src)
-    && /x\/player\/pagelist\?bvid=/.test(src)
-    && /const pages = await this\.biliPageList\(link\);/.test(src)
-    && /拿不到第 \$\{page\} 集的 cid/.test(src));
+ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P1",
+/async biliPageList\(link\)/.test(src)
+&& /x\/player\/pagelist\?\$\{biliIdQuery\(bvid\)\}/.test(src)
+&& /const pages = await this\.biliPageList\(link\);/.test(src)
+&& /拿不到第 \$\{page\} 集的 cid/.test(src));
   // 分集键的真实取值（panelKey / subtitleVttPath）已由 behavior.cjs 断言，这里只守 wiring
   ok("[契约·结构] R37 分集缓存键隔离：panels 与字幕共用 linkCacheKey",
     /panelKey\(link\) \{\s*return linkCacheKey\(link\)/.test(src)
@@ -1679,7 +1686,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
       && /const isModified = !!\(prevRec && prevRec\.sig && prevRec\.sig !== t\.sig\)/.test(src)
       && /force: isModified/.test(src)
       && /this\._watchInitTimer = setTimeout\(tick, 1500\)/.test(src)
-      && /"open-console": "打开任务控制台"/.test(constsR50)
+      && /"open-console": "打开任务中心（进度\/失败\/日志）"/.test(constsR50)
       && /"check-deps": "检查依赖与环境"/.test(constsR50)
       && /"watch-reset": "清空目录监听记录"/.test(constsR50)
       && /kbPruneVectorItems/.test(src));

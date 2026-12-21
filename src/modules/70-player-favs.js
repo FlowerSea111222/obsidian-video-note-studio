@@ -550,6 +550,11 @@ class VideoPlayerView extends ItemView {
     this._forceReader = !!(opts && opts.reader);
     this.plugin.recordHabit("player-load");
     let link = detectLink(raw);
+    // 库内相对路径（本地视频笔记的 source / 时间戳协议链接）：先按库内文件打开，别当成直链 URL
+    if (link.kind === "direct" && !/^https?:\/\//i.test(raw)) {
+      const vf = this.app.vault.getAbstractFileByPath(normalizePath(raw));
+      if (vf instanceof TFile) return this.loadFile(vf, startAt);
+    }
     // 抖音链接会被 detectLink 规范化成 https://www.douyin.com/video/<id>，这里不要用原始分享链接覆盖它
     // 网盘链接同上：detectLink 已经把提取码拼进 ?pwd=，覆盖回原链接会丢提取码
     if (link.kind !== "douyin" && link.kind !== "netdisk") link.url = link.kind === "file" ? raw : extractUrl(raw);
@@ -581,6 +586,12 @@ class VideoPlayerView extends ItemView {
   async showLocalDoc(rawPath) {
     const fsMod = nodeFs;
     const abs = String(rawPath || "").trim().replace(/^file:\/\/\/?/i, "");
+    // 从视频切到文档：先停掉旧播放器（视频/音频/tick/PDF 任务），否则旧视频会在后台继续出声
+    this.destroyPlayerChrome();
+    this.videoEl = null;
+    this.audioEl = null;
+    this.iframeEl = null;
+    this.webviewEl = null;
     let text = "";
     try {
       text = fsMod.readFileSync(abs, "utf8");
@@ -621,6 +632,11 @@ class VideoPlayerView extends ItemView {
   async showLocalPdf(absPath) {
     const abs = String(absPath || "").trim().replace(/^file:\/\/\/?/i, "");
     const title = abs.split(/[\\/]/).pop() || "PDF";
+    this.destroyPlayerChrome();
+    this.videoEl = null;
+    this.audioEl = null;
+    this.iframeEl = null;
+    this.webviewEl = null;
     this.link = { kind: "file", id: abs, url: abs, title };
     if (this.episodeSelect) this.episodeSelect.hidden = true;
     this.contentEl.addClass("vns-reader");
@@ -1227,6 +1243,7 @@ class VideoPlayerView extends ItemView {
     }
     if (sel.isExternal) return this.loadLocalPath(sel.path, startAt);
     if (sel instanceof TFile) {
+      if (ext === "pdf") return this.showLocalPdf(this.app.vault.adapter.getFullPath(sel.path));
       if (DOC_EXT.includes(ext) && !VIDEO_EXT.includes(ext)) return this.showLocalDoc(this.app.vault.getResourcePath(sel));
       return this.loadFile(sel, startAt);
     }
@@ -1334,6 +1351,18 @@ class VideoPlayerView extends ItemView {
     this.hideQualityMenu();
 
     if (link.kind === "file") {
+      const path0 = String(link.url || link.file?.path || "");
+      const ext0 = path0.split(".").pop().toLowerCase();
+      const vf0 = link.file || (path0 ? this.app.vault.getAbstractFileByPath(normalizePath(path0)) : null);
+      const abs0 = vf0 instanceof TFile ? this.app.vault.adapter.getFullPath(vf0.path) : path0;
+      if (ext0 === "pdf") {
+        this.loadLocalPath(abs0, startAt);
+        return;
+      }
+      if (DOC_TEXT_EXT.includes(ext0)) {
+        this.loadLocalPath(abs0, startAt);
+        return;
+      }
       if (link.localStream) {
         this.urlInput.value = link.url;
         this.mountNativePlayer(link.localStream, { startAt, title: link.title });
@@ -2271,6 +2300,13 @@ class VideoPlayerView extends ItemView {
 
   mountIframe(src) {
     if (!src) return;
+    // 切换到 iframe（B站原页/内嵌回退）前必须清掉原生播放器，否则两个播放器叠加、旧视频继续出声
+    this.destroyPlayerChrome();
+    this.videoEl = null;
+    this.audioEl = null;
+    this.iframeEl = null;
+    this.webviewEl = null;
+    this.stage.empty();
     if (this.episodeSelect) this.actionBar.appendChild(this.episodeSelect);
     this.iframeEl = this.stage.createEl("iframe", {
       attr: { src, allow: "autoplay; fullscreen; picture-in-picture", allowfullscreen: "true", referrerpolicy: "no-referrer" },
@@ -3545,6 +3581,7 @@ class BiliFavModal extends Modal {
     const list = keys.map((k) => this.byId.get(k)).filter((it) => it && !it.invalid);
     if (!list.length) { vnsNotice("选中的都是失效条目", 4000); return; }
     if (this.busyGen) return;
+    if (this.plugin._job && this.plugin._job.running) { vnsNotice("已有批量任务在运行，等它结束或到控制台停止后再开", 6000); return; }
     this.busyGen = true;
     this.cancelled = false;
     // 按钮此刻要变成「停止生成」并保持可点，否则中途取消形同虚设
@@ -3553,9 +3590,8 @@ class BiliFavModal extends Modal {
     const unlock = this.lockGrid(true);
     const tok0 = JSON.parse(JSON.stringify((this.plugin.settings.tokenUsage || {}).total || {}));
     const folderTitle = this.folderTitle || "未分类";
-    // 任务控制台：与抖音批量一致，右侧边栏实时显示这一批 B站视频笔记的进度
+    // 任务中心：与抖音批量一致，在工作台 → 任务中心 可查看这一批 B站视频笔记的进度
     const jobItems = list.map((it) => Object.assign({}, it, { __vnsBili: true, __folder: folderTitle }));
-    this.plugin.openConsole().catch(() => {});
     this.plugin.jobStart({
       kind: "B站收藏 · 批量生成",
       total: jobItems.length,

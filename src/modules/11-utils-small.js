@@ -119,22 +119,34 @@ function fitGlossary(text, glossary) {
     if (L > 12) continue;
     // 短词最容易误伤（我们/你们、可以/可信），只认精确匹配；4 字起才允许差 1 个字，7 字起允许差 2 个
     const maxD = L <= 3 ? 0 : L <= 6 ? 1 : 2;
-    if (!maxD) continue;
-    const lens = L >= 5 ? [L, L - 1, L + 1] : [L];
+    // 近似匹配只试「同长度」与「少一个字」（1.11.2）：原来还试 L+1 窗口，会把后面的空格/字符一起吞掉，
+    // 并把原词尾留下（Obsidian → Obsidiann、Claude Code → Claude Codeex）。
+    const ascii = /^[\x00-\x7F]+$/.test(term);
+    const low = term.toLowerCase();
+    const boundaryBad = (ch) => {
+      if (!ch) return false;
+      // 英文术语不能嵌在更长的英文单词里（MCPx / Obsidiann 的局部）；中文术语的近似匹配不跨汉字边界
+      return ascii ? /[A-Za-z0-9_]/.test(ch) : /[\u3400-\u9fff]/.test(ch);
+    };
     let res = "";
     let i = 0;
     while (i < out.length) {
       let hit = false;
+      // L-1（少一个字）只对 6 个字符以上的术语开放：Codex(5) 的 L-1 会把常见词 Code 误改成 Codex
+      const lens = maxD > 0 && L >= 6 ? [L, L - 1] : [L];
       for (const len of lens) {
         if (len < 2 || i + len > out.length) continue;
         const win = out.slice(i, i + len);
-        if (win.toLowerCase() === term.toLowerCase()) {
-          res += term;
-          i += len;
-          hit = true;
-          break;
-        }
-        if (editDistance(win, term, maxD) <= maxD || isAdjacentSwap(win, term)) {
+        const exact = len === L && win.toLowerCase() === low;
+        const prev = i > 0 ? out[i - 1] : "";
+        const next = i + len < out.length ? out[i + len] : "";
+        // 精确匹配：英文术语要求词边界，中文术语允许紧贴汉字
+        const okExact = exact && (!ascii || (!boundaryBad(prev) && !boundaryBad(next)));
+        // 近似匹配：两种都要求边界；英文术语还要求窗口首尾是字母数字，不能把空格/标点吃进来
+        const wordish = !ascii || (/[A-Za-z0-9]/.test(win[0]) && /[A-Za-z0-9]/.test(win[len - 1]));
+        const okFuzzy = !exact && maxD > 0 && wordish && (!ascii || (!boundaryBad(prev) && !boundaryBad(next)))
+          && (editDistance(win, term, maxD) <= maxD || (len === L && isAdjacentSwap(win, term)));
+        if (okExact || okFuzzy) {
           res += term;
           i += len;
           hit = true;
@@ -322,7 +334,6 @@ function noteTemperature(settings) {
 }
 
 function cheapModel(settings, fallback) {
-  if (!settings.magpieEnabled) return fallback;
   const m = String(settings.cheapModel || "").trim();
   return m || fallback;
 }

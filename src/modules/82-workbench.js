@@ -6,7 +6,7 @@
  *   快捷键说明挪回输入框占位符）：
  *   贴链接卡片（原生输入框 + 播放 / 生成笔记两个按钮）
  *   → 功能列表（每行整行可点：图标 / 名称 / 说明 / 箭头，行本身是 <button>，键盘可达）
- *   → 底部一排次要入口（播放器 / 任务控制台 / 失败清单 / 全部功能）
+ *   → 底部一排次要入口（播放器 / 使用介绍）
  * 样式在 src/styles.css「工作台」一节；图标一律 lucide（setCtlIcon），不拿字符当图标。
  * ========================================================================== */
 
@@ -99,6 +99,7 @@ class VnsWorkbenchModal extends Modal {
     mkEntry("search", "知识库", "搜遍视频笔记与逐字稿；问模型综合回答并跳到视频时间点", () => this.plugin.openKb());
     mkEntry("list-checks", "批量队列", "跨收藏夹统一队列：批量生成，限速、断点续跑", () => this.plugin.openQueue());
     mkEntry("brain-circuit", "概念词条", "各笔记的关键概念汇总成词条笔记 + 概念索引", () => this.plugin.buildConceptNotes());
+    mkEntry("activity", "任务中心", "批量/单条任务进度与日志，失败清单重试", () => this.plugin.openTaskCenter("tasks"));
 
     // ---- 次要入口 ----
     const foot = c.createDiv({ cls: "vns-wb-foot" });
@@ -115,9 +116,7 @@ class VnsWorkbenchModal extends Modal {
       return b;
     };
     mkFoot("播放器", "tv", () => this.plugin.openPlayer());
-    mkFoot("任务控制台", "terminal", () => this.plugin.openConsole());
-    mkFoot("失败清单", "triangle-alert", () => this.plugin.openFailures());
-    mkFoot("全部功能", "ellipsis", () => this.plugin.openHelp());
+    mkFoot("使用介绍", "help-circle", () => this.plugin.openHelp());
 
     // 打开就能直接粘贴
     try { this.input.focus(); } catch (e) { /* ignore */ }

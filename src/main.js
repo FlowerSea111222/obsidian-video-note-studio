@@ -2740,7 +2740,8 @@ class VideoNoteStudio extends Plugin {
     this.health = new PlatformHealth(this.app);
 
     this.registerView(VIEW_TYPE_PLAYER, (leaf) => new VideoPlayerView(leaf, this));
-    this.registerView("vns-console", (leaf) => new VnsConsoleView(leaf, this));
+    // 1.11.4：任务控制台从右侧边栏移到「工作台 → 任务中心」弹窗，清掉旧版本留在布局里的 vns-console 视图
+    try { for (const leaf of this.app.workspace.getLeavesOfType("vns-console")) leaf.detach(); } catch (e) { /* ignore */ }
     this.registerMarkdownCodeBlockProcessor("vns-player", (source, el) => {
       this.renderNotePlayer(String(source || "").trim(), el);
     });
@@ -2826,7 +2827,7 @@ class VideoNoteStudio extends Plugin {
     cmd("write-habits", "高级 · AI 分析我的使用习惯（生成一篇笔记）", () => this.writeHabitNote());
     cmd("open-fav-hub", "常用 · 我的收藏（选片生成笔记）", () => this.openFavHub());
     cmd("open-fav-gallery", "兼容 · 抖音收藏直开（旧入口）", () => this.openFavGallery());
-    cmd("open-console", "任务 · 打开控制台（批量进度/失败/日志）", () => this.openConsole());
+    cmd("open-console", "任务 · 打开任务中心（进度/失败/日志）", () => this.openConsole());
     cmd("open-failures", "常用 · 失败清单（可重试）", () => this.openFailures());
     cmd("vns-help", "常用 · 使用帮助 / 更多功能", () => this.openHelp());
     cmd("check-deps", "常用 · 检查依赖与环境（缺什么点哪里）", async () => {
@@ -2869,11 +2870,21 @@ class VideoNoteStudio extends Plugin {
     });
     this.registerInterval(window.setInterval(() => this.maybeTimerSync(), 60 * 1000));
     this.registerEvent(this.app.vault.on("rename", (f, old) => this.reindexFile(f, old)));
+    // 笔记索引补建：metadataCache 就绪/属性变化、文件删除都要同步，不能只在启动时建一次
+    this.registerEvent(this.app.metadataCache.on("resolved", () => {
+      this._indexRetries = 0;
+      try { this.rebuildIndex(); } catch (e) { /* ignore */ }
+    }));
+    this.registerEvent(this.app.metadataCache.on("changed", (file) => { try { this.reindexFile(file); } catch (e) { /* ignore */ } }));
+    this.registerEvent(this.app.vault.on("delete", (f) => {
+      try { for (const [k, v] of this.noteIndex) if (v === f.path) this.noteIndex.delete(k); } catch (e) { /* ignore */ }
+    }));
   }
 
   onunload() {
     // 官方指南：不要在 onunload 里 detachLeavesOfType——用户更新插件时 leaf 会被原地重建
     try { vnsLog.uninstall(); } catch (e) { /* ignore */ }
+    try { this.closeConsole(); } catch (e) { /* ignore */ }
     if (this._usageTimer) clearTimeout(this._usageTimer);
     if (this._summaryCacheTimer) clearTimeout(this._summaryCacheTimer);
     // 播放位置有 5 秒合并写窗口，卸载前补一次，别丢了最后那段
@@ -3369,7 +3380,7 @@ class VideoNoteStudio extends Plugin {
     lines.push(`B站 登录: ${this.hasBiliLogin() ? "✅ 已登录" : "未登录（游客最高 480P 左右）"}`);
     const testLink = { kind: "bilibili", id: "BV1nZpd6nEsF", page: 1, url: "https://www.bilibili.com/video/BV1nZpd6nEsF" };
     try {
-      const view = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?bvid=${testLink.id}`, this.biliHeaders());
+      const view = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?${biliIdQuery(testLink.id)}`, this.biliHeaders());
       lines.push(`view API: code=${view.code} cid=${view.data ? view.data.cid : "?"}`);
       if (view.code !== 0) { lines.push(`  msg=${view.message || ""}`); return lines.join("\n"); }
       const s = await this.resolveBiliStream(testLink);
@@ -3465,7 +3476,7 @@ class VideoNoteStudio extends Plugin {
     const hasModel = this.localModelDirReady(model) || this.hfCachedModel(model);
     let modelDetail = `未下载（约 ${VOICE_MODEL_HINT[model] || "?"} MB，点右边可提前下）`;
     if (this.localModelDirReady(model)) modelDetail = `已下载到本地模型目录（${Math.round(this.modelDirBytes(model) / 1048576)} MB）`;
-    else if (this.hfCachedModel(model)) modelDetail = "已在 faster-whisper 缓存里，可直接转录";
+    else if (this.hfCachedModel(model)) modelDetail = "已在 faster-whisper 缓存里（转录时加载；内存不足会自动降级到更小的已缓存模型）";
     push("model", `Whisper 模型 ${model}`, hasModel, modelDetail, { desc: "语音模型权重，越大越准也越慢", action: "downloadModel" });
 
     // 4) yt-dlp（抓字幕/音频；不装也能用 B站字幕以外的路径）
@@ -3535,8 +3546,13 @@ class VideoNoteStudio extends Plugin {
     // 8) 登录态（抖音/B站 只影响收藏夹）
     const biliOk = !!(this.settings.biliCookies && this.settings.biliCookies.SESSDATA);
     const douyinOk = this.hasDouyinLogin();
-    push("accounts", "账号登录（B站 / 抖音）", biliOk || douyinOk,
-      `B站：${biliOk ? ((this.settings.biliUser && this.settings.biliUser.uname) || "已登录") : "未登录"} ｜ 抖音：${douyinOk ? "已登录" : "未登录"}（只影响「我的收藏」）`,
+    let ytLoginOk = false;
+    let ttLoginOk = false;
+    try { ytLoginOk = await this.isWebPlatformLoggedIn("youtube"); } catch (e) { /* ignore */ }
+    try { ttLoginOk = await this.isWebPlatformLoggedIn("tiktok"); } catch (e) { /* ignore */ }
+    push("accounts", "账号登录（B站 / 抖音 / YouTube / TikTok）", biliOk || douyinOk || ytLoginOk || ttLoginOk,
+      `B站：${biliOk ? ((this.settings.biliUser && this.settings.biliUser.uname) || "已登录") : "未登录"} ｜ 抖音：${douyinOk ? "已登录" : "未登录"}`
+      + ` ｜ YouTube：${ytLoginOk ? "已登录" : "未登录"} ｜ TikTok：${ttLoginOk ? "已登录" : "未登录"}（只影响「我的收藏」与平台字幕）`,
       { desc: "登录后才能同步收藏夹", optional: true, action: "accounts" });
 
     return rows;
@@ -3899,6 +3915,12 @@ class VideoNoteStudio extends Plugin {
     const u = String(raw || "").trim();
     if (!u) return "";
     if (/^https?:\/\//i.test(u)) return u;
+    // 库内相对路径（本地视频笔记的 source / 时间戳链接）：必须是库里真实存在的文件
+    if (!/^[A-Za-z]:[\\/]|^\\\\|^\//.test(u)) {
+      const rel = normalizePath(u.replace(/^\.\//, ""));
+      const af = this.app.vault.getAbstractFileByPath(rel);
+      if (af instanceof TFile) return af.path;
+    }
     if (!/^[A-Za-z]:[\\/]|^\\\\|^\//.test(u)) return "";
     const ad = this.app.vault.adapter;
     if (!ad || typeof ad.getFullPath !== "function") return "";
@@ -3909,7 +3931,12 @@ class VideoNoteStudio extends Plugin {
     if (!root) return "";
     const lowAbs = abs.toLowerCase();
     const lowRoot = root.toLowerCase().replace(/[\\/]+$/, "");
-    if (lowAbs !== lowRoot && !lowAbs.startsWith(lowRoot + nodePath.sep)) return "";
+    if (lowAbs !== lowRoot && !lowAbs.startsWith(lowRoot + nodePath.sep)) {
+      // 库外文件：只放行真实存在的媒体文件（本地视频笔记的时间戳链接需要）；文本/其它路径一律拒绝
+      const media = /\.(mp4|m4v|webm|mkv|mov|ogv|avi|flv|ts|mp3|m4a|aac|flac|wav|ogg|opus)$/i.test(abs);
+      if (!media || !nodeFs || !nodeFs.existsSync(abs)) return "";
+      return abs;
+    }
     return nodePath.relative(root, abs).replace(/\\/g, "/");
   }
 
@@ -5708,7 +5735,16 @@ class VideoNoteStudio extends Plugin {
 
   /** 打开失败清单（任务中心） */
   openFailures() {
-    new VnsFailureCenterModal(this.app, this).open();
+    return this.openTaskCenter("failures");
+  }
+
+  /** 打开任务中心（任务进度 / 失败清单），同一时间只留一个弹窗 */
+  openTaskCenter(tab) {
+    if (this._taskCenterModal) { try { this._taskCenterModal.close(); } catch (e) { /* ignore */ } }
+    const modal = new VnsTaskCenterModal(this.app, this, { tab: tab === "failures" ? "failures" : "tasks" });
+    this._taskCenterModal = modal;
+    modal.open();
+    return modal;
   }
 
   async saveFavIndex(index) {
@@ -6293,7 +6329,8 @@ class VideoNoteStudio extends Plugin {
         // attr bit0 = 失效（已删除/已私密）
         invalid: (attr & 1) === 1 || (!bvid && type !== 12),
         audio: type === 12,
-        url: bvid ? `https://www.bilibili.com/video/${bvid}` : String(m.link || ""),
+        // 多 P 收藏：url 必须带 ?p=，否则播放和生成都按 P1 处理
+        url: bvid ? biliVideoUrl(bvid, Number(m.page || 1)) : String(m.link || ""),
       };
     });
     return {
@@ -6494,6 +6531,7 @@ class VideoNoteStudio extends Plugin {
     const j = this._job;
     if (!j) return;
     j.cancelled = true;
+    if (this._queueRun) this._queueRun.cancelled = true;
     if (this._galleryModal) this._galleryModal.cancelled = true;
     if (this._biliFavModal) this._biliFavModal.cancelled = true;
     this.jobLog("收到停止请求");
@@ -6508,28 +6546,20 @@ class VideoNoteStudio extends Plugin {
   }
 
   refreshConsole() {
-    const set = this._consoleViews;
+    const set = this._taskCenterModals;
     if (!set) return;
     for (const v of Array.from(set)) {
-      try { if (v && v.render) v.render(); } catch (e) { /* 视图可能已关闭 */ }
+      try { if (v && !v._closed && v.render) v.render(); } catch (e) { /* 弹窗可能已关闭 */ }
     }
   }
 
-  /** 打开右侧常驻控制台（已开则聚焦） */
+  /** 打开任务中心（任务进度/失败清单弹窗） */
   async openConsole() {
-    let leaf = this.app.workspace.getLeavesOfType("vns-console")[0];
-    if (!leaf) {
-      leaf = this.app.workspace.getRightLeaf(false);
-      if (leaf) await leaf.setViewState({ type: "vns-console", active: true });
-    }
-    if (leaf) this.app.workspace.revealLeaf(leaf);
-    this.refreshConsole();
-    return leaf;
+    return this.openTaskCenter("tasks");
   }
 
   closeConsole() {
-    const leaf = this.app.workspace.getLeavesOfType("vns-console")[0];
-    if (leaf) leaf.detach();
+    if (this._taskCenterModal) { try { this._taskCenterModal.close(); } catch (e) { /* ignore */ } }
   }
 
   /** 控制台的「重试失败的 N 条」：用快照重跑 */
@@ -7106,7 +7136,7 @@ class VideoNoteStudio extends Plugin {
     const fm = ["---",
       `douyin_id: "${item.id}"`,
       `source: "${url}"`,
-      `author: "${String(item.author || "").replace(/"/g, "'")}"`];
+      `author: ${fmValue(item.author || "")}`];
     // 标签只取模型「## 标签」小节（AI 分析生成）；视频文案自带的 #话题 不再当成笔记标签
     const tags = [];
     if (this.settings.autoTags !== false) {
@@ -7158,6 +7188,14 @@ class VideoNoteStudio extends Plugin {
       body.push(
         `> [!warning] 这篇只有文案：平台没有字幕，本地转录这次也没拿到可用内容${why ? `（${why}）` : ""}。`,
         "> 重新播放一次这个视频再生成，或在「设置 → 转录与环境」里检查转录环境。",
+        "",
+      );
+    } else if (item.type === "video" && extra.asrTried && !(extra.transcript && extra.transcript.length)) {
+      // 有 AI 概要但转录失败时，原来笔记看起来一切正常、其实逐字稿是空的：明确告诉用户
+      const why = String(extra.asrError || this.settings.lastAsrError || "").slice(0, 200);
+      body.push(
+        `> [!warning] 这次没有拿到逐字稿：本地转录未成功${why ? `（${why}）` : ""}。`,
+        "> 播放器面板里的时间戳/逐字稿会是空的；在「设置 → 转录与环境」检查后，用「重新生成」再试。",
         "",
       );
     }
@@ -7372,7 +7410,7 @@ class VideoNoteStudio extends Plugin {
       && this.settings.localOcr !== false && await this.localOcrReady().catch(() => false)) {
       try {
         const favLink = { kind: "douyin", id: item.id, url, duration: item.dur || 0, mediaUrl: item.play || "" };
-        return await this.generateVisualNote(favLink, { folder });
+        return await this.generateVisualNote(favLink, { folder, force: !!(opts && opts.force) });
       } catch (e) {
         console.debug("[vns] 收藏·读画面文字兜底失败", (e && e.message) || e);
       }
@@ -7389,7 +7427,11 @@ class VideoNoteStudio extends Plugin {
       } catch (e) { console.debug("[vns] 收藏摘要失败", e.message); }
     }
 
-    const md = this.buildFavNote(item, { title, transcript, summary });
+    const md = this.buildFavNote(item, {
+      title, transcript, summary,
+      asrTried: wantAsr,
+      asrError: this.settings.lastAsrError || "",
+    });
     // 走统一写入口：同一视频已有笔记就复用（force 时原地更新自动区段），不再每次 uniquePath 出新文件
     const written = await this.writeAutoNote(
       { kind: "douyin", id: item.id, url },
@@ -7827,7 +7869,12 @@ class VideoNoteStudio extends Plugin {
 
   /** 只为视频笔记 / 逐字稿算向量（media !== false）；文本没变（hash 相同）就复用旧向量 */
   async kbEnsureVectors(chunks) {
-    if (this._kbEmbedDown && Date.now() < Number(this._kbEmbedDown.until || 0)) throw new Error(this._kbEmbedDown.msg);
+    if (this._kbEmbedDown && Date.now() < Number(this._kbEmbedDown.until || 0)) {
+      // 冷却期内的「跳过」不是新的失败：标上 cooling，调用方不要再退避续期
+      const err = new Error(this._kbEmbedDown.msg);
+      err.cooling = true;
+      throw err;
+    }
     const cfg = this.kbEmbedConfig();
     let store = await this.kbLoadVectors();
     if (!store || store.model !== cfg.model) store = { v: 1, model: cfg.model, updated: 0, items: {} };
@@ -7938,11 +7985,15 @@ class VideoNoteStudio extends Plugin {
         semantic = Object.assign({ ok: true, empty: true }, sem.info || {});
       } catch (e) {
         const msg = String((e && e.message) || e);
-        const fails = Number(this._kbEmbedFails || 0) + 1;
-        this._kbEmbedFails = fails;
-        const until = Date.now() + Math.min(30 * 60 * 1000, 30000 * Math.pow(2, fails - 1));
-        this._kbEmbedDown = { at: Date.now(), until, msg };
-        semantic = { ok: false, error: msg };
+        if (e && e.cooling) {
+          semantic = { ok: false, error: msg, cooling: true };
+        } else {
+          const fails = Number(this._kbEmbedFails || 0) + 1;
+          this._kbEmbedFails = fails;
+          const until = Date.now() + Math.min(30 * 60 * 1000, 30000 * Math.pow(2, fails - 1));
+          this._kbEmbedDown = { at: Date.now(), until, msg };
+          semantic = { ok: false, error: msg };
+        }
       }
     }
     return { query: q, results, stats: kbIndexStats(index), semantic };
@@ -8112,7 +8163,8 @@ class VideoNoteStudio extends Plugin {
           files[t.path] = { sig: t.sig, state: "done", at: Date.now(), title: base, path: file && file.path ? file.path : "", fails: 0 };
           out.done += 1;
         } catch (e) {
-          const fails = (Number(prevRec && prevRec.fails) || 0) + 1;
+          // 文件改过（新指纹）就从 0 重新计失败次数，别让旧版本的 3 次失败把新文件直接判成 exhausted
+          const fails = (isModified ? 0 : (Number(prevRec && prevRec.fails) || 0)) + 1;
           const plan = watchRetryPlan(fails, now);
           files[t.path] = Object.assign({}, files[t.path], { sig: t.sig, state: "failed", at: Date.now(), fails: plan.fails, nextAt: plan.nextAt, err: String((e && e.message) || e).slice(0, 300) });
           out.failed += 1;
@@ -8370,13 +8422,12 @@ class VideoNoteStudio extends Plugin {
     let fail = 0;
     try {
       await this.saveQueueState(state);
-      try { this.openConsole().catch(() => {}); } catch (e) { /* ignore */ }
       this.jobStart({ kind: "统一收藏队列", list: list.map((it) => ({ id: it.key, item: it })), names: list.map((it) => it.title), mode });
       for (let i = 0; i < list.length; i += 1) {
         const it = list[i];
         if (it.state === "done") continue;
         if (it.state === "error" && !opts.retryErrors) continue;
-        if (run.paused) break;
+        if (run.paused || run.cancelled || (this._job && this._job.cancelled)) break;
         it.state = "running"; it.at = Date.now(); it.msg = "";
         this.jobUpdate(it.key, { state: "running", stage: it.platform === "douyin" ? (mode === "heavy" ? "下载/转录/生成" : "抓文案/生成") : "解析/生成" });
         try { this.setStatusBar(`统一队列 ${i + 1}/${list.length}：${String(it.title || it.key).slice(0, 20)}`, () => this.openQueue()); } catch (e) { /* ignore */ }
@@ -8392,7 +8443,7 @@ class VideoNoteStudio extends Plugin {
           if (it.platform === "douyin") { try { this.recordFavFailure({ source: "统一队列", id: it.id, title: it.title, msg: it.msg, mode, item: vnsSnapshotFavItem(it.item) }); } catch (e2) { /* ignore */ } }
         }
         await this.saveQueueState(state);
-        if (run.paused) break;
+        if (run.paused || run.cancelled || (this._job && this._job.cancelled)) break;
         const nextIt = list[i + 1];
         if (nextIt) {
           const baseDelay = delayFor(nextIt.platform);
@@ -8604,10 +8655,14 @@ class VideoNoteStudio extends Plugin {
     const file = this.app.workspace.getActiveFile();
     if (!file || file.extension !== "md") { vnsNotice("先打开一篇视频笔记", 5000); return; }
     const text = await this.app.vault.cachedRead(file);
-    const sec = (name) => {
-      const re = new RegExp(`^##\\s*${name}\\s*$([\\s\\S]*?)(?=^##\\s|\\s*$)`, "m");
-      const m = re.exec(text);
-      return m ? m[1] : "";
+    // 用 splitSections 取小节：原来的正则捕获组在标题行尾就匹配到空串，导出永远是 0 张
+    const secs = splitSections(text);
+    const sec = (...names) => {
+      for (const n of names) {
+        const v = secs.map[n];
+        if (v && v.trim()) return v;
+      }
+      return "";
     };
     const cards = [];
     const title = (this.app.metadataCache.getFileCache(file)?.frontmatter || {}).title || file.basename;
@@ -8616,7 +8671,7 @@ class VideoNoteStudio extends Plugin {
       if (!t || t.startsWith("#")) continue;
       cards.push([`「${title}」里的一句话`, t]);
     }
-    for (const line of sec("概念").split("\n")) {
+    for (const line of sec("概念", "关键概念").split("\n")) {
       const m = /^\s*[-*]\s*\*\*(.+?)\*\*[：:]\s*(.+)$/.exec(line);
       if (m) cards.push([m[1].trim(), m[2].trim()]);
     }
@@ -9514,10 +9569,15 @@ class VideoNoteStudio extends Plugin {
     if (!resolved) {
       const idm = html.match(/\/video\/(\d{15,})/) || html.match(/"itemId"\s*:\s*"?(\d{15,})/) ||
         html.match(/\/share\/video\/(\d{15,})/) || html.match(/modal_id=(\d{15,})/);
-      const bv = html.match(/bilibili\.com\/video\/(BV[0-9A-Za-z]{10})/);
+      const bv = html.match(/bilibili\.com\/video\/(BV[0-9A-Za-z]{10})/i);
+      const av = html.match(/bilibili\.com\/video\/av(\d+)/i);
       const tt = html.match(/tiktok\.com\/(?:@[^"'\s/]+\/video|video)\/(\d{6,})/i) || html.match(/"id"\s*:\s*"(\d{6,})"/);
       if (idm) resolved = { kind: "douyin", id: idm[1], url: `https://www.douyin.com/video/${idm[1]}` };
-      else if (bv) resolved = { kind: "bilibili", id: bv[1], page: 1, url: `https://www.bilibili.com/video/${bv[1]}` };
+      else if (bv) {
+        const bid = /^BV/.test(bv[1]) ? bv[1] : `BV${bv[1].slice(2)}`;
+        resolved = { kind: "bilibili", id: bid, page: 1, url: `https://www.bilibili.com/video/${bid}` };
+      }
+      else if (av) resolved = { kind: "bilibili", id: `av${av[1]}`, page: 1, url: `https://www.bilibili.com/video/av${av[1]}` };
       else if (tt) resolved = { kind: "tiktok", id: tt[1], url: `https://www.tiktok.com/@_/video/${tt[1]}` };
     }
     if (!resolved) throw new Error("短链解析失败：可能已过期，直接粘贴视频页链接试试");
@@ -10201,7 +10261,7 @@ class VideoNoteStudio extends Plugin {
     const meta = { title: link.url, author: "", published: "", duration: 0, description: "", extra: "" };
     try {
       if (link.kind === "bilibili") {
-        const j = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?bvid=${link.id}`, this.biliHeaders());
+        const j = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?${biliIdQuery(link.id)}`, this.biliHeaders());
         const d = j.data || {};
         meta.title = d.title || meta.title;
         meta.author = (d.owner && d.owner.name) || "";
@@ -10294,7 +10354,7 @@ class VideoNoteStudio extends Plugin {
     const hit = cache.get(bvid);
     if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.list;
     try {
-      const j = await this.requestJson(`https://api.bilibili.com/x/player/pagelist?bvid=${bvid}`, this.biliHeaders());
+      const j = await this.requestJson(`https://api.bilibili.com/x/player/pagelist?${biliIdQuery(bvid)}`, this.biliHeaders());
       const list = (j && j.code === 0 && Array.isArray(j.data) ? j.data : [])
         .map((p) => ({
           page: Math.max(1, Number(p.page) || 1),
@@ -10661,7 +10721,7 @@ class VideoNoteStudio extends Plugin {
       }
       if (!cid) {
         if (page > 1) throw new Error(`拿不到第 ${page} 集的 cid（分集列表没取到，稍后重试或换「B站原页」）`);
-        const j = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?bvid=${link.id}`, this.biliHeaders());
+        const j = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?${biliIdQuery(link.id)}`, this.biliHeaders());
         cid = j && j.data ? j.data.cid : null;
       }
     }
@@ -10671,7 +10731,7 @@ class VideoNoteStudio extends Plugin {
 
     const qn = preferQn || 80;
     const buildUrl = (fnval, useQn) =>
-      `https://api.bilibili.com/x/player/playurl?bvid=${link.id}&cid=${cid}`
+      `https://api.bilibili.com/x/player/playurl?${biliIdQuery(link.id)}&cid=${cid}`
       + `${link.page > 1 ? `&page=${link.page}` : ""}`
       + `&qn=${useQn}&fnval=${fnval}&fourk=1&high_quality=1`;
 
@@ -10789,7 +10849,15 @@ class VideoNoteStudio extends Plugin {
       await runProcess(this.ytDlpCmd(), args, tmp, 90 * 1000);
       const files = fs.readdirSync(tmp).filter((f) => f.endsWith(".vtt"));
       if (!files.length) return [];
-      const raw = fs.readFileSync(pathApi.join(tmp, files[0]), "utf8");
+      // 按设置里的语言顺序挑：yt-dlp 会下载多份 VTT，readdir 字母序会把 sub.en.vtt 排在 sub.zh-Hans.vtt 前面
+      const wantLangs = String(this.settings.subsLangs || "zh-Hans,zh,en")
+        .split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+      let pick = "";
+      for (const lang of wantLangs) {
+        pick = files.find((f) => f.toLowerCase().includes(`.${lang}.`));
+        if (pick) break;
+      }
+      const raw = fs.readFileSync(pathApi.join(tmp, pick || files[0]), "utf8");
       // 平台字幕原文落盘：分集各存一份，播放器可以直接把 vtt 挂成字幕轨
       await this.saveSubtitleVtt(link, raw).catch(() => "");
       return mergeLines(parseVtt(raw));
@@ -10938,7 +11006,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 生成笔记后按设置自动翻译：追加「## 中文翻译」一节（失败只记日志，不影响笔记） */
   async maybeAutoTranslateNote(file) {
-    if (!this.settings.autoTranslate || !this.settings.llmApiKey || !file) return;
+    if (!this.settings.autoTranslate || !this.hasLlm() || !file) return;
     try {
       const text = await this.app.vault.read(file);
       if (!text || text.includes("## 中文翻译")) return;
@@ -11255,14 +11323,23 @@ class VideoNoteStudio extends Plugin {
       const main = extractMainText(meta.html);
       article = (main && main.length > 200 ? main : htmlToText(meta.html)).slice(0, 20000);
     }
-    const bodyText = transcript.length ? transcript.map((x) => x[1]).join("\n") : article;
+    // 视频笔记的转录行要带真实 [mm:ss]：模板靠它写时间戳（原来只拼文本，模板只能落到文章版）
+    const bodyText = transcript.length
+      ? transcript.map((x) => `[${fmtTime(x[0])}] ${x[1]}`).join("\n")
+      : article;
 
     let summary = "";
     if (this.settings.autoSummarize && this.hasLlm() && bodyText) {
       // 文章用「文章笔记提示词模板」，视频用自己的那套（见 summarizeDeep）
       const isArticle = ["web", "weixin", "netdisk"].includes(link.kind);
       report({ stage: bodyText.length > 20000 ? "AI 生成笔记（分段提炼）" : "AI 生成笔记" });
-      try { summary = await this.summarize(meta, bodyText, { article: isArticle, onProgress: report }); } catch (e) { summary = `> 摘要生成失败：${e.message}`; }
+      try {
+        summary = await this.summarize(meta, bodyText, {
+          article: isArticle,
+          withTimestamps: !isArticle && transcript.length > 0,
+          onProgress: report,
+        });
+      } catch (e) { summary = `> 摘要生成失败：${e.message}`; }
     }
 
     // 平台没给标题（抖音常见）时，从摘要/转录里起一个像样的标题，别拿 URL 当标题
@@ -11832,12 +11909,18 @@ class VideoNoteStudio extends Plugin {
       if (!url) continue;
       const key = canonicalUrl(url);
       if (!key) continue;
-      if (/bilibili\.com|youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com/.test(key)) this.rememberNote(url, f.path);
+      // 按 detectLink 的类型判断（与写入侧一致）：TikTok / 网页 / 公众号 / 网盘 / 直链 / 本地文件都要进索引
+      const kind = detectLink(url).kind;
+      if (!["bilibili", "youtube", "tiktok", "douyin", "direct", "web", "weixin", "netdisk", "file"].includes(kind)) continue;
+      if (kind === "file" && !/^(?:[A-Za-z]:[\\/]|\\\\|\/|file:\/\/)/.test(url) && !/\.[A-Za-z0-9]{1,6}$/.test(url)) continue;
+      this.rememberNote(url, f.path);
     }
-    // metadataCache 还没就绪时（首次启动）过几秒补建一次，避免索引为空
-    if (!this.noteIndex.size && files.length && !this._indexRetried) {
-      this._indexRetried = true;
-      setTimeout(() => { try { this.rebuildIndex(); } catch (e) { /* ignore */ } }, 4000);
+    // metadataCache 还没就绪时（首次启动/重载）过几秒补建，最多补 3 次，避免索引只建到一半
+    const pendingMeta = files.some((f) => f && f.extension === "md" && !this.app.metadataCache.getFileCache(f));
+    if ((pendingMeta || !this.noteIndex.size) && (this._indexRetries || 0) < 3) {
+      this._indexRetries = (this._indexRetries || 0) + 1;
+      const delay = 2000 * this._indexRetries;
+      setTimeout(() => { try { this.rebuildIndex(); } catch (e) { /* ignore */ } }, delay);
     }
     console.debug(`[vns] 索引到 ${this.noteIndex.size} 篇视频笔记`);
   }
@@ -11849,6 +11932,9 @@ class VideoNoteStudio extends Plugin {
       for (const [k, v] of this.noteIndex) if (v === oldPath) this.noteIndex.set(k, file.path);
     }
     const url = this.noteSource(file);
+    const key = url ? canonicalUrl(url) : "";
+    // 文件不再对应旧 source 时清掉指向它的旧键，避免去重时打开错文件
+    for (const [k, v] of this.noteIndex) if (v === file.path && k !== key) this.noteIndex.delete(k);
     if (url) this.rememberNote(url, file.path);
   }
 
@@ -12052,7 +12138,7 @@ module.exports = VideoNoteStudio;
 // 供离线测试直接调用内部纯函数（运行时没有任何影响，产物里只多几百字节）。
 // 有了它，tests/behavior.cjs 就不用再从源码里正则切函数了。
 module.exports.__internals = {
-  splitSections, splitSummary, dedupeSubtitleRows, summaryCacheKey,
+  splitSections, splitSummary, dedupeSubtitleRows, summaryCacheKey, fmValue,
   brightMaskXor, frameHash, frameHashDistance, hashString, transcriptLooksBad,
   pickRelevantTranscript, cleanSubtitleLine, mergeLines, fmtTime, slug, headingOf,
   fitGlossary, correctTranscriptTerms, glossaryTerms,
@@ -12079,7 +12165,7 @@ module.exports.__internals = {
   // 网络超时 / 静默错误记录器（1.9.16）
   requestUrlTimeout, swallow,
   // 界面类：行为测试用桩对象直接调原型方法（收藏选片 / 弹窗）
-  DouyinFavGalleryModal, DouyinFavSyncModal, DouyinCaptureModal, VnsConsoleView, VoiceModelSetupModal, BiliLoginModal, TimeModal,
+  DouyinFavGalleryModal, DouyinFavSyncModal, DouyinCaptureModal, VnsTaskCenterModal, VoiceModelSetupModal, BiliLoginModal, TimeModal,
   // 工作台（1.9.22）：唯一侧栏入口
   VnsWorkbenchModal,
   // 分集 / 课程归档纯函数（src/modules/13-*.js）

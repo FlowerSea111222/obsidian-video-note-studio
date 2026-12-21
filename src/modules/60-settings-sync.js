@@ -775,6 +775,9 @@ display() {
 
     // ────────────────── 平台登录情况（B站 + 抖音合并成一个入口、一个展开区） ──────────────────
     const platformH = platformEntry("平台登录情况", "", "更多设置", "platform");
+    try {
+      platformH.st.setDesc([this.biliLoginSummary(), this.douyinLoginSummary()].filter(Boolean).join(" ｜ "));
+    } catch (e) { /* ignore */ }
     const bili = platformH.fold;
     new Setting(bili).setName("B站账号")
       .setDesc(this.plugin.hasBiliLogin()
@@ -989,7 +992,7 @@ display() {
       // yt-dlp 行：路径 + 优先字幕语言
       ytdlp: (fold) => {
         new Setting(fold).setName("yt-dlp 路径")
-          .setDesc("留空则不转录")
+          .setDesc("留空则使用 PATH 里的 yt-dlp（不会关闭转录）")
           .addText((t) => t.setPlaceholder("yt-dlp").setValue(s.ytDlpPath || "")
             .onChange(async (v) => { s.ytDlpPath = v.trim(); await this.plugin.saveSettings(); }));
         new Setting(fold).setName("优先字幕语言")
