@@ -104,54 +104,21 @@ class VnsSettingTab extends PluginSettingTab {
     setTimeout(apply, 0);   // 布局稳定后再补一次，避免内容高度变化把位置冲掉
   }
 
-  /** 登录态一行概要（设置页顶层条目的说明文字） */
-  biliLoginSummary() {
-    const u = this.plugin.settings.biliUser;
-    return this.plugin.hasBiliLogin()
-      ? `已登录${u && u.uname ? `：${u.uname}` : ""}；视频使用账号可用清晰度`
-      : "未登录；扫码后 B站播放器使用你的账号可用清晰度";
-  }
-  douyinLoginSummary() {
-    let info = "";
-    try { info = this.plugin.hasDouyinLogin() ? this.plugin.douyinCookieInfo() : ""; } catch (e) { /* ignore */ }
-    return info ? `已登录抖音（${info}）` : "未登录，点「重新抓取」打开登录窗口扫码登录";
-  }
-
   /**
-   * 平台条目的展开区：顶层一行只显示登录状态概要，其余平台选项都收在这一行正下方的展开区里（默认收起）。
-   * 与「收件箱目录」展开区同一套结构（与该行同级、紧跟其后），行内的 flex 不会把展开区拉到右边。
-   * 返回 { fold, mount, setOpen, count }：mount 是展开区容器（dataset.sec 已设），后续 new Setting(mount) 的行都落在展开区里。
+   * 平台条目的展开区：和「其他选项」一样用 <details><summary> 折叠（点击整行标题就能展开，默认收起）。
+   * summary 是「平台登录情况」这一行本身，行下沿用原来的设置行（没有箭头按钮）。
+   * 返回 { details, body, setOpen }：body 是展开区容器（dataset.sec 已设）。
    */
-  mountPlatformFold(rowEl, groupEl, secId, btnCtl, label, onToggle) {
-    const fold = groupEl.createEl("div", { cls: "vns-env-fold vns-platform-fold" });
-    fold.dataset.sec = secId;
-    if (rowEl.parentElement === groupEl) {
-      if (typeof rowEl.insertAdjacentElement === "function") rowEl.insertAdjacentElement("afterend", fold);
-      else if (typeof groupEl.insertAfter === "function") groupEl.insertAfter(fold, rowEl);
-      else if (rowEl.nextSibling) groupEl.insertBefore(fold, rowEl.nextSibling);
-    }
-    fold.style.display = "none";
-    const setOpen = (open) => {
-      fold.classList.toggle("is-open", open);
-      fold.style.display = open ? "" : "none";
-      rowEl.toggleClass("is-open", open);
-      btn.setAttribute("aria-expanded", open ? "true" : "false");
-      btn.setAttribute("aria-label", open ? `收起${label}` : `展开${label}`);
-      try { if (onToggle) onToggle(open); } catch (e) { /* ignore */ }
-    };
-    const btn = btnCtl.createSpan({ cls: "vns-env-fold-btn vns-platform-fold-btn" });
-    btn.setAttribute("role", "button");
-    btn.tabIndex = 0;
-    btn.setAttribute("aria-expanded", "false");
-    btn.setAttribute("aria-label", `展开${label}`);
-    try { setIcon(btn, "chevron-down"); } catch (e) { btn.setText("▾"); }
-    btn.onclick = () => setOpen(!fold.classList.contains("is-open"));
-    btn.onkeydown = (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setOpen(!fold.classList.contains("is-open")); }
-    };
-    // 开关只剩一枚向下箭头（用户要求：连「更多设置」几个字也去掉），语义放进 aria-label
-    if (typeof btnCtl.insertBefore === "function" && btnCtl.firstChild) btnCtl.insertBefore(btn, btnCtl.firstChild);
-    return { fold, mount: fold, setOpen };
+  mountPlatformFold(groupEl, secId, title, onToggle) {
+    const detailsEl = groupEl.createEl("details", { cls: "vns-set-fold vns-platform-fold" });
+    detailsEl.open = false;
+    const sum = detailsEl.createEl("summary", { cls: "vns-set-fold-toggle" });
+    sum.createSpan({ text: title });   // 和 sub() 的 details 标题同一个写法
+    const body = detailsEl.createDiv({ cls: "vns-set-fold-body" });
+    body.dataset.sec = secId;
+    const setOpen = (open) => { detailsEl.open = !!open; try { if (onToggle) onToggle(!!open); } catch (e) { /* ignore */ } };
+    try { detailsEl.addEventListener("toggle", () => { try { if (onToggle) onToggle(detailsEl.open); } catch (e) { /* ignore */ } }); } catch (e) { /* ignore */ }
+    return { details: detailsEl, body, setOpen };
   }
 
 display() {
@@ -400,44 +367,14 @@ display() {
     // ---------- ① 笔记：存放位置 + 生成方式 ----------
     sub("note", "存放位置", "");
     const noteGroup = mount;
-    // 收件箱目录行加折叠箭头：所有「笔记存哪儿」的目录都收进展开区。
-    // 展开区必须与该行同级、紧跟其后：放进行内会被 .setting-item 的 flex 拉到行的右侧。
-    // 收件箱目录行只留标题 + 「更多目录」开关（用户要求去掉行内的输入框；inboxFolder 仍按默认 Clippings 生效）
-    const inboxSetting = new Setting(sec("note")).setName("收件箱目录");
-    const inboxRow = rowEl(inboxSetting);
-    inboxRow.addClass("vns-dir-row");
-    const inboxFold = noteGroup.createEl("div", { cls: "vns-env-fold vns-inbox-fold" });
+    // 收件箱目录：和其它折叠组一样用 <details><summary> 折叠——点标题文字或箭头都能展开 / 收起。
+    // 所有「笔记存哪儿」的目录都收进它下面的展开区（原来行内的输入框已去：inboxFolder 仍按默认 Clippings 生效）
+    const inboxDetails = noteGroup.createEl("details", { cls: "vns-set-fold vns-dir-fold" });
+    inboxDetails.open = false;
+    const inboxSum = inboxDetails.createEl("summary", { cls: "vns-set-fold-toggle" });
+    inboxSum.createSpan({ text: "收件箱目录" });
+    const inboxFold = inboxDetails.createDiv({ cls: "vns-set-fold-body" });
     inboxFold.dataset.sec = "note";   // 让 sec(id) 把后续目录项挂进这个折叠区
-    // 行是组的直接子元素时才挪位（真实 Obsidian）；离线测试桩没有这些方法，留在组末尾即可
-    if (inboxRow.parentElement === noteGroup) {
-      if (typeof inboxRow.insertAdjacentElement === "function") inboxRow.insertAdjacentElement("afterend", inboxFold);
-      else if (typeof noteGroup.insertAfter === "function") noteGroup.insertAfter(inboxFold, inboxRow);
-      else if (inboxRow.nextSibling) noteGroup.insertBefore(inboxFold, inboxRow.nextSibling);
-    }
-    inboxFold.style.display = "none";
-    // 展开开关：span + role=button + tabIndex（与收藏墙标题同一套写法），Tab 能到、Enter/空格能触发、
-    // 展开状态同步给读屏；行内唯一的控件就是它，展开区各行输入框右缘与它对齐
-    const setInboxOpen = (open) => {
-      inboxFold.classList.toggle("is-open", open);
-      inboxFold.style.display = open ? "" : "none";
-      inboxRow.toggleClass("is-open", open);
-      inboxBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      inboxBtn.setAttribute("aria-label", open ? "收起更多目录" : "展开更多目录");
-    };
-    const inboxCtl = inboxSetting.controlEl;
-    // 与「B站登录情况」的「更多设置」开关同一套样式（vns-env-fold-btn 基础类，无专属覆盖）
-    const inboxBtn = inboxCtl.createSpan({ cls: "vns-env-fold-btn vns-platform-fold-btn" });
-    inboxBtn.setAttribute("role", "button");
-    inboxBtn.tabIndex = 0;
-    inboxBtn.setAttribute("aria-expanded", "false");
-    inboxBtn.setAttribute("aria-label", "展开更多目录");
-    try { setIcon(inboxBtn, "chevron-down"); } catch (e) { inboxBtn.setText("▾"); }
-    inboxBtn.onclick = () => setInboxOpen(!inboxFold.classList.contains("is-open"));
-    inboxBtn.onkeydown = (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setInboxOpen(!inboxFold.classList.contains("is-open")); }
-    };
-    // 收件箱行同样只留箭头；语义都在 aria-label（展开更多目录 / 收起更多目录）里
-    if (typeof inboxCtl.insertBefore === "function" && inboxCtl.firstChild) inboxCtl.insertBefore(inboxBtn, inboxCtl.firstChild);
     mount = inboxFold;   // 后续目录项挂进折叠区
     text("note", "内容主目录", "contentRoot", "视频笔记与关联资源归档位置", "Clippings");
     text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
@@ -762,23 +699,12 @@ display() {
     // 展开状态要跨重画保留：改一个开关会 this.display()，不能让用户刚展开的区又收回去
     const platformOpen = this._platformOpen || (this._platformOpen = { platform: false });
     const rememberOpen = (key) => (open) => { platformOpen[key] = open; };
-    const openIfRemembered = (h, key) => { if (platformOpen[key]) h.setOpen(true); };
     const afterLogin = () => { try { this.display(); } catch (e) { /* ignore */ } };
 
-    /** 条目行：只显示登录状态概要，右侧是「更多设置 ⌄ N」展开开关 */
-    const platformEntry = (name, descText, foldLabel, openKey) => {
-      const st = new Setting(sec("play")).setName(name).setDesc(descText);
-      const row = rowEl(st);
-      const h = this.mountPlatformFold(row, playGroup, "play", st.controlEl, foldLabel, rememberOpen(openKey));
-      return { st, row, fold: h.fold, setOpen: h.setOpen };
-    };
-
     // ────────────────── 平台登录情况（B站 + 抖音合并成一个入口、一个展开区） ──────────────────
-    const platformH = platformEntry("平台登录情况", "", "更多设置", "platform");
-    try {
-      platformH.st.setDesc([this.biliLoginSummary(), this.douyinLoginSummary()].filter(Boolean).join(" ｜ "));
-    } catch (e) { /* ignore */ }
-    const bili = platformH.fold;
+    // 和其他选项（低频项）同一套 <details><summary> 折叠：点标题文字或箭头都能展开 / 收起
+    const platformH = this.mountPlatformFold(playGroup, "play", "平台登录情况", rememberOpen("platform"));
+    const bili = platformH.body;
     new Setting(bili).setName("B站账号")
       .setDesc(this.plugin.hasBiliLogin()
         ? `当前已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? `：${this.plugin.settings.biliUser.uname}` : ""}`
@@ -786,40 +712,16 @@ display() {
       .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "重新登录" : "扫码登录").setCta().onClick(() => {
         new BiliLoginModal(this.app, this.plugin, async () => afterLogin()).open();
       }));
-    new Setting(bili).setName("B站播放")
-      .setDesc("试取一次直链，看能否播放")
-      .addButton((b) => b.setButtonText("测试直链").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          vnsNotice(await this.plugin.diagnoseBiliStream(), 15000);
-        } catch (e) { vnsNotice(`诊断失败：${e.message}`, 15000); }
-        finally { b.setDisabled(false); }
-      }));
     new Setting(bili).setName("B站使用原生播放器")
       .setDesc("关掉用插件播放器")
       .addToggle((t) => t.setValue(!!s.biliNative).onChange(async (v) => {
         s.biliNative = v;
         await this.plugin.saveSettings();
       }));
-    new Setting(bili).setName("B站收藏夹")
-      .setDesc("批量生成收藏笔记")
-      .addButton((b) => b.setButtonText("打开").setCta().onClick(() => this.plugin.openBiliFav()))
-      .addButton((b) => b.setButtonText("刷新登录态").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const u = await this.plugin.refreshBiliUser();
-          this.plugin._biliFolders = null;
-          this.plugin._biliFoldersAt = 0;
-          vnsNotice(u ? `B站 登录态正常${u.uname ? "：" + u.uname : ""}` : "没读到 B站 登录态，请重新扫码登录", 8000);
-          afterLogin();
-        } catch (e) {
-          vnsNotice(`读取失败：${(e && e.message) || e}`, 8000);
-        } finally { b.setDisabled(false); }
-      }));
     // 收藏笔记目录（抖音 + B站共用一套）在「笔记 → 收件箱目录」展开区，这里不重复
 
     // 抖音的设置与 B站 共用上面同一个展开区
-    const dy = platformH.fold;
+    const dy = platformH.body;
     new Setting(dy).setName("抖音 Cookie")
       .setDesc(this.plugin.hasDouyinLogin()
         ? `已登录抖音（${this.plugin.douyinCookieInfo()}）；点「重新抓取」可退出 / 切换账号`
@@ -873,52 +775,17 @@ display() {
     };
     webLoginRow("youtube", "YouTube", "https://www.youtube.com/", "在内置网页里登录 YouTube 一次；抓字幕 / 本地转录时会带上登录态（年龄限制 / 私人视频可能用到）");
     webLoginRow("tiktok", "TikTok", "https://www.tiktok.com/", "在内置网页里登录 TikTok 一次；抓字幕 / 本地转录时会带上登录态");
-    let lightRow = null;
-    const syncLight = () => { if (lightRow) repaintRow(lightRow, () => (s.favMode || "light") === "light"); };
-    new Setting(dy).setName("同步模式")
-      .setDesc("轻量：文案+封面；重量：再下载视频转录")
-      .addDropdown((d) => d
-        .addOption("light", "轻量：文案 + 封面")
-        .addOption("heavy", "重量：下载视频 + 转录")
-        .setValue(s.favMode || "light")
-        .onChange(async (v) => { s.favMode = v; await this.plugin.saveSettings(); syncLight(); }));
-    lightRow = new Setting(dy).setName("轻量模式也转录（生成时间戳）")
-      .setDesc("轻量同步也跑一次转录（只下音频）")
-      .addToggle((t) => t.setValue(!!s.favLightTranscribe).onChange(async (v) => {
-        s.favLightTranscribe = v;
-        await this.plugin.saveSettings();
-      }));
-    syncLight();
-    new Setting(dy).setName("转录不到人声时读画面文字")
-      .setDesc("仅单条：转录为空时用本地 OCR 读画面上的字")
-      .addToggle((t) => t.setValue(!!s.favSmartRoute).onChange(async (v) => {
-        s.favSmartRoute = v;
-        await this.plugin.saveSettings();
-      }));
-    new Setting(dy).setName("每次同步条数")
-      .setDesc("太多会限流")
-      .addText((t) => t.setValue(String(s.favLimit || 20))
-        .onChange(async (v) => {
-          s.favLimit = Math.max(1, Math.min(200, parseInt(v, 10) || 20));
-          await this.plugin.saveSettings();
-        }));
-    new Setting(dy).setName("翻页间隔（秒）")
-      .setDesc("太快限流，太慢要等")
-      .addText((t) => t.setValue(String(s.favPageDelayMin || 6))
-        .onChange(async (v) => { s.favPageDelayMin = Math.max(1, parseInt(v, 10) || 6); await this.plugin.saveSettings(); }))
-      .addText((t) => t.setValue(String(s.favPageDelayMax || 12))
-        .onChange(async (v) => { s.favPageDelayMax = Math.max(1, parseInt(v, 10) || 12); await this.plugin.saveSettings(); }));
     let everyRow = null;
     const syncEvery = () => { if (everyRow) repaintRow(everyRow, () => !!s.favAutoSync); };
     new Setting(dy).setName("启动时自动同步")
-      .setDesc("启动时同步一次最近收藏")
+      .setDesc("默认关闭；开启后启动时（距上次超过 12 小时）同步一次最近收藏，并按下方间隔定时同步")
       .addToggle((t) => t.setValue(!!s.favAutoSync).onChange(async (v) => {
         s.favAutoSync = v;
         await this.plugin.saveSettings();
         syncEvery();
       }));
     everyRow = new Setting(dy).setName("定时同步间隔（分钟）")
-      .setDesc("0 = 只在启动时同步一次")
+      .setDesc("0 = 不自动定时同步（需要先开启「启动时自动同步」）")
       .addText((t) => t.setValue(String(s.favEveryMin || 0))
         .onChange(async (v) => {
           s.favEveryMin = Math.max(0, Math.min(1440, parseInt(v, 10) || 0));
@@ -937,17 +804,15 @@ display() {
           s.favPrefetchMax = Number.isFinite(n) ? Math.max(1, Math.min(12, n)) : 6;
           await this.plugin.saveSettings();
         }));
-    openIfRemembered(platformH, "platform");
+    platformH.details.open = !!platformOpen.platform;
     // 外部跳转（体检「B站登录」、B站收藏夹窗口的登录按钮）进来时把平台条目展开
-    if (this._jumpOpenBili) { platformOpen.platform = true; platformH.setOpen(true); }
+    if (this._jumpOpenBili) { platformOpen.platform = true; platformH.details.open = true; }
 
 
     toggle("play", "普通网页用内嵌浏览器打开", "webviewPages", "");
 
     // ---------- ④ 网盘链接（百度网盘） ----------
-    // 用法与开关合在一行小字里：用户只想知道「贴链接就行」
-    toggle("play", "网盘视频用插件播放器直连", "netdiskNative",
-      "自己的分享可完整播放；别人的未登录试看 90 秒。需要完整播放/登录态时点下面「打开登录页」在内置页面登录一次");
+    // 网盘视频固定走插件播放器直连，设置页不再提供开关；未登录试看 90 秒的提示放到下面登录行的小字里
     let baiduBtn = null;
     const baiduRow = new Setting(sec("play")).setName("百度网盘登录")
       .setDesc("检查登录状态…")
@@ -970,11 +835,11 @@ display() {
     Promise.resolve(this.plugin.isBaiduLoggedIn()).then((ok) => {
       try {
         baiduRow.setDesc(ok
-          ? "当前已登录百度网盘（登录态保存在插件自己的分区）"
-          : "未登录；点「打开登录页」在内置页面里登录一次，之后播放你的网盘文件会自动带上登录态");
+          ? "当前已登录百度网盘"
+          : "未登录只能试看 90 秒；点「打开登录页」登录");
         if (ok && baiduBtn) baiduBtn.setButtonText("重新登录");
       } catch (e) { /* ignore */ }
-    }).catch(() => { try { baiduRow.setDesc("在内置页面里登录百度网盘一次，登录态保存在插件自己的分区；之后播放你的网盘文件会自动带上"); } catch (e) { /* ignore */ } });
+    }).catch(() => { try { baiduRow.setDesc("点「打开登录页」登录；未登录只能试看 90 秒"); } catch (e) { /* ignore */ } });
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放；两个折叠组合并成一个） ----------
     sub("play", "PDF 与阅读器", "", { fold: true });
@@ -1338,42 +1203,36 @@ display() {
         vnsNotice("使用习惯已清空");
       }));
 
-    // ---------- 展开区一律收到各自卡片的最后 ----------
-    // 折叠行 / 折叠块夹在普通行中间时，点开的内容会把下面的行顶走，也看不出「点开的东西出现在哪」。
-    // 整页画完后再按原顺序把三类折叠相关元素挪到卡片末尾：
-    //   ① 行内带折叠开关的行（收件箱目录 / B站登录情况 / 抖音登录情况）
-    //   ② 紧跟其后的 .vns-env-fold 展开区
-    //   ③ <details class="vns-set-fold"> 折叠块（低频项）
-    // 只是移动 DOM，不动构建顺序：行的控件与 dataset.sec 都不变，测试桩没有这些 API 时自然跳过。
-    const liftFoldsToBottom = () => {
+    // ---------- 所有折叠项（<details>）统一收到各自卡片的最后 ----------
+    // 折叠项夹在普通行中间时，点开的内容会把下面的行顶走，也看不出「点开的东西出现在哪」。
+    // 整页画完后再按原顺序把每个卡片里的 .vns-set-fold 挪到卡片末尾（只挪 DOM，不动构建顺序）。
+    const moveFoldsToBottom = () => {
       const hasCls = (el, c) => !!(el && el.classList && typeof el.classList.contains === "function" && el.classList.contains(c));
-      const queryAll = (el, sel) => {
-        try { return el && typeof el.querySelectorAll === "function" ? Array.from(el.querySelectorAll(sel)) : []; } catch (e) { return []; }
-      };
       for (const [sid] of SECTIONS) {
         const secEl = sections[sid];
-        if (!secEl) continue;
-        for (const card of queryAll(secEl, ".vns-set-group")) {
+        if (!secEl || typeof secEl.querySelectorAll !== "function") continue;
+        let cards = [];
+        try { cards = Array.from(secEl.querySelectorAll(".vns-set-group")); } catch (e) { cards = []; }
+        for (const card of cards) {
           const kids = Array.from((card && card.children) || []);
-          if (kids.length < 2) continue;
-          const picked = [];
-          for (const el of kids) {
-            const isFoldBlock = hasCls(el, "vns-set-fold");
-            const isFoldPanel = hasCls(el, "vns-env-fold");
-            const isFoldRow = !isFoldBlock && !isFoldPanel && queryAll(el, ".vns-env-fold-btn").length > 0;
-            if (isFoldBlock || isFoldPanel || isFoldRow) picked.push(el);
-          }
-          if (!picked.length) continue;
+          const folds = kids.filter((el) => hasCls(el, "vns-set-fold"));
+          if (!folds.length) continue;
           // 已经整块在末尾（顺序也对）就别动 DOM，省掉一次无意义的重排
-          const start = kids.length - picked.length;
-          if (picked.every((el, i) => kids[start + i] === el)) continue;
-          for (const el of picked) {
-            try { card.appendChild(el); } catch (e) { /* 移动失败就保持原位 */ }
+          const start = kids.length - folds.length;
+          if (!folds.every((el, i) => kids[start + i] === el)) {
+            for (const el of folds) {
+              try { card.appendChild(el); } catch (e) { /* 移动失败就保持原位 */ }
+            }
           }
+          // 卡片本身也要是分区的最后一个子元素（支持与反馈里反馈卡/习惯行是分区直属，会落在卡片之后）
+          try {
+            const secKids = Array.from(secEl.children || []);
+            if (secKids[secKids.length - 1] !== card) secEl.appendChild(card);
+          } catch (e) { /* ignore */ }
         }
       }
     };
-    liftFoldsToBottom();
+    moveFoldsToBottom();
 
     // 页面内重画：把滚动位置写回去（外部跳转 / 首次打开走上面的 scrollToSection）
     this._rendered = true;
@@ -1577,10 +1436,10 @@ class DouyinFavSyncModal extends Modal {
     const p = this.plugin;
     p._favSyncing = true;
     this.busy = true;
-    const limit = Math.max(1, Math.min(200, parseInt(this.opts.limit || p.settings.favLimit, 10) || 20));
-    const mode = this.opts.mode || (p.settings.favMode === "heavy" ? "heavy" : "light");
-    const dmin = Math.max(1, Number(p.settings.favPageDelayMin) || 6);
-    const dmax = Math.max(dmin, Number(p.settings.favPageDelayMax) || 12);
+    const limit = 20;   // 每次同步条数固定 20（设置页不再提供）
+    const mode = "light";   // 同步模式固定轻量（设置页不再提供重量模式）
+    const dmin = 6;   // 翻页间隔固定 6-12 秒（设置页不再提供）
+    const dmax = 12;
 
     this.setStatus("等待抖音页面就绪（首次可能需要在下方窗口登录）…");
     const ready = await p.waitFavSigner(this.wv, 60000);

@@ -139,7 +139,7 @@ const settings = {
   magpieEnabled: true, magpieBaseUrl: "http://127.0.0.1:3425/v1", magpieModel: "auto/deepseek-v4.1-flash",
   llmBaseUrl: "https://api.deepseek.com/v1", llmApiKey: "", llmModel: "deepseek-chat",
   asrEnabled: true, asrModel: "large-v3", asrDevice: "auto", asrProofread: true, asrGlossary: "", asrProofreadModel: "",
-  pythonPath: "python", ytDlpPath: "yt-dlp", modelDir: "", deepNotes: true, noteModel: "", favMode: "light",
+  pythonPath: "python", ytDlpPath: "yt-dlp", modelDir: "", deepNotes: true, noteModel: "",
   playerSplit: "split", inboxFolder: "Clippings", canvasFolder: "Canvas", ocrFolder: "Clippings/OCR", bookFolder: "Books",
   habits: { counters: {}, events: [] }, favFolder: "", timestampMode: "link", autoSummarize: true,
 };
@@ -247,65 +247,60 @@ it("不认识的分区 id 回落到「笔记」", () => {
 it("setSection('play') 会把平台条目展开（「去登录 B站」跳过来的路径）", () => {
   const tab = freshTab();
   tab.setSection("play");
-  const bili = byName("平台登录情况");
-  assert.ok(bili, "要有平台登录情况这一行");
-  const fold = findEl(tab.containerEl, (e) => e._cls.has("vns-platform-fold"));
-  assert.ok(fold, "平台条目下要有展开区");
-  assert.strictEqual(fold.style.display, "", "跳过来时展开区应该是打开的");
+  const fold = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-platform-fold"));
+  assert.ok(fold, "平台条目下要有 details 折叠区");
+  assert.strictEqual(fold.open, true, "跳过来时折叠区应该是打开的");
   assert.ok(tab._platformOpen && tab._platformOpen.platform === true, "展开状态要被记住");
 });
 
 /* ---------------- 2. 折叠状态跨重画保留 ---------------- */
-it("平台展开区：点箭头打开 → 改任何设置触发重画 → 仍然是打开的", () => {
+it("平台折叠区：details 默认收起 → 展开后改任何设置触发重画 → 仍然是打开的", () => {
   const tab = freshTab();
   tab.display();
-  const bili = byName("平台登录情况");
-  const btn = bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn"));
-  assert.ok(btn, "B站行右侧要有展开箭头");
-  assert.strictEqual(bili.controlEl.children.some((c) => c._cls.has("vns-platform-fold-btn")), true);
+  const foldBefore = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-platform-fold"));
+  assert.ok(foldBefore, "要有平台 details 折叠区");
+  assert.strictEqual(foldBefore.open, false, "默认收起");
+  assert.strictEqual(foldBefore.children.some((c) => c.tagName === "summary"), true, "要有可点的 summary 标题");
 
-  const foldBefore = findEl(tab.containerEl, (e) => e._cls.has("vns-platform-fold"));
-  assert.strictEqual(foldBefore.style.display, "none", "默认收起");
+  foldBefore.open = true;   // 用户点开（details 切换 open 后浏览器会派发 toggle）
+  if (foldBefore.listeners && foldBefore.listeners.toggle) foldBefore.listeners.toggle();
 
-  btn.onclick();
-  assert.strictEqual(foldBefore.style.display, "", "点一下打开");
-
-  // 模拟改一个开关：大多数 onChange 会调 this.display()
-  tab.display();
-  const foldAfter = findEl(tab.containerEl, (e) => e._cls.has("vns-platform-fold"));
-  assert.ok(foldAfter, "重画后展开区还在");
-  assert.strictEqual(foldAfter.style.display, "", "重画后仍然是打开的（用户刚展开的区不该收回去）");
-  assert.strictEqual(bili.controlEl.children.length >= 1, true);
+  tab.display();   // 模拟改一个开关后重画
+  const foldAfter = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-platform-fold"));
+  assert.ok(foldAfter, "重画后折叠区还在");
+  assert.strictEqual(foldAfter.open, true, "重画后仍然是打开的（用户刚展开的区不该收回去）");
 });
 
 it("hide()（离开设置页）后展开状态清零", () => {
   const tab = freshTab();
   tab.display();
-  const bili = byName("平台登录情况");
-  bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn")).onclick();
-  assert.strictEqual(tab._platformOpen.platform, true);
+  assert.strictEqual(tab._platformOpen.platform, false);
+  tab._platformOpen.platform = true;
   tab.hide();
   assert.strictEqual(tab._platformOpen, null);
   assert.strictEqual(tab._rendered, false);
 });
 
-it("展开箭头有 role=button / tabIndex / aria-expanded，键盘 Enter 与空格都能触发", () => {
+it("平台折叠区 summary 是可点的 details 标题（标题文字 = 平台登录情况）", () => {
   const tab = freshTab();
   tab.display();
-  const bili = byName("平台登录情况");
-  const btn = bili.controlEl.children.find((c) => c._cls.has("vns-platform-fold-btn"));
-  assert.strictEqual(btn.attrs.role, "button");
-  assert.strictEqual(btn.tabIndex, 0);
-  assert.strictEqual(btn.attrs["aria-expanded"], "false");
-  let prevented = 0;
-  btn.onkeydown({ key: "Enter", preventDefault() { prevented += 1; } });
-  assert.strictEqual(prevented, 1, "Enter 要 preventDefault");
-  assert.strictEqual(btn.attrs["aria-expanded"], "true");
-  assert.ok(/收起/.test(btn.attrs["aria-label"]));
-  btn.onkeydown({ key: " ", preventDefault() { prevented += 1; } });
-  assert.strictEqual(btn.attrs["aria-expanded"], "false", "空格再按一次收起");
-  btn.onkeydown({ key: "a", preventDefault() { prevented += 1; } });
-  assert.strictEqual(prevented, 2, "其它键不响应");
+  const fold = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-platform-fold"));
+  const sum = fold && fold.children.find((c) => c.tagName === "summary");
+  assert.ok(sum, "要有 summary");
+  let found = false;
+  const w = (n) => { if ((n.text || "") === "平台登录情况") found = true; for (const c of (n.children || [])) w(c); };
+  w(sum);
+  assert.ok(found, "summary 里要有「平台登录情况」文字");
+});
+
+it("收件箱目录也是 details 折叠（vns-dir-fold），点标题整行就能展开", () => {
+  const tab = freshTab();
+  tab.display();
+  const fold = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-dir-fold"));
+  assert.ok(fold, "要有收件箱目录 details 折叠区");
+  assert.strictEqual(fold.open, false, "默认收起");
+  const sum = fold.children.find((c) => c.tagName === "summary");
+  assert.ok(sum, "要有 summary 标题");
 });
 
 /* ---------------- 3. 改一个文本设置 ---------------- */

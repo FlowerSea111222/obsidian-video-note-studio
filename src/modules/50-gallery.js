@@ -15,7 +15,7 @@ class DouyinFavGalleryModal extends Modal {
     this.query = "";
     this.filter = "all";
     this.sort = "default";
-    this.mode = plugin.settings.favMode === "heavy" ? "heavy" : "light";
+    this.mode = "light";   // 同步模式固定轻量（设置页不再提供重量模式）
     this.wv = null;
     this.fwv = null;
     this.fwvOk = false;
@@ -168,22 +168,18 @@ class DouyinFavGalleryModal extends Modal {
         this.renderGrid();
       }, 120);
     };
-    // 筛选/排序/模式合并为一个下拉，减少视觉噪音
+    // 筛选/排序合并为一个下拉，减少视觉噪音
     this.filterSel = bar.createEl("select", { cls: "dropdown vns-fav-filter" });
     for (const [v, label] of [
       ["all", "全部"], ["new", "未生成"], ["done", "已生成"], ["video", "视频"], ["image", "图文"],
       ["sort:digg", "按点赞排序"], ["sort:dur", "按时长排序"],
-      ["mode:heavy", "重量模式"], ["mode:light", "轻量模式"],
     ]) {
       this.filterSel.createEl("option", { value: v, text: label });
     }
     this.filterSel.onchange = () => {
       const v = String(this.filterSel.value || "all");
       if (v.startsWith("sort:")) { this.sort = v.slice(5); this.renderGrid(); }
-      else if (v.startsWith("mode:")) {
-        this.mode = v.slice(5);
-        this.renderGrid();
-      } else { this.filter = v; this.renderGrid(); }
+      else { this.filter = v; this.renderGrid(); }
     };
 
     const refreshBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新列表" } });
@@ -982,9 +978,7 @@ class DouyinFavGalleryModal extends Modal {
     if (!list.length) return;
     const head = this.failEl.createDiv({ cls: "vns-fav-fail-head" });
     head.createEl("span", { cls: "vns-fav-fail-title", text: `${list.length} 条没生成成功` });
-    const retryLight = head.createEl("button", { text: "全部换轻量重试", cls: "mod-cta" });
-    retryLight.onclick = () => this.retryFailed("light");
-    const retryAll = head.createEl("button", { text: "重试失败项" });
+    const retryAll = head.createEl("button", { text: "重试失败项", cls: "mod-cta" });
     retryAll.onclick = () => this.retryFailed();
     const globalBtn = head.createEl("button", { text: "失败清单（全局）" });
     globalBtn.onclick = () => this.plugin.openFailures && this.plugin.openFailures();
@@ -998,15 +992,8 @@ class DouyinFavGalleryModal extends Modal {
   }
 
   /** 重试失败项：把失败 id 放回选中集，再跑一遍批量 */
-  async retryFailed(forceMode) {
+  async retryFailed() {
     if (this.busy || !this.failed || !this.failed.length) return;
-    // 降级重试：多数失败卡在「下载视频 / 转录」，换轻量模式（只取文案+封面）往往就过了
-    if (forceMode === "light" && this.mode !== "light") {
-      this.mode = "light";
-      try { this.plugin.settings.favMode = "light"; this.plugin.saveSettings(); } catch (e) { /* ignore */ }
-      if (this.filterSel) this.filterSel.value = "mode:light";
-      vnsNotice("已切到轻量模式：只取文案和封面，几秒就有结果", 5000);
-    }
     const ids = new Set(this.failed.map((f) => f.id).filter(Boolean));
     this.failed = null;
     if (!ids.size) { this.renderFailed(); return; }

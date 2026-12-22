@@ -974,10 +974,10 @@ ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /promptDeepAr
     const play = dl.detectLink(playUrl);
     ok("[契约·结构] N8 play/video 地址识别为网盘且保留 #/video?path=…",
       play.kind === "netdisk" && play.url === playUrl, JSON.stringify(play));
-    ok("[契约·结构] N9 设置里有网盘开关和一句用法说明（合并到同一行小字）",
+    ok("[契约·结构] N9 网盘固定走插件播放器直连（设置页不再有开关），百度网盘登录行提示未登录试看 90 秒",
       /netdiskNative: true/.test(srcAll)
-      && /toggle\("play", "网盘视频用插件播放器直连", "netdiskNative",\n\s+"自己的分享可完整播放/.test(srcAll)
-      && /settings\.netdiskNative !== false/.test(srcAll)
+      && !/toggle\("play", "网盘视频用插件播放器直连"/.test(srcAll)
+      && /未登录只能试看 90 秒/.test(srcAll)
       && /isBaiduPlayUrl\(link\.url\)\) \{ this\.tryNetdiskNative\(link, startAt, "play"\)/.test(srcAll)
       && /isBaiduShareUrl\(link\.url\)\) \{ this\.tryNetdiskNative\(link, startAt, "share"\)/.test(srcAll)
       && !/sub\("play", "网盘链接"/.test(srcAll));
@@ -1228,11 +1228,11 @@ src.includes("async sanitizeProtocolUrl(raw)")
       // noteMode 默认值已由 behavior.cjs 覆盖，这里只守「设置页不再给下拉」
       !/selectSetting\("note", "生成方式", "noteMode"/.test(srcAll)
       && /if \(mode === "visual" && isVideo\)/.test(srcAll));
-    ok("[契约·结构] N16c 抖音收藏单条生成可兜底到画面笔记（批量不动）",
-      /favSmartRoute: false/.test(srcAll)
-      && /opts\.smart === true && this\.settings\.favSmartRoute === true/.test(srcAll)
+    ok("[契约·结构] N16c 抖音收藏单条生成固定兜底到画面笔记（批量不动）",
+      /favSmartRoute: true/.test(srcAll)
+      && /!transcript\.length && opts\.smart === true/.test(srcAll)
       && /smart: true,   \/\/ 单条生成/.test(srcAll)
-      && /"转录不到人声时读画面文字"/.test(srcAll));
+      && !/"转录不到人声时读画面文字"/.test(srcAll));
 
     /* 收尾优化：OCR 单进程（实测并行更慢）/ 空白帧跳过 / 进度独立存 / 缓存键 / 本地 OCR 复用 */
     ok("[契约·结构] N17a 本地 OCR 固定一次调用（实测拆多进程反而慢 58%）",
@@ -1788,6 +1788,24 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /async saveSubtitleVtt\(link, raw\) \{[\s\S]{0,120}?subtitleEnabled === false/.test(src)
       && /async saveNoteTranscript\(file, link, rows\) \{[\s\S]{0,120}?subtitleEnabled === false/.test(src)
       && /async retryActiveVideoSubtitle\(player\) \{[\s\S]{0,140}?subtitleEnabled === false/.test(src));
+  }
+  /* ---------------- R54 我的收藏：YouTube / TikTok 入口（1.11.6） ---------------- */
+  {
+    const favSrc = readFileSync("src/modules/70-player-favs.js", "utf8");
+    ok("[契约·结构] R54 我的收藏弹窗有抖音 / B站 / YouTube / TikTok 四个平台入口",
+      /mkTab\("douyin", "抖音收藏"/.test(favSrc)
+      && /mkTab\("bili", "B站收藏"/.test(favSrc)
+      && /mkTab\("youtube", "YouTube"/.test(favSrc)
+      && /mkTab\("tiktok", "TikTok"/.test(favSrc)
+      && /class WebFavModal extends Modal/.test(favSrc)
+      && /class YouTubeFavModal extends Modal/.test(favSrc)
+      && /openYouTubeFav\(opts\) \{/.test(src)
+      && /openWebFav\(platform\) \{/.test(src)
+      && /webFavLinksFromText\(text, this\.platform\)/.test(favSrc)
+      && /webFavLinksFromText/.test(srcAll)
+      && /fetchYouTubePlaylist\(listId, opts\) \{/.test(src)
+      && /赞过的视频/.test(favSrc)
+      && /youtubePlaylistFromText/.test(srcAll));
   }
   /* ---------------- 断言分类守卫 ---------------- */
   {

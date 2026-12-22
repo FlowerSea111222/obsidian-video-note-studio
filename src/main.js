@@ -3283,6 +3283,20 @@ class VideoNoteStudio extends Plugin {
       this.settings.biliNativeMigrated = true;
       this.saveSettings().catch(() => {});
     }
+    // 1.11.9：自动同步（启动时 + 定时）默认关闭；历史配置里开着的也一次性关掉，需要用户手动重新开启
+    if (this.settings.favAutoSyncMigrated !== true) {
+      this.settings.favAutoSync = false;
+      this.settings.favEveryMin = 0;
+      this.settings.favAutoSyncMigrated = true;
+      this.saveSettings().catch(() => {});
+    }
+    // 1.11.12：登录方式还原为内嵌浏览器，清掉 1.11.10/1.11.11 残留的浏览器 Cookie 来源设置
+    if ("cookieSources" in this.settings || "ytCookieBrowser" in this.settings || "ytCookieFile" in this.settings) {
+      delete this.settings.cookieSources;
+      delete this.settings.ytCookieBrowser;
+      delete this.settings.ytCookieFile;
+      this.saveSettings().catch(() => {});
+    }
     // 1.2.3：这五个开关从设置页撤下、行为固定为「开」（老配置里存过 false 的一并纠正）
     for (const k of ["autoSummarize", "deepNotes", "autoTags", "asrProofread"]) this.settings[k] = true;
     this.settings.noteMode = "auto";
@@ -3292,6 +3306,8 @@ class VideoNoteStudio extends Plugin {
     this.settings.pdfEmbedded = true;
     this.settings.pdfColor = "auto";
     this.settings.readerMode = "body";
+    // 1.11.12：网盘视频固定走插件播放器直连（设置页不再提供开关），老配置里存过的 false 一并纠正
+    this.settings.netdiskNative = true;
     this._coverIndex = null;
     this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();
@@ -3372,32 +3388,6 @@ class VideoNoteStudio extends Plugin {
     if (article) await this.openArticleReader(url, { silent: true });
     else await this.playVideoUrl(url, { silent: true });
   }
-
-  /** 设置页「测试直链」：把 B站 解析链路每步结果都报出来 */
-  async diagnoseBiliStream() {
-    const lines = [];
-    lines.push(`Referer 注入: ${this._biliRefererOk ? "✅ 已安装" : "❌ 未安装"}`);
-    lines.push(`B站 登录: ${this.hasBiliLogin() ? "✅ 已登录" : "未登录（游客最高 480P 左右）"}`);
-    const testLink = { kind: "bilibili", id: "BV1nZpd6nEsF", page: 1, url: "https://www.bilibili.com/video/BV1nZpd6nEsF" };
-    try {
-      const view = await this.requestJson(`https://api.bilibili.com/x/web-interface/view?${biliIdQuery(testLink.id)}`, this.biliHeaders());
-      lines.push(`view API: code=${view.code} cid=${view.data ? view.data.cid : "?"}`);
-      if (view.code !== 0) { lines.push(`  msg=${view.message || ""}`); return lines.join("\n"); }
-      const s = await this.resolveBiliStream(testLink);
-      lines.push(`playurl: mode=${s.mode} current=${s.current}`);
-      lines.push(`可选画质: ${s.qualities.map((q) => `${q.label}${q.available === false ? "(不可用)" : ""}`).join(" / ")}`);
-      if (s.mode === "dash") {
-        const pick = this.pickDashStream(s, s.current);
-        lines.push(`选中流: qn=${pick.qn} ${pick.width}x${pick.height}`);
-        lines.push(`video host=${pick.videoUrl ? new URL(pick.videoUrl).host : "无"}`);
-        lines.push(`audio host=${pick.audioUrl ? new URL(pick.audioUrl).host : "无"}`);
-      }
-    } catch (e) {
-      lines.push(`❌ 失败: ${e.message}`);
-    }
-    return lines.join("\n");
-  }
-
 
   /** 探测 faster-whisper / opencc 是否已安装（结果缓存 60s，避免每次重渲染都起 Python） */
   async checkAsrDeps() {
@@ -5962,7 +5952,10 @@ class VideoNoteStudio extends Plugin {
 
   /** 封面 CDN 防盗链：B站图带抖音 Referer 会 403，抖音图则用抖音来源 */
   coverRefererFor(url) {
-    return /hdslb\.com|bilibili\.com/i.test(String(url || "")) ? "https://www.bilibili.com/" : "https://www.douyin.com/";
+    const u = String(url || "");
+    if (/hdslb\.com|bilibili\.com/i.test(u)) return "https://www.bilibili.com/";
+    if (/ytimg\.com|youtube\.com|googleusercontent\.com|ggpht\.com/i.test(u)) return "https://www.youtube.com/";
+    return "https://www.douyin.com/";
   }
 
   /**
@@ -6375,6 +6368,25 @@ class VideoNoteStudio extends Plugin {
     return modal;
   }
 
+  /** 打开 YouTube / TikTok 链接选片窗口（没有收藏夹接口：粘贴链接 → 解析 → 播放 / 生成笔记） */
+  openWebFav(platform) {
+    const p = platform === "tiktok" ? "tiktok" : "youtube";
+    if (this._webFavModal) { try { this._webFavModal.close(); } catch (e) { /* ignore */ } }
+    const modal = new WebFavModal(this.app, this, p);
+    this._webFavModal = modal;
+    modal.open();
+    return modal;
+  }
+
+  /** 打开 YouTube 收藏窗口（赞过的视频 / 播放列表 → 卡片墙选片） */
+  openYouTubeFav(opts) {
+    if (this._ytFavModal) { try { this._ytFavModal.close(); } catch (e) { /* ignore */ } }
+    const modal = new YouTubeFavModal(this.app, this, opts || {});
+    this._ytFavModal = modal;
+    modal.open();
+    return modal;
+  }
+
   /** 侧栏唯一入口：工作台（贴链接 / 我的收藏 / 知识库 / 批量队列 / 概念词条） */
   openWorkbench() {
     if (this._workbenchModal) { try { this._workbenchModal.close(); } catch (e) { /* ignore */ } }
@@ -6673,6 +6685,7 @@ class VideoNoteStudio extends Plugin {
 
   /** 常驻定时同步：设置分钟数 > 0 时，按间隔自动跑（每分钟检查一次） */
   maybeTimerSync() {
+    if (!this.settings.favAutoSync) return;   // 总开关关闭时，定时同步也不能跑
     const min = Number(this.settings.favEveryMin) || 0;
     if (min <= 0 || this._favSyncing) return;
     const last = Number(this.settings.favLastSync) || 0;
@@ -7359,7 +7372,7 @@ class VideoNoteStudio extends Plugin {
       item.type === "video" &&
       durOk &&
       this.settings.asrEnabled &&
-      (mode === "heavy" ? opts.transcribe !== false : this.settings.favLightTranscribe !== false);
+      (mode === "heavy" ? opts.transcribe !== false : true);
     if (wantAsr && mode !== "heavy") vnsNotice("正在本地转录音频，用于生成带时间戳的要点…");
     if (wantAsr) {
       // 不落盘：把直链交给 asr_bridge，由它自己下载到临时目录再转录
@@ -7404,9 +7417,9 @@ class VideoNoteStudio extends Plugin {
       try { transcript = correctTranscriptTerms(transcript, this.settings.asrGlossary); } catch (e) { console.debug("[vns] 术语纠错失败", e && e.message); }
     }
 
-    // 单条生成 + 打开了「智能兜底」：转录没拿到东西就改读画面文字（本地 OCR）。
+    // 单条生成：转录没拿到东西就改读画面文字（本地 OCR）。
     // 批量默认不走这条（每条多探一次音轨、多抽几十帧，会明显变慢）
-    if (!transcript.length && opts.smart === true && this.settings.favSmartRoute === true
+    if (!transcript.length && opts.smart === true
       && this.settings.localOcr !== false && await this.localOcrReady().catch(() => false)) {
       try {
         const favLink = { kind: "douyin", id: item.id, url, duration: item.dur || 0, mediaUrl: item.play || "" };
@@ -9603,6 +9616,63 @@ class VideoNoteStudio extends Plugin {
       const out = await runProcess(this.ytDlpCmd(), args, tmp, 90 * 1000);
       const line = String(out).trim().split(/\r?\n/).filter(Boolean).pop() || "{}";
       return JSON.parse(line);
+    } finally {
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+  }
+
+  /** YouTube 播放列表 / 赞过的视频（list=LL）→ 条目列表；yt-dlp --flat-playlist 读取，带插件自己的 YouTube Cookie */
+  async fetchYouTubePlaylist(listId, opts) {
+    opts = opts || {};
+    const raw = String(listId || "").trim();
+    if (!raw) throw new Error("没有播放列表 ID");
+    const id = raw === "liked" ? "LL" : raw;
+    if (id === "LL") {
+      const ok = await this.isWebPlatformLoggedIn("youtube").catch(() => false);
+      if (!ok) throw new Error("赞过的视频需要先登录 YouTube：点「登录 YouTube」完成登录后再读取");
+    }
+    const url = /^https?:\/\//i.test(id) ? id : `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`;
+    const ytDlp = this.ytDlpCmd();
+    if (!cp || !ytDlp) throw new Error("没有可用的 yt-dlp（设置 → 转录与环境 里安装）");
+    const cookie = await this.webPlatformCookieHeader("youtube").catch(() => "");
+    const fs = nodeFs, os = nodeOs, pathApi = nodePath;
+    const tmp = fs.mkdtempSync(pathApi.join(os.tmpdir(), "vns-ytpl-"));
+    try {
+      const args = ["--flat-playlist", "--dump-single-json", "--skip-download", "--no-warnings", "--ignore-errors",
+        ...(cookie ? ["--add-header", `Cookie: ${cookie}`] : []), "--", url];
+      let out = "";
+      try { out = await runProcess(ytDlp, args, tmp, 180 * 1000); }
+      catch (e) {
+        const msg = String((e && e.message) || e);
+        if (id === "LL" && /Sign in|login|log in|cookies|not a bot|does not exist|private/i.test(msg)) {
+          throw new Error("读取赞过的视频失败：请确认已登录 YouTube（登录态可能已过期，重新登录后再试）");
+        }
+        throw new Error(`读取 YouTube 播放列表失败：${msg.slice(0, 180)}`);
+      }
+      const line = String(out).trim().split(/\r?\n/).filter(Boolean).pop() || "{}";
+      const j = JSON.parse(line);
+      const cap = Math.max(50, Math.min(2000, Number(opts.limit) || 500));
+      const entries = (Array.isArray(j.entries) ? j.entries : []).filter((e) => e && e.id);
+      const items = entries.slice(0, cap).map((e) => {
+        const vid = String(e.id);
+        const thumbs = Array.isArray(e.thumbnails) ? e.thumbnails : [];
+        const best = thumbs.length ? thumbs[thumbs.length - 1] : null;
+        return {
+          id: vid,
+          url: `https://www.youtube.com/watch?v=${vid}`,
+          title: String(e.title || vid),
+          author: String(e.uploader || e.channel || j.uploader || j.channel || ""),
+          dur: Number(e.duration) || 0,
+          views: Number(e.view_count) || 0,
+          cover: (best && best.url) || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+        };
+      });
+      return {
+        id: String(j.id || id),
+        title: String(j.title || (id === "LL" ? "赞过的视频" : "YouTube 播放列表")),
+        items,
+        total: entries.length,
+      };
     } finally {
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }
@@ -12161,11 +12231,11 @@ module.exports.__internals = {
   canvasTextHeight, buildCanvasLayout, parseExtraFrontmatter,
   AUTO_MARK_START, AUTO_MARK_END, CANVAS_PLUGIN_PREFIX,
   // 链接归一化（分集 p 参数）也给测试用
-  canonicalUrl, detectLink,
+  canonicalUrl, detectLink, webFavLinksFromText, youtubePlaylistFromText,
   // 网络超时 / 静默错误记录器（1.9.16）
   requestUrlTimeout, swallow,
   // 界面类：行为测试用桩对象直接调原型方法（收藏选片 / 弹窗）
-  DouyinFavGalleryModal, DouyinFavSyncModal, DouyinCaptureModal, VnsTaskCenterModal, VoiceModelSetupModal, BiliLoginModal, TimeModal,
+  DouyinFavGalleryModal, DouyinFavSyncModal, DouyinCaptureModal, VnsTaskCenterModal, VoiceModelSetupModal, BiliLoginModal, TimeModal, WebFavModal, FavHubModal, YouTubeFavModal,
   // 工作台（1.9.22）：唯一侧栏入口
   VnsWorkbenchModal,
   // 分集 / 课程归档纯函数（src/modules/13-*.js）

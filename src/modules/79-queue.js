@@ -35,11 +35,6 @@ class VnsQueueModal extends Modal {
     this.bannerEl = c.createDiv({ cls: "vns-q-banner" });
 
     const bar = c.createDiv({ cls: "vns-q-bar" });
-    this.modeSel = bar.createEl("select", { cls: "dropdown", attr: { "aria-label": "抖音条目的生成模式" } });
-    this.modeSel.createEl("option", { text: "轻量（文案 + 本地转录）", attr: { value: "light" } });
-    this.modeSel.createEl("option", { text: "重量（下载 + 转录）", attr: { value: "heavy" } });
-    this.modeSel.value = "light";
-    this.modeSel.onchange = () => { /* 启动时读取 */ };
     const selAll = bar.createEl("button", { cls: "vns-btn", text: "全选未生成", attr: { type: "button" } });
     selAll.onclick = () => { for (const it of this.items) if (!it.done) this.selected.add(it.key); this.renderList(); };
     const clearBtn = bar.createEl("button", { cls: "vns-btn", text: "清空", attr: { type: "button" } });
@@ -242,7 +237,7 @@ class VnsQueueModal extends Modal {
     if (snap.running) { this.setStatus("队列还在运行中"); return; }
     const picked = this.items.filter((it) => this.selected.has(it.key) && !it.done);
     if (!picked.length) { this.setStatus("没有可开始的条目：勾选「未生成」的视频，或先点「全选未生成」"); return; }
-    const mode = this.modeSel ? (this.modeSel.value === "heavy" ? "heavy" : "light") : "light";
+    const mode = "light";   // 同步模式固定轻量（设置页不再提供重量模式）
     const list = picked.map((it) => ({ key: it.key, platform: it.platform, id: it.id, title: it.title, folder: it.folder, item: it.item }));
     this.setStatus(`开始队列：${list.length} 条（间隔 ${this.plugin.settings.queueDelaySec || 2} 秒）`);
     this.plugin.queueStart(list, mode, {}).catch((e) => this.setStatus("队列失败：" + ((e && e.message) || e)));

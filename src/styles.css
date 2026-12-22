@@ -1058,6 +1058,7 @@ body {
 .vns-fav-switch:hover { background-color: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; }
 .vns-fav-switch svg { width: 14px; height: 14px; }
 .vns-fav-tools { display: flex; align-items: center; gap: var(--vns-space-2); flex-wrap: wrap; }
+.vns-ytfav-input { width: 220px; max-width: 46vw; }
 
 .vns-fav-bar {
   display: flex; align-items: center; gap: var(--vns-space-2);
@@ -2184,9 +2185,9 @@ select.vns-model-select option { text-align: center; }
 /* ==================== 20. 我的收藏：统一入口平台切换 ==================== */
 .vns-fav-hub { padding: 4px 8px 16px; }
 .vns-fav-hub-desc { color: var(--text-muted); font-size: var(--vns-fs-smaller); margin-bottom: 14px; }
-.vns-fav-hub-tabs { display: flex; gap: 10px; }
+.vns-fav-hub-tabs { display: flex; flex-wrap: wrap; gap: 10px; }
 .vns-fav-hub-tab {
-  flex: 1; height: 56px;
+  flex: 1 1 calc(50% - 10px); min-width: 180px; height: 56px;
   border: 1px solid var(--vns-border);
   border-radius: var(--vns-radius-m);
   background: var(--background-secondary);
@@ -2202,6 +2203,30 @@ select.vns-model-select option { text-align: center; }
 }
 .vns-fav-hub-tab:active { transform: translateY(0); }
 .vns-fav-hub-tip { margin-top: 10px; font-size: var(--vns-fs-smaller); color: var(--text-muted); text-align: center; }
+
+/* ---------------- YouTube / TikTok 链接选片弹窗（1.11.6） ---------------- */
+.vns-webfav-modal { max-width: 760px; }
+.vns-webfav-desc { color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.6; margin: 0 0 10px; }
+.vns-webfav-login { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.vns-webfav-login-state { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.vns-webfav-login-state.is-on { color: var(--text-success, var(--text-normal)); }
+.vns-webfav-input {
+  width: 100%; min-height: 88px; resize: vertical; margin-bottom: 8px;
+  font-size: var(--font-ui-small); line-height: 1.5;
+}
+.vns-webfav-bar { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.vns-webfav-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; margin-bottom: 10px; }
+.vns-webfav-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); background: var(--background-secondary);
+}
+.vns-webfav-row.is-bad { opacity: 0.6; }
+.vns-webfav-main { flex: 1; min-width: 0; }
+.vns-webfav-title { font-weight: 600; font-size: var(--font-ui-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vns-webfav-sub { color: var(--text-muted); font-size: var(--font-ui-smaller); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vns-webfav-state { flex: none; font-size: var(--font-ui-smaller); color: var(--text-muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vns-webfav-status { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-bottom: 8px; }
+.vns-webfav-foot { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 
 /* ==================== 21. 收藏界面：头部/功能条整合 ==================== */
 /* 图标按钮：外观交给原生 .clickable-icon（透明底 + 悬停高亮），这里只定尺寸。
@@ -2842,59 +2867,30 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
   outline: 2px solid var(--text-accent);
   outline-offset: 2px;
 }
-/* 展开时只转箭头：整块旋转会把「更多目录」几个字倒过来 */
-.vns-env-row.is-open .vns-env-fold-btn svg,
-.vns-settings .setting-item.is-open .vns-env-fold-btn svg { transform: rotate(180deg); }
-/* 「更多目录」开关与「B站登录情况」的「更多设置」共用 vns-env-fold-btn + vns-platform-fold-btn，
-   不再单独覆盖（曾有的 margin/gap/字号覆盖导致两处观感不一致） */
-/* 两处开关后面都不再挂计数徽标（.vns-inbox-fold-count 规则已删，别再加回来） */
+.vns-env-row.is-open .vns-env-fold-btn svg { transform: rotate(180deg); }
 .vns-env-fold { width: 100%; padding: 4px 0 0 calc(18px + var(--vns-space-2)); }
 .vns-env-fold .setting-item {
   background: transparent; border: 0; border-radius: 0;
   padding: 7px 10px; margin-bottom: 0; align-items: center;
 }
-/* 展开区里的行同样把分隔线画在下边，最后一行不留悬空线 */
 .vns-env-fold > .setting-item { border-bottom: 1px solid var(--background-modifier-border); }
 .vns-env-fold > .setting-item:last-child { border-bottom: 0; }
-/* 设置页「收件箱目录」展开区：与该行同级、紧贴其下（放进行内会被行的 flex 拉到右侧）。
-   行内边距与同卡其它行一致，各目录的输入框才和收件箱那一行对齐 */
-.vns-settings .vns-inbox-fold {
-  padding: 0;
-  border-top: 1px solid var(--background-modifier-border);
-}
-.vns-settings .vns-inbox-fold .setting-item { padding: 7px 14px; }
-/* 收件箱目录标题行与展开区里的目录行统一行高：无说明的行（Canvas / OCR / 拆书 / 剪藏标签）
-   和有说明的行（内容主目录 / 收藏笔记目录 / 缓存目录）原来分别是 45 / 51px，标题行只有 31px */
-.vns-settings .vns-set-group .setting-item.vns-dir-row,
-.vns-settings .vns-inbox-fold .setting-item { min-height: 51px; }
-/* 展开时这条上边线就是「收件箱目录」行的分隔线，行本身不再画（否则是双线） */
-.vns-settings .vns-set-group .setting-item:has(+ .vns-inbox-fold.is-open) { border-bottom: 0; }
-/* 展开区最后一行：后面还有可见行时补一条下边线 */
-.vns-settings .vns-set-group .vns-inbox-fold.is-open:has(~ .setting-item:not(.is-off)) > .setting-item:last-child {
-  border-bottom: 1px solid var(--background-modifier-border);
-}
-/* 目录输入框：给一个最小宽度，路径长一点不会挤成一小条 */
-.vns-settings .vns-set-group .setting-item.vns-dir-row .setting-item-control input[type="text"],
-.vns-settings .vns-inbox-fold .setting-item-control input[type="text"] {
-  min-width: 220px;
-}
-@media (max-width: 720px) {
-  .vns-settings .vns-set-group .setting-item.vns-dir-row .setting-item-control input[type="text"],
-  .vns-settings .vns-inbox-fold .setting-item-control input[type="text"] { min-width: 0; }
-}
 
-/* ---- 平台展开区（B站 / 抖音登录条目点开后的那块）---- */
-/* 字体统一：核心 button 用 font: menu（系统菜单字体 + 590 字重），其余文字都跟
-   --font-interface（400）走，按钮看起来明显更粗更"另类"。归一到界面字体 + medium 字重 */
+/* 收件箱目录 / 平台登录情况：和「其他选项」同一套 <details><summary> 折叠（vns-set-fold）——
+   本块只补它们特有的行内间距与数字输入框宽度，折叠样式本身复用上面的 .vns-set-fold 规则 */
+.vns-settings .vns-dir-fold .setting-item,
+.vns-settings .vns-platform-fold .setting-item { padding: 7px 14px; min-height: 51px; }
+.vns-settings .vns-dir-fold .setting-item-control input[type="text"] { min-width: 220px; }
+@media (max-width: 720px) {
+  .vns-settings .vns-dir-fold .setting-item-control input[type="text"] { min-width: 0; }
+}
+/* 平台折叠区：字体统一 + 数字输入框统一宽度 */
 .vns-settings .vns-platform-fold .setting-item button {
   font-family: var(--font-interface);
   font-weight: var(--font-medium);
   font-size: var(--font-ui-small);
 }
-/* 说明文字避免孤字折行：窄列里「…重新抓/取」「…等半/天」这种单字尾行很难看，
-   text-wrap: pretty 让浏览器回排避免短尾行 */
 .vns-settings .vns-platform-fold .setting-item-description { text-wrap: pretty; }
-/* 数字输入框统一宽度：否则「每次同步条数」的单框和「翻页间隔」的两个并排框宽窄不一 */
 .vns-settings .vns-platform-fold .setting-item-control input[type="text"] { width: 120px; }
 
 /* ===== 1.4.0 上手与效率 ===== */

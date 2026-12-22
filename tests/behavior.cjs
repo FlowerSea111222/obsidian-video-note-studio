@@ -1502,6 +1502,7 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
     && !("asrProofread" in I.DEFAULT_SETTINGS), "1.10.1：5 个强制固定项已移出 DEFAULT_SETTINGS");
   eq(I.DEFAULT_SETTINGS.biliNative, true);
   eq(I.DEFAULT_SETTINGS.favLightTranscribe, true);
+  eq(I.DEFAULT_SETTINGS.favSmartRoute, true, "1.11.12：转录为空时读画面文字固定开启");
   eq(I.DEFAULT_SETTINGS.asrModel, "small");
   eq(I.DEFAULT_SETTINGS.subtitleEnabled, true, "1.10.3：字幕生成默认开启");
 
@@ -3284,6 +3285,49 @@ it("embedFor：B站 iframe 带时间戳，av 用 aid", () => {
   assert.ok(f({ kind: "bilibili", id: "av170001", page: 1 }, 0).includes("aid=170001"));
 });
 
+it("webFavLinksFromText：YouTube / TikTok 链接解析、去重、忽略其它平台与其它行", () => {
+  const f = has("webFavLinksFromText");
+  const ytText = [
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "看看这个 https://youtu.be/dQw4w9WgXcQ?t=5 很好",
+    "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+    "https://www.youtube.com/watch?v=abcdefghijk",
+    "https://www.tiktok.com/@u/video/7300000000000000000",
+    "随便一行文字",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  ].join("\n");
+  const yt = f(ytText, "youtube");
+  eq(yt.map((x) => x.id), ["dQw4w9WgXcQ", "abcdefghijk"]);
+  eq(yt[0].kind, "youtube");
+  const ttText = [
+    "https://www.tiktok.com/@u/video/7300000000000000000",
+    "复制打开抖音 https://vm.tiktok.com/ZMabcdef/",
+    "https://www.tiktok.com/embed/v2/7300000000000000001",
+    "https://m.tiktok.com/v/7300000000000000002.html",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "https://www.tiktok.com/@u/video/7300000000000000000?is_from_webapp=1",
+  ].join("\n");
+  const tt = f(ttText, "tiktok");
+  eq(tt.map((x) => x.kind), ["tiktok", "short", "tiktok", "tiktok"]);
+  eq(tt.map((x) => x.id), ["7300000000000000000", "", "7300000000000000001", "7300000000000000002"]);
+  eq(f("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ", "youtube").map((x) => x.id), ["dQw4w9WgXcQ"]);
+  eq(f("", "youtube"), []);
+  eq(f("https://www.bilibili.com/video/BV1xx411c7mD", "youtube"), []);
+});
+
+it("youtubePlaylistFromText：播放列表链接 / 裸 ID / watch&list / feed/liked", () => {
+  const f = has("youtubePlaylistFromText");
+  assert.strictEqual(f("https://www.youtube.com/playlist?list=PLabc123"), "PLabc123");
+  assert.strictEqual(f("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLabc123&index=2"), "PLabc123");
+  assert.strictEqual(f("PLabc123"), "PLabc123");
+  assert.strictEqual(f("https://www.youtube.com/feed/liked"), "LL");
+  assert.strictEqual(f("https://www.youtube.com/playlist?list=LL"), "LL");
+  assert.strictEqual(f("list=UUBR8-60-B28hp2BmDPdntcQ"), "UUBR8-60-B28hp2BmDPdntcQ");
+  assert.strictEqual(f("https://www.bilibili.com/video/BV1xx411c7mD"), "");
+  assert.strictEqual(f("随便一行文字"), "");
+  assert.strictEqual(f(""), "");
+});
+
 itAsync("rebuildIndex：TikTok/网页等类型也进索引（不再只认 B站/YouTube/抖音）", async () => {
   const inst = makeInstance();
   inst.noteIndex = new Map();
@@ -3302,6 +3346,36 @@ itAsync("rebuildIndex：TikTok/网页等类型也进索引（不再只认 B站/Y
   await inst.rebuildIndex();
   assert.strictEqual(inst.noteIndex.size, 4, JSON.stringify(Array.from(inst.noteIndex.keys())));
   assert.ok(inst.noteIndex.has("https://www.tiktok.com/video/7300000000000000000"));
+});
+
+itAsync("loadSettings：老配置里开着的自动同步会被一次性关掉（默认关闭，需手动开启）", async () => {
+  // 默认值必须是关闭（新安装不会自动同步）
+  assert.strictEqual(internals.DEFAULT_SETTINGS.favAutoSync, false);
+  assert.strictEqual(internals.DEFAULT_SETTINGS.favEveryMin, 0);
+  assert.strictEqual(internals.DEFAULT_SETTINGS.favAutoSyncMigrated, false);
+  const inst = makeInstance();
+  inst.loadData = async () => ({ favAutoSync: true, favEveryMin: 60, favLastSync: 123456789 });
+  inst.saveSettings = async () => {};
+  await inst.loadSettings();
+  assert.strictEqual(inst.settings.favAutoSync, false);
+  assert.strictEqual(inst.settings.favEveryMin, 0);
+  assert.strictEqual(inst.settings.favAutoSyncMigrated, true);
+  // 迁移只做一次：用户之后手动开启的不会被再次关掉
+  const inst2 = makeInstance();
+  inst2.loadData = async () => ({ favAutoSync: true, favEveryMin: 30, favAutoSyncMigrated: true });
+  inst2.saveSettings = async () => {};
+  await inst2.loadSettings();
+  assert.strictEqual(inst2.settings.favAutoSync, true);
+  assert.strictEqual(inst2.settings.favEveryMin, 30);
+  // 定时同步：总开关关闭时直接返回
+  let opened = 0;
+  const inst3 = makeInstance();
+  inst3.settings.favAutoSync = false;
+  inst3.settings.favEveryMin = 1;
+  inst3.settings.favLastSync = 0;
+  inst3.openFavSync = () => { opened += 1; };
+  inst3.maybeTimerSync();
+  assert.strictEqual(opened, 0);
 });
 
 itAsync("sanitizeProtocolUrl：库内相对路径/本地媒体文件放行，其它路径拒绝", async () => {

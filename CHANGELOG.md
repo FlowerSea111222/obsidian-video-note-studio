@@ -3,6 +3,69 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.11.13（2026-12-22）设置页精简：折叠项统一 details + 收到各大类末尾
+
+- **折叠项统一为 <details>**：「收件箱目录」「平台登录情况」改为与「其他选项」相同的原生 details 折叠（点标题文字或箭头都能展开 / 收起）；删掉旧的 div + 箭头开关那套实现。
+- **折叠项归位**：整页画完后把每个大类里的折叠项按原顺序挪到卡片末尾，卡片挪到分区末尾——展开的内容不再把下面的行顶走。
+- **收起冗余设置项**：删掉「平台登录情况」概要小字、B站收藏夹按钮、B站播放「测试直链」；「轻量模式也转录」「转录不到人声时读画面文字」改为固定开启；「同步模式」固定轻量；「每次同步条数」「翻页间隔」固定默认（20 条 / 6–12 秒）；「网盘视频用插件播放器直连」固定开启（未登录试看 90 秒的提示挪到「百度网盘登录」小字）。
+- 测试：契约 **359**，行为 **211**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 23，`lint:ui` 0 违规
+
+### 1.11.12（2026-12-21 晚）还原：登录方式恢复为内嵌浏览器
+
+- 按用户要求，YouTube / TikTok / 抖音 / 百度网盘 的登录恢复为原来的内嵌浏览器方式：
+  - YouTube / TikTok：设置 → 平台登录 → 打开登录页（内置网页登录，Cookie 存在插件自己的分区）。
+  - 抖音：设置 → 抖音 Cookie → 重新抓取（抖音登录窗口）；收藏墙 / 三步向导 / 环境体检 / 命令「抖音：打开登录窗口」恢复原入口。
+  - 百度网盘：设置 → 百度网盘登录 → 打开登录页（内置页面登录）。
+- 移除 1.11.10/1.11.11 的系统浏览器 Cookie 导入（`SystemLoginModal`、`cookieSources` 等）；旧配置里的 `cookieSources` / `ytCookieBrowser` / `ytCookieFile` 残留键自动清理。B站保持扫码登录。
+- 测试：契约 **359**，行为 **211**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
+### 1.11.11（2026-12-21 晚）其他平台登录也改为系统浏览器 Cookie 导入
+
+- **统一系统浏览器登录**：YouTube / TikTok / 抖音 / 百度网盘 的登录都改成「系统浏览器登录 → Cookie 来源（Firefox / Edge / Chrome / Brave / Chromium 或 cookies.txt）」：
+  - YouTube / TikTok：yt-dlp 直接读取该来源（`--cookies-from-browser` / `--cookies`），用于播放列表 / 赞过的视频 / 字幕 / 本地转录。
+  - 抖音 / 百度网盘：在登录弹窗里点「读取并导入 Cookie」，把该平台 Cookie 写入插件会话（抖音同时写 Cookie 头并刷新收藏 webview；百度写入 persist:vns-web）。
+- 新增 `SystemLoginModal`（设置 → 平台登录的 YouTube/TikTok/抖音/百度网盘 行统一为「登录设置 / 清空」）；抖音收藏墙 / 三步向导 / 环境体检 / 命令「抖音：打开登录设置」的登录入口也改为打开该弹窗。设置里不再有内嵌浏览器登录入口（B站仍用扫码登录）。
+- 设置项：`ytCookieBrowser` / `ytCookieFile` 合并为通用 `cookieSources`（`{ youtube, tiktok, douyin, baidu }`），旧键自动迁移；新增纯函数 `parseNetscapeCookies`、方法 `cookieSource/cookieArgs/setCookieSource/readBrowserCookies/importBrowserCookies/applyCookiesToPartition`。
+- 测试：契约 **359**，行为 **213**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
+### 1.11.10（2026-12-21 晚）YouTube 登录修复：改用系统浏览器 Cookie / cookies.txt
+
+- 现象：设置 → 平台登录 → YouTube 登录的内嵌浏览器会被 Google 拒绝（「此浏览器或应用可能不安全 / 无法登录」）。
+- 改为：用系统浏览器打开 youtube.com 登录，再在「YouTube 登录」设置里选择从 Firefox / Edge / Chrome / Brave / Chromium 读取 Cookie（yt-dlp `--cookies-from-browser`），或填写 cookies.txt 路径（`--cookies`，优先）；提供「测试登录态」（读取赞过的视频列表，不生成笔记）。
+- 设置页 YouTube 行改为「登录设置 / 清空」；YouTube 收藏卡片墙与链接选片窗口的登录按钮也打开该弹窗；TikTok 仍用内嵌登录。
+- `fetchYouTubePlaylist`、`fetchTranscript`、本地转录（`asr.js` + `asr_bridge.py` 的 `--cookies` / `--cookies-from-browser`）都优先使用配置的 Cookie 来源；`isWebPlatformLoggedIn("youtube")` 配置来源后按已登录处理；清空 YouTube 登录会同时清空 Cookie 来源设置。
+- 测试：契约 **359**，行为 **212**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
+### 1.11.9（2026-12-21 晚）自动同步默认关闭（需手动开启）
+
+- **启动时自动同步 / 定时同步**默认关闭：`favAutoSync` 默认 `false`、`favEveryMin` 默认 `0`；历史配置里开着的也一次性关掉（`favAutoSyncMigrated` 迁移标记，只关一次），需要用户在设置 → 抖音收藏里手动开启。
+- 修复：总开关关闭时「定时同步」也不再运行（原来 `maybeTimerSync` 只看 `favEveryMin`，总开关关了仍会按间隔自动打开同步面板）。
+- 设置页文案更新：「启动时自动同步」注明默认关闭；「定时同步间隔」注明需先开启总开关。
+- 测试：契约 **359**，行为 **211**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
+### 1.11.8（2026-12-21 晚）YouTube 收藏卡片墙：赞过的视频 + 播放列表识别
+
+- **「我的收藏 → YouTube」改为卡片墙**（与 B站收藏 / 抖音收藏一致）：封面（本地缓存）、时长、标题、作者、播放量；搜索 / 排序、勾选、全选未生成、单条播放 / 生成笔记 / 重新生成、批量生成（逐条进度，接入任务中心）。
+- **来源**：
+  - **赞过的视频**：`list=LL` / `youtube.com/feed/liked`，需要先登录 YouTube；未登录时提示并给登录入口，登录后自动读取。
+  - **播放列表**：粘贴 `youtube.com/playlist?list=…`、`watch?v=…&list=…` 或直接填 `PL…` ID（含 UU/OL/LL/WL/RD/FL/UL）→ 用 yt-dlp `--flat-playlist` 读取（带插件自己的 YouTube Cookie），最多显示前 500 条并提示总数。
+- 保留右上角「粘贴视频链接」入口（单条链接选片）；YouTube 封面 Referer 改为 youtube.com。
+- 新增纯函数 `youtubePlaylistFromText`、方法 `fetchYouTubePlaylist` / `openYouTubeFav`；契约 **359**，行为 **210**。
+- 测试：契约 **359**，行为 **210**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
+### 1.11.7（2026-12-21）YouTube / TikTok 链接识别补全
+
+- 补全 TikTok 链接形态：`www.tiktok.com/embed/v2/<id>`、`/embed/<id>`、`m.tiktok.com/v/<id>.html`（之前会被当成普通网页而无法进入「我的收藏 → TikTok」列表）；YouTube 补 `youtube-nocookie.com/embed/<id>`。
+- 行为测试补充上述链接的识别矩阵；「我的收藏」解析仍按平台过滤、短链保留、canonicalUrl 去重。
+- 测试：契约 **359**，行为 **209**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
+### 1.11.6（2026-12-21）我的收藏新增 YouTube / TikTok 入口
+
+- **我的收藏弹窗**：在「抖音收藏」「B站收藏」旁新增「YouTube」「TikTok」两个平台入口（2×2 排列）。
+- **YouTube / TikTok 选片窗口**：两个平台没有收藏夹列表接口，改为「链接选片」——粘贴视频链接（每行一个，支持整段分享文案与短链）→ 解析出视频并获取标题/作者（oEmbed）→ 勾选后「播放选中」或「生成笔记（N 条）」（逐条生成，显示进度与成功/失败）；窗口内显示登录状态，可直接打开登录页 / 清空登录。
+- 新增纯函数 `webFavLinksFromText`（按平台过滤、短链保留、canonicalUrl 去重），补契约与行为测试。
+- 测试：契约 **359**，行为 **209**，冒烟 33，联网链路 16，抽帧 7，代理 20，设置页行为 22，`lint:ui` 0 违规
+
 ### 1.11.5（2026-12-21）工作台底部入口改名「使用介绍」
 
 - 工作台底部「全部功能」按钮改名为「使用介绍」（图标由 … 改为问号），仍然打开帮助弹窗（用法说明 + 全部功能目录）。

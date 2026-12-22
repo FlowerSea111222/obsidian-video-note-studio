@@ -1394,10 +1394,9 @@ class VideoPlayerView extends ItemView {
       this.urlInput.value = link.url;
       // 网盘自己的「在线播放」地址（/play/video#/video?path=…）：能换成 HLS 就进插件播放器，
       // 拿不到再退回内嵌浏览器。分享链接没有权限直接取流，仍然走内嵌浏览器。
-      if (this.plugin.settings.netdiskNative !== false) {
-        if (this.plugin.isBaiduPlayUrl(link.url)) { this.tryNetdiskNative(link, startAt, "play"); return; }
-        if (this.plugin.isBaiduShareUrl(link.url)) { this.tryNetdiskNative(link, startAt, "share"); return; }
-      }
+      // 固定走插件播放器直连（设置页不再提供开关）
+      if (this.plugin.isBaiduPlayUrl(link.url)) { this.tryNetdiskNative(link, startAt, "play"); return; }
+      if (this.plugin.isBaiduShareUrl(link.url)) { this.tryNetdiskNative(link, startAt, "share"); return; }
       this.mountWebview(link, startAt);
       return;
     }
@@ -3188,23 +3187,634 @@ class FavHubModal extends Modal {
     c.addClass("vns-fav-hub");
     c.createEl("p", { cls: "vns-fav-hub-desc", text: "挑一个平台，选片播放 / 生成笔记。" });
     const tabs = c.createDiv({ cls: "vns-fav-hub-tabs" });
-    const mkTab = (id, label, desc) => {
+    const mkTab = (id, label, desc, iconName) => {
       const btn = tabs.createEl("button", { cls: "vns-fav-hub-tab" });
-      setIcon(btn, id === "bili" ? "tv" : "music");
+      setIcon(btn, iconName || (id === "bili" ? "tv" : "music"));
       btn.createSpan({ text: label });
       btn.title = desc;
       btn.onclick = () => this.switchTo(id);
     };
-    mkTab("douyin", "抖音收藏", "抖音收藏夹：选片播放 / 生成笔记");
-    mkTab("bili", "B站收藏", "B站收藏夹：选片播放 / 生成笔记");
-    c.createDiv({ cls: "vns-fav-hub-tip", text: "选一个平台进入对应收藏夹；两个平台的选片互不影响" });
+    mkTab("douyin", "抖音收藏", "抖音收藏夹：选片播放 / 生成笔记", "music");
+    mkTab("bili", "B站收藏", "B站收藏夹：选片播放 / 生成笔记", "tv");
+    mkTab("youtube", "YouTube", "YouTube：粘贴视频链接选片播放 / 生成笔记", "youtube");
+    mkTab("tiktok", "TikTok", "TikTok：粘贴视频链接选片播放 / 生成笔记", "clapperboard");
+    c.createDiv({ cls: "vns-fav-hub-tip", text: "选一个平台进入对应收藏夹；各平台的选片互不影响" });
   }
 
   switchTo(platform) {
     this.plugin._favHubPlatform = platform;
     try { this.close(); } catch (e) { /* ignore */ }
     if (platform === "bili") this.plugin.openBiliFav();
+    else if (platform === "youtube") this.plugin.openYouTubeFav();
+    else if (platform === "tiktok") this.plugin.openWebFav("tiktok");
     else this.plugin.openFavGallery();
+  }
+}
+
+/**
+ * YouTube / TikTok「收藏」：这两个平台没有收藏夹列表接口，
+ * 所以这里是一个链接选片弹窗：粘贴视频链接（每行一个 / 整段分享文案 / 短链）→ 解析标题 → 播放或批量生成笔记。
+ */
+class WebFavModal extends Modal {
+  constructor(app, plugin, platform) {
+    super(app);
+    this.plugin = plugin;
+    this.platform = platform === "tiktok" ? "tiktok" : "youtube";
+    this.items = [];
+    this.selected = new Set();
+    this.busy = false;
+    this._closed = false;
+  }
+
+  label() { return this.platform === "tiktok" ? "TikTok" : "YouTube"; }
+  loginUrl() { return this.platform === "tiktok" ? "https://www.tiktok.com/" : "https://www.youtube.com/"; }
+
+  onOpen() {
+    try { this.modalEl.addClass("vns-webfav-modal"); } catch (e) { /* ignore */ }
+    try { this.titleEl.setText(`${this.label()} 收藏`); } catch (e) { /* ignore */ }
+    const c = this.contentEl;
+    c.empty();
+    c.addClass("vns-webfav");
+    c.createEl("p", {
+      cls: "vns-webfav-desc",
+      text: `${this.label()} 没有收藏夹列表接口：把视频链接粘进来（每行一个，支持整段分享文案和短链），选片播放或批量生成笔记。`,
+    });
+    this.loginEl = c.createDiv({ cls: "vns-webfav-login" });
+    this.renderLogin();
+    this.inputEl = c.createEl("textarea", {
+      cls: "vns-webfav-input",
+      attr: { placeholder: "每行一个视频链接，或直接粘贴整段分享文案（支持短链）", rows: "4" },
+    });
+    const bar = c.createDiv({ cls: "vns-webfav-bar" });
+    const pasteBtn = bar.createEl("button", { cls: "vns-btn", text: "从剪贴板粘贴", attr: { type: "button" } });
+    pasteBtn.onclick = async () => {
+      try {
+        const t = await navigator.clipboard.readText();
+        if (!t) { vnsNotice("剪贴板是空的"); return; }
+        this.inputEl.value = this.inputEl.value ? `${this.inputEl.value}\n${t}` : t;
+        this.parseInput();
+      } catch (e) { vnsNotice(`读不到剪贴板：${(e && e.message) || e}`); }
+    };
+    const parseBtn = bar.createEl("button", { cls: "vns-btn is-accent", text: "解析链接", attr: { type: "button" } });
+    parseBtn.onclick = () => this.parseInput();
+    this.listEl = c.createDiv({ cls: "vns-webfav-list" });
+    this.statusEl = c.createDiv({ cls: "vns-webfav-status", text: "粘贴链接后点「解析链接」" });
+    const foot = c.createDiv({ cls: "vns-webfav-foot" });
+    this.playBtn = foot.createEl("button", { cls: "vns-btn", text: "播放选中", attr: { type: "button" } });
+    this.playBtn.onclick = () => this.playSelected();
+    this.genBtn = foot.createEl("button", { cls: "vns-btn is-accent", text: "生成笔记", attr: { type: "button" } });
+    this.genBtn.onclick = () => this.generateSelected();
+    const closeBtn = foot.createEl("button", { cls: "vns-btn is-ghost", text: "关闭", attr: { type: "button" } });
+    closeBtn.onclick = () => this.close();
+    this.updateButtons();
+  }
+
+  onClose() {
+    this._closed = true;
+    this.contentEl.empty();
+  }
+
+  setStatus(t) { if (this.statusEl) this.statusEl.setText(String(t || "")); }
+
+  async renderLogin() {
+    const el = this.loginEl;
+    if (!el) return;
+    el.empty();
+    let ok = false;
+    try { ok = await this.plugin.isWebPlatformLoggedIn(this.platform); } catch (e) { ok = false; }
+    if (this._closed) return;
+    el.createSpan({
+      cls: "vns-webfav-login-state" + (ok ? " is-on" : ""),
+      text: ok ? `已登录 ${this.label()}` : `未登录 ${this.label()}（部分视频/字幕需要登录）`,
+    });
+    const loginBtn = el.createEl("button", { cls: "vns-btn", text: ok ? "重新登录" : "打开登录页", attr: { type: "button" } });
+    loginBtn.onclick = () => {
+      try {
+        new WebSiteLoginModal(this.app, this.plugin, {
+          platform: this.platform, loginUrl: this.loginUrl(), onDone: () => this.renderLogin(),
+        }).open();
+      } catch (e) { vnsNotice(`打开登录页失败：${(e && e.message) || e}`); }
+    };
+    const clearBtn = el.createEl("button", { cls: "vns-btn is-ghost", text: "清空登录", attr: { type: "button" } });
+    clearBtn.onclick = async () => {
+      try { await this.plugin.clearWebPlatformLogin(this.platform); vnsNotice(`已清除 ${this.label()} 登录`); this.renderLogin(); }
+      catch (e) { vnsNotice(`清除失败：${(e && e.message) || e}`); }
+    };
+  }
+
+  parseInput() {
+    const text = String((this.inputEl && this.inputEl.value) || "");
+    const lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    const links = webFavLinksFromText(text, this.platform);
+    this.items = links.map((l) => ({
+      ...l,
+      key: canonicalUrl(l.url) || l.url,
+      title: "", author: "", status: "", bad: false, link: null,
+    }));
+    this.selected = new Set(this.items.map((it) => it.key));
+    this.renderList();
+    if (!this.items.length) {
+      this.setStatus(`没解析到 ${this.label()} 链接（只支持 ${this.label()} 视频链接 / 短链，其它平台会被忽略）`);
+      this.updateButtons();
+      return;
+    }
+    this.setStatus(`解析到 ${this.items.length} 个${this.label()}视频${lines.length > this.items.length ? `（忽略 ${lines.length - this.items.length} 行其它内容）` : ""}，正在获取标题…`);
+    this.fetchTitles().catch(() => {});
+  }
+
+  async fetchTitles() {
+    const list = this.items.slice();
+    let i = 0;
+    const worker = async () => {
+      while (i < list.length && !this._closed) {
+        const it = list[i];
+        i += 1;
+        try {
+          let link = it.link;
+          if (!link) {
+            link = it.kind === "short" ? await this.plugin.resolveShortLink(it.url) : { kind: it.kind, id: it.id, url: it.url };
+            it.link = link;
+          }
+          if (link.kind !== this.platform) { it.bad = true; it.title = `不是 ${this.label()} 视频`; }
+          else {
+            const meta = await this.plugin.fetchMeta(link).catch(() => null);
+            it.title = (meta && meta.title) || it.url;
+            it.author = (meta && meta.author) || "";
+          }
+        } catch (e) {
+          it.title = it.url;
+        }
+        if (this._closed) return;
+        this.renderList();
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (!this._closed) {
+      this.setStatus(`共 ${this.items.length} 个${this.label()}视频：勾选后播放或生成笔记`);
+      this.updateButtons();
+    }
+  }
+
+  renderList() {
+    const box = this.listEl;
+    if (!box) return;
+    box.empty();
+    for (const it of this.items) {
+      const row = box.createDiv({ cls: "vns-webfav-row" + (it.bad ? " is-bad" : "") });
+      const cb = row.createEl("input", { cls: "vns-webfav-check", attr: { type: "checkbox" } });
+      cb.checked = this.selected.has(it.key);
+      cb.onchange = () => { if (cb.checked) this.selected.add(it.key); else this.selected.delete(it.key); this.updateButtons(); };
+      const main = row.createDiv({ cls: "vns-webfav-main" });
+      main.createDiv({ cls: "vns-webfav-title", text: it.title || it.url });
+      const sub = main.createDiv({ cls: "vns-webfav-sub" });
+      if (it.author) sub.createSpan({ text: `@${it.author} · ` });
+      sub.createSpan({ text: it.url.length > 72 ? `${it.url.slice(0, 72)}…` : it.url });
+      if (it.status) row.createSpan({ cls: "vns-webfav-state", text: it.status });
+      const play = row.createEl("button", { cls: "vns-btn", text: "播放", attr: { type: "button" } });
+      play.onclick = () => this.playItem(it);
+    }
+    this.updateButtons();
+  }
+
+  updateButtons() {
+    const n = this.selected.size;
+    if (this.playBtn) { this.playBtn.disabled = this.busy || !n; this.playBtn.textContent = n ? `播放选中（${n}）` : "播放选中"; }
+    if (this.genBtn) { this.genBtn.disabled = this.busy || !n; this.genBtn.textContent = this.busy ? "生成中…" : (n ? `生成笔记（${n} 条）` : "生成笔记"); }
+  }
+
+  async playItem(it) {
+    if (this.busy) return;
+    try {
+      let link = it.link;
+      let url = it.url;
+      if (!link) { link = it.kind === "short" ? await this.plugin.resolveShortLink(url) : { kind: it.kind, id: it.id, url }; url = link.url || url; it.link = link; }
+      if (link.kind !== this.platform) { vnsNotice(`不是 ${this.label()} 视频链接`); return; }
+      this.close();
+      await this.plugin.playVideoUrl(url);
+    } catch (e) { vnsNotice(`播放失败：${(e && e.message) || e}`, 8000); }
+  }
+
+  async playSelected() {
+    const it = this.items.find((x) => this.selected.has(x.key) && !x.bad);
+    if (it) await this.playItem(it);
+  }
+
+  async generateSelected() {
+    if (this.busy) return;
+    const list = this.items.filter((it) => this.selected.has(it.key) && !it.bad);
+    if (!list.length) { vnsNotice("先勾选要生成笔记的视频"); return; }
+    this.busy = true;
+    this.updateButtons();
+    let ok = 0;
+    let fail = 0;
+    let done = 0;
+    for (const it of list) {
+      if (this._closed) break;
+      it.status = "处理中…";
+      this.renderList();
+      this.setStatus(`正在生成 ${done + 1}/${list.length}：${it.title || it.url}`);
+      try {
+        let link = it.link;
+        let url = it.url;
+        if (!link) { link = it.kind === "short" ? await this.plugin.resolveShortLink(url) : { kind: it.kind, id: it.id, url }; url = link.url || url; it.link = link; }
+        if (link.kind !== this.platform) throw new Error(`不是 ${this.label()} 视频链接`);
+        await this.plugin.importLinkAuto(url);
+        it.status = "完成";
+        ok += 1;
+      } catch (e) {
+        it.status = `失败：${String((e && e.message) || e).slice(0, 40)}`;
+        fail += 1;
+      }
+      done += 1;
+      if (!this._closed) {
+        this.renderList();
+        this.setStatus(`已处理 ${done}/${list.length}：成功 ${ok}${fail ? `，失败 ${fail}` : ""}`);
+      }
+    }
+    this.busy = false;
+    if (!this._closed) {
+      this.updateButtons();
+      this.setStatus(`生成完成：成功 ${ok} 条${fail ? `，失败 ${fail} 条` : ""}`);
+    } else if (ok || fail) {
+      vnsNotice(`生成完成：成功 ${ok} 条${fail ? `，失败 ${fail} 条` : ""}`, 8000);
+    }
+  }
+}
+
+/**
+ * YouTube 收藏（1.11.8）：界面同 B站收藏 / 抖音收藏 的卡片墙。
+ * 来源：赞过的视频（LL，需登录）/ 任意播放列表链接或 ID；支持选片播放、勾选批量生成笔记。
+ */
+class YouTubeFavModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.opts = opts || {};
+    this.items = [];
+    this.selected = new Set();
+    this.done = {};
+    this.query = "";
+    this.sortBy = "default";
+    this.sourceKind = "liked";
+    this.listId = "LL";
+    this.sourceTitle = "";
+    this.total = 0;
+    this.busy = false;
+    this.busyGen = false;
+    this.cancelled = false;
+    this.loading = false;
+    this._closed = false;
+  }
+
+  async onOpen() {
+    this.modalEl.addClass("vns-bili-modal");
+    this.contentEl.addClass("vns-fav-view");
+    this.contentEl.addClass("vns-bili-content");
+
+    const head = this.contentEl.createDiv({ cls: "vns-fav-head" });
+    const headTitle = head.createDiv({ cls: "vns-fav-head-title" });
+    headTitle.createEl("h3", { text: "YouTube 收藏" });
+    this.countEl = headTitle.createSpan({ cls: "vns-fav-count", text: "载入中…" });
+    const hubBtn = headTitle.createEl("button", { cls: "clickable-icon vns-fav-switch" });
+    setIcon(hubBtn, "arrow-right-left");
+    hubBtn.createSpan({ text: "我的收藏" });
+    hubBtn.title = "切换平台";
+    hubBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("youtube"); };
+
+    const tools = head.createDiv({ cls: "vns-fav-tools" });
+    this.sourceSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
+    this.sourceSel.createEl("option", { text: "赞过的视频", attr: { value: "liked" } });
+    this.sourceSel.createEl("option", { text: "播放列表…", attr: { value: "playlist" } });
+    this.sourceSel.value = "liked";
+    this.sourceSel.onchange = () => {
+      const v = String(this.sourceSel.value || "liked");
+      if (v === "playlist") { try { this.listInput.focus(); } catch (e) { /* ignore */ } return; }
+      this.loadLiked();
+    };
+    this.listInput = tools.createEl("input", {
+      cls: "vns-ytfav-input",
+      attr: { type: "text", placeholder: "播放列表链接或 ID（PL…）" },
+    });
+    this.listInput.addEventListener("keydown", (ev) => {
+      if (ev.isComposing) return;
+      if (ev.key === "Enter") { ev.preventDefault(); this.loadFromInput(); }
+    });
+    this.loadBtn = tools.createEl("button", { text: "加载", attr: { type: "button" } });
+    this.loadBtn.onclick = () => this.loadFromInput();
+    this.genBtn = tools.createEl("button", { text: "生成笔记", cls: "mod-cta", attr: { type: "button" } });
+    this.genBtn.onclick = () => {
+      if (this.busyGen) { this.cancelled = true; return; }
+      this.generateSelected();
+    };
+
+    const bar = this.contentEl.createDiv({ cls: "vns-fav-bar" });
+    this.searchEl = bar.createEl("input", {
+      cls: "vns-fav-search",
+      attr: { type: "search", placeholder: "搜索标题 / 作者…" },
+    });
+    let searchTimer = 0;
+    this.searchEl.oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { this.query = String(this.searchEl.value || "").trim().toLowerCase(); this.renderGrid(); }, 120);
+    };
+    this.sortSel = bar.createEl("select", { cls: "dropdown" });
+    for (const [v, label] of [["default", "按播放列表顺序"], ["dur", "按时长"], ["views", "按播放量"], ["title", "按标题"]]) {
+      this.sortSel.createEl("option", { text: label, attr: { value: v } });
+    }
+    this.sortSel.onchange = () => { this.sortBy = String(this.sortSel.value || "default"); this.renderGrid(); };
+    this.reloadBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新列表" } });
+    setIcon(this.reloadBtn, "refresh-cw");
+    this.reloadBtn.title = "刷新列表";
+    this.reloadBtn.onclick = () => { this.loadSource(true); };
+    this.loginBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "YouTube 登录" } });
+    setIcon(this.loginBtn, "log-in");
+    this.loginBtn.title = "YouTube 登录（Cookie 只存在插件自己的分区）";
+    this.loginBtn.onclick = () => this.openLogin();
+    this.linkBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "粘贴视频链接" } });
+    setIcon(this.linkBtn, "link");
+    this.linkBtn.title = "粘贴 YouTube 视频链接选片";
+    this.linkBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openWebFav("youtube"); };
+
+    this.gridEl = this.contentEl.createDiv({ cls: "vns-fav-grid vns-bili-grid" });
+    const foot = this.contentEl.createDiv({ cls: "vns-fav-foot" });
+    this.statusEl = foot.createSpan({ cls: "vns-fav-status", text: "…", attr: { role: "status", "aria-live": "polite" } });
+    this.selAllBtn = foot.createEl("button", { text: "全选未生成" });
+    this.selAllBtn.onclick = () => { for (const it of this.visibleItems()) if (!this.done[it.id]) this.selected.add(it.id); this.renderGrid(); };
+    this.clearSelBtn = foot.createEl("button", { text: "清空" });
+    this.clearSelBtn.onclick = () => { this.selected.clear(); this.renderGrid(); };
+
+    const last = this.plugin._ytFavLast;
+    if (last && Array.isArray(last.items) && last.items.length && this.opts.restore !== false) {
+      this.items = last.items;
+      this.total = last.total || last.items.length;
+      this.sourceTitle = last.title || "";
+      this.sourceKind = last.sourceKind || "liked";
+      this.listId = last.listId || "LL";
+      this.sourceSel.value = this.sourceKind;
+      if (this.sourceKind === "playlist") this.listInput.value = this.listId;
+      this.refreshDone();
+      this.renderGrid();
+      this.setStatus(`上次的「${this.sourceTitle}」：${this.items.length} 条（点刷新可重新读取）`);
+      return;
+    }
+    if (this.opts.listId) {
+      this.listId = String(this.opts.listId);
+      this.sourceKind = this.listId === "LL" ? "liked" : "playlist";
+      this.sourceSel.value = this.sourceKind;
+      if (this.sourceKind === "playlist") this.listInput.value = this.listId;
+      await this.loadSource();
+      return;
+    }
+    const logged = await this.plugin.isWebPlatformLoggedIn("youtube").catch(() => false);
+    if (this._closed) return;
+    if (logged) await this.loadLiked();
+    else { this.setStatus("先登录 YouTube 读取「赞过的视频」，或粘贴播放列表链接后点「加载」"); this.renderGrid(); this.updateSelInfo(); }
+  }
+
+  onClose() { this._closed = true; this.cancelled = true; this.contentEl.empty(); }
+
+  setStatus(t) { if (this.statusEl) this.statusEl.setText(String(t || "")); }
+
+  refreshDone() {
+    const done = {};
+    for (const it of this.items) {
+      const p = this.plugin.lookupNote ? this.plugin.lookupNote(it.url) : "";
+      if (p) done[it.id] = { p };
+    }
+    this.done = done;
+    for (const it of this.items) if (done[it.id]) this.selected.delete(it.id);
+  }
+
+  visibleItems() {
+    let list = this.items.slice();
+    if (this.query) list = list.filter((it) => `${it.title} ${it.author}`.toLowerCase().includes(this.query));
+    if (this.sortBy === "dur") list.sort((a, b) => (a.dur || 0) - (b.dur || 0));
+    else if (this.sortBy === "views") list.sort((a, b) => (b.views || 0) - (a.views || 0));
+    else if (this.sortBy === "title") list.sort((a, b) => String(a.title).localeCompare(String(b.title), "zh"));
+    return list;
+  }
+
+  updateSelInfo() {
+    const n = this.selected.size;
+    if (this.countEl) {
+      this.countEl.setText(`${this.sourceTitle ? `${this.sourceTitle} · ` : ""}${this.items.length}${this.total > this.items.length ? ` / 共 ${this.total}` : ""} 条`);
+    }
+    if (this.genBtn) {
+      this.genBtn.disabled = this.busyGen || !n;
+      this.genBtn.textContent = this.busyGen ? (this.cancelled ? "正在停止…" : "停止生成") : (n ? `生成笔记（${n} 条）` : "生成笔记");
+    }
+  }
+
+  openLogin() {
+    try {
+      new WebSiteLoginModal(this.app, this.plugin, {
+        platform: "youtube", loginUrl: "https://www.youtube.com/",
+        onDone: () => { if (this.sourceKind === "liked") this.loadLiked(true); },
+      }).open();
+    } catch (e) { vnsNotice(`打开登录页失败：${(e && e.message) || e}`); }
+  }
+
+  async loadLiked(force) {
+    this.sourceKind = "liked";
+    this.listId = "LL";
+    if (this.sourceSel) this.sourceSel.value = "liked";
+    return this.loadSource(force);
+  }
+
+  loadFromInput() {
+    const raw = String((this.listInput && this.listInput.value) || "").trim();
+    const id = youtubePlaylistFromText(raw);
+    if (!id) { vnsNotice("没认出播放列表：粘贴 youtube.com/playlist?list=… 链接，或直接填 PL… 列表 ID", 7000); return; }
+    if (id === "LL") { this.loadLiked(true); return; }
+    this.sourceKind = "playlist";
+    this.listId = id;
+    if (this.sourceSel) this.sourceSel.value = "playlist";
+    if (this.listInput) this.listInput.value = id;
+    this.loadSource(true);
+  }
+
+  async loadSource(force) {
+    if (this.loading) return;
+    this.loading = true;
+    this.setStatus(this.sourceKind === "liked" ? "正在读取「赞过的视频」…" : "正在读取播放列表…");
+    try {
+      if (this.sourceKind === "liked") {
+        const ok = await this.plugin.isWebPlatformLoggedIn("youtube").catch(() => false);
+        if (!ok) {
+          this.setStatus("赞过的视频需要先登录 YouTube：点右上角登录按钮，登录后再点刷新");
+          this.updateSelInfo();
+          return;
+        }
+      }
+      const res = await this.plugin.fetchYouTubePlaylist(this.listId);
+      if (this._closed) return;
+      this.items = res.items;
+      this.total = res.total || res.items.length;
+      this.sourceTitle = res.title || (this.sourceKind === "liked" ? "赞过的视频" : "YouTube 播放列表");
+      this.refreshDone();
+      this.plugin._ytFavLast = { sourceKind: this.sourceKind, listId: this.listId, title: this.sourceTitle, items: this.items, total: this.total, at: Date.now() };
+      this.selected = new Set(this.items.filter((it) => !this.done[it.id]).map((it) => it.id));
+      this.renderGrid();
+      this.prefetchCovers();
+      this.setStatus(`已读取「${this.sourceTitle}」：${this.total} 条${this.total > this.items.length ? `（显示前 ${this.items.length} 条）` : ""}`);
+    } catch (e) {
+      if (this._closed) return;
+      const msg = String((e && e.message) || e);
+      this.setStatus(msg);
+      vnsNotice(msg, 9000);
+      this.renderGrid();
+    } finally {
+      this.loading = false;
+      this.updateSelInfo();
+    }
+  }
+
+  prefetchCovers() {
+    try { this.plugin.prefetchCovers(this.items.map((it) => ({ id: it.id, cover: it.cover }))).catch(() => {}); } catch (e) { /* ignore */ }
+  }
+
+  renderGrid() {
+    if (!this.gridEl) return;
+    const list = this.visibleItems();
+    this.gridEl.empty();
+    if (!list.length) {
+      this.gridEl.createDiv({
+        cls: "vns-fav-empty",
+        text: this.items.length ? "没有符合筛选条件的视频" : "还没有视频：点右上角「赞过的视频」或粘贴播放列表链接后点「加载」",
+      });
+      this.updateSelInfo();
+      return;
+    }
+    for (const item of list) {
+      const doneRec = this.done[item.id];
+      const card = this.gridEl.createDiv({ cls: "vns-fav-card" });
+      card.dataset.vnsKey = String(item.id);
+      if (this.selected.has(item.id)) card.addClass("is-selected");
+      if (doneRec) card.addClass("is-done");
+      const thumb = card.createDiv({ cls: "vns-fav-thumb" });
+      const coverSrc = this.plugin.coverUrlFor(item.id);
+      const img = thumb.createEl("img");
+      img.loading = "lazy";
+      img.alt = "";
+      if (coverSrc) img.src = coverSrc;
+      img.onerror = () => { try { img.remove(); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
+      if (this.plugin.settings.favCoverCache !== false) {
+        if (!this.plugin._coverImgs) this.plugin._coverImgs = new Map();
+        this.plugin._coverImgs.set(String(item.id), img);
+      }
+      if (item.dur) thumb.createDiv({ cls: "vns-fav-dur", text: fmtTime(item.dur) });
+      if (doneRec) thumb.createDiv({ cls: "vns-fav-donetag", text: "已生成" });
+      const check = thumb.createEl("input", { cls: "vns-fav-check", attr: { type: "checkbox" } });
+      check.checked = this.selected.has(item.id);
+      check.onchange = () => {
+        if (check.checked) this.selected.add(item.id); else this.selected.delete(item.id);
+        card.toggleClass("is-selected", check.checked);
+        this.updateSelInfo();
+      };
+      check.onclick = (ev) => ev.stopPropagation();
+      thumb.onclick = (ev) => { if (ev.target === check) return; this.playItem(item); };
+      const body = card.createDiv({ cls: "vns-fav-body" });
+      const titleEl = body.createDiv({ cls: "vns-fav-title", text: item.title });
+      titleEl.title = item.title;
+      titleEl.tabIndex = 0;
+      titleEl.setAttribute("role", "button");
+      titleEl.setAttribute("aria-label", `播放：${item.title}`);
+      titleEl.onclick = () => this.playItem(item);
+      titleEl.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); this.playItem(item); } };
+      const meta = body.createDiv({ cls: "vns-fav-meta-line" });
+      meta.createSpan({ cls: "vns-fav-author", text: item.author || "YouTube" });
+      if (item.views) {
+        const st = meta.createSpan({ cls: "vns-fav-stat" });
+        setIcon(st, "play");
+        st.setAttribute("aria-hidden", "true");
+        st.createSpan({ text: `${this.plugin.favNum ? this.plugin.favNum(item.views) : item.views} 播放` });
+      }
+      const actions = body.createDiv({ cls: "vns-fav-card-actions" });
+      const playBtn = actions.createEl("button", { text: "播放", cls: "is-accent" });
+      playBtn.onclick = () => this.playItem(item);
+      if (doneRec) {
+        const openBtn = actions.createEl("button", { text: "打开笔记", cls: "is-ghost" });
+        openBtn.onclick = () => { this.app.workspace.openLinkText(doneRec.p, "", false); };
+        const againBtn = actions.createEl("button", { text: "重新生成", cls: "is-ghost" });
+        againBtn.onclick = () => this.makeNote(item, againBtn, true);
+      } else {
+        const genBtn = actions.createEl("button", { text: "生成笔记", cls: "is-ghost" });
+        genBtn.onclick = () => this.makeNote(item, genBtn, false);
+      }
+    }
+    this.updateSelInfo();
+  }
+
+  async playItem(item) {
+    if (!item || !item.url) return;
+    try {
+      if (this.plugin.recordHabit) this.plugin.recordHabit("yt-fav-play");
+      await this.plugin.playVideoUrl(item.url);
+    } catch (e) { vnsNotice(`播放失败：${(e && e.message) || e}`, 6000); }
+  }
+
+  async makeNote(item, btn, force) {
+    const label = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "生成中…"; }
+    this.setStatus(`正在生成笔记：${String(item.title || "").slice(0, 24)}…`);
+    try {
+      if (force) {
+        await this.plugin.generateNoteAuto({ kind: "youtube", id: item.id, url: item.url }, item.url, null, null, { force: true });
+      } else {
+        await this.plugin.importLinkAuto(item.url);
+      }
+      const p = this.plugin.lookupNote ? this.plugin.lookupNote(item.url) : "";
+      if (p) this.done[item.id] = { p };
+      this.selected.delete(item.id);
+      this.setStatus(p ? `已生成笔记：${p}` : "已生成笔记");
+      this.renderGrid();
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      this.setStatus(`生成失败：${msg}`);
+      vnsNotice(`生成失败：${msg}`, 8000);
+      if (btn) { btn.disabled = false; btn.textContent = label || "生成笔记"; }
+    }
+  }
+
+  async generateSelected() {
+    if (this.busyGen) return;
+    const list = this.items.filter((it) => this.selected.has(it.id));
+    if (!list.length) { vnsNotice("先勾选要生成笔记的视频"); return; }
+    this.busyGen = true;
+    this.cancelled = false;
+    this.updateSelInfo();
+    const jobItems = list.map((it) => ({ id: it.id, title: it.title, item: it }));
+    try {
+      this.plugin.jobStart({ kind: "YouTube 收藏 · 批量生成", total: list.length, list: jobItems, names: list.map((it) => it.title), mode: "light" });
+    } catch (e) { /* ignore */ }
+    let ok = 0;
+    let fail = 0;
+    let done = 0;
+    for (const it of list) {
+      if (this.cancelled) break;
+      try { this.plugin.jobUpdate(it.id, { state: "running", stage: "解析/生成" }); } catch (e) { /* ignore */ }
+      this.setStatus(`正在生成 ${done + 1}/${list.length}：${String(it.title || "").slice(0, 30)}…`);
+      try {
+        await this.plugin.importLinkAuto(it.url);
+        const p = this.plugin.lookupNote ? this.plugin.lookupNote(it.url) : "";
+        if (p) this.done[it.id] = { p };
+        this.selected.delete(it.id);
+        ok += 1;
+        try { this.plugin.jobUpdate(it.id, { state: "done", stage: "完成", path: p || "" }); } catch (e) { /* ignore */ }
+      } catch (e) {
+        fail += 1;
+        try { this.plugin.jobUpdate(it.id, { state: "error", stage: "", msg: String((e && e.message) || e) }); } catch (e2) { /* ignore */ }
+      }
+      done += 1;
+      if (!this._closed) { this.renderGrid(); this.setStatus(`已处理 ${done}/${list.length}：成功 ${ok}${fail ? `，失败 ${fail}` : ""}`); }
+    }
+    this.busyGen = false;
+    this.cancelled = false;
+    try { this.plugin.jobEnd({}); } catch (e) { /* ignore */ }
+    if (!this._closed) {
+      this.updateSelInfo();
+      this.setStatus(`生成完成：成功 ${ok} 条${fail ? `，失败 ${fail} 条` : ""}`);
+    } else vnsNotice(`YouTube 收藏生成完成：成功 ${ok} 条${fail ? `，失败 ${fail} 条` : ""}`, 8000);
   }
 }
 

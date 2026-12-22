@@ -488,13 +488,15 @@ function detectLink(raw) {
       return { kind: "bilibili", id: `av${m[1]}`, page: 1, url: `https://www.bilibili.com/video/av${m[1]}` };
     }
   }
-  if (on("youtube.com") || on("youtu.be")) {
+  if (on("youtube.com") || on("youtu.be") || on("youtube-nocookie.com")) {
     if ((m = url.match(/(?:[?&]v=|\/(?:shorts|live|embed|v)\/|\/youtu\.be\/)([0-9A-Za-z_-]{11})/))) {
       return { kind: "youtube", id: m[1], url };
     }
   }
   if (on("tiktok.com")) {
-    if ((m = url.match(/\/(?:@[^\/\s]+\/)?(?:video|photo)\/(\d{6,})/i))) {
+    // 常见形态：/@user/video/<id>、/video/<id>、/photo/<id>、/embed/v2/<id>、/embed/<id>、m.tiktok.com/v/<id>.html
+    if ((m = url.match(/\/(?:@[^\/\s]+\/)?(?:video|photo)\/(\d{6,})/i))
+      || (m = url.match(/\/(?:embed(?:\/v2)?|v)\/(\d{6,})(?:\.html)?/i))) {
       return { kind: "tiktok", id: m[1], url };
     }
   }
@@ -517,6 +519,56 @@ function detectLink(raw) {
   if (/\.(mp4|webm|mkv|mov|m4v|mp3|m4a|flac|wav|ogg|m3u8|avi|ts|flv)(\?|#|$)/i.test(url)) return { kind: "direct", id: "", url };
   if (/^https?:\/\//i.test(url)) return { kind: "web", id: "", url };
   return { kind: "file", id: "", url };
+}
+
+/**
+ * 「我的收藏 → YouTube / TikTok」链接解析：把粘贴的文本（每行一个链接 / 整段分享文案）
+ * 拆成 [{ raw, url, kind, id }]，只保留目标平台（短链先保留，使用时再展开），按 canonicalUrl 去重。
+ */
+function webFavLinksFromText(text, platform) {
+  const want = platform === "tiktok" ? "tiktok" : "youtube";
+  const out = [];
+  const seen = new Set();
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const raw = line.trim();
+    if (!raw) continue;
+    const url = extractUrl(raw);
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    const link = detectLink(url);
+    const isShort = link.kind === "short";
+    if (!isShort && link.kind !== want) continue;
+    if (isShort) {
+      // 只接受目标平台自己的短链（YouTube 没有 short 类型；TikTok 是 vm./vt./tiktok.com/t/）
+      const okShort = want === "tiktok" ? /tiktok\.com/i.test(url) : /youtu\.be/i.test(url);
+      if (!okShort) continue;
+    }
+    const key = canonicalUrl(link.url || url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ raw, url: link.url || url, kind: link.kind, id: link.id || "" });
+  }
+  return out;
+}
+
+/**
+ * 从文本/链接里认出 YouTube 播放列表 ID：
+ *  - https://www.youtube.com/playlist?list=PL…（含 &list= / 裸 list=PL… / 裸 ID）
+ *  - https://www.youtube.com/watch?v=…&list=PL…（取其中的 list）
+ *  - https://www.youtube.com/feed/liked → 赞过的视频（LL）
+ */
+function youtubePlaylistFromText(text) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  if (/youtube\.com\/feed\/liked/i.test(s)) return "LL";
+  const m = s.match(/(?:^|[?&])list=([A-Za-z0-9_-]{2,})/);
+  if (m) return m[1];
+  const u = extractUrl(s);
+  if (/youtu\.?be|youtube\.com/i.test(u)) {
+    const m2 = u.match(/[?&]list=([A-Za-z0-9_-]{2,})/);
+    if (m2) return m2[1];
+  }
+  if (/^(?:PL|UU|OL|LL|WL|RD|FL|UL)[A-Za-z0-9_-]{2,}$/.test(s)) return s;
+  return "";
 }
 
 function embedFor(link, startAt) {
@@ -665,6 +717,15 @@ function renderEnvPanel(plugin, host, foldContent) {
         };
         chev.onclick = toggleFold;
         chev.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleFold(); } };
+        // 点名称文字也能展开 / 收起（与点箭头同一个开关）
+        try {
+          main.style.cursor = "pointer";
+          main.addEventListener("click", (ev) => {
+            try { if (ev && ev.target && ev.target.closest && ev.target.closest(".vns-env-fold-btn")) return; } catch (e) { /* ignore */ }
+            try { if (ev && ev.target && ev.target.closest && ev.target.closest("button")) return; } catch (e) { /* ignore */ }
+            toggleFold();
+          });
+        } catch (e) { /* ignore */ }
       }
       // 红框位：解释这行是干嘛的小字；没装好时下面再补一行具体的指引/原因
       main.createDiv({ cls: "vns-env-detail", text: row.desc || "" });

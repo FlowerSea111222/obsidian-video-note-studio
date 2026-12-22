@@ -89,7 +89,7 @@ function loadPlugin(opts = {}) {
       asrEnabled: true, asrProofread: true, localOcr: true, asrWorker: true,
       magpieEnabled: false, llmModel: "deepseek-chat", noteModel: "", cheapModel: "",
       promptDeep: "", promptDeepArticle: "", summaryCache: {}, visualModel: "",
-      noteMode: "auto", favSmartRoute: false,
+      noteMode: "auto", favSmartRoute: true,
     }, overrides);
     return inst;
   };

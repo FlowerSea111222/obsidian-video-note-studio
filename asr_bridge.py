@@ -41,12 +41,14 @@ def run_bytes(cmd, timeout=1800):
     return subprocess.run(cmd, capture_output=True, timeout=timeout)
 
 
-def download_audio(url, ytdlp, tmp, cookie=""):
+def download_audio(url, ytdlp, tmp, cookie="", cookie_args=None):
     out = str(tmp / "audio.%(ext)s")
     cmd = [ytdlp, "-f", "bestaudio[ext=m4a]/bestaudio/best",
            "--no-warnings", "--no-playlist"]
     if cookie:
         cmd += ["--add-header", f"Cookie: {cookie}"]
+    if cookie_args:
+        cmd += list(cookie_args)
     cmd += ["-o", out, url]
     p = run_bytes(cmd)
     files = [f for f in tmp.glob("audio.*") if f.is_file()]
@@ -486,6 +488,12 @@ def transcribe_job(o, cache=None):
     beam = int(o.get("beam") or 5)
     want_prompt = (o.get("prompt") or "").strip() or None
     ytdlp = o.get("ytdlp") or "yt-dlp"
+    # YouTube：Google 不允许应用内登录时，用 --cookies <file> 或 --cookies-from-browser <browser>
+    cookie_args = []
+    if o.get("cookies"):
+        cookie_args = ["--cookies", str(o.get("cookies"))]
+    elif o.get("cookies_from_browser"):
+        cookie_args = ["--cookies-from-browser", str(o.get("cookies_from_browser"))]
 
     setup_cuda_dlls()
     tmp = tempfile.mkdtemp(prefix="vns-asr-")
@@ -502,9 +510,9 @@ def transcribe_job(o, cache=None):
                 audio = download_direct(media_url, tmp_path, referer, cookie)
             except Exception as exc:
                 log(f"[asr] 直链下载失败，回退 yt-dlp：{exc}")
-                audio = download_audio(url, ytdlp, tmp_path, cookie)
+                audio = download_audio(url, ytdlp, tmp_path, cookie, cookie_args)
         else:
-            audio = download_audio(url, ytdlp, tmp_path, cookie)
+            audio = download_audio(url, ytdlp, tmp_path, cookie, cookie_args)
         log(f"[asr] 音频就绪 {audio.stat().st_size // 1024} KB")
         if not has_audio_stream(audio):
             raise RuntimeError(
@@ -687,6 +695,8 @@ def main():
     ap.add_argument("--language", default="")
     ap.add_argument("--ytdlp", default="yt-dlp")
     ap.add_argument("--cookie", default="")
+    ap.add_argument("--cookies", default="", help="cookies.txt 文件路径（YouTube）")
+    ap.add_argument("--cookies-from-browser", default="", help="从系统浏览器读取 Cookie（firefox / edge / chrome…）")
     ap.add_argument("--media-url", default="", help="播放器抓到的 CDN 直链（优先于 yt-dlp）")
     ap.add_argument("--referer", default="")
     ap.add_argument("--timeout", type=int, default=1800)
@@ -723,7 +733,8 @@ def main():
     try:
         payload = transcribe_job({
             "url": args.url, "local_path": args.local_path, "media_url": args.media_url, "referer": args.referer,
-            "cookie": args.cookie, "model": args.model, "language": args.language,
+            "cookie": args.cookie, "cookies": args.cookies, "cookies_from_browser": args.cookies_from_browser,
+            "model": args.model, "language": args.language,
             "device": args.device, "fast": args.fast, "prompt": args.prompt, "beam": args.beam, "ytdlp": args.ytdlp,
         })
         print(json.dumps(payload, ensure_ascii=False))

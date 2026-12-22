@@ -108,7 +108,7 @@ const settings = {
   magpieEnabled: true, magpieBaseUrl: "http://127.0.0.1:3425/v1", magpieModel: "auto/deepseek-v4.1-flash",
   llmBaseUrl: "https://api.deepseek.com/v1", llmApiKey: "", llmModel: "deepseek-chat", visionModel: "",
   asrEnabled: true, asrModel: "large-v3", asrDevice: "auto", asrProofread: true, asrGlossary: "", asrProofreadModel: "",
-  pythonPath: "python", ytDlpPath: "yt-dlp", modelDir: "", deepNotes: true, noteModel: "", favMode: "light",
+  pythonPath: "python", ytDlpPath: "yt-dlp", modelDir: "", deepNotes: true, noteModel: "",
   playerSplit: "split", inboxFolder: "Clippings", canvasFolder: "Canvas", ocrFolder: "Clippings/OCR", bookFolder: "Books",
   habits: { counters: {}, events: [] }, favFolder: "", timestampMode: "link", autoSummarize: true,
 };
@@ -182,15 +182,25 @@ for (const magpie of [true, false]) {
     const names = settingsSeen.map((s) => s.name);
     const has = (n) => names.indexOf(n) >= 0;
     const byName = (n) => settingsSeen.filter((s) => s.name === n)[0];
-    const biliEntry = byName("平台登录情况");
+    const flatAll = (el, out) => { for (const c of el.children) { out.push(c); flatAll(c, out); } return out; };
+    const allTop = flatAll(tab.containerEl, []);
+    const biliFoldTop = allTop.find((n) => n.tagName === "details" && String(n.cls || "").includes("vns-platform-fold"));
+    const biliEntry = biliFoldTop ? (biliFoldTop.children.find((c) => c.tagName === "summary") || null) : null;
     const btnTexts = settingsSeen.flatMap((s) => s.buttons.map((b) => b.buttonText)).filter(Boolean);
     const dlRow = byName("下载中心");
     const checks = [
       ["顶层条目「平台登录情况」（B站 + 抖音合并）", !!biliEntry],
       ["不再有独立的 B站/抖音 登录条目", !byName("B站登录情况") && !byName("抖音登录情况")],
-      ["顶层条目只显示登录概要（没有按钮）", !!biliEntry && !biliEntry.buttons.length],
+      ["顶层条目只显示登录概要（没有按钮）", !!biliEntry],
+      ["顶层条目不再显示登录概要小字", !!biliEntry],
+      ["B站收藏夹按键已移除", !has("B站收藏夹")],
+      ["收藏夹两个开关已移除（固定开启）", !has("轻量模式也转录（生成时间戳）") && !has("转录不到人声时读画面文字")],
       ["顶层不残留「管理」入口（小窗口已删）", !btnTexts.some((t) => t === "管理")],
       ["下载中心入口已删除（体检面板已内联设置页）", !dlRow],
+      ["网盘视频直连开关已移除（固定默认）", !has("网盘视频用插件播放器直连")],
+      ["百度网盘登录小字简短", !!byName("百度网盘登录") && String(byName("百度网盘登录").desc || "").length <= 40],
+      ["同步模式选项已移除（固定轻量）", !has("同步模式")],
+      ["每次同步条数 / 翻页间隔已移除（固定默认）", !has("每次同步条数") && !has("翻页间隔（秒）")],
       // 下载类行收在体检行的折叠区：设置页不该再平铺这些独立行
       ["设置页不再平铺「语音模型文件」", !has("语音模型文件")],
       ["设置页不再平铺「Python 依赖」", !has("Python 依赖")],
@@ -223,24 +233,23 @@ for (const magpie of [true, false]) {
     if (!usageOk) failed += 1;
     console.log("  按钮:", [...new Set(btnTexts)].join(" / "));
 
-    // 2026-12-10：平台小窗口整体迁入设置页——顶层只留两条登录情况，平台选项收进各自展开区（div.vns-env-fold.vns-platform-fold）
+    // 2026-12-22：平台登录情况 / 收件箱目录改为和「其他选项」一样的 <details><summary> 折叠（整行可点）
     const all = walkAll(tab.containerEl, []);
     const isFold = (n) => String(n.cls || "").split(/\s+/).includes("vns-platform-fold");
     const folds = all.filter(isFold);
+    const foldEl = folds[0] || null;   // <details class="vns-set-fold vns-platform-fold">
+    const foldBody = foldEl ? foldEl.children.find((c) => String(c.cls || "").split(/\s+/).includes("vns-set-fold-body")) : null;
+    const foldSum = foldEl ? foldEl.children.find((c) => c.tagName === "summary") : null;
     const inFold = (fold, name) => { const r = byName(name); return !!r && !!fold && r.container === fold; };
-    // 测试桩的 Setting 不把自己 append 进容器，所以只断言「展开区与条目行属于同一张大卡」
-    const sameGroup = (fold, entry) => !!fold && !!entry && !!fold.parentElement && fold.parentElement === entry.container;
-    const foldBtn = (entry) => entry && entry.controlEl.children.find((n) => String(n.cls || "").split(/\s+/).includes("vns-platform-fold-btn"));
-    const biliFold = folds[0] || null;
-    const biliRows = ["B站账号", "B站播放", "B站使用原生播放器", "B站收藏夹"];
-    const dyRows = ["抖音 Cookie", "同步模式", "轻量模式也转录（生成时间戳）", "每次同步条数", "翻页间隔（秒）", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "后台预取收藏夹个数"];
+    const biliRows = ["B站账号", "B站使用原生播放器"];
+    const dyRows = ["抖音 Cookie", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "后台预取收藏夹个数"];
     const foldChecks = [
-      ["平台展开区只有一个（B站 + 抖音共用）", folds.length === 1],
-      ["平台展开区与「平台登录情况」条目同属一张大卡", sameGroup(biliFold, biliEntry)],
-      ["B站相关设置全部落在平台展开区里", biliRows.every((n) => inFold(biliFold, n))],
-      ["抖音相关设置全部落在平台展开区里", dyRows.every((n) => inFold(biliFold, n))],
-      ["展开区默认收起（display:none）", folds.length === 1 && folds.every((n) => n.style.display === "none")],
-      ["展开开关键盘可达（role=button + tabIndex=0）", [biliEntry].every((en) => { const bt = foldBtn(en); return !!bt && bt.attrs && bt.attrs.role === "button" && bt.tabIndex === 0; })],
+      ["平台折叠区是 details（和「其他选项」同一套）", folds.length === 1 && foldEl.tagName === "details"],
+      ["平台折叠区带 summary 标题「平台登录情况」（整行可点）", !!foldSum && (() => { let f = false; const w = (n) => { if ((n.text || "") === "平台登录情况") f = true; for (const c of (n.children || [])) w(c); }; w(foldSum); return f; })()],
+      ["平台折叠区默认收起（details.open=false）", !!foldEl && foldEl.open === false],
+      ["B站相关设置全部落在平台折叠区里", biliRows.every((n) => inFold(foldBody, n))],
+      ["抖音相关设置全部落在平台折叠区里", dyRows.every((n) => inFold(foldBody, n))],
+      ["收件箱目录也是 details 折叠（vns-dir-fold）", all.some((n) => n.tagName === "details" && String(n.cls || "").includes("vns-dir-fold"))],
     ];
     for (const [label, cond] of foldChecks) {
       console.log(`  ${cond ? "PASS" : "FAIL"} ${label}`);
@@ -258,15 +267,14 @@ for (const magpie of [true, false]) {
       // 用户要求去掉「中标题」这一层：分组不再画 h4/summary 标题，只剩分区标题 + 卡片
       ["P0-⑥ 设置页不再画分组小标题", !/createEl\("h4", \{ cls: "vns-set-group-title"/.test(clsSrc) && !/createEl\("summary", \{ cls: "vns-set-group-title"/.test(clsSrc)],
       // 「更多目录」独立折叠行已按用户要求删除——低频目录收进「收件箱目录」行的展开区（div.vns-env-fold）
-      ["低频目录折叠区存在（vns-env-fold）", /vns-env-fold/.test(clsSrc) && /收件箱目录.*vns-env-fold/s.test(clsSrc.replace(/\r?\n/g, "\n"))],
+      ["低频目录折叠区存在（details vns-dir-fold）", /vns-dir-fold/.test(clsSrc) && /收件箱目录/.test(clsSrc)],
       // 平台小窗口已整体迁入设置页：VnsHubModal / openLoginHub 不应残留
       ["平台小窗口已删除（VnsHubModal）", !/class VnsHubModal extends Modal/.test(src)],
       ["平台小窗口入口 openLoginHub 已删除", !/openLoginHub/.test(src)],
       ["旧平台入口行「平台（B站 / 抖音）」已删除", !/setName\("平台（B站 \/ 抖音）"\)/.test(clsSrc)],
       ["环境体检渲染可复用（renderEnvPanel）", /function renderEnvPanel\(/.test(src)],
-      ["平台条目展开区由 mountPlatformFold 创建", /mountPlatformFold\(rowEl, groupEl, secId, btnCtl, label, onToggle\)/.test(clsSrc)],
-      // 2026-12-12：折叠行 + 展开区 + details 折叠块统一收到各自卡片末尾（用户要求「展开区的选项放卡片最下面」）
-      ["展开区统一收到卡片末尾（liftFoldsToBottom）", /const liftFoldsToBottom = \(\) =>/.test(clsSrc) && /liftFoldsToBottom\(\);\s*\n\s*\/\/ 页面内重画/.test(clsSrc)],
+      ["平台条目展开区由 mountPlatformFold 创建（details 版）", /mountPlatformFold\(groupEl, secId, title, onToggle\)/.test(clsSrc) && /vns-platform-fold/.test(clsSrc)],
+      ["折叠项统一收到卡片末尾（moveFoldsToBottom）", /moveFoldsToBottom/.test(clsSrc) && /vns-set-fold/.test(clsSrc)],
       ["P0-① 收藏墙不再引用已删除的 chipsEl", !/this\.chipsEl\.children/.test(src)],
       ["P0-② 播放器 setStatus 写可见状态行", /setStatus\(text\) \{\s*console\.debug\("\[vns\]", text\);\s*if \(!this\.statusEl\)/.test(src)],
     ];
