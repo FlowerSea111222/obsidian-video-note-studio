@@ -12,6 +12,8 @@ globalThis.chrome = {
       return [
         { name: "sessionid", value: "secret", domain: ".example.com", path: "/", secure: true, httpOnly: true, session: false, expirationDate: 1900000000 },
         { name: "theme", value: "dark", domain: ".example.com", path: "/", secure: false, httpOnly: false, session: true },
+        { name: "_ga", value: "GA1.2.123", domain: ".example.com", path: "/", secure: false, httpOnly: false, session: false, expirationDate: 1900000000 },
+        { name: "_gid", value: "GA1.2.456", domain: ".example.com", path: "/", secure: false, httpOnly: false, session: true },
         { name: "other", value: "x", domain: ".other.test", path: "/", secure: false, httpOnly: false, session: true },
       ];
     },
@@ -42,6 +44,9 @@ test("readSiteCookies passes storeId and scopes cookies to the site", async () =
   assert.ok(queries.length >= 1);
   assert.ok(queries.every((q) => q.storeId === "firefox-container-2"));
   assert.deepEqual(res.cookies.map((c) => c.name).sort(), ["sessionid", "theme"]);
+  // 分析类 Cookie（_ga/_gid）在读出来时就被丢掉：不进确认列表，也不会发给插件
+  assert.equal(res.noiseCount, 2);
+  assert.ok(!res.cookies.some((c) => c.name === "_ga" || c.name === "_gid"));
   assert.equal(res.loginCount, 1);
   const selected = defaultSelectedKeys(res.cookies, site, true);
   assert.equal(selected.size, 1);

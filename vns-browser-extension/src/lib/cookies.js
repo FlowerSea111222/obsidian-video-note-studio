@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Cookie capture helpers.
  *
  * Privacy rules baked in:
@@ -57,6 +57,26 @@ export function coreLoginNames(site) {
   return Array.isArray(list) ? list : [];
 }
 
+/**
+ * Analytics / ad / experiment / anti-bot cookies that are never login state.
+ * They are excluded by default (even for generic unknown sites) so the
+ * confirmation list and the payload sent to the plugin stay tiny. The list is
+ * intentionally conservative: names that could plausibly be session state
+ * (e.g. `tt_webid`, `msToken`, `ttwid`) are NOT here.
+ */
+const NOISE_COOKIE_RE = /^(?:_ga|_ga_.+|_gid|_gat.*|_gcl_.+|_gac_.+|__utm.+|utm_.+|_fbp|_fbc|_uetsid|_uetvid|_tt_enable_cookie|_ttp|_pin_unauth|_pinterest_.+|_hj.+|_clck|_clsk|_dd_s|_ym_.+|ym_.+|ym_uid|yandexuid|_yasc|_sp_id\..+|_scid|_sctr|_an_uid|ab_sr|amplitude_id.*|mp_.*_mixpanel|sensorsdata.*|sa_ua|sajssdk.*|_qca|_qcl|_qcm|_qcs|hilbert_.+)/i;
+
+export function isNoiseCookieName(name) {
+  const n = String(name || "");
+  return NOISE_COOKIE_RE.test(n);
+}
+
+/** Login-related for this site and not an analytics/ad cookie. */
+export function isLoginLikeCookie(name, site) {
+  if (isNoiseCookieName(name)) return false;
+  return isLoginCookieName(name, site);
+}
+
 export function isCoreLoginCookie(name, site) {
   return coreLoginNames(site).includes(String(name || ""));
 }
@@ -69,6 +89,7 @@ export function isCoreLoginCookie(name, site) {
  * 30+ tracking cookies.
  */
 export function isUsefulLoginCookie(name, site) {
+  if (isNoiseCookieName(name)) return false;
   if (site && site.generic) return isLoginCookieName(name, site);
   const core = coreLoginNames(site);
   if (core.length) return core.includes(String(name || ""));
@@ -165,6 +186,8 @@ export function sortCookies(list, site) {
 /**
  * Read cookies for a site. Host permission must already have been granted.
  * Returns deduped, sorted cookies (values included, for the confirmation step).
+ * Analytics / ad / experiment cookies are dropped here so they never reach
+ * the confirmation list or the payload sent to the plugin.
  */
 export async function readSiteCookies(site, url, options = {}) {
   const domains = cookieDomainsFor(site, url);
@@ -182,7 +205,10 @@ export async function readSiteCookies(site, url, options = {}) {
     }
     for (const c of list || []) all.push(c);
   }
-  const deduped = dedupeCookies(all).filter((c) => c.name && c.value !== undefined);
+  const dedupedAll = dedupeCookies(all).filter((c) => c.name && c.value !== undefined);
+  // 分析 / 实验 / 广告类 Cookie 在返回前就丢掉，不进入确认列表，也不会发送给插件。
+  const noise = dedupedAll.filter((c) => isNoiseCookieName(c.name));
+  const deduped = dedupedAll.filter((c) => !isNoiseCookieName(c.name));
   // Keep only cookies that would actually be sent to a host under this site.
   const hostSet = new Set(domains);
   const scoped = deduped.filter((c) => {
@@ -198,15 +224,17 @@ export async function readSiteCookies(site, url, options = {}) {
     domains,
     total: sorted.length,
     loginCount: useful.length,
+    noiseCount: noise.length,
   };
 }
 
 /** Initial selection: login-relevant cookies, or everything if none match. */
 export function defaultSelectedKeys(cookies, site, preferLoginOnly = true) {
   const keys = new Set();
-  const login = cookies.filter((c) => isUsefulLoginCookie(c.name, site));
-  const generic = site && site.generic ? cookies.filter((c) => isLoginCookieName(c.name, site)) : [];
-  const chosen = preferLoginOnly && login.length ? login : (preferLoginOnly && generic.length ? generic : cookies);
+  const list = (cookies || []).filter((c) => !isNoiseCookieName(c.name));
+  const login = list.filter((c) => isUsefulLoginCookie(c.name, site));
+  const generic = site && site.generic ? list.filter((c) => isLoginCookieName(c.name, site)) : [];
+  const chosen = preferLoginOnly && login.length ? login : (preferLoginOnly && generic.length ? generic : list);
   for (const c of chosen) keys.add(cookieKey(c));
   return keys;
 }

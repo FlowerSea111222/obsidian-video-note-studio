@@ -68,6 +68,26 @@ test("pickTemplate honors a matching default, then auto-matches", () => {
   assert.equal(article.id, "article");
   const forced = pickTemplate(templates, "https://www.youtube.com/watch?v=1", "article");
   assert.equal(forced.id, "article");
+  // 自动识别页面类型优先于 URL 匹配：未知网站的视频页也能命中视频模板，
+  // 视频网站上的文章页（页面类型=article）会命中文章模板。
+  const unknownVideo = pickTemplate(templates, "https://tv.example.org/play/9", "", "video");
+  assert.equal(unknownVideo.id, "video");
+  const ytArticle = pickTemplate(templates, "https://www.youtube.com/community/post", "", "article");
+  assert.equal(ytArticle.id, "article");
+  // 显式选择默认模板时，只要类型/URL 匹配也会生效。
+  const forcedVideo = pickTemplate(templates, "https://tv.example.org/play/9", "video", "video");
+  assert.equal(forcedVideo.id, "video");
+});
+
+test("builtin templates use the same frontmatter as the plugin note", () => {
+  for (const t of BUILTIN_TEMPLATES) {
+    assert.deepEqual(t.properties.map((p) => p.name), ["title", "source", "author"]);
+    assert.equal(t.folder, "Clippings");
+    assert.ok(t.kind === "video" || t.kind === "article");
+  }
+  assert.equal(BUILTIN_TEMPLATES.find((t) => t.id === "video").kind, "video");
+  assert.equal(BUILTIN_TEMPLATES.find((t) => t.id === "article").kind, "article");
+  assert.equal(BUILTIN_TEMPLATES.find((t) => t.id === "social").kind, "article");
 });
 
 test("normalizeTags splits on commas/spaces, strips hashes and dedupes", () => {
@@ -97,8 +117,9 @@ test("buildNote writes frontmatter, tags, body and highlights", () => {
   assert.match(note.markdown, /^---\n/);
   assert.match(note.markdown, /title: "测试文章"/);
   assert.match(note.markdown, /source: "https:\/\/example\.com\/a\?b=1"/);
-  assert.match(note.markdown, /created: "2026-12-22"/);
+  assert.match(note.markdown, /author: "张三"/);
   assert.match(note.markdown, /tags:\n  - "AI"\n  - "视频笔记"/);
+  assert.ok(!note.markdown.includes("created:"), "插件生成的笔记没有 created 属性");
   assert.match(note.markdown, /## 高亮\n\n> \*\*选中\*\*内容/);
   assert.equal(note.folder, "Clippings");
   assert.equal(note.filename, "测试文章.md");

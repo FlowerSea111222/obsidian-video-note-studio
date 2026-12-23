@@ -179,6 +179,49 @@ function selectionInfo() {
   return { text, markdown };
 }
 
+/**
+ * 自动识别页面类型：视频页还是文章页。
+ * 判定信号（任一满足即视为视频页）：
+ *  - JSON-LD 的 @type 含 VideoObject；
+ *  - og:type / twitter:card 标明 video；
+ *  - 页面里有 <video> 或 og:video / twitter:player 这类播放器标记；
+ *  - 常见视频站在「视频播放页」URL 上（youtube.com/watch、bilibili.com/video、douyin.com/video…）。
+ * 其余情况一律按文章处理。
+ */
+function detectPageKind(ld, canonical) {
+  const ldTypes = [];
+  const collectTypes = (v) => {
+    if (!v) return;
+    if (Array.isArray(v)) { v.forEach(collectTypes); return; }
+    if (typeof v !== "object") return;
+    const t = v["@type"];
+    if (typeof t === "string") ldTypes.push(t);
+    else if (Array.isArray(t)) t.forEach((x) => typeof x === "string" && ldTypes.push(x));
+    if (v["@graph"]) collectTypes(v["@graph"]);
+    if (v.video) collectTypes(v.video);
+  };
+  collectTypes(ld);
+  if (ldTypes.some((t) => /video/i.test(t))) return "video";
+  const ogType = String(meta('meta[property="og:type"]') || "").toLowerCase();
+  if (ogType.includes("video")) return "video";
+  if (meta('meta[property="og:video"]') || meta('meta[property="og:video:url"]') || meta('meta[name="twitter:player"]')) return "video";
+  if (document.querySelector("video")) return "video";
+  let host = "";
+  let path = "";
+  try {
+    const u = new URL(canonical || location.href);
+    host = u.hostname.replace(/^www\./, "").toLowerCase();
+    path = u.pathname;
+  } catch { /* ignore */ }
+  const isVideoPath = (hostname, re) => (host === hostname || host.endsWith(`.${hostname}`)) && re.test(path);
+  if (isVideoPath("youtube.com", /^\/(watch|shorts|live|embed)\b/) || host === "youtu.be") return "video";
+  if (isVideoPath("bilibili.com", /^\/video\//) || host === "b23.tv") return "video";
+  if ((isVideoPath("douyin.com", /^\/video\/|^\/note\//) || isVideoPath("iesdouyin.com", /^\/share\/video\//))) return "video";
+  if (isVideoPath("tiktok.com", /^\/@[^/]+\/(video|photo)\//)) return "video";
+  if (/^\/(video|videos|v|watch)\b/i.test(path) && document.querySelector("video, [class*='player'], [id*='player']")) return "video";
+  return "article";
+}
+
 function extractPage(options = {}) {
   const ld = parseJsonLd();
   const canonical = absolute(meta('link[rel="canonical"]'), document.baseURI) || location.href;
@@ -260,6 +303,7 @@ function extractPage(options = {}) {
     highlights: usedSelection ? "" : selection.markdown,
     wordCount,
     readingMinutes,
+    kind: detectPageKind(ld, canonical),
     excerpt: (description || content.replace(/[#>*_`\-\[\]]/g, "").replace(/\s+/g, " ").trim()).slice(0, 240),
     extractedAt: new Date().toISOString(),
   };

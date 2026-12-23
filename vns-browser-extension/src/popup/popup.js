@@ -397,12 +397,14 @@ function renderCookieList() {
   const summary = cookieSummary(full, capture.site);
   const selected = selectedCookies(full, capture.selected);
   const usefulCount = capture.usefulCount != null ? capture.usefulCount : summary.login;
+  const noiseCount = capture.noiseCount || 0;
   $("confirmTitle").textContent = `已抓取 ${usefulCount} 个有用登录 Cookie`;
-  $("confirmSub").textContent = `${siteDisplayLabel(capture.site)} · ${summary.domains} 个域名 · 共 ${full.length} 个 Cookie · ${summary.login} 个登录相关 · ${summary.httpOnly} 个 HttpOnly`;
+  $("confirmSub").textContent = `${siteDisplayLabel(capture.site)} · ${summary.domains} 个域名 · 共 ${full.length} 个可用 Cookie · ${summary.login} 个登录相关 · ${summary.httpOnly} 个 HttpOnly`;
   $("onlyLoginCheck").checked = !!capture.onlyLogin;
+  const noiseNote = noiseCount > 0 ? `已自动忽略 ${noiseCount} 个分析 / 实验 / 广告等无用 Cookie；` : "";
   $("cookieListNote").textContent = capture.onlyLogin
-    ? `已过滤掉 ${Math.max(0, full.length - usefulCount)} 个分析 / 实验 / 广告等非必要 Cookie；当前显示 ${usefulCount} 个登录 Cookie，已选中 ${selected.length} 个。取消勾选「只选登录相关」可查看全部 ${full.length} 个。`
-    : `当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`;
+    ? `${noiseNote}当前显示 ${usefulCount} 个登录 Cookie，已选中 ${selected.length} 个。取消勾选「只选登录相关」可查看其余 ${Math.max(0, full.length - usefulCount)} 个非登录 Cookie。`
+    : `${noiseNote}当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`;
   updateSendState();
 }
 
@@ -450,6 +452,7 @@ async function capture() {
       cookies: defaultUseful ? usefulCookies : fullCookies,
       allCookies: fullCookies,
       usefulCount: usefulCookies.length,
+      noiseCount: res.noiseCount || 0,
       domains: res.domains,
       site: state.site,
       url: state.tab.url,
@@ -643,9 +646,11 @@ function bindEvents() {
     const full = state.capture.allCookies || state.capture.cookies;
     const selected = selectedCookies(full, state.capture.selected);
     const shown = state.capture.cookies.length;
+    const noiseCount = state.capture.noiseCount || 0;
+    const noiseNote = noiseCount > 0 ? `已自动忽略 ${noiseCount} 个分析 / 实验 / 广告等无用 Cookie；` : "";
     $("cookieListNote").textContent = state.capture.onlyLogin
-      ? `已过滤掉 ${Math.max(0, full.length - shown)} 个分析 / 实验 / 广告等非必要 Cookie；当前显示 ${shown} 个登录 Cookie，已选中 ${selected.length} 个。取消勾选「只选登录相关」可查看全部 ${full.length} 个。`
-      : `当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`;
+      ? `${noiseNote}当前显示 ${shown} 个登录 Cookie，已选中 ${selected.length} 个。取消勾选「只选登录相关」可查看其余 ${Math.max(0, full.length - shown)} 个非登录 Cookie。`
+      : `${noiseNote}当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`;
   });
   $("sendCookiesBtn").addEventListener("click", sendSelectedCookies);
   $("copyHeaderBtn").addEventListener("click", copySelectedHeader);

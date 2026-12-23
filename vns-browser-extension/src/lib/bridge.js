@@ -236,6 +236,31 @@ export async function sendCookies(site, cookies, pageUrl = "") {
   });
 }
 
+/**
+ * AI 生成笔记：通过本机插件调用插件里配置好的大模型
+ * （与插件设置「模型 API」里填的 Base URL / API Key / 模型 是同一套）。
+ * API Key 只存在插件里，扩展不保存也不需要它。
+ */
+export async function getNoteConfig() {
+  const settings = await getSettings();
+  let bridge = null;
+  try {
+    bridge = await discoverBridge(settings.bridgePort || 0);
+  } catch (e) {
+    throw new BridgeError(e.message, e.code || "BRIDGE_NOT_FOUND");
+  }
+  const data = await fetchJson(bridge.port, "/v1/note-config", { timeout: 6000 });
+  return data || { ok: true, enabled: false };
+}
+
+export async function generateNote({ kind = "article", material = "", title = "", url = "", prompt = "" } = {}, timeout = 130000) {
+  return await authedRequest("/v1/note", {
+    method: "POST",
+    body: { kind: kind === "video" ? "video" : "article", material, title, url, prompt },
+    timeout,
+  });
+}
+
 export async function sendClip(note) {
   return authedRequest("/v1/clips", {
     method: "POST",

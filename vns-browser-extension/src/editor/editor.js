@@ -12,7 +12,7 @@ import {
 } from "../lib/templates.js";
 import { siteForUrl } from "../lib/sites.js";
 import { renderMarkdownPreview } from "../lib/preview.js";
-import { getBridgeStatus, sendClip } from "../lib/bridge.js";
+import { getBridgeStatus, sendClip, generateNote, getNoteConfig } from "../lib/bridge.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -36,7 +36,44 @@ const state = {
   saving: false,
   bridge: null,
   draftSaved: false,
+  aiBusy: false,
+  noteConfig: null,
 };
+
+/** 把模型输出的「## 小节」拆开（与插件 splitSections 同样的规则）。 */
+function splitNoteSections(markdown) {
+  const src = String(markdown || "").replace(/\r\n/g, "\n");
+  const order = [];
+  const map = {};
+  const headingRe = /^##\s+(.+?)\s*$/;
+  let fence = "";
+  let last = null;
+  let buf = [];
+  const flush = () => {
+    if (last !== null) map[last] = buf.join("\n").trim();
+    buf = [];
+  };
+  for (const line of src.split("\n")) {
+    const f = /^\s*(```+|~~~+)/.exec(line);
+    if (f) {
+      const marker = f[1][0] === "`" ? "```" : "~~~";
+      if (!fence) fence = marker;
+      else if (marker === fence) fence = "";
+    }
+    if (!fence) {
+      const m = headingRe.exec(line);
+      if (m) {
+        flush();
+        last = m[1].trim();
+        order.push(last);
+        continue;
+      }
+    }
+    if (last !== null) buf.push(line);
+  }
+  flush();
+  return { order, map };
+}
 
 function toast(message, type = "ok") {
   const el = $("toast");
@@ -97,6 +134,78 @@ function regenerateBody(updateTextarea = true) {
   if (updateTextarea) $("bodyInput").value = state.bodyText;
 }
 
+/**
+ * AI 生成笔记：把页面正文作为材料，交给插件里配置好的大模型，
+ * 用与插件完全相同的提示词/小节/标签规则生成笔记，并把「## 标签」小节
+ * 写进 tags、正文写进 bodyInput。
+ */
+async function aiGenerate() {
+  if (state.aiBusy) return;
+  if (!state.bridge || !state.bridge.connected) {
+    toast("请先连接 Video Note Studio 插件（右上角状态 → 输入配对码）", "error");
+    setSaveStatus("AI 生成笔记需要先在设置里用配对码连接本机插件。", "error");
+    openOptionsPage();
+    return;
+  }
+  const material = String((state.selectionOnly && state.page.selectionMarkdown) || state.page.content || state.page.contentMarkdown || "").trim();
+  if (!material) {
+    toast("当前页面没有可用的正文内容", "error");
+    return;
+  }
+  const btn = $("aiBtn");
+  state.aiBusy = true;
+  btn.disabled = true;
+  btn.textContent = "AI 生成中…";
+  setSaveStatus("正在调用插件里配置的大模型生成笔记…", "");
+  try {
+    const kind = state.page.kind === "video" ? "video" : "article";
+    const res = await generateNote({
+      kind,
+      material,
+      title: state.page.title || "",
+      url: state.page.url || state.page.pageUrl || "",
+    });
+    const markdown = String((res && res.markdown) || "").trim();
+    if (!markdown) throw new Error("大模型没有返回内容");
+    const sec = splitNoteSections(markdown);
+    const tagText = String(sec.map["标签"] || sec.map["tags"] || sec.map["Tags"] || "").trim();
+    const tags = normalizeTags(tagText, 6);
+    if (tags.length) {
+      state.tags = tags.join(", ");
+      $("tagsInput").value = state.tags;
+    }
+    // 正文：和插件一样，跳过「概要」「标签」小节（标签进 frontmatter）。
+    const parts = [];
+    for (const name of sec.order) {
+      if (/^概\s*要$/.test(name)) continue;
+      if (/^(标\s*签|tags?)$/i.test(name)) continue;
+      const text = String(sec.map[name] || "").trim();
+      if (!text) continue;
+      parts.push(`## ${name}`, "", text, "");
+    }
+    const body = parts.length ? parts.join("\n").trim() : markdown;
+    // 插件生成的正文整体包在 auto 标记里，扩展这边保持同样的结构。
+    const cfg = state.noteConfig;
+    const start = cfg && cfg.autoBlock && cfg.autoBlock.start;
+    const end = cfg && cfg.autoBlock && cfg.autoBlock.end;
+    state.bodyText = start && end ? `${start}\n${body}\n${end}` : body;
+    state.bodyDirty = true;
+    $("bodyInput").value = state.bodyText;
+    updatePreview();
+    const model = (res && res.model) || "";
+    toast(`AI 笔记已生成${model ? `（${model}）` : ""}`);
+    setSaveStatus(`已用插件里的大模型生成笔记${model ? `（${model}）` : ""}。可以继续手动编辑，或直接保存。`, "ok");
+  } catch (e) {
+    const msg = String((e && e.message) || e || "AI 生成失败");
+    setSaveStatus(msg, "error");
+    toast(msg, "error");
+  } finally {
+    state.aiBusy = false;
+    btn.disabled = false;
+    btn.textContent = "AI 生成笔记";
+  }
+}
+
 function composeNote() {
   const ctx = getContext();
   return buildNote({
@@ -145,6 +254,8 @@ function renderPageHeader() {
   $("siteBadge").style.color = site && site.id === "tiktok" ? "#0b1b1c" : "#fff";
   $("pageTitle").textContent = page.title || "未命名页面";
   $("pageUrl").textContent = page.url || page.pageUrl || "";
+  const kindEl = $("pageKind");
+  if (kindEl) kindEl.textContent = page.kind === "video" ? "已识别为视频" : "已识别为文章";
   $("wordCount").textContent = `${page.wordCount || 0} 字`;
   $("readTime").textContent = `约 ${page.readingMinutes || 1} 分钟`;
   if (page.selectionMarkdown) {
@@ -264,6 +375,50 @@ async function renderBridge() {
     text.textContent = status.bridge ? "未配对" : "插件未运行";
     pill.className = "status-pill warn";
     pill.title = "在设置里输入配对码即可连接";
+  }
+  if (status.connected) {
+    try {
+      state.noteConfig = await getNoteConfig();
+    } catch {
+      state.noteConfig = null;
+    }
+  } else {
+    state.noteConfig = null;
+  }
+  refreshAiUi();
+}
+
+/** 根据连接状态和插件里是否配置了大模型，刷新 AI 按钮与提示。 */
+function refreshAiUi() {
+  const btn = $("aiBtn");
+  const hint = $("aiHint");
+  if (!btn) return;
+  const connected = !!(state.bridge && state.bridge.connected);
+  const cfg = state.noteConfig;
+  if (!connected) {
+    btn.disabled = true;
+    btn.title = "先连接 Video Note Studio 插件（输入配对码）后才能调用插件里的大模型";
+    if (hint) {
+      hint.textContent = "连接本机 Video Note Studio 插件后，这里可以调用插件里配置的大模型生成笔记。";
+      hint.classList.remove("hidden");
+    }
+    return;
+  }
+  if (cfg && cfg.enabled === false) {
+    btn.disabled = true;
+    btn.title = "插件里还没有配置大模型";
+    if (hint) {
+      hint.textContent = "Video Note Studio 插件里还没有配置大模型：到 Obsidian → 设置 → Video Note Studio →「模型 API」里填好 Base URL / API Key / 模型，再来生成。";
+      hint.classList.remove("hidden");
+    }
+    return;
+  }
+  btn.disabled = false;
+  btn.title = "调用 Video Note Studio 插件里配置的大模型生成笔记（与插件同款提示词）";
+  if (hint) {
+    const model = cfg && cfg.model ? `（${cfg.model}）` : "";
+    hint.textContent = `AI 生成笔记会通过本机插件调用你配置的大模型${model}，提示词与笔记格式和插件完全一致；页面正文会发送给你自己配置的模型服务。`;
+    hint.classList.remove("hidden");
   }
 }
 
@@ -445,6 +600,7 @@ function bindEvents() {
   });
   $("sourceToggle").addEventListener("change", updatePreview);
 
+  $("aiBtn").addEventListener("click", aiGenerate);
   $("saveBtn").addEventListener("click", saveNote);
   $("copyBtn").addEventListener("click", copyMarkdown);
   $("downloadBtn").addEventListener("click", downloadMarkdown);
@@ -475,7 +631,7 @@ async function init() {
   state.page = draft.page;
   state.settings = await getSettings();
   state.templates = allTemplates(state.settings.customTemplates);
-  state.template = pickTemplate(state.templates, state.page.url, state.settings.defaultTemplateId);
+  state.template = pickTemplate(state.templates, state.page.url, state.settings.defaultTemplateId, state.page.kind || "");
   state.context = buildContext(state.page);
   state.selectionOnly = !!draft.selectionOnly && !!state.page.selectionMarkdown;
   state.includeHighlights = state.settings.includeHighlights !== false;

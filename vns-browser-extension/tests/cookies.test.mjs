@@ -11,6 +11,7 @@ import {
   formatExpiry,
   maskValue,
   isUsefulLoginCookie,
+  isNoiseCookieName,
   coreLoginNames,
 } from "../src/lib/cookies.js";
 import { siteForHostname, siteForUrl } from "../src/lib/sites.js";
@@ -42,7 +43,8 @@ test("default selection is login-only when possible, otherwise everything", () =
   assert.equal(keys.size, 2);
   assert.ok(keys.has(cookieKey(list[1])));
   assert.ok(!keys.has(cookieKey(list[0])));
-  assert.equal(defaultSelectedKeys(list, bili, false).size, 3);
+  // 无用的分析类 Cookie（_gid）即使在「全选」模式下也不会被选中
+  assert.equal(defaultSelectedKeys(list, bili, false).size, 2);
   const generic = siteForUrl("https://example.com/");
   const noLogin = [cookie("theme", "dark", ".example.com"), cookie("lang", "zh", ".example.com")];
   assert.equal(defaultSelectedKeys(noLogin, generic, true).size, 2);
@@ -84,6 +86,38 @@ test("known sites prefer core login names; non-core login-looking cookies are ex
   assert.equal(isUsefulLoginCookie("z_c0", zhihu), true);
   assert.equal(isUsefulLoginCookie("d_c0", zhihu), true);
   assert.equal(isUsefulLoginCookie("q_c1", zhihu), false);
+});
+
+test("analytics / ad / experiment cookies are noise and never treated as login", () => {
+  const bili3 = siteForHostname("www.bilibili.com");
+  for (const name of ["_ga", "_ga_ABC123", "_gid", "_fbp", "_hjSessionUser_1", "_clck", "_ym_uid", "sensorsdata2015jssdkcross"]) {
+    assert.equal(isNoiseCookieName(name), true, `${name} should be noise`);
+    assert.equal(isUsefulLoginCookie(name, bili3), false, `${name} should never be useful`);
+  }
+  for (const name of ["SESSDATA", "bili_jct", "DedeUserID", "buvid3", "sessionid", "z_c0", "BDUSS", "ttwid", "msToken"]) {
+    assert.equal(isNoiseCookieName(name), false, `${name} is session state`);
+  }
+  const yt = siteForHostname("www.youtube.com");
+  assert.equal(isNoiseCookieName("YSC"), false);
+  assert.equal(isNoiseCookieName("LOGIN_INFO"), false);
+  assert.equal(isUsefulLoginCookie("LOGIN_INFO", yt), true);
+});
+
+test("default selection drops noise cookies for unknown sites too", () => {
+  const generic = siteForUrl("https://example.com/watch");
+  const list = [
+    cookie("_ga", "x", ".example.com"),
+    cookie("_gid", "y", ".example.com"),
+    cookie("sessionid", "s", ".example.com"),
+    cookie("theme", "dark", ".example.com"),
+  ];
+  const keys = defaultSelectedKeys(list, generic, true);
+  assert.equal(keys.size, 1);
+  assert.ok(keys.has(cookieKey(list[2])));
+  const all = defaultSelectedKeys(list, generic, false);
+  assert.equal(all.size, 2);
+  assert.ok(!all.has(cookieKey(list[0])));
+  assert.ok(!all.has(cookieKey(list[1])));
 });
 
 test("selectedCookies and toCookieHeader use selected values", () => {

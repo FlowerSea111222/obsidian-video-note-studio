@@ -43,6 +43,7 @@
           <div id="pageUrl" class="page-url mono"></div>
         </div>
         <div class="page-meta">
+          <span id="pageKind" class="badge">—</span>
           <span id="wordCount" class="badge">0 字</span>
           <span id="readTime" class="badge">约 1 分钟</span>
         </div>
@@ -98,8 +99,10 @@
         <div class="card">
           <div class="row">
             <h2 class="card-title grow">正文</h2>
+            <button id="aiBtn" class="btn ghost small" type="button" title="调用 Video Note Studio 插件里配置的大模型生成笔记（与插件同款提示词）">AI 生成笔记</button>
             <button id="regenerateBtn" class="btn ghost small" type="button" title="按当前模板与属性重新生成正文">从模板重新生成</button>
           </div>
+          <p id="aiHint" class="field-hint hidden" style="margin:6px 0 0"></p>
           <div class="body-options">
             <label id="selectionOnlyWrap" class="check hidden"><input id="selectionOnlyCheck" type="checkbox"><span>只剪藏选中文本</span></label>
             <label id="highlightsWrap" class="check hidden"><input id="highlightsCheck" type="checkbox"><span>把选中文本作为「高亮」附在正文后</span></label>

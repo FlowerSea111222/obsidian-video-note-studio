@@ -13,6 +13,7 @@ import {
   pairBridge,
   disconnectBridge,
   hasLocalhostPermission,
+  getNoteConfig,
 } from "../lib/bridge.js";
 
 const $ = (id) => document.getElementById(id);
@@ -85,7 +86,22 @@ async function renderConnection() {
     $("detailVault").textContent = info.vault || "—";
     const ck = info.cookies || {};
     $("detailCookies").textContent = `${ck.sites || 0} 个站点 / ${ck.total || 0} 个 Cookie`;
+    // 插件里配置的大模型状态：扩展的「AI 生成笔记」就是调用它
+    let cfg = null;
+    try {
+      cfg = await getNoteConfig();
+    } catch {
+      cfg = null;
+    }
+    state.noteConfig = cfg;
+    $("detailLlm").textContent = cfg ? (cfg.enabled ? (cfg.model || "已配置") : "未配置") : "—";
+    show($("llmHint"), !!(cfg && cfg.enabled === false));
+    if (cfg && cfg.enabled === false) {
+      $("llmHint").textContent = "扩展的「AI 生成笔记」复用插件里配置的大模型：请到 Obsidian → 设置 → Video Note Studio →「模型 API」里填好 Base URL / API Key / 模型。";
+    }
   } else {
+    show($("llmHint"), false);
+    $("detailLlm").textContent = "—";
     card.className = "card conn-status warn";
     title.textContent = "尚未连接";
     if (status.bridge) {

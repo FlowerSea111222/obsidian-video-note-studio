@@ -120,3 +120,57 @@ test("word count handles CJK characters and Latin words", async () => {
   assert.ok(page.wordCount > 20);
   assert.ok(page.readingMinutes >= 1);
 });
+
+// ---------- 页面类型自动识别（视频 / 文章） ----------
+
+test("kind defaults to article for an ordinary article page", async () => {
+  setup(FIXTURE, null);
+  const page = await extract();
+  assert.equal(page.kind, "article");
+});
+
+test("kind is video when JSON-LD says VideoObject", async () => {
+  const html = `<!doctype html><html><head>
+    <title>视频页</title>
+    <script type="application/ld+json">{"@type":"VideoObject","name":"某视频","uploadDate":"2025-01-01"}</script>
+  </head><body><article><h1>某视频</h1><p>${"视频简介。".repeat(40)}</p></article></body></html>`;
+  setup(html);
+  const page = await extract();
+  assert.equal(page.kind, "video");
+});
+
+test("kind is video when og:type is video.other or a <video> element exists", async () => {
+  const og = `<!doctype html><html><head><title>t</title><meta property="og:type" content="video.other"></head><body><article><p>${"正文。".repeat(40)}</p></article></body></html>`;
+  setup(og);
+  assert.equal((await extract()).kind, "video");
+
+  const tag = `<!doctype html><html><head><title>t</title></head><body><article><p>${"正文。".repeat(40)}</p><video src="/v.mp4"></video></article></body></html>`;
+  setup(tag);
+  assert.equal((await extract()).kind, "video");
+});
+
+test("kind is video for video URLs on known platforms and unknown hosts with a player", async () => {
+  const head = `<head><title>V</title></head><body><article><p>${"视频介绍。".repeat(40)}</p></article></body></html>`;
+  setup(`<!doctype html><html>${head}`);
+  globalThis.location = new URL("https://www.youtube.com/watch?v=abc123");
+  assert.equal((await extract()).kind, "video");
+
+  setup(`<!doctype html><html>${head}`);
+  globalThis.location = new URL("https://www.bilibili.com/video/BV1xx411c7mD");
+  assert.equal((await extract()).kind, "video");
+
+  setup(`<!doctype html><html>${head}`);
+  globalThis.location = new URL("https://www.douyin.com/video/7123456789012345678");
+  assert.equal((await extract()).kind, "video");
+
+  // 未知网站：路径像视频 + 有播放器容器
+  const player = `<!doctype html><html><head><title>V</title></head><body><div id="player"></div><article><p>${"视频介绍。".repeat(40)}</p></article></body></html>`;
+  setup(player);
+  globalThis.location = new URL("https://tv.example.org/watch/9");
+  assert.equal((await extract()).kind, "video");
+
+  // 视频网站上的非视频页面仍按文章处理（由页面类型决定，而不是只看域名）
+  setup(`<!doctype html><html>${head}`);
+  globalThis.location = new URL("https://www.bilibili.com/read/cv123456");
+  assert.equal((await extract()).kind, "article");
+});

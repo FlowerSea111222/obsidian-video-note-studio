@@ -25,6 +25,8 @@ export const DEFAULT_SETTINGS = {
   openAfterSave: true,
   includeHighlights: true,
   downloadImages: false,
+  // AI 生成笔记：通过本机插件调用插件里配置的大模型（提示词、模型、密钥都在插件里）
+  aiEnabled: false,
   // Cookie capture UI
   preferLoginCookies: true,
   lastCookieCapture: null, // { siteId, siteLabel, names: string[], at } — metadata only

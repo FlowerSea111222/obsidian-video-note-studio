@@ -5,22 +5,24 @@
  * with a small filter pipeline: {{content|trim|slice:0,200}}.
  */
 
+// Frontmatter 与 Video Note Studio 插件生成的笔记保持一致：
+// 只有 title / source / author / tags 四个属性（插件 buildNote 的写法）。
+const PLUGIN_PROPERTIES = [
+  { name: "title", value: "{{title}}" },
+  { name: "source", value: "{{url}}" },
+  { name: "author", value: "{{author}}" },
+];
+
 export const BUILTIN_TEMPLATES = [
   {
     id: "article",
     name: "文章",
-    description: "通用网页文章：正文 + 作者 / 发布时间 / 来源 / 标签。",
+    description: "网页文章：标题 / 来源 / 作者 / 标签 + 正文，和插件生成的笔记格式一致。",
     match: ["*"],
+    kind: "article",
     folder: "Clippings",
     noteName: "{{title}}",
-    properties: [
-      { name: "title", value: "{{title}}" },
-      { name: "source", value: "{{url}}" },
-      { name: "author", value: "{{author}}" },
-      { name: "published", value: "{{published}}" },
-      { name: "created", value: "{{date}}" },
-      { name: "description", value: "{{description}}" },
-    ],
+    properties: PLUGIN_PROPERTIES,
     body: "{{content}}",
     includeHighlights: true,
     builtin: true,
@@ -28,18 +30,12 @@ export const BUILTIN_TEMPLATES = [
   {
     id: "video",
     name: "视频",
-    description: "B站 / YouTube / 抖音 / TikTok 等视频页。保存后可在插件里运行「补全 Clippings 里的视频剪藏」补时间戳。",
+    description: "B站 / YouTube / 抖音 / TikTok 等视频页（也会自动识别其他网站的视频页）。保存后可在插件里运行「补全 Clippings 里的视频剪藏」补时间戳。",
     match: ["*youtube.com*", "*youtu.be*", "*bilibili.com*", "*b23.tv*", "*douyin.com*", "*tiktok.com*"],
+    kind: "video",
     folder: "Clippings",
     noteName: "{{title}}",
-    properties: [
-      { name: "title", value: "{{title}}" },
-      { name: "source", value: "{{url}}" },
-      { name: "author", value: "{{author}}" },
-      { name: "published", value: "{{published}}" },
-      { name: "created", value: "{{date}}" },
-      { name: "description", value: "{{description}}" },
-    ],
+    properties: PLUGIN_PROPERTIES,
     body: "{{content}}",
     includeHighlights: true,
     builtin: true,
@@ -49,32 +45,10 @@ export const BUILTIN_TEMPLATES = [
     name: "社交帖子",
     description: "知乎 / 微博 / 小红书 / X 等帖子：保留作者、时间与正文。",
     match: ["*zhihu.com*", "*weibo.com*", "*weibo.cn*", "*xiaohongshu.com*", "*x.com/*", "*twitter.com/*"],
+    kind: "article",
     folder: "Clippings",
     noteName: "{{title}}",
-    properties: [
-      { name: "title", value: "{{title}}" },
-      { name: "source", value: "{{url}}" },
-      { name: "author", value: "{{author}}" },
-      { name: "published", value: "{{published}}" },
-      { name: "created", value: "{{date}}" },
-      { name: "description", value: "{{description}}" },
-    ],
-    body: "{{content}}",
-    includeHighlights: true,
-    builtin: true,
-  },
-  {
-    id: "minimal",
-    name: "极简",
-    description: "只保留标题、来源、日期和正文，适合快速收进收件箱。",
-    match: [],
-    folder: "Clippings",
-    noteName: "{{title}}",
-    properties: [
-      { name: "title", value: "{{title}}" },
-      { name: "source", value: "{{url}}" },
-      { name: "created", value: "{{date}}" },
-    ],
+    properties: PLUGIN_PROPERTIES,
     body: "{{content}}",
     includeHighlights: true,
     builtin: true,
@@ -325,12 +299,19 @@ export function findTemplate(templates, id) {
   return (templates || []).find((t) => t.id === id) || BUILTIN_TEMPLATES[0];
 }
 
-export function pickTemplate(templates, url, preferredId = "") {
+export function pickTemplate(templates, url, preferredId = "", pageType = "") {
   const list = templates && templates.length ? templates : BUILTIN_TEMPLATES;
   const preferred = preferredId ? list.find((t) => t.id === preferredId) : null;
-  // A user-selected default wins only when it matches this URL; otherwise fall
-  // through to automatic matching so a "video" default does not capture articles.
-  if (preferred && templateMatches(preferred, url)) return preferred;
+  // A user-selected default wins only when it matches this URL (or its type);
+  // otherwise fall through to automatic matching so a "video" default does not
+  // capture articles.
+  if (preferred && (templateMatches(preferred, url) || (pageType && preferred.kind === pageType))) return preferred;
+  // Auto-detected page type beats URL patterns: a video page on an unknown host
+  // still gets the video template, an article on youtube.com still gets article.
+  if (pageType === "video" || pageType === "article") {
+    const byKind = list.find((t) => t.kind === pageType);
+    if (byKind && (templateMatches(byKind, url) || byKind.id === pageType)) return byKind;
+  }
   // Prefer specific URL patterns over the catch-all "*" template.
   const specificity = (t) => {
     const patterns = Array.isArray(t.match) ? t.match : [];
