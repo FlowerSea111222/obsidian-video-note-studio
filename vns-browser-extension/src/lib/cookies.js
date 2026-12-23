@@ -71,12 +71,6 @@ export function isNoiseCookieName(name) {
   return NOISE_COOKIE_RE.test(n);
 }
 
-/** Login-related for this site and not an analytics/ad cookie. */
-export function isLoginLikeCookie(name, site) {
-  if (isNoiseCookieName(name)) return false;
-  return isLoginCookieName(name, site);
-}
-
 export function isCoreLoginCookie(name, site) {
   return coreLoginNames(site).includes(String(name || ""));
 }
