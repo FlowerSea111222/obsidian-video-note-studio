@@ -3290,3 +3290,12 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-q-row.is-error .vns-q-state { color: var(--vns-bad); }
 .vns-q-empty { color: var(--text-muted); font-size: var(--vns-fs-smaller); padding: 6px 2px; }
 .vns-q-foot { display: flex; gap: var(--vns-space-2); align-items: center; flex-wrap: wrap; margin-top: var(--vns-space-1); }
+
+.vns-kb-filters {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--vns-space-2);
+  min-width: 0; border: none; padding: 0; margin: 0;
+}
+.vns-kb-filters label {
+  flex: 1 1 180px; min-width: 0; font-size: var(--font-ui-small); color: var(--text-muted);
+}
+.vns-kb-filters select.dropdown { display: block; width: 100%; margin-top: 4px; text-overflow: ellipsis; }

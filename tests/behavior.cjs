@@ -683,6 +683,42 @@ itAsync("目录命名由简介和 UP 主评论补全，并忽略观众置顶评�
   assert.strictEqual(await inst.suggestCourseFolderName(course), "《运筹学》（第3版） · 陈明");
 });
 
+itAsync("视频归档拒绝越界目录、自定义内容主目录不再误写到根目录 Clippings", async () => {
+  const inst = require("./harness.cjs").loadPlugin().makeInstance();
+  inst.settings = { contentRoot: "Clippings", inboxFolder: "VideoNote/Clippings" };
+  assert.strictEqual(inst.videoNoteFolder(), "VideoNote/Clippings");
+  await assert.rejects(inst.checkedVideoFolder("Clippings/课程"), /超出/);
+  await assert.rejects(inst.checkedVideoFolder("VideoNote/Clippings/../课程"), /超出/);
+  assert.strictEqual(await inst.checkedVideoFolder(inst.favNoteDir("课程")), "VideoNote/Clippings/课程");
+  await assert.rejects(inst.checkedVideoFolder("VideoNote/Clippings2/课程"), /超出/);
+  inst.settings.inboxFolder = "Clippings";
+  assert.strictEqual(await inst.checkedVideoFolder(inst.favNoteDir("课程")), "课程");
+  // 自定义内容主目录：默认收藏夹笔记也落在这个目录下，而不是根目录 Clippings
+  assert.strictEqual(inst.favNoteDir(""), "Clippings");
+  inst.settings.contentRoot = "我的笔记";
+  assert.strictEqual(inst.videoNoteFolder(), "我的笔记");
+  assert.strictEqual(inst.favNoteDir(""), "我的笔记");
+  assert.strictEqual(inst.favNoteDir("课程"), "我的笔记/课程");
+  await assert.rejects(inst.checkedVideoFolder("Clippings/课程"), /超出/);
+});
+
+itAsync("本地媒体归档：课程优先、通用目录回退、文档跳过", async () => {
+  const inst = makeInstance();
+  inst.settings = { contentRoot: "视频" };
+  let probes = 0;
+  inst.hasLlm = () => { probes++; return false; };
+  const link = { kind: "file", url: "/Users/test/Downloads/2-1.mp4" };
+  assert.ok(inst.isLocalMedia(link));
+  assert.ok(!inst.isLocalMedia({ kind: "file", url: "/Users/test/教材.pdf" }));
+  assert.strictEqual((await inst.localMediaArchive(link, "", "")).folder, "视频/2-1");
+  assert.strictEqual(probes, 0);
+  inst.settings.localArchiveAI = true;
+  link.url = "课程资料/2-1.mp4";
+  assert.strictEqual((await inst.localMediaArchive(link, "", "")).folder, "视频/课程资料");
+  assert.strictEqual((await inst.localMediaArchive(link, "线性代数", "")).folder, "视频/线性代数");
+  assert.strictEqual(probes, 1);
+});
+
 itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更新且手写段落保留", async () => {
   const { internals: I, makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
   const TFile = obsidianStub.TFile;
