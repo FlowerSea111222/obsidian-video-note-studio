@@ -1,4 +1,4 @@
-/* 设置页 VnsSettingTab + 收藏同步弹窗（纯搬迁） */
+﻿/* 设置页 VnsSettingTab + 收藏同步弹窗（纯搬迁） */
 
 class VnsSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
@@ -775,6 +775,108 @@ display() {
     };
     webLoginRow("youtube", "YouTube", "https://www.youtube.com/", "在内置网页里登录 YouTube 一次；抓字幕 / 本地转录时会带上登录态（年龄限制 / 私人视频可能用到）");
     webLoginRow("tiktok", "TikTok", "https://www.tiktok.com/", "在内置网页里登录 TikTok 一次；抓字幕 / 本地转录时会带上登录态");
+
+    // ---------- 浏览器扩展（Chrome / Firefox）：抓 Cookie + 网页剪藏 ----------
+    // 只监听 127.0.0.1；扩展用配对码换令牌，之后才能写 Cookie / 剪藏。
+    const extBridge = this.plugin._extensionBridge && typeof this.plugin._extensionBridge.status === "function"
+      ? this.plugin._extensionBridge
+      : null;
+    const extStatus = extBridge ? extBridge.status() : { running: false, enabled: this.plugin.settings.extensionBridgeEnabled !== false, code: "" };
+    const extSites = Object.values(this.plugin.settings.extensionCookies || {});
+    const extTotal = extSites.reduce((n, e) => n + ((e && Array.isArray(e.cookies)) ? e.cookies.length : 0), 0);
+    const extCode = extStatus.code || "";
+    // 跳转到商店安装页：Edge 商店已提交（页面可能还在审核）；Chrome / Firefox 用各自搜索页兜底。
+    const EXT_DETAIL_URL = "https://microsoftedge.microsoft.com/addons/detail/video-note-studio-%E5%89%AA%E8%97%8F%E4%B8%8E%E7%99%BB%E5%BD%95%E5%8A%A9%E6%89%8B/dodbnjcbeakdhbdjpioelimapllhijfb";
+    const EXT_STORE_LINKS = [
+      ["Microsoft Edge 加载项", EXT_DETAIL_URL],
+      ["Chrome 网上应用店", "https://chromewebstore.google.com/search/video%20note%20studio"],
+      ["Firefox 附加组件", "https://addons.mozilla.org/zh-CN/firefox/search/?q=video%20note%20studio"],
+    ];
+    new Setting(dy).setName("安装浏览器扩展")
+      .setDesc("打开扩展商店，搜索 Video Note Studio 剪藏与登录助手；安装后回到这里复制配对码")
+      .addButton((b) => b.setButtonText("Edge 商店").setCta().onClick(() => openExternalSafe(EXT_DETAIL_URL)))
+      .addButton((b) => b.setButtonText("Chrome 商店").onClick(() => openExternalSafe(EXT_STORE_LINKS[1][1])))
+      .addButton((b) => b.setButtonText("Firefox 商店").onClick(() => openExternalSafe(EXT_STORE_LINKS[2][1])));
+    new Setting(dy).setName("浏览器扩展桥接")
+      .setDesc(extStatus.enabled === false
+        ? "已关闭；开启后浏览器扩展才能把 Cookie / 剪藏发送到本机插件"
+        : (extStatus.running
+          ? `运行中：127.0.0.1:${extStatus.port}；扩展只会连接本机，不经过远程服务器`
+          : "正在启动本机桥接…"))
+      .addToggle((t) => t.setValue(extStatus.enabled !== false).onChange(async (v) => {
+        s.extensionBridgeEnabled = v;
+        await this.plugin.saveSettings();
+        try { if (this.plugin._extensionBridge && typeof this.plugin._extensionBridge.restart === "function") await this.plugin._extensionBridge.restart(); } catch (e) { /* ignore */ }
+        afterLogin();
+      }));
+    new Setting(dy).setName("浏览器扩展配对码")
+      .setDesc(extStatus.enabled === false
+        ? "先开启上面的「浏览器扩展桥接」"
+        : (extCode ? `配对码：${extCode}　在浏览器扩展面板 / 设置里粘贴，点击「连接」` : "正在生成配对码…"))
+      .addButton((b) => b.setButtonText("复制").onClick(async () => {
+        if (!extCode) { vnsNotice("配对码还没生成好，请稍后再试", 5000); return; }
+        try { await navigator.clipboard.writeText(extCode); vnsNotice("配对码已复制；请在浏览器扩展里粘贴并点击「连接」", 6000); }
+        catch (e) { vnsNotice(`复制失败，请手动记下配对码：${extCode}`, 12000); }
+      }))
+      .addButton((b) => b.setButtonText("重新生成").onClick(async () => {
+        if (!window.confirm("重新生成配对码会让已连接的浏览器扩展立即失效，需要重新配对。继续？")) return;
+        try {
+          if (!this.plugin._extensionBridge || typeof this.plugin._extensionBridge.regeneratePairing !== "function") throw new Error("桥接尚未启动");
+          await this.plugin._extensionBridge.regeneratePairing();
+          vnsNotice("配对码已重新生成；请在浏览器扩展里重新输入新配对码", 8000);
+          afterLogin();
+        } catch (e) { vnsNotice(`重新生成失败：${(e && e.message) || e}`, 8000); }
+      }));
+    new Setting(dy).setName("浏览器扩展已接收的 Cookie")
+      .setDesc(extTotal
+        ? `已接收 ${extSites.length} 个站点 / ${extTotal} 个 Cookie：${extSites.map((e) => `${e.label || e.siteId}(${(e.cookies || []).length})`).join("、")}`
+        : "还没有收到扩展发来的 Cookie；在浏览器扩展里点「Cookie」抓取当前网站，确认清单后发送")
+      .addButton((b) => b.setButtonText("查看名称").onClick(() => {
+        if (!extTotal) { vnsNotice("还没有收到扩展 Cookie", 4000); return; }
+        const lines = extSites.map((e) => {
+          const names = (e.cookies || []).map((c) => c.name).slice(0, 30);
+          return `${e.label || e.siteId}：${names.join(", ")}${(e.cookies || []).length > 30 ? " …" : ""}`;
+        });
+        vnsNotice(lines.join("\n"), 12000);
+      }))
+      .addButton((b) => b.setButtonText("清除扩展记录").onClick(async () => {
+        if (!extTotal) return;
+        if (!window.confirm("清除浏览器扩展发来的 Cookie 记录？（插件自己的 B站 / 抖音 / 网盘登录不受影响）")) return;
+        s.extensionCookies = {};
+        await this.plugin.saveSettings();
+        vnsNotice("已清除浏览器扩展 Cookie 记录", 5000);
+        afterLogin();
+      }));
+
+    // ---------- ④ 网盘链接（百度网盘） ----------
+    // 网盘视频固定走插件播放器直连，设置页不再提供开关；未登录试看 90 秒的提示放到下面登录行的小字里
+    let baiduBtn = null;
+    const baiduRow = new Setting(dy).setName("百度网盘登录")
+      .setDesc("检查登录状态…")
+      .addButton((b) => {
+        baiduBtn = b;
+        b.setButtonText("打开登录页").setCta().onClick(() => {
+          try {
+            Promise.resolve(this.plugin.openArticleReader("https://pan.baidu.com/"))
+              .catch((e) => vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000));
+          } catch (e) {
+            vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000);
+          }
+        });
+      })
+      .addButton((b) => b.setButtonText("清空").onClick(async () => {
+        await this.plugin.clearBaiduLogin();
+        vnsNotice("已清除百度网盘登录态", 5000);
+        afterLogin();
+      }));
+    Promise.resolve(this.plugin.isBaiduLoggedIn()).then((ok) => {
+      try {
+        baiduRow.setDesc(ok
+          ? "当前已登录百度网盘"
+          : "未登录只能试看 90 秒；点「打开登录页」登录");
+        if (ok && baiduBtn) baiduBtn.setButtonText("重新登录");
+      } catch (e) { /* ignore */ }
+    }).catch(() => { try { baiduRow.setDesc("点「打开登录页」登录；未登录只能试看 90 秒"); } catch (e) { /* ignore */ } });
     let everyRow = null;
     const syncEvery = () => { if (everyRow) repaintRow(everyRow, () => !!s.favAutoSync); };
     new Setting(dy).setName("启动时自动同步")
@@ -810,36 +912,6 @@ display() {
 
 
     toggle("play", "普通网页用内嵌浏览器打开", "webviewPages", "");
-
-    // ---------- ④ 网盘链接（百度网盘） ----------
-    // 网盘视频固定走插件播放器直连，设置页不再提供开关；未登录试看 90 秒的提示放到下面登录行的小字里
-    let baiduBtn = null;
-    const baiduRow = new Setting(sec("play")).setName("百度网盘登录")
-      .setDesc("检查登录状态…")
-      .addButton((b) => {
-        baiduBtn = b;
-        b.setButtonText("打开登录页").setCta().onClick(() => {
-          try {
-            Promise.resolve(this.plugin.openArticleReader("https://pan.baidu.com/"))
-              .catch((e) => vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000));
-          } catch (e) {
-            vnsNotice(`打不开登录页：${(e && e.message) || e}`, 8000);
-          }
-        });
-      })
-      .addButton((b) => b.setButtonText("清空").onClick(async () => {
-        await this.plugin.clearBaiduLogin();
-        vnsNotice("已清除百度网盘登录态", 5000);
-        afterLogin();
-      }));
-    Promise.resolve(this.plugin.isBaiduLoggedIn()).then((ok) => {
-      try {
-        baiduRow.setDesc(ok
-          ? "当前已登录百度网盘"
-          : "未登录只能试看 90 秒；点「打开登录页」登录");
-        if (ok && baiduBtn) baiduBtn.setButtonText("重新登录");
-      } catch (e) { /* ignore */ }
-    }).catch(() => { try { baiduRow.setDesc("点「打开登录页」登录；未登录只能试看 90 秒"); } catch (e) { /* ignore */ } });
 
     // ---------- ②-b PDF 与阅读器（原「阅读器」分区，仅 6 项，并入播放；两个折叠组合并成一个） ----------
     sub("play", "PDF 与阅读器", "", { fold: true });
@@ -1531,3 +1603,6 @@ class DouyinFavSyncModal extends Modal {
     if (imported) vnsNotice(`抖音收藏：新增 ${imported} 篇笔记`, 8000);
   }
 }
+
+
+

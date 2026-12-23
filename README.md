@@ -15,6 +15,7 @@
 - **分发包约 4.0 MB，按需取**：`main.js` 约 612 KB（含转录脚本与二维码库）、`styles.css` 约 79 KB（压缩后）、`manifest.json` 不到 1 KB、`pdfjs.pack` 约 3.3 MB（PDF 引擎，社区安装时一起放插件目录，只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`）。HLS 退路是可选文件 `hls.light.min.js`（约 290 KB，新版 Obsidian 内核自带 HLS，删掉它也能放网盘视频，老内核才需要）。不用 `npm install`。
 - **PDF 引擎按需落地并校验**：首次打开 PDF 时才把内嵌的 pdf.js 解到插件目录（`<插件目录>/pdfjs/`），解出后逐个做 **SHA-256 校验**，不匹配不加载；`pdfjs/` 随时可删，下次使用会重新解。
 - **本机媒体服务只监听 `127.0.0.1`**：B站 CDN 不给 `Referer` 就 403、而 `<video>` 带不了请求头，所以插件起一个仅绑定回环地址的媒体服务；**每次会话生成随机令牌**，播放地址必须带令牌才能取流，并**拒绝来自网页的跨域请求**；不对外网开放，卸载即关闭。
+- **浏览器扩展桥接只监听 `127.0.0.1`**：配套扩展用插件设置里的配对码换取 Bearer 令牌，只允许 `chrome-extension://` / `moz-extension://` 来源；Cookie 先由扩展展示清单、用户确认后才发送；令牌、配对码与扩展 Cookie 和 API Key 一样经 `safeStorage` 加密落盘，卸载即关闭。
 
 ## 三类入口，一个播放器
 
@@ -54,6 +55,7 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 | magpie 本地网关 | 设置里开「使用 magpie 路由」，走本机网关，无需 API Key |
 | 简繁统一 | 转录/摘要/翻译/拆书统一输出简体（Whisper 经 OpenCC） |
 | Web Clipper 兼容 | 沿用 `source/created` 属性约定（不再自动写 `tags: clippings` 标签）；另有命令补全旧剪藏 |
+| 浏览器扩展（Chrome / Edge / Firefox） | 配套扩展在 `vns-browser-extension/`：抓取 YouTube / B站 / 抖音 / TikTok / 知乎 / 百度网盘 / 公众号 / 微博 / 小红书 / X 及任意网站的登录 Cookie（先展示清单再确认发送）；按 Obsidian Web Clipper 的模板 / 属性 / 正文变量方式剪藏网页；数据只经 `127.0.0.1` 本机桥接流转。安装：设置 → 平台登录情况 → 浏览器扩展，复制配对码 |
 | 使用习惯 | 自动统计命令频次，一条命令导出成笔记 |
 | 分享短链解析 | `v.douyin.com`、`b23.tv` 自动展开；整段分享文案也能抠出链接 |
 
@@ -246,15 +248,33 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.11.13` |
-| 必需分发文件 | 4214 KB（`main.js` 776 KB + `styles.css` 92 KB + `pdfjs.pack` 3.27 MB） |
-| 含可选文件的完整分发 | 4.40 MB（另含 `hls.light.min.js`） |
-| 设置项 | 104 个 |
+| 版本 | `1.12.1` |
+| 必需分发文件 | 4236 KB（`main.js` 798 KB + `styles.css` 92 KB + `pdfjs.pack` 3.27 MB） |
+| 含可选文件的完整分发 | 4.42 MB（另含 `hls.light.min.js`） |
+| 设置项 | 109 个 |
 | 命令面板条目 | 39 条 |
-| 测试套件 | 10 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
+| 测试套件 | 11 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.12.1（2026-12-23）商店入口与 Cookie 精简
+
+- 插件设置 → 平台登录情况新增「安装浏览器扩展」入口：Edge 商店直接打开已上架的扩展详情页；Chrome / Firefox 打开对应商店搜索页。
+- YouTube / TikTok 登录窗口新增「浏览器扩展安装」按钮，直接打开 Edge 商店详情页。
+- 配套扩展 1.0.1：抓取 Cookie 后默认只显示并勾选每个平台的核心登录 Cookie（YouTube 12 个），不再把分析 / 实验 / 广告等非必要 Cookie 混入默认清单；取消勾选「只选登录相关」仍可查看全部并手动勾选。
+- 修复扩展配对时可能命中本机旧桥接端口的问题；笔记本 / 多实例运行时优先使用已发现的端口。
+
+### 1.12.0（2026-12-22）浏览器扩展：抓登录 Cookie + 网页剪藏
+
+- **新增配套浏览器扩展**（Chrome / Edge / Firefox 内核，位于 `vns-browser-extension/`）：
+  - **登录 Cookie 抓取**：支持 YouTube、B站、抖音、TikTok、知乎、百度网盘、微信公众号、微博、小红书、X，以及任意网页平台；抓取后先展示 Cookie 清单（名称、域名、HttpOnly / Secure / 到期），由用户勾选确认后才发送；默认只勾选登录相关项。
+  - **网页剪藏**：参考 Obsidian Web Clipper 的模板 / 属性 / 正文变量写法，内置文章、视频、社交帖子、极简模板，可复制、编辑、导入导出；支持选中文本高亮、预览、复制、下载 `.md` 和 `obsidian://` 兜底。
+  - **本机桥接**：扩展只通过 `127.0.0.1` 与插件通信，使用配对码换取 Bearer 令牌；只允许 `chrome-extension://` / `moz-extension://` 来源；Cookie 值不写入扩展本地存储。
+- **插件新增本机桥接服务**：只监听 `127.0.0.1`（默认从 27125 起自动找空闲端口），提供 `/v1/ping`、`/v1/pair`、`/v1/status`、`/v1/cookies`、`/v1/clips`、`/v1/open`；所有写接口需 Bearer 令牌。
+- **插件设置 → 平台登录情况 → 浏览器扩展**：可开关桥接、复制 / 重新生成配对码、查看已接收 Cookie 的名称、清除扩展记录。
+- **扩展 Cookie 接入现有登录链路**：B站写入 `biliCookies` 并应用；抖音更新 `douyinCookieHeader`；YouTube / TikTok 加入 `webLoginCookieList`；其他站点写入 `persist:vns-web` 并优先用于 `cookiesFor` 的网页请求。
+- 新增设置项：`extensionBridgeEnabled` / `extensionBridgePort` / `extensionBridgeToken` / `extensionPairingCode` / `extensionCookies`；令牌、配对码、扩展 Cookie 与 API Key 一样经 `safeStorage` 加密落盘。
 
 ### 1.11.13（2026-12-22）设置页精简：折叠项统一 details + 收到各大类末尾
 

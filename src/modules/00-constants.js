@@ -131,6 +131,12 @@ const DEFAULT_SETTINGS = {
   queueBiliDelaySec: 3,   // 统一队列里 B站 条目之间的间隔（秒，0–60）
   watchRecursive: false,  // 目录监听是否下探子目录（最多 3 层）
   watchExts: "",          // 目录监听自定义扩展名（逗号分隔；留空=默认音视频列表）
+  // 1.12.0：浏览器扩展桥接（只监听 127.0.0.1，配对令牌由扩展保存）
+  extensionBridgeEnabled: true,
+  extensionBridgePort: 0,       // 0 = 从 27125 起自动找空闲端口
+  extensionBridgeToken: "",
+  extensionPairingCode: "",
+  extensionCookies: {},         // { [siteId]: { siteId, label, hostname, updatedAt, cookies, header } }
 };
 
 const PICK_PLAY_SRC = `((v)=>{const o=[];const p=(u)=>{if(typeof u==="string"&&u.indexOf("http")===0&&u.indexOf("douyin-pc-web/")<0&&u.indexOf("/uuu_")<0&&o.indexOf(u)<0)o.push(u)};((v.play_addr_h264||{}).url_list||[]).forEach(p);((v.play_addr||{}).url_list||[]).forEach(p);((v.download_addr||{}).url_list||[]).forEach(p);(v.bit_rate||[]).slice().sort((a,b)=>Number(b.bit_rate||0)-Number(a.bit_rate||0)).forEach((br)=>((br.play_addr||{}).url_list||[]).forEach(p));return o[0]||""})`;

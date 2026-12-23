@@ -1,4 +1,4 @@
-/* 杂项弹窗：语音模型/本地视频/文件选择/时间输入/B站登录/抖音抓取（纯搬迁） */
+﻿/* 杂项弹窗：语音模型/本地视频/文件选择/时间输入/B站登录/抖音抓取（纯搬迁） */
 
 class VoiceModelSetupModal extends Modal {
   constructor(app, plugin, opts) {
@@ -681,6 +681,9 @@ class WebSiteLoginModal extends Modal {
         this.statusEl.setText(`读取登录状态失败：${(e && e.message) || e}`);
       }
     });
+    actionRow.createEl("button", { text: "浏览器扩展安装" }).addEventListener("click", () => {
+      openExternalSafe("https://microsoftedge.microsoft.com/addons/detail/video-note-studio-%E5%89%AA%E8%97%8F%E4%B8%8E%E7%99%BB%E5%BD%95%E5%8A%A9%E6%89%8B/dodbnjcbeakdhbdjpioelimapllhijfb");
+    });
     actionRow.createEl("button", { text: "取消" }).addEventListener("click", () => this.finish({ ok: false }));
     const frame = contentEl.createDiv({ cls: "vns-douyin-frame" });
     try {
@@ -761,3 +764,5 @@ class WebSiteLoginModal extends Modal {
     }
   }
 }
+
+

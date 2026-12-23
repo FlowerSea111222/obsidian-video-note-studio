@@ -2500,6 +2500,9 @@ const SECRET_PREFIX = "vns_enc_v1:";
 // biliCookies 是对象：存盘时整体序列化成 JSON 再加密，读回时再解析
 const SECRET_FIELDS = ["llmApiKey", "douyinCookieHeader", "biliCookies"];
 const SECRET_OBJECT_FIELDS = new Set(["biliCookies"]);
+// 1.12.0：浏览器扩展桥接的令牌 / 配对码 / 扩展 Cookie 也按凭据加密落盘
+SECRET_FIELDS.push("extensionBridgeToken", "extensionPairingCode", "extensionCookies");
+SECRET_OBJECT_FIELDS.add("extensionCookies");
 // 解密后的值还原成原来的类型（对象字段解析 JSON，解析不了就当空对象）
 function secretFromPlain(field, plain) {
   if (!SECRET_OBJECT_FIELDS.has(field)) return plain;
@@ -2746,6 +2749,10 @@ class VideoNoteStudio extends Plugin {
       this.renderNotePlayer(String(source || "").trim(), el);
     });
     this.registerObsidianProtocolHandler("vns", (params) => this.handleVnsProtocol(params));
+    // 1.12.0：浏览器扩展桥接（只监听 127.0.0.1；令牌 / 配对码保存在加密设置里）
+    this._extensionBridge = new VnsExtensionBridge(this);
+    this._extensionBridge.start().catch((e) => console.warn("[vns] 浏览器扩展桥接启动失败：", e && e.message));
+    this.register(() => { try { this._extensionBridge && this._extensionBridge.stop(); } catch (e) { /* ignore */ } });
     this.setupBiliReferer();
     this.bridgePath = this.resolveBridgePath();
     this.ensureBridgeFile();
@@ -2885,6 +2892,8 @@ class VideoNoteStudio extends Plugin {
     // 官方指南：不要在 onunload 里 detachLeavesOfType——用户更新插件时 leaf 会被原地重建
     try { vnsLog.uninstall(); } catch (e) { /* ignore */ }
     try { this.closeConsole(); } catch (e) { /* ignore */ }
+    try { if (this._extensionBridge) this._extensionBridge.stop(); } catch (e) { /* ignore */ }
+    this._extensionBridge = null;
     if (this._usageTimer) clearTimeout(this._usageTimer);
     if (this._summaryCacheTimer) clearTimeout(this._summaryCacheTimer);
     // 播放位置有 5 秒合并写窗口，卸载前补一次，别丢了最后那段
@@ -9854,6 +9863,8 @@ class VideoNoteStudio extends Plugin {
   async webLoginCookieList(platform) {
     const suffixes = platform === "youtube" ? ["youtube.com", "google.com"] : (platform === "tiktok" ? ["tiktok.com"] : []);
     if (!suffixes.length) return [];
+    // 浏览器扩展抓到的 Cookie 优先（用户刚在扩展里确认过，通常比内置会话更新）
+    const ext = vnsExtExtensionCookiesFor(this.settings, platform);
     try {
       const electron = require("electron");
       const remote = electron && electron.remote;
@@ -9861,13 +9872,13 @@ class VideoNoteStudio extends Plugin {
       const ses = sessionApi && typeof sessionApi.fromPartition === "function" ? sessionApi.fromPartition(WEB_PARTITION) : null;
       if (ses && ses.cookies) {
         const all = await ses.cookies.get({});
-        return (all || []).filter((c) => {
+        return [...ext, ...(all || []).filter((c) => {
           const d = String(c.domain || "");
           return suffixes.some((s) => d.endsWith(s));
-        });
+        })];
       }
     } catch (e) { /* ignore */ }
-    return [];
+    return ext;
   }
 
   webPlatformCookieKeys(platform) {
@@ -10226,6 +10237,20 @@ class VideoNoteStudio extends Plugin {
   /** 取网页用的真实浏览器 UA：原来带 "Obsidian" 会被知乎/CSDN/掘金等直接判成非浏览器 */
   async cookiesFor(url) {
     try {
+      const pairs = [];
+      const seen = new Set();
+      const add = (name, value) => {
+        const n = String(name || "").trim();
+        if (!n || seen.has(n)) return;
+        seen.add(n);
+        pairs.push(`${n}=${value == null ? "" : value}`);
+      };
+      // 浏览器扩展确认过的 Cookie 优先（覆盖插件内置 web 分区里可能过期的同名项）
+      const extHeader = vnsExtExtensionCookieHeaderForUrl(this.settings, url);
+      for (const part of String(extHeader || "").split("; ")) {
+        const i = part.indexOf("=");
+        if (i > 0) add(part.slice(0, i), part.slice(i + 1));
+      }
       const electron = require("electron");
       const remote = electron.remote;
       const fromPart = (remote && remote.session && remote.session.fromPartition)
@@ -10236,7 +10261,8 @@ class VideoNoteStudio extends Plugin {
         // 只读插件自己的 persist:vns-web 分区，不碰 Obsidian 默认会话 / 其他插件留下的 Cookie
         list = await raceTimeout(fromPart.cookies.get({ url }), 1500, []);
       }
-      return (list || []).map((c) => `${c.name}=${c.value}`).join("; ");
+      for (const c of list || []) add(c.name, c.value);
+      return pairs.join("; ");
     } catch (e) { return ""; }
   }
 

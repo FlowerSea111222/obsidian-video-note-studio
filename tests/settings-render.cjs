@@ -242,7 +242,7 @@ for (const magpie of [true, false]) {
     const foldSum = foldEl ? foldEl.children.find((c) => c.tagName === "summary") : null;
     const inFold = (fold, name) => { const r = byName(name); return !!r && !!fold && r.container === fold; };
     const biliRows = ["B站账号", "B站使用原生播放器"];
-    const dyRows = ["抖音 Cookie", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "后台预取收藏夹个数"];
+    const dyRows = ["抖音 Cookie", "YouTube 登录", "TikTok 登录", "百度网盘登录", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "后台预取收藏夹个数"];
     const foldChecks = [
       ["平台折叠区是 details（和「其他选项」同一套）", folds.length === 1 && foldEl.tagName === "details"],
       ["平台折叠区带 summary 标题「平台登录情况」（整行可点）", !!foldSum && (() => { let f = false; const w = (n) => { if ((n.text || "") === "平台登录情况") f = true; for (const c of (n.children || [])) w(c); }; w(foldSum); return f; })()],

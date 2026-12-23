@@ -1,0 +1,857 @@
+/* ============================ 浏览器扩展桥接 ============================
+ * 给配套浏览器扩展（Chrome / Firefox）用的本机 HTTP 桥：
+ *   - 只监听 127.0.0.1，端口从 27125 起尝试最多 10 个
+ *   - 所有写接口都要 Bearer 令牌；令牌来自插件设置里的配对码
+ *   - 只允许 chrome-extension:// / moz-extension:// 来源的跨域请求
+ *   - Cookie 值只存在插件设置里（saveSettings 走 safeStorage 加密）
+ *   - 日志只打印站点和数量，绝不打印 Cookie 值或令牌
+ * ====================================================================== */
+
+const VNS_EXT_BRIDGE_PROTOCOL = 1;
+const VNS_EXT_BRIDGE_BASE_PORT = 27125;
+const VNS_EXT_BRIDGE_PORT_TRIES = 10;
+const VNS_EXT_BRIDGE_APP = "video-note-studio";
+const VNS_EXT_PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const VNS_EXT_COOKIE_MAX = 500;
+const VNS_EXT_COOKIE_VALUE_MAX = 32768;
+const VNS_EXT_CLIP_MAX_BYTES = 8 * 1024 * 1024;
+const VNS_EXT_COOKIE_MAX_BYTES = 2 * 1024 * 1024;
+// 扩展「AI 生成笔记」：把网页正文交给插件里配置好的大模型（与插件自己的笔记用同一套
+// 提示词/模型设置）。请求体上限 2MB，单次调用超时 120s。
+const VNS_EXT_NOTE_MAX_BYTES = 2 * 1024 * 1024;
+const VNS_EXT_NOTE_TIMEOUT_MS = 120000;
+
+const VNS_EXT_PLATFORM_DOMAINS = {
+  youtube: ["youtube.com", "google.com"],
+  bilibili: ["bilibili.com"],
+  douyin: ["douyin.com", "iesdouyin.com"],
+  tiktok: ["tiktok.com"],
+  zhihu: ["zhihu.com"],
+  baidu: ["baidu.com", "baidupcs.com"],
+  weixin: ["weixin.qq.com", "mp.weixin.qq.com"],
+  weibo: ["weibo.com", "weibo.cn"],
+  xiaohongshu: ["xiaohongshu.com"],
+  x: ["x.com", "twitter.com"],
+};
+
+function vnsExtNormalizePairingCode(raw) {
+  return String(raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function vnsExtNewPairingCode() {
+  const crypto = require("crypto");
+  let s = "";
+  for (let i = 0; i < 10; i += 1) s += VNS_EXT_PAIR_ALPHABET[crypto.randomInt(0, VNS_EXT_PAIR_ALPHABET.length)];
+  return `${s.slice(0, 5)}-${s.slice(5)}`;
+}
+
+function vnsExtSafeEqual(a, b) {
+  const crypto = require("crypto");
+  const x = Buffer.from(String(a == null ? "" : a), "utf8");
+  const y = Buffer.from(String(b == null ? "" : b), "utf8");
+  if (!x.length || x.length !== y.length) return false;
+  try { return crypto.timingSafeEqual(x, y); } catch (e) { return false; }
+}
+
+function vnsExtDomainMatch(hostname, domain) {
+  const h = String(hostname || "").toLowerCase().replace(/^\./, "");
+  const d = String(domain || "").toLowerCase().replace(/^\./, "");
+  if (!h || !d) return false;
+  return h === d || h.endsWith(`.${d}`);
+}
+
+function vnsExtCookieHeader(cookies) {
+  const seen = new Set();
+  const pairs = [];
+  for (const c of cookies || []) {
+    const n = String((c && c.name) || "").trim();
+    if (!n || seen.has(n)) continue;
+    seen.add(n);
+    pairs.push(`${n}=${c && c.value != null ? c.value : ""}`);
+  }
+  return pairs.join("; ");
+}
+
+function vnsExtSortCookieEntries(map) {
+  return Object.values(map || {})
+    .filter((e) => e && Array.isArray(e.cookies))
+    .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+}
+
+/** Cookies captured by the browser extension for a platform (YouTube/TikTok/...). */
+function vnsExtExtensionCookiesFor(settings, platform) {
+  const map = (settings && settings.extensionCookies) || {};
+  const domains = VNS_EXT_PLATFORM_DOMAINS[platform] || [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of vnsExtSortCookieEntries(map)) {
+    const bySite = entry.siteId === platform;
+    for (const c of entry.cookies) {
+      if (!c || !c.name) continue;
+      const domainHit = domains.some((d) => vnsExtDomainMatch(c.domain, d) || vnsExtDomainMatch(d, c.domain));
+      if (!bySite && !domainHit) continue;
+      const key = `${c.name}\u0000${c.domain || ""}\u0000${c.path || "/"}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+/** Cookie header for a URL, using extension cookies whose domain matches the host. */
+function vnsExtExtensionCookieHeaderForUrl(settings, url) {
+  let host = "";
+  try { host = new URL(String(url || "")).hostname; } catch (e) { return ""; }
+  if (!host) return "";
+  const map = (settings && settings.extensionCookies) || {};
+  const seen = new Set();
+  const picked = [];
+  for (const entry of vnsExtSortCookieEntries(map)) {
+    for (const c of entry.cookies) {
+      if (!c || !c.name) continue;
+      if (!vnsExtDomainMatch(host, c.domain)) continue;
+      if (seen.has(c.name)) continue;
+      seen.add(c.name);
+      picked.push(c);
+    }
+  }
+  return vnsExtCookieHeader(picked);
+}
+
+function vnsExtSanitizeSegment(raw, max = 80) {
+  return String(raw == null ? "" : raw)
+    .replace(/[\\/:*?"<>|#^\[\]\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+function vnsExtSanitizeFolder(raw, fallback) {
+  const segs = [];
+  for (const part of String(raw == null ? "" : raw).replace(/\\/g, "/").split("/")) {
+    const s = vnsExtSanitizeSegment(part, 80);
+    if (!s || s === "." || s === "..") continue;
+    segs.push(s);
+    if (segs.length >= 8) break;
+  }
+  return segs.join("/") || fallback || "Clippings";
+}
+
+function vnsExtSanitizeFilename(raw, fallback) {
+  let s = String(raw == null ? "" : raw).replace(/\.md$/i, "");
+  s = vnsExtSanitizeSegment(s, 120);
+  if (!s || s === "." || s === "..") s = vnsExtSanitizeSegment(fallback, 120) || "未命名剪藏";
+  return s;
+}
+
+function vnsExtStripFrontmatter(markdown) {
+  const s = String(markdown || "");
+  const m = s.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/);
+  return m ? s.slice(m[0].length).trim() : s.trim();
+}
+
+function vnsExtCleanCookie(c) {
+  if (!c || typeof c !== "object") return null;
+  const name = String(c.name || "").trim().slice(0, 256);
+  if (!name) return null;
+  const value = String(c.value == null ? "" : c.value);
+  if (value.length > VNS_EXT_COOKIE_VALUE_MAX) return null;
+  const domain = String(c.domain || "").trim().toLowerCase().slice(0, 253);
+  let path = String(c.path || "/").trim().slice(0, 512) || "/";
+  if (!path.startsWith("/")) path = `/${path}`;
+  const sameSite = ["unspecified", "no_restriction", "lax", "strict", "none"].includes(c.sameSite) ? c.sameSite : "unspecified";
+  const exp = Number(c.expirationDate);
+  return {
+    name,
+    value,
+    domain,
+    path,
+    secure: !!c.secure,
+    httpOnly: !!c.httpOnly,
+    sameSite,
+    session: !!c.session || !Number.isFinite(exp),
+    expirationDate: Number.isFinite(exp) ? exp : null,
+  };
+}
+
+class VnsExtensionBridge {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.server = null;
+    this.port = 0;
+    this._starting = null;
+    this._pairFailures = new Map();
+  }
+
+  get enabled() {
+    return !this.plugin || !this.plugin.settings || this.plugin.settings.extensionBridgeEnabled !== false;
+  }
+
+  getPairingCode() {
+    return String((this.plugin && this.plugin.settings && this.plugin.settings.extensionPairingCode) || "");
+  }
+
+  status() {
+    return {
+      running: !!this.server,
+      port: this.port,
+      enabled: this.enabled,
+      code: this.getPairingCode(),
+    };
+  }
+
+  async start() {
+    if (this.server) return this.port;
+    if (this._starting) return this._starting;
+    this._starting = this._start().finally(() => { this._starting = null; });
+    return this._starting;
+  }
+
+  async _start() {
+    if (!this.enabled) return 0;
+    await this._ensureSecrets();
+    const httpMod = require("http");
+    const server = httpMod.createServer((req, res) => {
+      this._handle(req, res).catch((e) => {
+        try {
+          if (!res.headersSent) this._sendJson(res, 500, { error: "内部错误", code: "INTERNAL" });
+          else res.end();
+        } catch (e2) { /* ignore */ }
+        console.warn("[vns] 浏览器扩展桥接请求失败：", e && e.message);
+      });
+    });
+    server.keepAliveTimeout = 5000;
+    const base = Math.min(65535, Math.max(1024, Number(this.plugin.settings.extensionBridgePort) || VNS_EXT_BRIDGE_BASE_PORT));
+    let lastErr = null;
+    for (let i = 0; i < VNS_EXT_BRIDGE_PORT_TRIES; i += 1) {
+      const port = base + i;
+      if (port > 65535) break;
+      try {
+        await new Promise((resolve, reject) => {
+          const onError = (err) => { server.removeListener("listening", onListening); reject(err); };
+          const onListening = () => { server.removeListener("error", onError); resolve(); };
+          server.once("error", onError);
+          server.once("listening", onListening);
+          server.listen(port, "127.0.0.1");
+        });
+        this.server = server;
+        this.port = port;
+        server.on("error", (e) => console.warn("[vns] 浏览器扩展桥接错误：", e && e.message));
+        console.debug(`[vns] 浏览器扩展桥接已启动 127.0.0.1:${port}`);
+        return port;
+      } catch (e) {
+        lastErr = e;
+        if (!e || e.code !== "EADDRINUSE") break;
+      }
+    }
+    try { server.close(); } catch (e) { /* ignore */ }
+    throw new Error(`浏览器扩展桥接启动失败：${(lastErr && lastErr.message) || "端口被占用"}`);
+  }
+
+  async stop() {
+    const server = this.server;
+    this.server = null;
+    this.port = 0;
+    if (!server) return;
+    try { server.closeAllConnections && server.closeAllConnections(); } catch (e) { /* ignore */ }
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      try { server.close(() => finish()); } catch (e) { finish(); }
+      setTimeout(finish, 800);
+    });
+  }
+
+  async restart() {
+    await this.stop();
+    return this.start();
+  }
+
+  async _ensureSecrets() {
+    const crypto = require("crypto");
+    const s = this.plugin.settings;
+    let changed = false;
+    if (!s.extensionBridgeToken) {
+      s.extensionBridgeToken = crypto.randomBytes(32).toString("hex");
+      changed = true;
+    }
+    if (!vnsExtNormalizePairingCode(s.extensionPairingCode)) {
+      s.extensionPairingCode = vnsExtNewPairingCode();
+      changed = true;
+    }
+    if (changed) {
+      try { await this.plugin.saveSettings(); } catch (e) { console.warn("[vns] 保存扩展桥接密钥失败：", e && e.message); }
+    }
+  }
+
+  /** Regenerate both the pairing code and the bearer token (revokes old pairings). */
+  async regeneratePairing() {
+    const crypto = require("crypto");
+    const s = this.plugin.settings;
+    s.extensionPairingCode = vnsExtNewPairingCode();
+    s.extensionBridgeToken = crypto.randomBytes(32).toString("hex");
+    await this.plugin.saveSettings();
+    this._pairFailures.clear();
+    return s.extensionPairingCode;
+  }
+
+  _sendJson(res, status, payload) {
+    const body = Buffer.from(JSON.stringify(payload == null ? {} : payload), "utf8");
+    res.statusCode = status;
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Length", String(body.length));
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.end(body);
+  }
+
+  _cors(req, res) {
+    const origin = String(req.headers.origin || "");
+    if (!origin) return true; // local tools / tests; auth still required
+    if (!/^(chrome-extension|moz-extension):\/\//i.test(origin)) return false;
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Max-Age", "600");
+    return true;
+  }
+
+  _authorized(req) {
+    const token = String((this.plugin.settings && this.plugin.settings.extensionBridgeToken) || "");
+    const header = String(req.headers.authorization || "");
+    const m = header.match(/^Bearer\s+(.+)$/i);
+    if (!m) return false;
+    return vnsExtSafeEqual(m[1].trim(), token);
+  }
+
+  _pairAllowed(ip) {
+    const now = Date.now();
+    const key = String(ip || "local");
+    const arr = (this._pairFailures.get(key) || []).filter((t) => now - t < 60000);
+    if (arr.length >= 8) {
+      this._pairFailures.set(key, arr);
+      return false;
+    }
+    arr.push(now);
+    this._pairFailures.set(key, arr);
+    return true;
+  }
+
+  _readBody(req, maxBytes) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      let tooLarge = false;
+      req.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > maxBytes) {
+          tooLarge = true;
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on("end", () => {
+        if (tooLarge) {
+          const err = new Error("请求内容过大");
+          err.code = "TOO_LARGE";
+          reject(err);
+          return;
+        }
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      });
+      req.on("error", (e) => reject(e));
+    });
+  }
+
+  async _readJson(req, maxBytes) {
+    const text = await this._readBody(req, maxBytes);
+    if (!text.trim()) return {};
+    try {
+      const v = JSON.parse(text);
+      if (!v || typeof v !== "object" || Array.isArray(v)) {
+        const err = new Error("请求体必须是 JSON 对象");
+        err.code = "BAD_JSON";
+        throw err;
+      }
+      return v;
+    } catch (e) {
+      if (e && e.code === "BAD_JSON") throw e;
+      const err = new Error("请求体不是合法 JSON");
+      err.code = "BAD_JSON";
+      throw err;
+    }
+  }
+
+  async _handle(req, res) {
+    const url = new URL(String(req.url || "/"), "http://127.0.0.1");
+    const path = url.pathname;
+    const method = String(req.method || "GET").toUpperCase();
+    const originOk = this._cors(req, res);
+    if (!originOk) {
+      this._sendJson(res, 403, { error: "不允许的来源", code: "BAD_ORIGIN" });
+      return;
+    }
+    if (method === "OPTIONS") {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+    if (path === "/v1/ping" && method === "GET") {
+      this._sendJson(res, 200, {
+        ok: true,
+        app: VNS_EXT_BRIDGE_APP,
+        protocol: VNS_EXT_BRIDGE_PROTOCOL,
+        version: String((this.plugin.manifest && this.plugin.manifest.version) || ""),
+        pairingRequired: true,
+      });
+      return;
+    }
+    if (path === "/v1/pair" && method === "POST") {
+      const ip = (req.socket && req.socket.remoteAddress) || "local";
+      if (!this._pairAllowed(ip)) {
+        this._sendJson(res, 429, { error: "尝试次数过多，请稍后再试", code: "RATE_LIMITED" });
+        return;
+      }
+      let body;
+      try { body = await this._readJson(req, 64 * 1024); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      await this._ensureSecrets();
+      const got = vnsExtNormalizePairingCode(body.code);
+      const want = vnsExtNormalizePairingCode(this.plugin.settings.extensionPairingCode);
+      if (!got || !want || !vnsExtSafeEqual(got, want)) {
+        this._sendJson(res, 400, { error: "配对码不正确", code: "BAD_PAIRING_CODE" });
+        return;
+      }
+      this._pairFailures.delete(ip);
+      console.debug("[vns] 浏览器扩展配对成功");
+      this._sendJson(res, 200, {
+        ok: true,
+        token: this.plugin.settings.extensionBridgeToken,
+        status: this._statusPayload(),
+      });
+      return;
+    }
+    if (path.startsWith("/v1/") && !this._authorized(req)) {
+      this._sendJson(res, 401, { error: "未授权或配对已失效", code: "UNAUTHORIZED" });
+      return;
+    }
+    if (path === "/v1/status" && method === "GET") {
+      this._sendJson(res, 200, this._statusPayload());
+      return;
+    }
+    if (path === "/v1/cookies" && method === "GET") {
+      this._sendJson(res, 200, this._cookiesMetadataPayload());
+      return;
+    }
+    if (path === "/v1/cookies" && method === "POST") {
+      let body;
+      try { body = await this._readJson(req, VNS_EXT_COOKIE_MAX_BYTES); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      try {
+        const result = await this._saveCookies(body);
+        this._sendJson(res, 200, result);
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "保存 Cookie 失败", code: e.code || "BAD_REQUEST" });
+      }
+      return;
+    }
+    if (path === "/v1/clips" && method === "POST") {
+      let body;
+      try { body = await this._readJson(req, VNS_EXT_CLIP_MAX_BYTES); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      try {
+        const result = await this._saveClip(body);
+        this._sendJson(res, 200, result);
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "保存剪藏失败", code: e.code || "BAD_REQUEST" });
+      }
+      return;
+    }
+    if (path === "/v1/open" && method === "POST") {
+      let body;
+      try { body = await this._readJson(req, 64 * 1024); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      try {
+        const result = await this._openNote(body);
+        this._sendJson(res, 200, result);
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "打开笔记失败", code: e.code || "BAD_REQUEST" });
+      }
+      return;
+    }
+    // 扩展生成笔记：把插件里配置的大模型（llmBaseUrl / llmApiKey / noteModel / magpie）借给扩展用。
+    // 扩展本身不保存 API Key，只通过配对令牌调用本机桥接。
+    if (path === "/v1/note-config" && method === "GET") {
+      this._sendJson(res, 200, this._noteConfigPayload());
+      return;
+    }
+    if (path === "/v1/note" && method === "POST") {
+      let body;
+      try { body = await this._readJson(req, VNS_EXT_NOTE_MAX_BYTES); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      if (!this.plugin.hasLlm || !this.plugin.hasLlm()) {
+        this._sendJson(res, 400, { error: "还没有在 Video Note Studio 插件里配置大模型（设置 → 模型 API）", code: "NO_LLM" });
+        return;
+      }
+      try {
+        const result = await this._generateNote(body);
+        this._sendJson(res, 200, result);
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "生成笔记失败", code: e.code || "LLM_ERROR" });
+      }
+      return;
+    }
+    this._sendJson(res, 404, { error: "接口不存在", code: "NOT_FOUND" });
+  }
+
+  _noteConfigPayload() {
+    const s = (this.plugin && this.plugin.settings) || {};
+    const hasLlm = !!(this.plugin && typeof this.plugin.hasLlm === "function" ? this.plugin.hasLlm() : (s.magpieEnabled || s.llmApiKey));
+    const model = String(s.noteModel || (s.magpieEnabled ? s.magpieModel : s.llmModel) || "").trim();
+    return {
+      ok: true,
+      enabled: hasLlm,
+      model: hasLlm ? model : "",
+      // 只回传提示词与结构信息，绝不回传 llmApiKey / 任何密钥
+      system: String((typeof SYSTEM_NOTE !== "undefined" && SYSTEM_NOTE) || ""),
+      systemLight: String((typeof SYSTEM_NOTE_LIGHT !== "undefined" && SYSTEM_NOTE_LIGHT) || ""),
+      videoPrompt: String((typeof DEFAULT_PROMPT_DEEP_TS !== "undefined" && DEFAULT_PROMPT_DEEP_TS) || ""),
+      articlePrompt: String((typeof DEFAULT_PROMPT_DEEP_ARTICLE !== "undefined" && DEFAULT_PROMPT_DEEP_ARTICLE) || ""),
+      autoTags: s.autoTags !== false,
+      deepNotes: s.deepNotes !== false,
+      extraFrontmatter: String(s.extraFrontmatter || ""),
+      autoBlock: {
+        start: typeof AUTO_MARK_START !== "undefined" ? AUTO_MARK_START : "<!-- vns:auto:start -->",
+        end: typeof AUTO_MARK_END !== "undefined" ? AUTO_MARK_END : "<!-- vns:auto:end -->",
+      },
+      folder: String(s.contentRoot || s.inboxFolder || "Clippings"),
+    };
+  }
+
+  /** 调插件自己的大模型接口，生成一篇视频/文章笔记（返回模型输出的 Markdown）。 */
+  async _generateNote(body) {
+    const kind = body && body.kind === "video" ? "video" : "article";
+    const material = String((body && body.material) || "").trim();
+    if (!material) {
+      const err = new Error("没有可交给模型的页面内容");
+      err.code = "EMPTY_MATERIAL";
+      throw err;
+    }
+    const title = String((body && body.title) || "").slice(0, 200);
+    const url = String((body && body.url) || "").slice(0, 2000);
+    const s = this.plugin.settings || {};
+    const useMagpie = !!s.magpieEnabled;
+    const base = String(useMagpie ? (s.magpieBaseUrl || "http://127.0.0.1:3425/v1") : (s.llmBaseUrl || "")).trim().replace(/\/+$/, "");
+    if (!base) {
+      const err = new Error("插件里没有填模型 API 的 Base URL（设置 → 模型 API）");
+      err.code = "NO_LLM";
+      throw err;
+    }
+    const defaultPrompt = kind === "video"
+      ? String(typeof DEFAULT_PROMPT_DEEP_TS !== "undefined" ? DEFAULT_PROMPT_DEEP_TS : "")
+      : String(typeof DEFAULT_PROMPT_DEEP_ARTICLE !== "undefined" ? DEFAULT_PROMPT_DEEP_ARTICLE : "");
+    const system = String(typeof SYSTEM_NOTE !== "undefined" && SYSTEM_NOTE ? SYSTEM_NOTE : "");
+    const prompt = String((body && body.prompt) || defaultPrompt || "");
+    if (!prompt) {
+      const err = new Error("没有笔记提示词模板");
+      err.code = "NO_PROMPT";
+      throw err;
+    }
+    const user = [
+      `标题：${title || "（无）"}`,
+      `来源：${url || "（无）"}`,
+      "",
+      prompt,
+      "",
+      "---",
+      "材料：",
+      material.slice(0, 120000),
+    ].join("\n");
+    const headers = { "Content-Type": "application/json", Accept: "application/json" };
+    if (!useMagpie && s.llmApiKey) headers.Authorization = `Bearer ${s.llmApiKey}`;
+    const model = String(s.noteModel || (useMagpie ? s.magpieModel : s.llmModel) || "").trim();
+    const payload = {
+      model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      temperature: 0.3,
+      max_tokens: 4000,
+      stream: false,
+    };
+    let res;
+    try {
+      res = await requestUrlTimeout(
+        { url: `${base}/chat/completions`, method: "POST", headers, body: JSON.stringify(payload), throw: false },
+        VNS_EXT_NOTE_TIMEOUT_MS,
+      );
+    } catch (e) {
+      const err = new Error(`调用大模型失败：${(e && e.message) || e}`);
+      err.code = "TIMEOUT";
+      err.status = 504;
+      throw err;
+    }
+    if (!res || res.status >= 400) {
+      let detail = "";
+      try {
+        const j = res && res.json ? res.json : (res && res.text ? JSON.parse(res.text) : null);
+        detail = j && j.error && (j.error.message || j.error) ? String(j.error.message || j.error) : "";
+      } catch (e2) { /* ignore */ }
+      const err = new Error(`大模型返回错误${res ? `（HTTP ${res.status}）` : ""}${detail ? `：${detail.slice(0, 200)}` : ""}`);
+      err.code = "LLM_HTTP_ERROR";
+      err.status = 502;
+      throw err;
+    }
+    let data = res.json;
+    if (!data) {
+      try { data = JSON.parse(res.text || "{}"); } catch (e) { data = null; }
+    }
+    const text = data && data.choices && data.choices[0] && data.choices[0].message
+      ? String(data.choices[0].message.content || "")
+      : "";
+    if (!text.trim()) {
+      const err = new Error("大模型没有返回内容");
+      err.code = "LLM_EMPTY";
+      err.status = 502;
+      throw err;
+    }
+    return { ok: true, kind, model, markdown: text.trim() };
+  }
+
+  _statusPayload() {
+    const map = this.plugin.settings.extensionCookies || {};
+    let total = 0;
+    for (const entry of Object.values(map)) total += Array.isArray(entry && entry.cookies) ? entry.cookies.length : 0;
+    return {
+      ok: true,
+      app: VNS_EXT_BRIDGE_APP,
+      protocol: VNS_EXT_BRIDGE_PROTOCOL,
+      version: String((this.plugin.manifest && this.plugin.manifest.version) || ""),
+      vault: String((this.plugin.app && this.plugin.app.vault && this.plugin.app.vault.getName && this.plugin.app.vault.getName()) || ""),
+      cookies: { sites: Object.keys(map).length, total },
+      pairingRequired: true,
+    };
+  }
+
+  _cookiesMetadataPayload() {
+    const map = this.plugin.settings.extensionCookies || {};
+    const list = vnsExtSortCookieEntries(map).map((e) => ({
+      siteId: e.siteId || "",
+      label: e.label || "",
+      hostname: e.hostname || "",
+      updatedAt: e.updatedAt || 0,
+      count: e.cookies.length,
+      names: e.cookies.map((c) => c.name).slice(0, 100),
+    }));
+    return { ok: true, cookies: list };
+  }
+
+  async _saveCookies(body) {
+    const site = body && body.site && typeof body.site === "object" ? body.site : {};
+    const id = String(site.id || "generic").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40) || "generic";
+    const generic = id === "generic" || !!site.generic;
+    const hostname = String(site.hostname || "").toLowerCase().replace(/[^a-z0-9.:-]/g, "").slice(0, 253);
+    const label = String(site.label || (generic ? hostname : id)).slice(0, 80) || id;
+    const raw = Array.isArray(body && body.cookies) ? body.cookies : [];
+    const clean = [];
+    const seen = new Set();
+    for (const c of raw) {
+      if (clean.length >= VNS_EXT_COOKIE_MAX) break;
+      const cc = vnsExtCleanCookie(c);
+      if (!cc) continue;
+      const key = `${cc.name}\u0000${cc.domain}\u0000${cc.path}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      clean.push(cc);
+    }
+    if (!clean.length) {
+      const err = new Error("没有可保存的 Cookie");
+      err.code = "EMPTY_COOKIES";
+      throw err;
+    }
+    const header = vnsExtCookieHeader(clean);
+    const entry = {
+      siteId: id,
+      label,
+      hostname: hostname || (generic ? "unknown" : ""),
+      generic,
+      updatedAt: Date.now(),
+      cookies: clean,
+      header,
+    };
+    const map = Object.assign({}, this.plugin.settings.extensionCookies || {});
+    const key = generic ? `site:${hostname || "unknown"}` : id;
+    map[key] = entry;
+    // Generic site entries are unbounded in theory; keep the newest 50 so a
+    // user who captures many sites cannot grow data.json indefinitely.
+    if (generic) {
+      const genericKeys = Object.keys(map).filter((k) => map[k] && map[k].generic);
+      if (genericKeys.length > 50) {
+        genericKeys
+          .sort((a, b) => Number(map[a].updatedAt || 0) - Number(map[b].updatedAt || 0))
+          .slice(0, genericKeys.length - 50)
+          .forEach((k) => { delete map[k]; });
+      }
+    }
+    this.plugin.settings.extensionCookies = map;
+
+    // Bridge into the plugin's existing login paths.
+    try {
+      if (id === "bilibili") {
+        const obj = {};
+        for (const c of clean) obj[c.name] = c.value;
+        this.plugin.settings.biliCookies = obj;
+        if (typeof this.plugin.applyBiliCookies === "function") await this.plugin.applyBiliCookies().catch(() => {});
+      } else if (id === "douyin") {
+        this.plugin.settings.douyinCookieHeader = header;
+        this.plugin.settings.douyinCookieAt = Date.now();
+        await this._applyCookiesToPartition("persist:vns-douyin", clean).catch(() => {});
+      } else {
+        await this._applyCookiesToPartition(WEB_PARTITION, clean).catch(() => {});
+      }
+    } catch (e) {
+      console.warn("[vns] 扩展 Cookie 应用到插件登录态失败：", e && e.message);
+    }
+    await this.plugin.saveSettings();
+    console.debug(`[vns] 浏览器扩展 Cookie 已接收：${id}，${clean.length} 个`);
+    return { ok: true, stored: clean.length, siteId: id, platform: id, updatedAt: entry.updatedAt };
+  }
+
+  async _applyCookiesToPartition(partition, cookies) {
+    try {
+      const electron = require("electron");
+      const remote = electron && electron.remote;
+      const sessionApi = (remote && remote.session) || (electron && electron.session) || null;
+      const ses = sessionApi && typeof sessionApi.fromPartition === "function" ? sessionApi.fromPartition(partition) : null;
+      if (!ses || !ses.cookies || typeof ses.cookies.set !== "function") return false;
+      for (const c of cookies || []) {
+        const domain = String(c.domain || "").replace(/^\./, "");
+        if (!domain) continue;
+        const details = {
+          url: `https://${domain}${c.path || "/"}`,
+          name: c.name,
+          value: c.value,
+          path: c.path || "/",
+          secure: !!c.secure,
+          httpOnly: !!c.httpOnly,
+        };
+        if (c.domain) details.domain = c.domain;
+        if (c.session) details.session = true;
+        else if (c.expirationDate) details.expirationDate = c.expirationDate;
+        if (c.sameSite && ["unspecified", "no_restriction", "lax", "strict"].includes(c.sameSite)) details.sameSite = c.sameSite;
+        try { await ses.cookies.set(details); } catch (e) { /* skip invalid/expired cookie */ }
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async _saveClip(body) {
+    const markdown = String(body && body.markdown != null ? body.markdown : "");
+    if (!markdown.trim()) {
+      const err = new Error("剪藏内容是空的");
+      err.code = "EMPTY_CLIP";
+      throw err;
+    }
+    if (Buffer.byteLength(markdown, "utf8") > VNS_EXT_CLIP_MAX_BYTES) {
+      const err = new Error("剪藏内容过大");
+      err.code = "TOO_LARGE";
+      err.status = 413;
+      throw err;
+    }
+    const mode = ["create", "overwrite", "append"].includes(body && body.mode) ? body.mode : "create";
+    const fallbackFolder = (this.plugin.settings && (this.plugin.settings.contentRoot || this.plugin.settings.inboxFolder)) || "Clippings";
+    const folder = vnsExtSanitizeFolder(body && body.folder, fallbackFolder);
+    const title = String((body && body.title) || "").slice(0, 200);
+    const base = vnsExtSanitizeFilename((body && body.filename) || title, title || "未命名剪藏");
+    const vault = this.plugin.app && this.plugin.app.vault;
+    if (!vault) {
+      const err = new Error("找不到 Obsidian 库");
+      err.code = "NO_VAULT";
+      throw err;
+    }
+    await ensureFolder(this.plugin.app, folder);
+    let path = normalizePath(`${folder}/${base}.md`);
+    let file = vault.getAbstractFileByPath(path);
+    if (file && !(file instanceof TFile)) {
+      const err = new Error("目标路径是一个文件夹");
+      err.code = "PATH_IS_FOLDER";
+      throw err;
+    }
+    let updated = false;
+    let finalPath = path;
+    if (mode === "create") {
+      if (file) {
+        finalPath = uniquePath(this.plugin.app, folder, base);
+        file = null;
+      }
+      await vault.create(finalPath, markdown.endsWith("\n") ? markdown : `${markdown}\n`);
+    } else if (mode === "overwrite") {
+      if (file) {
+        await vault.modify(file, markdown.endsWith("\n") ? markdown : `${markdown}\n`);
+        updated = true;
+      } else {
+        await vault.create(finalPath, markdown.endsWith("\n") ? markdown : `${markdown}\n`);
+      }
+    } else {
+      if (file) {
+        const old = await vault.read(file);
+        const addition = vnsExtStripFrontmatter(markdown);
+        const next = `${String(old || "").trimEnd()}\n\n${addition}\n`;
+        await vault.modify(file, next);
+        updated = true;
+      } else {
+        await vault.create(finalPath, markdown.endsWith("\n") ? markdown : `${markdown}\n`);
+      }
+    }
+    if (body && body.open !== false) {
+      try { await this._openNote({ path: finalPath }); } catch (e) { /* saved even if opening fails */ }
+    }
+    console.debug(`[vns] 浏览器扩展剪藏已保存：${finalPath}`);
+    return {
+      ok: true,
+      path: finalPath,
+      folder,
+      filename: finalPath.split("/").pop(),
+      created: !updated,
+      updated,
+      mode,
+    };
+  }
+
+  async _openNote(body) {
+    const raw = String((body && body.path) || "").trim();
+    const path = normalizePath(raw);
+    if (!path || !/\.md$/i.test(path)) {
+      const err = new Error("只能打开 Markdown 笔记");
+      err.code = "BAD_PATH";
+      throw err;
+    }
+    const vault = this.plugin.app && this.plugin.app.vault;
+    const file = vault && vault.getAbstractFileByPath(path);
+    if (!file || !(file instanceof TFile)) {
+      const err = new Error("找不到这篇笔记");
+      err.code = "NOT_FOUND";
+      err.status = 404;
+      throw err;
+    }
+    const leaf = this.plugin.app.workspace.getLeaf(false);
+    await leaf.openFile(file);
+    try { this.plugin.app.workspace.revealLeaf(leaf); } catch (e) { /* ignore */ }
+    return { ok: true, path: file.path };
+  }
+}

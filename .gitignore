@@ -1,4 +1,5 @@
 node_modules/
+vns-browser-extension/dist/
 *.bak
 *.log
 .DS_Store

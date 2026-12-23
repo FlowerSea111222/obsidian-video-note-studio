@@ -3,6 +3,23 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.12.1（2026-12-23）商店入口与 Cookie 精简
+
+- 插件设置 → 平台登录情况新增「安装浏览器扩展」入口：Edge 商店直接打开已上架的扩展详情页；Chrome / Firefox 打开对应商店搜索页。
+- YouTube / TikTok 登录窗口新增「浏览器扩展安装」按钮，直接打开 Edge 商店详情页。
+- 配套扩展 1.0.1：抓取 Cookie 后默认只显示并勾选每个平台的核心登录 Cookie（YouTube 12 个），不再把分析 / 实验 / 广告等非必要 Cookie 混入默认清单；取消勾选「只选登录相关」仍可查看全部并手动勾选。
+- 修复扩展配对时可能命中本机旧桥接端口的问题；笔记本 / 多实例运行时优先使用已发现的端口。
+### 1.12.0（2026-12-22）浏览器扩展：抓登录 Cookie + 网页剪藏
+
+- **新增配套浏览器扩展**（Chrome / Edge / Firefox 内核，位于 `vns-browser-extension/`）：
+  - **登录 Cookie 抓取**：支持 YouTube、B站、抖音、TikTok、知乎、百度网盘、微信公众号、微博、小红书、X，以及任意网页平台；抓取后先展示 Cookie 清单（名称、域名、HttpOnly / Secure / 到期），由用户勾选确认后才发送；默认只勾选登录相关项。
+  - **网页剪藏**：参考 Obsidian Web Clipper 的模板 / 属性 / 正文变量写法，内置文章、视频、社交帖子、极简模板，可复制、编辑、导入导出；支持选中文本高亮、预览、复制、下载 `.md` 和 `obsidian://` 兜底。
+  - **本机桥接**：扩展只通过 `127.0.0.1` 与插件通信，使用配对码换取 Bearer 令牌；只允许 `chrome-extension://` / `moz-extension://` 来源；Cookie 值不写入扩展本地存储。
+- **插件新增本机桥接服务**：只监听 `127.0.0.1`（默认从 27125 起自动找空闲端口），提供 `/v1/ping`、`/v1/pair`、`/v1/status`、`/v1/cookies`、`/v1/clips`、`/v1/open`；所有写接口需 Bearer 令牌。
+- **插件设置 → 平台登录情况 → 浏览器扩展**：可开关桥接、复制 / 重新生成配对码、查看已接收 Cookie 的名称、清除扩展记录。
+- **扩展 Cookie 接入现有登录链路**：B站写入 `biliCookies` 并应用；抖音更新 `douyinCookieHeader`；YouTube / TikTok 加入 `webLoginCookieList`；其他站点写入 `persist:vns-web` 并优先用于 `cookiesFor` 的网页请求。
+- 新增设置项：`extensionBridgeEnabled` / `extensionBridgePort` / `extensionBridgeToken` / `extensionPairingCode` / `extensionCookies`；令牌、配对码、扩展 Cookie 与 API Key 一样经 `safeStorage` 加密落盘。
+
 ### 1.11.13（2026-12-22）设置页精简：折叠项统一 details + 收到各大类末尾
 
 - **折叠项统一为 <details>**：「收件箱目录」「平台登录情况」改为与「其他选项」相同的原生 details 折叠（点标题文字或箭头都能展开 / 收起）；删掉旧的 div + 箭头开关那套实现。
@@ -1226,3 +1243,5 @@
 - **播放器控制条增强**：暂停/播放、进度拖拽、音量滑块（记忆并双向同步）、倍速、全屏，以及 空格/K、←/→、↑/↓、M 键位。
 - **抖音收藏笔记格式重做**：正文不再保存原视频截图、不再内嵌播放器，只留「在抖音观看」链接；链接下方按 B 站笔记的样子给出 `## 概要` + 带可点时间戳的 `## 要点`（时间取自真实转录），正文比原来充实，不看视频也能读懂讲了什么。
 - 修复换直链/换画质时上一个播放器 DOM 叠层、音量滑块与音量不同步的问题。
+
+
