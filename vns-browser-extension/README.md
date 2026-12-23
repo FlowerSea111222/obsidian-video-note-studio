@@ -1,0 +1,215 @@
+# Video Note Studio 剪藏与登录助手
+
+配套 **Video Note Studio** Obsidian 插件的浏览器扩展，支持 Chrome / Edge（Chromium 内核）与 Firefox。
+
+它做两件事：
+
+1. **抓取当前网站的登录 Cookie**（YouTube、B站、抖音、TikTok、知乎、百度网盘、微信公众号、微博、小红书、X，以及任意网页平台）。抓取后先展示完整清单，由你勾选确认，再发送到本机插件。
+2. **快捷网页转笔记**：参考 Obsidian Web Clipper 的模板 / 属性 / 正文变量方式，把当前页面或选中文本剪藏成 Markdown，写入 Obsidian 库。
+
+> 所有数据只在本机浏览器与 Obsidian 之间流转，不经过任何远程服务器。扩展不包含统计、广告或远程代码。
+
+![Cookie 抓取确认](store/screenshots/01-cookie-confirmation.png)
+![网页剪藏](store/screenshots/02-one-click-clip.png)
+![剪藏编辑器](store/screenshots/03-clip-editor.png)
+
+## 功能
+
+### 登录 Cookie
+
+- **按站点申请权限**：安装时只申请 `activeTab` 等基础权限；Cookie 读取权限在你点击「抓取」时按当前站点域名逐个申请，不默认拥有所有站点权限。
+- **先展示再发送**：抓取后显示 Cookie 名称、域名、路径、HttpOnly / Secure / 会话或到期时间；值默认不显示。
+- **默认只勾选登录相关项**：按平台内置的登录 Cookie 名称（如 B站 `SESSDATA` / `bili_jct`、抖音 `sessionid`、YouTube `SID` / `LOGIN_INFO`、知乎 `z_c0`、百度网盘 `BDUSS` / `STOKEN`）识别；通用网站按 `session / token / sid / auth / csrf` 等名称启发式识别。你仍可手动勾选其他项。
+- **两种交付方式**：
+  - 「发送到插件」：通过 `127.0.0.1` 本机桥接写入插件（推荐）。
+  - 「复制请求头」：复制 `name=value; ...` 到剪贴板，供手动粘贴。
+- 扩展**不保存 Cookie 值**到自己的存储；发送后只记录最近一次抓取的站点、名称与数量，用于界面提示。
+
+### 网页剪藏
+
+- **模板**：内置「文章 / 视频 / 社交帖子 / 极简」，支持新建、复制、编辑、删除、导入导出 JSON。模板决定目录、文件名、属性（frontmatter）与正文格式。
+- **变量**：`{{title}}`、`{{url}}`、`{{content}}`、`{{author}}`、`{{published}}`、`{{description}}`、`{{site}}`、`{{domain}}`、`{{image}}`、`{{favicon}}`、`{{selection}}`、`{{highlights}}`、`{{tags}}`、`{{date}}`、`{{date:YYYY-MM-DD}}`、`{{time}}`、`{{wordCount}}`、`{{readingMinutes}}`、`{{language}}`。
+- **过滤器**：`{{content|trim|slice:0,200}}`、`{{title|default:"未命名"}}`、`lower`、`upper`、`replace:"a","b"`、`truncate:100`、`strip` 等。
+- **正文提取**：阅读模式打分，去掉导航、侧栏、页脚、评论、广告等噪声；保留标题、段落、链接、图片、列表、引用、代码块、表格。
+- **选区**：可只剪藏选中文本；也可以把选区作为「高亮」引用块附在正文后。
+- **编辑器**：保存前可改模板、目录、文件名、标签、属性和正文；右侧实时预览；支持复制 Markdown、下载 `.md`、`obsidian://` 兜底。
+- **保存模式**：新建（同名自动加序号）、覆盖、追加（追加时只追加正文，不重复 frontmatter）。
+- **快捷键 / 右键**：
+  - `Alt+Shift+V` 打开剪藏面板
+  - `Alt+Shift+C` 剪藏当前页面
+  - `Alt+Shift+K` 抓取当前网站 Cookie
+  - 右键菜单：剪藏当前页面 / 剪藏选中文本 / 抓取本站登录 Cookie
+
+### 与插件的关系
+
+- 插件版本需 **≥ 1.12.0**，并开启「浏览器扩展桥接」。
+- 扩展通过 `http://127.0.0.1:27125` 起（插件自动尝试 27125–27134）的本地 HTTP 服务与插件通信。
+- 首次连接需在插件设置里复制 **10 位配对码**，在扩展面板 / 设置里粘贴并点击「连接」。配对码换取 Bearer 令牌；重新生成配对码会让旧扩展连接立即失效。
+- 插件端写入：
+  - B站 → `biliCookies` 并应用；
+  - 抖音 → `douyinCookieHeader`；
+  - YouTube / TikTok → `webLoginCookieList`；
+  - 其他站点 → `persist:vns-web`，并优先用于 `cookiesFor` 的网页请求。
+- 剪藏会写入插件设置的笔记目录，并按「保存后在 Obsidian 中打开」决定是否打开笔记。
+
+## 安装（开发 / 本地）
+
+需要 Node.js 18+。
+
+```bash
+cd vns-browser-extension
+npm install
+npm run build
+```
+
+### Chrome / Edge
+
+1. 打开 `chrome://extensions` 或 `edge://extensions`。
+2. 打开「开发者模式」。
+3. 点击「加载已解压的扩展程序」，选择 `dist/chrome`。
+
+### Firefox
+
+1. 打开 `about:debugging#/runtime/this-firefox`。
+2. 点击「临时载入附加组件」，选择 `dist/firefox/manifest.json`。
+3. 正式安装请使用 `dist/vns-browser-extension-firefox-1.0.1.zip` 上传 AMO，或使用 `web-ext run`。
+
+> Firefox 包已通过 `web-ext lint`（0 error / 0 warning）。本仓库的自动化 E2E 在 Edge Chromium 上运行；Firefox 运行时未在本次环境中实机验证。
+
+### 连接插件
+
+1. 在 Obsidian 打开 设置 → **Video Note Studio** → **平台登录情况** → **浏览器扩展**。
+2. 复制「浏览器扩展配对码」。
+3. 点击浏览器工具栏的扩展图标 → 粘贴配对码 → 「连接」。
+4. 浏览器会询问是否允许访问本机 `127.0.0.1`，选择允许。
+
+## 使用
+
+### 抓取 Cookie
+
+1. 在当前网站完成登录（例如在浏览器里登录 B站）。
+2. 点击扩展图标 → 「Cookie」或「抓取当前网站 Cookie」。
+3. 浏览器询问站点权限时选择允许。
+4. 查看抓取结果：名称、域名、登录相关标记、HttpOnly / Secure / 到期时间。
+5. 确认勾选（默认只选登录相关项）→ 「发送到插件」。
+6. 成功后会显示已发送的 Cookie 名称；可在插件设置里查看已接收记录或清除。
+
+### 剪藏网页
+
+1. 在网页上点击扩展图标 → 「剪藏为笔记」；或直接按 `Alt+Shift+C`。
+2. 在剪藏编辑器里选择模板、目录、文件名、标签和属性。
+3. 修改正文（可选）；如果页面有选中文本，可以只剪藏选区，或把它作为高亮。
+4. 点击「保存到 Video Note Studio」，或复制 / 下载 / 用 Obsidian URI 打开。
+
+> 视频页面保存后，可在插件命令面板运行「补全 Clippings 里的视频剪藏」来补时间戳。
+
+## 模板变量
+
+| 变量 | 含义 |
+| --- | --- |
+| `{{title}}` | 页面标题 |
+| `{{url}}` | 页面地址（优先 canonical） |
+| `{{content}}` | 提取后的正文 Markdown |
+| `{{author}}` / `{{published}}` | 作者 / 发布时间 |
+| `{{description}}` | 页面描述 |
+| `{{site}}` / `{{domain}}` | 站点名称 / 域名 |
+| `{{image}}` / `{{favicon}}` | 封面图 / 站点图标地址 |
+| `{{selection}}` | 选中文本的纯文本 |
+| `{{highlights}}` | 选中文本的引用块 |
+| `{{tags}}` | 标签（正文里渲染为 `#标签`） |
+| `{{date}}` / `{{date:YYYY-MM-DD}}` | 当前日期，可自定义格式 |
+| `{{time}}` / `{{datetime}}` | 当前时间 |
+| `{{wordCount}}` / `{{readingMinutes}}` | 字数 / 预计阅读分钟数 |
+| `{{language}}` | 页面语言 |
+
+属性（frontmatter）里每行写 `key: value`；值为空时不会写入。标签单独在编辑器里填，用逗号或空格分隔。
+
+## 权限说明
+
+| 权限 | 用途 |
+| --- | --- |
+| `activeTab` | 在你点击扩展时读取当前标签页，用于剪藏和识别站点 |
+| `scripting` | 只在剪藏时把提取脚本注入当前页面 |
+| `cookies` | 读取当前站点 Cookie（核心功能；仍需站点主机权限 + 用户确认） |
+| `storage` | 保存模板、偏好、配对令牌、最近剪藏元数据（不保存 Cookie 值） |
+| `contextMenus` | 右键菜单入口 |
+| `clipboardWrite` | 复制 Markdown / Cookie 请求头（用户主动点击） |
+| `notifications` | 右键菜单 / 快捷键操作失败或完成时提示 |
+| 可选主机权限 | 在抓取 Cookie 或剪藏时按站点申请；安装时不默认拥有 |
+| 本机 `127.0.0.1` | 配对时申请，用于连接本机 Video Note Studio 插件 |
+
+扩展不申请 `tabs`、`history`、`bookmarks`、`webRequest`、`management` 等权限，也不使用远程代码。
+Firefox manifest 的 `data_collection_permissions` 声明为 `none`：数据只在本机与用户自己的 Obsidian 插件之间流转，不传输到开发者或第三方服务器（与官方 Web Clipper / Cookie-Editor 的声明方式一致）。
+
+## 数据与安全
+
+- 只监听 `127.0.0.1`，不对外网开放。
+- 所有写接口需要 Bearer 令牌；配对接口有频率限制（每 IP 每分钟 8 次）。
+- 只允许 `chrome-extension://` / `moz-extension://` 来源的跨域请求；普通网页来源直接 403。
+- Cookie 值只在「确认清单 → 发送」期间存在于内存；扩展本地存储不写入 Cookie 值。
+- 插件端 `extensionBridgeToken` / `extensionPairingCode` / `extensionCookies` 与 API Key 一样通过 Electron `safeStorage` 加密落盘（拿不到系统钥匙串时按插件既有策略降级）。
+- 剪藏路径会清理 `..`、绝对路径、非法字符；只允许写入 Obsidian 库内 Markdown 文件。
+- 扩展没有分析、遥测、广告或远程 API；不绕过平台权限、付费墙或 DRM。
+
+完整说明见 [PRIVACY.md](PRIVACY.md)。
+
+## 目录结构
+
+```
+vns-browser-extension/
+├─ src/
+│  ├─ background/index.js       # service worker / event page：菜单、命令、注入、草稿
+│  ├─ content/extractor.js      # 阅读模式提取 + 选区
+│  ├─ lib/                      # browser / sites / cookies / markdown / templates / bridge / preview
+│  ├─ popup/                    # 抓取面板
+│  ├─ editor/                   # 剪藏编辑器
+│  ├─ options/                  # 设置页
+│  └─ ui/theme.css              # 共享主题
+├─ tests/                       # Node 单元测试（47 项）
+├─ scripts/                     # 构建、打包、E2E、截图、图标
+├─ store/                       # 商店文案、隐私、截图、promo tile
+├─ dist/                        # 构建产物与 zip（npm run package 生成）
+└─ docs/screenshots/            # 自动 E2E 截图
+```
+
+## 开发与测试
+
+```bash
+npm test                 # 47 项单元测试（Node test runner）
+npm run build            # 构建 dist/chrome 与 dist/firefox
+npm run lint:firefox     # web-ext lint（0 error / 0 warning）
+npm run package          # 构建并生成商店 zip
+node scripts/e2e.mjs     # Edge/Chromium E2E：配对 → Cookie 确认发送 → 剪藏 → 选项
+```
+
+真实插件联调（需要 Obsidian 正在运行、插件 ≥ 1.12.0、桥接开启）：
+
+```bash
+# 在插件设置里复制当前配对码
+$env:VNS_PAIR_CODE="ABCDE-FGHJK"
+node scripts/e2e-real.mjs
+```
+
+`scripts/e2e-real.mjs` 会临时写入一篇 `Clippings/_vns-e2e-*` 笔记并在结束时通过 Obsidian API 删除，同时清理测试 Cookie 记录。运行前请确认没有其他 E2E 实例占用 `27125`。
+
+## 上架商店
+
+- Chrome Web Store / Edge Add-ons：上传 `dist/vns-browser-extension-chrome-1.0.1.zip`。
+- Firefox AMO：上传 `dist/vns-browser-extension-firefox-1.0.1.zip`（已通过 `web-ext lint`）。
+- 商店文案、权限理由、隐私披露与提交清单见 [store/](store/)。
+
+扩展已准备好可提交的包与素材，但**尚未代替你注册开发者账号或提交审核**；提交前需要：
+1. 注册 Chrome Web Store / Edge Add-ons / Firefox AMO 开发者账号；
+2. 把 [PRIVACY.md](PRIVACY.md) 托管到可公开访问的 URL，并填入商店的隐私政策字段；
+3. 在商店后台按 [store/submission-checklist.md](store/submission-checklist.md) 填写权限理由与数据使用披露。
+
+## 许可证
+
+MIT，与 Video Note Studio 插件一致。
+
+## 代码排查
+
+2026-12-22 的全面代码排查、与 GitHub 同类实现（Obsidian Web Clipper / Cookie-Editor）的对比、已修复问题和剩余差距见 [docs/AUDIT.md](docs/AUDIT.md)。
+
+
+

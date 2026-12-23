@@ -1,0 +1,276 @@
+﻿/**
+ * Cookie capture helpers.
+ *
+ * Privacy rules baked in:
+ *  - Reading cookies only happens after an explicit button click and a host
+ *    permission grant. Nothing is captured in the background.
+ *  - Values never leave this module until the user confirms the list shown in
+ *    the popup. Values are never written to extension storage or logs.
+ *  - Only cookie names / domains / flags are shown in the confirmation UI.
+ */
+import { api } from "./browser.js";
+import {
+  cookieDomainMatches,
+  cookieDomainsFor,
+  isLoginCookieName,
+  permissionOriginsFor,
+} from "./sites.js";
+
+export const MAX_COOKIES = 600;
+export const MAX_COOKIE_VALUE = 16384;
+
+/**
+ * Minimal cookie set needed to use a logged-in site:
+ * - YouTube: the Google/YouTube auth cookies (SID family, LOGIN_INFO, SAPISID).
+ * - Bilibili: SESSDATA + bili_jct + DedeUserID (+ DedeUserID__ckMd5).
+ * - Douyin / TikTok: session cookies.
+ * - Zhihu: z_c0; Baidu Netdisk: BDUSS + STOKEN.
+ * Other sites fall back to the generic login-name heuristic.
+ */
+export const CORE_LOGIN_COOKIES = {
+  youtube: [
+    "SID", "HSID", "SSID", "APISID", "SAPISID", "LOGIN_INFO",
+    "__Secure-1PSID", "__Secure-3PSID",
+    "__Secure-1PAPISID", "__Secure-3PAPISID",
+    "__Secure-1PSIDTS", "__Secure-3PSIDTS",
+  ],
+  bilibili: ["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "buvid3", "b_nut"],
+  douyin: [
+    "sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss",
+    "ttwid", "odin_tt", "passport_csrf_token", "passport_csrf_token_default",
+  ],
+  tiktok: [
+    "sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss",
+    "ttwid", "tt_chain_token", "passport_csrf_token", "passport_csrf_token_default",
+  ],
+  zhihu: ["z_c0", "_xsrf", "d_c0", "__zse_ck"],
+  baidu: ["BDUSS", "BDUSS_BFESS", "STOKEN", "STOKEN_BFESS", "PANWEB", "PCSESSID", "PANPSC", "BAIDUID", "BAIDUID_BFESS"],
+  weixin: ["slave_sid", "slave_user", "data_ticket", "bizuin", "pass_ticket", "wap_sid2"],
+  weibo: ["SUB", "SUBP", "SSOLoginState", "ALF", "WBPSESS"],
+  xiaohongshu: ["web_session", "a1", "webId", "gid"],
+  x: ["auth_token", "ct0", "twid"],
+};
+
+export function coreLoginNames(site) {
+  if (!site) return [];
+  const list = CORE_LOGIN_COOKIES[site.id];
+  return Array.isArray(list) ? list : [];
+}
+
+export function isCoreLoginCookie(name, site) {
+  return coreLoginNames(site).includes(String(name || ""));
+}
+
+/**
+ * Login-capture view:
+ * - known site: core auth cookie names only (not analytics / experiment / ads cookies);
+ * - generic site: the generic login-name heuristic.
+ * This is the default the popup shows after capture so YouTube does not return
+ * 30+ tracking cookies.
+ */
+export function isUsefulLoginCookie(name, site) {
+  if (site && site.generic) return isLoginCookieName(name, site);
+  const core = coreLoginNames(site);
+  if (core.length) return core.includes(String(name || ""));
+  return isLoginCookieName(name, site);
+}
+
+/** Ask for host permission for this site. Must be called from a user gesture. */
+export async function requestSitePermissions(site, url) {
+  const origins = permissionOriginsFor(site, url);
+  if (!origins.length) return { granted: false, origins: [] };
+  // permissions.request must run before any other await in the click handler.
+  const granted = await api.permissions.request({ origins });
+  return { granted: !!granted, origins };
+}
+
+export async function hasSitePermissions(site, url) {
+  const origins = permissionOriginsFor(site, url);
+  if (!origins.length) return false;
+  try {
+    return await api.permissions.contains({ origins });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the cookie store for a tab (Firefox containers / Chrome profiles).
+ * Chrome and Firefox both expose cookies.getAllCookieStores(); using the store
+ * that owns this tab avoids reading the wrong container's cookies.
+ */
+export async function resolveCookieStoreId(tabId) {
+  if (tabId == null || !api?.cookies?.getAllCookieStores) return undefined;
+  try {
+    const stores = await api.cookies.getAllCookieStores();
+    const hit = (stores || []).find((s) => Array.isArray(s.tabIds) && s.tabIds.includes(tabId));
+    return hit && hit.id ? hit.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function cleanCookie(c) {
+  const value = String(c.value == null ? "" : c.value);
+  return {
+    name: String(c.name || ""),
+    value: value.length > MAX_COOKIE_VALUE ? value.slice(0, MAX_COOKIE_VALUE) : value,
+    domain: String(c.domain || ""),
+    path: String(c.path || "/"),
+    secure: !!c.secure,
+    httpOnly: !!c.httpOnly,
+    sameSite: c.sameSite || "unspecified",
+    session: !!c.session,
+    expirationDate: typeof c.expirationDate === "number" ? c.expirationDate : null,
+    hostOnly: !!c.hostOnly,
+  };
+}
+
+export function dedupeCookies(list) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of list || []) {
+    if (!raw || !raw.name) continue;
+    const c = cleanCookie(raw);
+    const key = `${c.name}\u0000${c.domain}\u0000${c.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(c);
+  }
+  return out;
+}
+
+/** Sort login-relevant cookies first, then by domain and name. */
+export function sortCookies(list, site) {
+  const rankOf = (name) => {
+    const names = coreLoginNames(site).length ? coreLoginNames(site) : (site && Array.isArray(site.loginNames) ? site.loginNames : []);
+    const idx = names.indexOf(name);
+    return idx >= 0 ? idx : Number.MAX_SAFE_INTEGER;
+  };
+  return [...(list || [])].sort((a, b) => {
+    const la = isUsefulLoginCookie(a.name, site) ? 0 : 1;
+    const lb = isUsefulLoginCookie(b.name, site) ? 0 : 1;
+    if (la !== lb) return la - lb;
+    if (la === 0) {
+      const ra = rankOf(a.name);
+      const rb = rankOf(b.name);
+      if (ra !== rb) return ra - rb;
+    }
+    const da = String(a.domain || "").localeCompare(String(b.domain || ""));
+    if (da !== 0) return da;
+    return String(a.name || "").localeCompare(String(b.name || ""));
+  });
+}
+
+/**
+ * Read cookies for a site. Host permission must already have been granted.
+ * Returns deduped, sorted cookies (values included, for the confirmation step).
+ */
+export async function readSiteCookies(site, url, options = {}) {
+  const domains = cookieDomainsFor(site, url);
+  const storeId = options && options.storeId ? String(options.storeId) : "";
+  const all = [];
+  for (const domain of domains) {
+    let list = [];
+    try {
+      const query = { domain };
+      if (storeId) query.storeId = storeId;
+      list = await api.cookies.getAll(query);
+    } catch (e) {
+      // A missing optional permission for one domain should not lose the rest.
+      if (!/permission|denied|access/i.test(String(e && e.message))) throw e;
+    }
+    for (const c of list || []) all.push(c);
+  }
+  const deduped = dedupeCookies(all).filter((c) => c.name && c.value !== undefined);
+  // Keep only cookies that would actually be sent to a host under this site.
+  const hostSet = new Set(domains);
+  const scoped = deduped.filter((c) => {
+    const d = c.domain.replace(/^\./, "");
+    return [...hostSet].some((h) => cookieDomainMatches(h, d) || cookieDomainMatches(d, h));
+  });
+  const sorted = sortCookies(scoped, site).slice(0, MAX_COOKIES);
+  const useful = sorted.filter((c) => isUsefulLoginCookie(c.name, site));
+  return {
+    cookies: sorted,
+    usefulCookies: useful,
+    usefulCount: useful.length,
+    domains,
+    total: sorted.length,
+    loginCount: useful.length,
+  };
+}
+
+/** Initial selection: login-relevant cookies, or everything if none match. */
+export function defaultSelectedKeys(cookies, site, preferLoginOnly = true) {
+  const keys = new Set();
+  const login = cookies.filter((c) => isUsefulLoginCookie(c.name, site));
+  const generic = site && site.generic ? cookies.filter((c) => isLoginCookieName(c.name, site)) : [];
+  const chosen = preferLoginOnly && login.length ? login : (preferLoginOnly && generic.length ? generic : cookies);
+  for (const c of chosen) keys.add(cookieKey(c));
+  return keys;
+}
+
+export function cookieKey(c) {
+  return `${c.name}\u0000${c.domain}\u0000${c.path}`;
+}
+
+export function selectedCookies(cookies, selectedKeys) {
+  return cookies.filter((c) => selectedKeys.has(cookieKey(c)));
+}
+
+/** Build a Cookie request header. Duplicate names keep the first value. */
+export function toCookieHeader(cookies) {
+  const seen = new Set();
+  const pairs = [];
+  for (const c of cookies || []) {
+    const n = String(c.name || "").trim();
+    if (!n || seen.has(n)) continue;
+    seen.add(n);
+    pairs.push(`${n}=${c.value == null ? "" : c.value}`);
+  }
+  return pairs.join("; ");
+}
+
+export function cookieSummary(cookies, site = null) {
+  const domains = new Set();
+  let login = 0;
+  let httpOnly = 0;
+  let secure = 0;
+  let session = 0;
+  for (const c of cookies || []) {
+    if (c.domain) domains.add(c.domain.replace(/^\./, ""));
+    if (isUsefulLoginCookie(c.name, site)) login += 1;
+    if (c.httpOnly) httpOnly += 1;
+    if (c.secure) secure += 1;
+    if (c.session) session += 1;
+  }
+  return { total: (cookies || []).length, domains: domains.size, login, httpOnly, secure, session };
+}
+
+/** Group for display: [{domain, cookies:[]}] preserving sort order. */
+export function groupCookiesByDomain(cookies) {
+  const map = new Map();
+  for (const c of cookies || []) {
+    const d = c.domain.replace(/^\./, "") || "(unknown)";
+    if (!map.has(d)) map.set(d, []);
+    map.get(d).push(c);
+  }
+  return [...map.entries()].map(([domain, list]) => ({ domain, cookies: list }));
+}
+
+export function formatExpiry(c) {
+  if (c.session || !c.expirationDate) return "会话结束";
+  const d = new Date(c.expirationDate * 1000);
+  if (Number.isNaN(d.getTime())) return "未知";
+  return d.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+}
+
+export function maskValue(value) {
+  const v = String(value || "");
+  if (!v) return "(空)";
+  if (v.length <= 4) return "•".repeat(v.length);
+  return `${v.slice(0, 2)}${"•".repeat(Math.min(12, Math.max(4, v.length - 4)))}${v.slice(-2)}`;
+}
+
+

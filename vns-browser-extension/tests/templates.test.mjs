@@ -1,0 +1,156 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  BUILTIN_TEMPLATES,
+  buildContext,
+  buildNote,
+  renderString,
+  renderBody,
+  normalizeTags,
+  sanitizeFilename,
+  sanitizeFolder,
+  templateMatches,
+  pickTemplate,
+  parsePropertiesText,
+  propertiesToText,
+  newTemplate,
+  cloneTemplate,
+} from "../src/lib/templates.js";
+
+const NOW = new Date("2026-12-22T10:30:00");
+
+function page(extra = {}) {
+  return {
+    title: "测试文章",
+    url: "https://example.com/a?b=1",
+    content: "正文第一段\n\n## 小节\n\n更多内容",
+    author: "张三",
+    published: "2025-01-02",
+    description: "页面描述",
+    site: "Example",
+    selection: "选中的纯文本",
+    selectionMarkdown: "**选中**内容",
+    highlights: "**选中**内容",
+    wordCount: 123,
+    readingMinutes: 2,
+    ...extra,
+  };
+}
+
+test("variables, date formats, tags and filters", () => {
+  const ctx = buildContext(page(), { tags: "AI, 视频笔记", __now: NOW });
+  assert.equal(renderString("{{title}}", ctx), "测试文章");
+  assert.equal(renderString("{{date}}", ctx), "2026-12-22");
+  assert.equal(renderString("{{date:YYYY/MM/DD HH:mm}}", ctx), "2026/12/22 10:30");
+  assert.equal(renderString("{{tags}}", ctx), "#AI #视频笔记");
+  assert.equal(renderString("{{content|trim|slice:0,4}}", ctx), "正文第一");
+  assert.equal(renderString("{{author|upper}}", ctx), "张三");
+  assert.equal(renderString("{{missing|default:\"未命名\"}}", ctx), "未命名");
+  assert.equal(renderString("{{title|replace:\"测试\",\"演示\"}}", ctx), "演示文章");
+  assert.equal(renderString("{{url|urlencode}}", ctx), encodeURIComponent("https://example.com/a?b=1"));
+});
+
+test("template matching supports wildcards and regex", () => {
+  const article = BUILTIN_TEMPLATES.find((t) => t.id === "article");
+  const video = BUILTIN_TEMPLATES.find((t) => t.id === "video");
+  assert.equal(templateMatches(article, "https://any.example/"), true);
+  assert.equal(templateMatches(video, "https://www.youtube.com/watch?v=1"), true);
+  assert.equal(templateMatches(video, "https://www.bilibili.com/video/BV1"), true);
+  assert.equal(templateMatches(video, "https://example.com/"), false);
+  assert.equal(templateMatches({ match: ["/^https:\\/\\/news\\./" ] }, "https://news.example.com/a"), true);
+});
+
+test("pickTemplate honors a matching default, then auto-matches", () => {
+  const templates = BUILTIN_TEMPLATES;
+  const video = pickTemplate(templates, "https://www.youtube.com/watch?v=1", "");
+  assert.equal(video.id, "video");
+  const article = pickTemplate(templates, "https://example.com/post", "");
+  assert.equal(article.id, "article");
+  const forced = pickTemplate(templates, "https://www.youtube.com/watch?v=1", "article");
+  assert.equal(forced.id, "article");
+});
+
+test("normalizeTags splits on commas/spaces, strips hashes and dedupes", () => {
+  assert.deepEqual(normalizeTags("#AI, 视频 笔记; ai"), ["AI", "视频", "笔记"]);
+  assert.deepEqual(normalizeTags(["a", "b", "a"]), ["a", "b"]);
+  assert.deepEqual(normalizeTags(""), []);
+});
+
+test("filename and folder sanitization rejects traversal and unsafe characters", () => {
+  assert.equal(sanitizeFilename('a/b:c*?"<>|#^[]'), "a b c");
+  assert.equal(sanitizeFilename("..."), "未命名剪藏");
+  assert.equal(sanitizeFilename("  "), "未命名剪藏");
+  assert.equal(sanitizeFolder("Clippings/../../etc/passwd"), "Clippings/etc/passwd");
+  assert.equal(sanitizeFolder("/绝对/路径/"), "绝对/路径");
+  assert.equal(sanitizeFolder(""), "Clippings");
+});
+
+test("buildNote writes frontmatter, tags, body and highlights", () => {
+  const ctx = buildContext(page(), { __now: NOW });
+  const note = buildNote({
+    template: BUILTIN_TEMPLATES[0],
+    context: ctx,
+    tags: "AI, 视频笔记",
+    folder: "Clippings",
+    noteName: "测试文章",
+  });
+  assert.match(note.markdown, /^---\n/);
+  assert.match(note.markdown, /title: "测试文章"/);
+  assert.match(note.markdown, /source: "https:\/\/example\.com\/a\?b=1"/);
+  assert.match(note.markdown, /created: "2026-12-22"/);
+  assert.match(note.markdown, /tags:\n  - "AI"\n  - "视频笔记"/);
+  assert.match(note.markdown, /## 高亮\n\n> \*\*选中\*\*内容/);
+  assert.equal(note.folder, "Clippings");
+  assert.equal(note.filename, "测试文章.md");
+  assert.equal(note.tags.length, 2);
+});
+
+test("selection-only content replaces the body and does not duplicate highlights", () => {
+  const ctx = buildContext(page(), { __now: NOW });
+  ctx.content = "**选中**内容";
+  ctx.highlights = "";
+  const body = renderBody(BUILTIN_TEMPLATES[0], ctx, { includeHighlights: true });
+  assert.equal(body, "**选中**内容");
+  assert.ok(!body.includes("## 高亮"));
+});
+
+test("empty properties are omitted and invalid keys are skipped", () => {
+  const ctx = buildContext(page({ description: "", author: "" }), { __now: NOW });
+  const note = buildNote({
+    template: BUILTIN_TEMPLATES[0],
+    context: ctx,
+    propertyValues: { title: "自定义标题", source: "https://x.example/", author: "", published: "", created: "2026-12-22", description: "" },
+    tags: "",
+  });
+  assert.match(note.markdown, /title: "自定义标题"/);
+  assert.ok(!note.markdown.includes("author:"));
+  assert.ok(!note.markdown.includes("description:"));
+  assert.ok(!note.markdown.includes("tags:"));
+});
+
+test("literal braces in content are not re-expanded", () => {
+  const ctx = buildContext(page({ content: "代码里的 {{title}} 不应被替换" }), { __now: NOW });
+  const note = buildNote({ template: BUILTIN_TEMPLATES[0], context: ctx, tags: "" });
+  assert.match(note.markdown, /代码里的 \{\{title\}\} 不应被替换/);
+});
+
+test("template property text round-trips", () => {
+  const text = "title: {{title}}\nsource: {{url}}\n# comment\nempty:";
+  const props = parsePropertiesText(text);
+  assert.deepEqual(props, [
+    { name: "title", value: "{{title}}" },
+    { name: "source", value: "{{url}}" },
+    { name: "empty", value: "" },
+  ]);
+  assert.equal(propertiesToText(props), "title: {{title}}\nsource: {{url}}\nempty: ");
+});
+
+test("custom template helpers create independent copies", () => {
+  const custom = newTemplate({ name: "我的模板", match: ["*example.com*"] });
+  assert.equal(custom.builtin, false);
+  assert.equal(custom.includeHighlights, true);
+  const copy = cloneTemplate(BUILTIN_TEMPLATES[0]);
+  assert.notEqual(copy.id, BUILTIN_TEMPLATES[0].id);
+  assert.equal(copy.builtin, false);
+  assert.match(copy.name, /副本/);
+});

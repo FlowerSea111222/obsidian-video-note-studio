@@ -1,0 +1,260 @@
+/**
+ * Client for the Video Note Studio local bridge (loopback HTTP server hosted
+ * by the Obsidian plugin). No remote servers are involved.
+ */
+import { api } from "./browser.js";
+import { getSettings, saveSettings } from "./settings.js";
+
+export const BRIDGE_PROTOCOL = 1;
+export const BRIDGE_APP_ID = "video-note-studio";
+export const BRIDGE_PORTS = Array.from({ length: 10 }, (_, i) => 27125 + i);
+// Test-only override used by scripts/e2e.mjs. Normal builds leave it 0.
+export const BRIDGE_PORT_OVERRIDE = 0;
+export const LOCALHOST_ORIGINS = ["http://127.0.0.1/*", "http://localhost/*"];
+
+export class BridgeError extends Error {
+  constructor(message, code = "BRIDGE_ERROR", details = null) {
+    super(message);
+    this.name = "BridgeError";
+    this.code = code;
+    this.details = details;
+  }
+}
+
+async function fetchJson(port, path, { method = "GET", token = "", body = null, timeout = 6000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const headers = { Accept: "application/json" };
+    if (body != null) headers["Content-Type"] = "application/json";
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let res;
+    try {
+      res = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method,
+        headers,
+        body: body != null ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+        cache: "no-store",
+        credentials: "omit",
+      });
+    } catch (e) {
+      if (e && e.name === "AbortError") throw new BridgeError("本机插件没有响应（超时）", "TIMEOUT");
+      throw new BridgeError("无法连接本机 Video Note Studio 插件", "UNREACHABLE");
+    }
+    let data = null;
+    const text = await res.text();
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const code = data && data.code ? data.code : res.status === 401 ? "UNAUTHORIZED" : `HTTP_${res.status}`;
+      const msg = data && data.error ? data.error : res.status === 401 ? "配对已失效，请重新输入配对码" : `插件返回错误（${res.status}）`;
+      throw new BridgeError(msg, code, data);
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function pingBridge(port, timeout = 900) {
+  const data = await fetchJson(port, "/v1/ping", { timeout });
+  if (!data || data.app !== BRIDGE_APP_ID || Number(data.protocol) !== BRIDGE_PROTOCOL) {
+    throw new BridgeError("该端口不是 Video Note Studio 插件", "NOT_VNS");
+  }
+  return data;
+}
+
+export async function discoverBridge(preferredPort = 0, timeout = 900) {
+  const ports = [];
+  if (BRIDGE_PORT_OVERRIDE) {
+    ports.push(BRIDGE_PORT_OVERRIDE);
+    return await pingBridge(BRIDGE_PORT_OVERRIDE, timeout).then((info) => ({ port: BRIDGE_PORT_OVERRIDE, info }));
+  }
+  if (preferredPort) ports.push(Number(preferredPort));
+  for (const p of BRIDGE_PORTS) if (!ports.includes(p)) ports.push(p);
+  const attempts = ports.map((port) => pingBridge(port, timeout).then((info) => ({ port, info })));
+  try {
+    return await Promise.any(attempts);
+  } catch {
+    throw new BridgeError("没有发现本机 Video Note Studio 插件。请确认 Obsidian 正在运行，且插件设置里的「浏览器扩展桥接」已开启。", "BRIDGE_NOT_FOUND");
+  }
+}
+
+export async function requestLocalhostPermission() {
+  try {
+    const granted = await api.permissions.request({ origins: LOCALHOST_ORIGINS });
+    return !!granted;
+  } catch {
+    return false;
+  }
+}
+
+export async function hasLocalhostPermission() {
+  try {
+    return await api.permissions.contains({ origins: LOCALHOST_ORIGINS });
+  } catch {
+    return false;
+  }
+}
+
+export async function getBridgeStatus(settingsOverride = null) {
+  const settings = settingsOverride || (await getSettings());
+  const preferredPort = 0;
+  let bridge = null;
+  try {
+    bridge = await discoverBridge(preferredPort || settings.bridgePort || 0);
+  } catch (e) {
+    return { connected: false, paired: !!settings.bridgeToken, bridge: null, error: e.code || "BRIDGE_NOT_FOUND" };
+  }
+  if (!preferredPort) await saveSettings({ bridgePort: bridge.port });
+  if (!settings.bridgeToken) {
+    return { connected: false, paired: false, bridge: bridge.info, port: bridge.port };
+  }
+  try {
+    const status = await fetchJson(bridge.port, "/v1/status", { token: settings.bridgeToken });
+    return { connected: true, paired: true, bridge: bridge.info, port: bridge.port, status };
+  } catch (e) {
+    if (e.code === "UNAUTHORIZED") {
+      return { connected: false, paired: false, bridge: bridge.info, port: bridge.port, error: "UNAUTHORIZED" };
+    }
+    return { connected: false, paired: !!settings.bridgeToken, bridge: bridge.info, port: bridge.port, error: e.code || "ERROR" };
+  }
+}
+
+/**
+ * Pair with the plugin using the code shown in its settings.
+ * Must be called from a user gesture because it may request localhost permission.
+ */
+export async function pairBridge(code) {
+  const clean = String(code || "").trim();
+  if (!clean) throw new BridgeError("请输入插件设置里的配对码", "EMPTY_CODE");
+  // Reuse the port we already discovered (the popup may have found it before
+  // the click); only probe the range when no bridge was found yet.
+  const settings = await getSettings();
+  const preferredPort = 0;
+  let bridge = null;
+  const candidatePort = preferredPort || Number(settings.bridgePort) || 0;
+  if (candidatePort > 0) {
+    try {
+      bridge = { port: candidatePort, info: await pingBridge(candidatePort) };
+    } catch {
+      bridge = null;
+    }
+  }
+  if (!bridge) bridge = await discoverBridge(0);
+  let data;
+  try {
+    data = await fetchJson(bridge.port, "/v1/pair", {
+      method: "POST",
+      body: {
+        code: clean,
+        client: {
+          name: "Video Note Studio 浏览器扩展",
+          version: api.runtime.getManifest().version,
+          id: api.runtime.id,
+        },
+      },
+    });
+  } catch (e) {
+    if (e.code === "NOT_VNS") {
+      throw new BridgeError("发现的本机端口不是 Video Note Studio 插件，请检查是否有其他程序占用 27125-27134", "NOT_VNS");
+    }
+    if (e.code === "BAD_PAIRING_CODE") throw new BridgeError("配对码不正确，请回到插件设置里重新复制", "BAD_PAIRING_CODE");
+    throw e;
+  }
+  if (!data || !data.token) throw new BridgeError("插件没有返回配对令牌", "BAD_RESPONSE");
+  await saveSettings({
+    bridgeToken: data.token,
+    bridgePort: preferredPort || bridge.port,
+    bridgeConnectedAt: Date.now(),
+    bridgeClientId: api.runtime.id,
+  });
+  return { token: data.token, port: bridge.port, bridge: bridge.info, status: data.status || null };
+}
+
+export async function disconnectBridge() {
+  await saveSettings({ bridgeToken: "", bridgePort: 0, bridgeConnectedAt: 0 });
+}
+
+async function authedRequest(path, options = {}) {
+  const settings = await getSettings();
+  const preferredPort = 0;
+  if (!settings.bridgeToken) throw new BridgeError("还没有连接 Video Note Studio 插件", "NOT_PAIRED");
+  let port = preferredPort || Number(settings.bridgePort) || 0;
+  try {
+    if (!port) {
+      const bridge = await discoverBridge(0);
+      port = bridge.port;
+      await saveSettings({ bridgePort: port });
+    }
+    return await fetchJson(port, path, { ...options, token: settings.bridgeToken });
+  } catch (e) {
+    if (e.code === "UNAUTHORIZED") {
+      await saveSettings({ bridgeToken: "", bridgeConnectedAt: 0 });
+      throw new BridgeError("配对已失效，请重新输入配对码", "UNAUTHORIZED");
+    }
+    if (e.code === "UNREACHABLE" || e.code === "TIMEOUT") {
+      // The plugin may have restarted on a different port; rediscover once.
+      try {
+        const bridge = await discoverBridge(0);
+        if (bridge.port !== port) {
+          await saveSettings({ bridgePort: bridge.port });
+          return await fetchJson(bridge.port, path, { ...options, token: settings.bridgeToken });
+        }
+      } catch {
+        /* fall through to original error */
+      }
+    }
+    throw e;
+  }
+}
+
+export async function sendCookies(site, cookies, pageUrl = "") {
+  if (!Array.isArray(cookies) || !cookies.length) throw new BridgeError("没有选中任何 Cookie", "EMPTY");
+  let hostname = "";
+  try {
+    hostname = new URL(pageUrl).hostname;
+  } catch {
+    /* ignore */
+  }
+  return authedRequest("/v1/cookies", {
+    method: "POST",
+    body: {
+      site: {
+        id: site && site.id ? site.id : "generic",
+        label: site && site.label ? site.label : hostname || "当前网站",
+        hostname: (site && site.hostname) || hostname,
+        generic: !!(site && site.generic),
+      },
+      url: pageUrl,
+      cookies,
+    },
+  });
+}
+
+export async function sendClip(note) {
+  return authedRequest("/v1/clips", {
+    method: "POST",
+    body: {
+      title: note.title || "",
+      folder: note.folder || "",
+      filename: note.filename || "",
+      markdown: note.markdown || "",
+      sourceUrl: note.sourceUrl || "",
+      mode: note.mode || "create",
+      open: note.open !== false,
+    },
+  });
+}
+
+export async function openNote(path) {
+  return authedRequest("/v1/open", { method: "POST", body: { path } });
+}
+
+export async function getPluginStatus() {
+  return authedRequest("/v1/status", { method: "GET" });
+}

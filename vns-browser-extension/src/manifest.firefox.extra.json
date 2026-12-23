@@ -1,0 +1,13 @@
+{
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "vns-browser-extension@flowersea111222.github.io",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
+}

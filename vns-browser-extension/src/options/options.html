@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>设置 · Video Note Studio 剪藏与登录助手</title>
+  <link rel="stylesheet" href="../ui/theme.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="../assets/icon48.png" alt="" width="32" height="32">
+      <div>
+        <div class="brand-title">Video Note Studio 剪藏与登录助手</div>
+        <div class="brand-sub">模板、连接与隐私设置</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="versionBadge" class="badge">v1.0.0</span>
+      <button id="closeBtn" class="btn ghost small" type="button">关闭</button>
+    </div>
+  </header>
+
+  <div class="options-layout">
+    <nav class="side-nav" aria-label="设置分区">
+      <button class="nav-item active" data-section="connection" type="button">连接</button>
+      <button class="nav-item" data-section="templates" type="button">模板</button>
+      <button class="nav-item" data-section="clip" type="button">剪藏</button>
+      <button class="nav-item" data-section="privacy" type="button">隐私与权限</button>
+      <button class="nav-item" data-section="about" type="button">关于</button>
+    </nav>
+
+    <main class="options-main">
+      <section id="section-connection" class="section">
+        <div id="welcomeBanner" class="alert accent hidden">
+          <span class="alert-icon">★</span>
+          <span>欢迎使用。先按下面两步连接 Obsidian 插件，就可以一键剪藏网页、把登录 Cookie 交给插件使用。所有数据只在本机流转。</span>
+        </div>
+
+        <div class="section-head">
+          <div>
+            <h1>连接 Video Note Studio</h1>
+            <p>扩展通过本机 <span class="mono">127.0.0.1</span> 与 Obsidian 插件通信，不经过任何远程服务器。</p>
+          </div>
+          <button id="reconnectBtn" class="btn small" type="button">重新检测</button>
+        </div>
+
+        <div id="connStatus" class="card conn-status">
+          <div class="conn-main">
+            <span id="connDot" class="conn-dot"></span>
+            <div>
+              <div id="connTitle" class="conn-title">检测中…</div>
+              <div id="connSub" class="conn-sub">正在查找本机插件</div>
+            </div>
+          </div>
+          <div id="connDetails" class="conn-details hidden">
+            <div class="kv"><span>插件版本</span><span id="detailVersion" class="mono">—</span></div>
+            <div class="kv"><span>服务端口</span><span id="detailPort" class="mono">—</span></div>
+            <div class="kv"><span>Obsidian 库</span><span id="detailVault">—</span></div>
+            <div class="kv"><span>已接收 Cookie</span><span id="detailCookies">—</span></div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button id="disconnectBtn" class="btn danger small hidden" type="button">断开连接</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">用配对码连接</h2>
+          <ol class="steps">
+            <li>打开 Obsidian → 设置 → <b>Video Note Studio</b>。</li>
+            <li>展开 <b>平台登录情况</b> → <b>浏览器扩展</b>，复制 10 位配对码。</li>
+            <li>把配对码粘贴到下面，点击「连接」。浏览器可能会询问是否允许访问本机 <span class="mono">127.0.0.1</span>，请选择允许。</li>
+          </ol>
+          <div class="row" style="margin-top:12px">
+            <input id="pairingCode" class="input grow mono" type="text" autocomplete="off" spellcheck="false" placeholder="例如：ABCD-EFGH" aria-label="配对码">
+            <button id="pairBtn" class="btn primary" type="button">连接</button>
+          </div>
+          <div id="pairError" class="alert danger hidden" style="margin-top:10px"><span class="alert-icon">!</span><span id="pairErrorText"></span></div>
+          <p class="hint">找不到配对码？确认插件版本 ≥ 1.12.0，并在插件设置里打开「浏览器扩展桥接」。如果 Obsidian 没运行，扩展会显示「插件未运行」。</p>
+        </div>
+      </section>
+
+      <section id="section-templates" class="section hidden">
+        <div class="section-head">
+          <div>
+            <h1>剪藏模板</h1>
+            <p>模板决定笔记目录、文件名、属性（frontmatter）和正文格式。内置模板可以复制后修改。</p>
+          </div>
+          <div class="row wrap">
+            <button id="newTemplateBtn" class="btn primary small" type="button">新建模板</button>
+            <button id="importTemplatesBtn" class="btn small" type="button">导入</button>
+            <button id="exportTemplatesBtn" class="btn small" type="button">导出</button>
+            <input id="importFile" class="hidden" type="file" accept="application/json,.json">
+          </div>
+        </div>
+
+        <div id="templateList" class="template-list"></div>
+
+        <div id="templateEditor" class="card template-editor hidden">
+          <div class="row">
+            <h2 id="templateEditorTitle" class="card-title grow">编辑模板</h2>
+            <button id="tplCancelBtn" class="btn ghost small" type="button">取消</button>
+          </div>
+          <div class="form-grid" style="margin-top:11px">
+            <div class="field">
+              <label for="tplName">模板名称</label>
+              <input id="tplName" class="input" type="text" autocomplete="off" placeholder="例如：我的视频笔记">
+            </div>
+            <div class="field">
+              <label for="tplFolder">默认目录</label>
+              <input id="tplFolder" class="input" type="text" autocomplete="off" placeholder="Clippings">
+            </div>
+            <div class="field span-2">
+              <label for="tplDesc">说明</label>
+              <input id="tplDesc" class="input" type="text" autocomplete="off" placeholder="这个模板适合什么页面">
+            </div>
+            <div class="field">
+              <label for="tplNoteName">笔记文件名</label>
+              <input id="tplNoteName" class="input" type="text" autocomplete="off" placeholder="{{title}}">
+            </div>
+            <div class="field">
+              <label for="tplMatch">匹配地址 <span class="label-hint">每行一条，* 通配</span></label>
+              <textarea id="tplMatch" class="input mono" rows="3" spellcheck="false" placeholder="*youtube.com*"></textarea>
+            </div>
+            <div class="field span-2">
+              <label for="tplProperties">属性 <span class="label-hint">每行 key: value；空值不会写入</span></label>
+              <textarea id="tplProperties" class="input mono" rows="7" spellcheck="false" placeholder="title: {{title}}&#10;source: {{url}}&#10;created: {{date}}"></textarea>
+            </div>
+            <div class="field span-2">
+              <label for="tplBody">正文模板</label>
+              <textarea id="tplBody" class="input mono" rows="9" spellcheck="false" placeholder="{{content}}"></textarea>
+            </div>
+            <label class="check span-2"><input id="tplHighlights" type="checkbox"><span>页面有选中文本时，自动把选区作为「高亮」附在正文后</span></label>
+          </div>
+          <div class="editor-foot">
+            <div class="hint">
+              可用变量：<span class="mono">{{title}}</span> <span class="mono">{{url}}</span> <span class="mono">{{content}}</span>
+              <span class="mono">{{author}}</span> <span class="mono">{{published}}</span> <span class="mono">{{description}}</span>
+              <span class="mono">{{site}}</span> <span class="mono">{{domain}}</span> <span class="mono">{{date}}</span>
+              <span class="mono">{{date:YYYY-MM-DD}}</span> <span class="mono">{{time}}</span> <span class="mono">{{selection}}</span>
+              <span class="mono">{{highlights}}</span> <span class="mono">{{tags}}</span> <span class="mono">{{wordCount}}</span>
+              <span class="mono">{{readingMinutes}}</span> <span class="mono">{{language}}</span>。也支持过滤器：
+              <span class="mono">{{content|trim|slice:0,200}}</span>、<span class="mono">{{title|default:"未命名"}}</span>。
+            </div>
+            <div class="row">
+              <button id="tplSaveBtn" class="btn primary" type="button">保存模板</button>
+            </div>
+          </div>
+          <div id="tplError" class="alert danger hidden" style="margin-top:10px"><span class="alert-icon">!</span><span id="tplErrorText"></span></div>
+        </div>
+      </section>
+
+      <section id="section-clip" class="section hidden">
+        <div class="section-head">
+          <div>
+            <h1>剪藏与 Cookie 偏好</h1>
+            <p>这些设置只影响扩展的默认行为；每次抓取 Cookie 仍然会先展示清单让你确认。</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="form-grid">
+            <div class="field">
+              <label for="defaultTemplateSelect">默认模板</label>
+              <select id="defaultTemplateSelect" class="input"></select>
+              <span class="field-hint">自动匹配：根据地址选择模板；也可以固定某个模板（仍会先匹配地址）。</span>
+            </div>
+            <div class="field">
+              <label for="defaultFolderInput">默认目录</label>
+              <input id="defaultFolderInput" class="input" type="text" autocomplete="off" placeholder="Clippings">
+            </div>
+            <div class="field">
+              <label for="saveModeSelect">同名笔记</label>
+              <select id="saveModeSelect" class="input">
+                <option value="create">新建（自动加序号，不覆盖）</option>
+                <option value="overwrite">覆盖已有笔记</option>
+                <option value="append">追加到已有笔记末尾</option>
+              </select>
+            </div>
+          </div>
+          <div class="option-checks">
+            <label class="check"><input id="openAfterSaveCheck" type="checkbox"><span>保存后在 Obsidian 中打开笔记</span></label>
+            <label class="check"><input id="includeHighlightsCheck" type="checkbox"><span>剪藏时默认把选中文本作为「高亮」附在正文后</span></label>
+            <label class="check"><input id="preferLoginCookiesCheck" type="checkbox"><span>抓取 Cookie 时默认只勾选登录相关项（你仍可手动勾选其他项）</span></label>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button id="saveClipSettingsBtn" class="btn primary" type="button">保存偏好</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">保存位置说明</h2>
+          <p class="card-sub">笔记会写入 Obsidian 库里的相对目录。目录不能包含 <span class="mono">..</span> 或绝对路径；同名处理由上面的「同名笔记」选项决定。视频剪藏保存后，可以在插件命令面板运行「补全 Clippings 里的视频剪藏」来补时间戳。</p>
+        </div>
+      </section>
+
+      <section id="section-privacy" class="section hidden">
+        <div class="section-head">
+          <div>
+            <h1>隐私与权限</h1>
+            <p>扩展不包含统计、广告或远程 API。所有数据只在本机浏览器与 Obsidian 之间流转。</p>
+          </div>
+        </div>
+
+        <div class="privacy-grid">
+          <div class="card">
+            <h2 class="card-title">读取哪些数据</h2>
+            <ul>
+              <li><b>Cookie：</b>只在你点击「抓取当前网站 Cookie」并允许站点权限后，读取该网站相关域名的 Cookie；抓取后先展示名称、域名、HttpOnly/Secure/到期信息，由你勾选确认。</li>
+              <li><b>网页内容：</b>只在你点击「剪藏为笔记」后，读取当前页面的标题、正文、作者、时间等，用于生成 Markdown。</li>
+              <li><b>当前标签页：</b>只读取你正在操作的页面地址和标题。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h2 class="card-title">发送到哪里</h2>
+            <ul>
+              <li>只发送到本机 <span class="mono">127.0.0.1</span> 上的 Video Note Studio 插件（需要配对码）。</li>
+              <li>不会上传到任何远程服务器，也不会与第三方共享。</li>
+              <li>扩展本地只保存配对令牌、模板和偏好；<b>不保存 Cookie 值</b>，也不保存剪藏正文。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">已授予的站点权限</h2>
+          <p class="card-sub">权限是按站点逐个申请的，只用于读取 Cookie 和剪藏当前页面。</p>
+          <div id="grantedOrigins" class="origin-list"></div>
+          <div class="row wrap" style="margin-top:12px">
+            <button id="revokeSitesBtn" class="btn" type="button">撤销所有站点权限</button>
+            <button id="clearDataBtn" class="btn danger" type="button">清除扩展本地数据</button>
+          </div>
+          <p class="hint">撤销权限后，下次抓取或剪藏会重新询问；本机插件连接权限会保留。清除本地数据会删除模板、配对令牌和偏好，Cookie 不会被保存。</p>
+        </div>
+      </section>
+
+      <section id="section-about" class="section hidden">
+        <div class="section-head">
+          <div>
+            <h1>关于</h1>
+            <p>Video Note Studio 剪藏与登录助手 v<span id="aboutVersion">1.0.0</span></p>
+          </div>
+        </div>
+        <div class="card">
+          <p>这是 <b>Video Note Studio</b> Obsidian 插件的配套浏览器扩展，支持 Chrome / Edge / Firefox 内核。剪藏模板语法参考 Obsidian Web Clipper 的使用习惯，并针对 Video Note Studio 的 <span class="mono">source</span> 属性做了适配。</p>
+          <div class="row wrap" style="margin-top:10px">
+            <a class="btn small" href="https://github.com/FlowerSea111222/obsidian-video-note-studio" target="_blank" rel="noopener noreferrer">插件 GitHub</a>
+            <a class="btn small" href="https://github.com/FlowerSea111222/obsidian-video-note-studio/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">隐私政策</a>
+            <a class="btn small" href="https://github.com/FlowerSea111222/obsidian-video-note-studio/issues" target="_blank" rel="noopener noreferrer">反馈问题</a>
+          </div>
+          <p class="hint" style="margin-top:12px">浏览器扩展与 Obsidian 插件均为本地工具：Cookie 属于敏感凭证，请不要把导出的 Cookie 请求头或配对码分享给他人。扩展不提供任何绕过平台权限或付费墙的功能。</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="options.js"></script>
+</body>
+</html>

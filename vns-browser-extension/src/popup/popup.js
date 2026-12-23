@@ -1,0 +1,687 @@
+import { api, getActiveTab, getTab, openOptionsPage, isRestrictedUrl } from "../lib/browser.js";
+import {
+  SITE_PROFILES,
+  siteForUrl,
+  siteDisplayLabel,
+  cookieDomainsFor,
+  isLoginCookieName,
+} from "../lib/sites.js";
+import {
+  requestSitePermissions,
+  readSiteCookies,
+  defaultSelectedKeys,
+  cookieKey,
+  selectedCookies,
+  toCookieHeader,
+  groupCookiesByDomain,
+  formatExpiry,
+  cookieSummary,
+  resolveCookieStoreId,
+  isUsefulLoginCookie,
+} from "../lib/cookies.js";
+import { getSettings, saveSettings } from "../lib/settings.js";
+import { getBridgeStatus, pairBridge, sendCookies, openNote } from "../lib/bridge.js";
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  settings: null,
+  tab: null,
+  site: null,
+  selection: "",
+  view: "main",
+  bridge: null,
+  capture: null,
+  loading: false,
+  result: null,
+};
+
+function toast(message, type = "ok") {
+  const el = $("toast");
+  el.textContent = message;
+  el.className = `toast show${type === "error" ? " error" : ""}`;
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => {
+    el.className = "toast";
+  }, 2600);
+}
+
+function show(el, visible) {
+  if (!el) return;
+  el.classList.toggle("hidden", !visible);
+}
+
+function setPageError(message) {
+  const box = $("pageError");
+  if (!message) {
+    show(box, false);
+    return;
+  }
+  $("pageErrorText").textContent = message;
+  show(box, true);
+}
+
+function setCookieError(message) {
+  const box = $("cookieError");
+  if (!message) {
+    show(box, false);
+    return;
+  }
+  $("cookieErrorText").textContent = message;
+  show(box, true);
+}
+
+function setConnectionError(message) {
+  const box = $("connectionError");
+  if (!message) {
+    show(box, false);
+    return;
+  }
+  $("connectionErrorText").textContent = message;
+  show(box, true);
+}
+
+function setClipBusy(busy) {
+  $("clipBtn").disabled = busy;
+  $("clipSelectionBtn").disabled = busy;
+  if (busy) {
+    $("clipBtn").textContent = "正在提取页面…";
+  } else {
+    $("clipBtn").textContent = "剪藏为笔记";
+  }
+}
+
+async function renderBridge() {
+  const pill = $("statusBtn");
+  const text = $("statusText");
+  text.textContent = "检测中";
+  pill.className = "status-pill";
+  let status;
+  try {
+    status = await getBridgeStatus(state.settings);
+  } catch (e) {
+    status = { connected: false, paired: false, bridge: null, error: e.code || "ERROR" };
+  }
+  state.bridge = status;
+  if (status.connected) {
+    text.textContent = "已连接";
+    pill.className = "status-pill ok";
+    pill.title = `已连接 Video Note Studio（端口 ${status.port}${status.status && status.status.version ? ` · v${status.status.version}` : ""}）`;
+    show($("connectionPanel"), false);
+  } else {
+    text.textContent = status.bridge ? (status.paired ? "连接失效" : "未配对") : "插件未运行";
+    pill.className = "status-pill warn";
+    pill.title = status.bridge ? "发现本机插件，但还没有配对" : "没有发现本机 Video Note Studio 插件";
+    show($("connectionPanel"), true);
+    if (status.bridge) {
+      $("connectionTitle").textContent = status.paired ? "重新连接 Video Note Studio" : "连接 Video Note Studio";
+      $("connectionSub").textContent = `已发现本机插件（端口 ${status.port}）。复制插件设置里的配对码，粘贴到下面。`;
+    } else {
+      $("connectionTitle").textContent = "连接 Video Note Studio";
+      $("connectionSub").textContent = "没有发现本机插件。请确认 Obsidian 正在运行，并开启插件的「浏览器扩展桥接」。";
+    }
+  }
+  renderRecent();
+  updateSendState();
+}
+
+function renderSupport() {
+  const wrap = $("supportChips");
+  wrap.textContent = "";
+  for (const site of SITE_PROFILES) {
+    const chip = document.createElement("span");
+    chip.className = "support-chip";
+    const mark = document.createElement("i");
+    mark.textContent = site.short;
+    mark.style.background = site.accent;
+    const label = document.createElement("span");
+    label.textContent = site.label;
+    chip.append(mark, label);
+    wrap.appendChild(chip);
+  }
+}
+
+function renderRecent() {
+  const card = $("recentCard");
+  const list = $("recentList");
+  const recent = Array.isArray(state.settings.recentClips) ? state.settings.recentClips : [];
+  if (!recent.length) {
+    show(card, false);
+    return;
+  }
+  show(card, true);
+  list.textContent = "";
+  for (const item of recent.slice(0, 5)) {
+    const row = document.createElement("div");
+    row.className = "recent-item";
+    const main = document.createElement("div");
+    main.className = "recent-main";
+    const title = document.createElement("div");
+    title.className = "recent-title";
+    title.textContent = item.title || "未命名剪藏";
+    const path = document.createElement("div");
+    path.className = "recent-path";
+    path.textContent = item.path || "";
+    main.append(title, path);
+    const btn = document.createElement("button");
+    btn.className = "btn ghost small";
+    btn.type = "button";
+    btn.textContent = "打开";
+    btn.title = state.bridge && state.bridge.connected ? "在 Obsidian 中打开" : "连接插件后可在 Obsidian 中打开";
+    btn.disabled = !(state.bridge && state.bridge.connected);
+    btn.addEventListener("click", async () => {
+      if (!item.path) return;
+      btn.disabled = true;
+      try {
+        await openNote(item.path);
+        toast("已在 Obsidian 中打开");
+      } catch (e) {
+        toast(e.message || "打开失败", "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    row.append(main, btn);
+    list.appendChild(row);
+  }
+}
+
+async function detectSelection() {
+  if (!state.tab || state.tab.id == null || isRestrictedUrl(state.tab.url)) return "";
+  try {
+    const results = await api.scripting.executeScript({
+      target: { tabId: state.tab.id },
+      func: () => {
+        const sel = window.getSelection ? window.getSelection() : null;
+        return sel ? String(sel.toString() || "").replace(/\s+/g, " ").trim().slice(0, 600) : "";
+      },
+    });
+    const value = results && results[0] ? results[0].result : "";
+    return typeof value === "string" ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+function renderCookieIntro() {
+  const site = state.site;
+  const intro = $("cookieIntro");
+  show(intro, true);
+  show($("cookieConfirm"), false);
+  show($("cookieSuccess"), false);
+  show($("cookieLoading"), false);
+  setCookieError("");
+  if (!site) {
+    $("cookieSiteLine").textContent = "当前页面不可用";
+    $("cookieDomains").textContent = "";
+    $("cookieNames").textContent = "";
+    $("cookieSiteNote").textContent = "";
+    $("captureBtn").disabled = true;
+    return;
+  }
+  $("captureBtn").disabled = false;
+  $("cookieSiteLine").textContent = `当前网站：${siteDisplayLabel(site)}`;
+  $("cookieDomains").textContent = "";
+  for (const d of cookieDomainsFor(site, state.tab.url)) {
+    const chip = document.createElement("span");
+    chip.className = "domain-chip";
+    chip.textContent = d;
+    $("cookieDomains").appendChild(chip);
+  }
+  const names = Array.isArray(site.loginNames) && site.loginNames.length
+    ? site.loginNames
+    : ["session*", "*token*", "sid*", "*auth*", "csrf*", "uid*"];
+  $("cookieNames").textContent = "";
+  for (const name of names.slice(0, 12)) {
+    const chip = document.createElement("span");
+    chip.className = "name-chip";
+    chip.textContent = name;
+    $("cookieNames").appendChild(chip);
+  }
+  if (names.length > 12) {
+    const more = document.createElement("span");
+    more.className = "name-chip";
+    more.textContent = `+${names.length - 12}`;
+    $("cookieNames").appendChild(more);
+  }
+  $("cookieSiteNote").textContent = site.note || "";
+  const last = state.settings.lastCookieCapture;
+  if (last && last.siteId === site.id) {
+    $("cookieCountBadge").textContent = `上次 ${last.names.length} 个`;
+    $("cookieCountBadge").className = "badge accent";
+  } else {
+    $("cookieCountBadge").textContent = "未抓取";
+    $("cookieCountBadge").className = "badge";
+  }
+}
+
+async function renderPage() {
+  const tab = state.tab;
+  if (!tab || tab.id == null) {
+    $("pageTitle").textContent = "没有可用的标签页";
+    $("pageUrl").textContent = "";
+    $("siteBadge").textContent = "—";
+    $("siteBadge").style.background = "var(--surface-3)";
+    $("siteBadge").style.color = "var(--muted)";
+    setPageError("请从普通网页的工具栏图标打开本面板。");
+    $("clipBtn").disabled = true;
+    $("cookieBtn").disabled = true;
+    $("captureBtn").disabled = true;
+    return;
+  }
+  $("pageTitle").textContent = tab.title || "当前页面";
+  $("pageUrl").textContent = tab.url || "";
+  if (isRestrictedUrl(tab.url)) {
+    $("siteBadge").textContent = "—";
+    $("siteBadge").style.background = "var(--surface-3)";
+    $("siteBadge").style.color = "var(--muted)";
+    $("clipBtn").disabled = true;
+    $("cookieBtn").disabled = true;
+    state.site = null;
+    renderCookieIntro();
+    setPageError("浏览器内部页面、扩展商店、本地文件和 PDF 阅读器不能剪藏或读取 Cookie。请切换到普通网页。");
+    return;
+  }
+  state.site = siteForUrl(tab.url);
+  const site = state.site;
+  $("siteBadge").textContent = site ? site.short : "—";
+  $("siteBadge").style.background = site ? site.accent : "var(--surface-3)";
+  $("siteBadge").style.color = site && site.id === "tiktok" ? "#0b1b1c" : "#fff";
+  $("clipBtn").disabled = false;
+  $("cookieBtn").disabled = false;
+  state.selection = await detectSelection();
+  if (state.selection) {
+    show($("selectionRow"), true);
+    $("selectionPreview").textContent = state.selection;
+    show($("clipSelectionBtn"), true);
+  } else {
+    show($("selectionRow"), false);
+    show($("clipSelectionBtn"), false);
+  }
+  renderCookieIntro();
+}
+
+async function clip(selectionOnly) {
+  if (!state.tab || state.tab.id == null) return;
+  setPageError("");
+  setClipBusy(true);
+  try {
+    const res = await api.runtime.sendMessage({
+      type: "vns.clipPage",
+      tabId: state.tab.id,
+      selectionOnly: !!selectionOnly,
+    });
+    if (!res || !res.ok) throw new Error((res && res.error) || "剪藏失败");
+    window.close();
+  } catch (e) {
+    setPageError(String((e && e.message) || e || "剪藏失败"));
+    toast("剪藏失败", "error");
+  } finally {
+    setClipBusy(false);
+  }
+}
+
+function captureKeyList() {
+  return state.capture ? state.capture.cookies : [];
+}
+
+function updateSendState() {
+  if (!state.capture) return;
+  const selected = selectedCookies(state.capture.cookies, state.capture.selected);
+  const btn = $("sendCookiesBtn");
+  btn.textContent = `发送 ${selected.length} 个 Cookie 到插件`;
+  btn.disabled = selected.length === 0 || !(state.bridge && state.bridge.connected);
+  const connected = !!(state.bridge && state.bridge.connected);
+  $("sendHint").textContent = connected
+    ? `将发送到本机 Video Note Studio（端口 ${state.bridge.port}）。未勾选的 Cookie 不会发送。`
+    : "尚未连接插件：先在上方输入配对码；也可以复制 Cookie 请求头，手动粘贴到插件。";
+}
+
+function renderCookieList() {
+  const capture = state.capture;
+  if (!capture) return;
+  const list = $("cookieList");
+  list.textContent = "";
+  const groups = groupCookiesByDomain(capture.cookies);
+  let index = 0;
+  const idxByKey = new Map(capture.cookies.map((c, i) => [cookieKey(c), i]));
+  for (const group of groups) {
+    const groupEl = document.createElement("div");
+    groupEl.className = "cookie-group";
+    const head = document.createElement("div");
+    head.className = "cookie-group-head";
+    const name = document.createElement("span");
+    name.textContent = group.domain;
+    const count = document.createElement("span");
+    count.textContent = `${group.cookies.length} 个`;
+    head.append(name, count);
+    groupEl.appendChild(head);
+    for (const c of group.cookies) {
+      index = idxByKey.has(cookieKey(c)) ? idxByKey.get(cookieKey(c)) : index;
+      const login = isUsefulLoginCookie(c.name, capture.site);
+      const row = document.createElement("label");
+      row.className = `cookie-row${login ? "" : " other"}`;
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = capture.selected.has(cookieKey(c));
+      cb.dataset.index = String(index);
+      cb.setAttribute("aria-label", `Cookie ${c.name}`);
+      const main = document.createElement("span");
+      main.className = "cookie-main";
+      const nm = document.createElement("span");
+      nm.className = "cookie-name";
+      nm.textContent = c.name;
+      const meta = document.createElement("span");
+      meta.className = "cookie-meta";
+      const bits = [];
+      if (c.path) bits.push(c.path);
+      bits.push(`到期 ${formatExpiry(c)}`);
+      if (c.httpOnly) bits.push("HttpOnly");
+      if (c.secure) bits.push("Secure");
+      meta.textContent = bits.join(" · ");
+      main.append(nm, meta);
+      const flags = document.createElement("span");
+      flags.className = "cookie-flags";
+      if (login) {
+        const f = document.createElement("span");
+        f.className = "cookie-flag login";
+        f.textContent = "登录";
+        flags.appendChild(f);
+      }
+      row.append(cb, main, flags);
+      groupEl.appendChild(row);
+    }
+    list.appendChild(groupEl);
+  }
+  const full = capture.allCookies || capture.cookies;
+  const summary = cookieSummary(full, capture.site);
+  const selected = selectedCookies(full, capture.selected);
+  const usefulCount = capture.usefulCount != null ? capture.usefulCount : summary.login;
+  $("confirmTitle").textContent = `已抓取 ${usefulCount} 个有用登录 Cookie`;
+  $("confirmSub").textContent = `${siteDisplayLabel(capture.site)} · ${summary.domains} 个域名 · 共 ${full.length} 个 Cookie · ${summary.login} 个登录相关 · ${summary.httpOnly} 个 HttpOnly`;
+  $("onlyLoginCheck").checked = !!capture.onlyLogin;
+  $("cookieListNote").textContent = capture.onlyLogin
+    ? `已过滤掉 ${Math.max(0, full.length - usefulCount)} 个分析 / 实验 / 广告等非必要 Cookie；当前显示 ${usefulCount} 个登录 Cookie，已选中 ${selected.length} 个。取消勾选「只选登录相关」可查看全部 ${full.length} 个。`
+    : `当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`;
+  updateSendState();
+}
+
+function showConfirm() {
+  show($("cookieIntro"), false);
+  show($("cookieLoading"), false);
+  show($("cookieSuccess"), false);
+  show($("cookieConfirm"), true);
+  $("cookiePanel").classList.add("active");
+  renderCookieList();
+}
+
+async function capture() {
+  if (state.loading || !state.site || !state.tab) return;
+  state.loading = true;
+  setCookieError("");
+  show($("cookieIntro"), false);
+  show($("cookieConfirm"), false);
+  show($("cookieSuccess"), false);
+  show($("cookieLoading"), true);
+  try {
+    // Must be the first await inside this click handler: Chrome only shows the
+    // host-permission prompt while the user gesture is still active.
+    const permission = await requestSitePermissions(state.site, state.tab.url);
+    if (!permission.granted) {
+      state.loading = false;
+      show($("cookieLoading"), false);
+      show($("cookieIntro"), true);
+      setCookieError("没有获得该站点的 Cookie 访问权限。请再点一次「抓取」，并在浏览器弹窗里选择「允许」。");
+      return;
+    }
+    const storeId = state.tab.cookieStoreId || await resolveCookieStoreId(state.tab.id);
+    const res = await readSiteCookies(state.site, state.tab.url, { storeId });
+    state.loading = false;
+    show($("cookieLoading"), false);
+    if (!res.total) {
+      show($("cookieIntro"), true);
+      setCookieError("没有读到 Cookie。请先在浏览器里登录该网站并刷新页面，然后再试。");
+      return;
+    }
+    const fullCookies = res.cookies;
+    const usefulCookies = res.usefulCookies || fullCookies.filter((c) => isUsefulLoginCookie(c.name, state.site));
+    const defaultUseful = state.settings.preferLoginCookies && usefulCookies.length > 0;
+    state.capture = {
+      cookies: defaultUseful ? usefulCookies : fullCookies,
+      allCookies: fullCookies,
+      usefulCount: usefulCookies.length,
+      domains: res.domains,
+      site: state.site,
+      url: state.tab.url,
+      selected: defaultSelectedKeys(fullCookies, state.site, state.settings.preferLoginCookies),
+      onlyLogin: state.settings.preferLoginCookies,
+      showAll: !defaultUseful,
+    };
+    showConfirm();
+  } catch (e) {
+    state.loading = false;
+    show($("cookieLoading"), false);
+    show($("cookieIntro"), true);
+    setCookieError(String((e && e.message) || e || "读取 Cookie 失败"));
+  }
+}
+
+async function sendSelectedCookies() {
+  if (!state.capture) return;
+  const selected = selectedCookies(state.capture.allCookies || state.capture.cookies, state.capture.selected);
+  if (!selected.length) return;
+  const btn = $("sendCookiesBtn");
+  btn.disabled = true;
+  btn.textContent = "正在发送…";
+  setCookieError("");
+  try {
+    const res = await sendCookies(state.capture.site, selected, state.capture.url);
+    state.result = res;
+    const names = selected.map((c) => c.name);
+    const siteLabel = siteDisplayLabel(state.capture.site);
+    state.settings = await saveSettings({
+      lastCookieCapture: {
+        siteId: state.capture.site.id,
+        siteLabel,
+        names: names.slice(0, 60),
+        at: Date.now(),
+      },
+    });
+    $("successTitle").textContent = "已发送到 Video Note Studio";
+    $("successSub").textContent = `${siteLabel} · 已保存 ${res && res.stored ? res.stored : selected.length} 个 Cookie${res && res.platform ? ` · ${res.platform}` : ""}`;
+    const wrap = $("successNames");
+    wrap.textContent = "";
+    for (const n of names) {
+      const chip = document.createElement("span");
+      chip.className = "sent-name";
+      chip.textContent = n;
+      wrap.appendChild(chip);
+    }
+    show($("cookieConfirm"), false);
+    show($("cookieSuccess"), true);
+    $("cookiePanel").classList.remove("active");
+    $("cookieCountBadge").textContent = `上次 ${names.length} 个`;
+    $("cookieCountBadge").className = "badge ok";
+    toast(`已发送 ${names.length} 个 Cookie`);
+  } catch (e) {
+    const msg = String((e && e.message) || e || "发送失败");
+    setCookieError(msg);
+    if (e && (e.code === "NOT_PAIRED" || e.code === "UNAUTHORIZED")) {
+      show($("connectionPanel"), true);
+      renderBridge();
+    }
+  } finally {
+    btn.disabled = false;
+    updateSendState();
+  }
+}
+
+async function copySelectedHeader() {
+  if (!state.capture) return;
+  const selected = selectedCookies(state.capture.allCookies || state.capture.cookies, state.capture.selected);
+  if (!selected.length) {
+    toast("没有选中任何 Cookie", "error");
+    return;
+  }
+  const header = toCookieHeader(selected);
+  try {
+    await navigator.clipboard.writeText(header);
+    toast(`已复制 ${selected.length} 个 Cookie 的请求头（含敏感值）`);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = header;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      toast(`已复制 ${selected.length} 个 Cookie 的请求头（含敏感值）`);
+    } catch {
+      toast("复制失败，请手动选择", "error");
+    }
+    ta.remove();
+  }
+}
+
+function resetCapture() {
+  state.capture = null;
+  state.result = null;
+  state.loading = false;
+  show($("cookieConfirm"), false);
+  show($("cookieSuccess"), false);
+  show($("cookieLoading"), false);
+  show($("cookieIntro"), true);
+  $("cookiePanel").classList.remove("active");
+  setCookieError("");
+  renderCookieIntro();
+}
+
+async function pair() {
+  const input = $("pairingCode");
+  const code = input.value.trim();
+  if (!code) {
+    setConnectionError("请输入插件设置里的配对码");
+    input.focus();
+    return;
+  }
+  const btn = $("pairBtn");
+  btn.disabled = true;
+  btn.textContent = "连接中…";
+  setConnectionError("");
+  try {
+    await pairBridge(code);
+    state.settings = await getSettings();
+    input.value = "";
+    await renderBridge();
+    toast("已连接 Video Note Studio");
+    if (state.capture) updateSendState();
+  } catch (e) {
+    setConnectionError(String((e && e.message) || e || "连接失败"));
+    toast("连接失败", "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "连接";
+  }
+}
+
+function bindEvents() {
+  $("settingsBtn").addEventListener("click", () => openOptionsPage());
+  $("optionsLink").addEventListener("click", () => openOptionsPage());
+  $("statusBtn").addEventListener("click", async () => {
+    if (state.bridge && state.bridge.connected) {
+      await openOptionsPage();
+      return;
+    }
+    show($("connectionPanel"), true);
+    $("connectionPanel").scrollIntoView({ block: "nearest" });
+    $("pairingCode").focus();
+  });
+  $("pairBtn").addEventListener("click", pair);
+  $("pairingCode").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") pair();
+  });
+  $("clipBtn").addEventListener("click", () => clip(false));
+  $("clipSelectionBtn").addEventListener("click", () => clip(true));
+  $("cookieBtn").addEventListener("click", () => {
+    $("cookiePanel").scrollIntoView({ block: "start" });
+    if (!state.capture) $("captureBtn").focus();
+  });
+  $("captureBtn").addEventListener("click", capture);
+  $("onlyLoginCheck").addEventListener("change", (e) => {
+    if (!state.capture) return;
+    state.capture.onlyLogin = !!e.target.checked;
+    const full = state.capture.allCookies || state.capture.cookies;
+    const useful = full.filter((c) => isUsefulLoginCookie(c.name, state.capture.site));
+    state.capture.cookies = state.capture.onlyLogin && useful.length ? useful : full;
+    state.capture.showAll = !(state.capture.onlyLogin && useful.length);
+    state.capture.selected = defaultSelectedKeys(full, state.capture.site, state.capture.onlyLogin);
+    saveSettings({ preferLoginCookies: state.capture.onlyLogin }).then((s) => { state.settings = s; }).catch(() => {});
+    renderCookieList();
+  });
+  $("selectAllBtn").addEventListener("click", () => {
+    if (!state.capture) return;
+    state.capture.selected = new Set((state.capture.allCookies || state.capture.cookies).map(cookieKey));
+    renderCookieList();
+  });
+  $("selectNoneBtn").addEventListener("click", () => {
+    if (!state.capture) return;
+    state.capture.selected = new Set();
+    renderCookieList();
+  });
+  $("cookieList").addEventListener("change", (e) => {
+    if (!state.capture) return;
+    const cb = e.target;
+    if (!cb || cb.type !== "checkbox") return;
+    const idx = Number(cb.dataset.index);
+    const c = state.capture.cookies[idx];
+    if (!c) return;
+    const key = cookieKey(c);
+    if (cb.checked) state.capture.selected.add(key);
+    else state.capture.selected.delete(key);
+    updateSendState();
+    const full = state.capture.allCookies || state.capture.cookies;
+    const selected = selectedCookies(full, state.capture.selected);
+    const shown = state.capture.cookies.length;
+    $("cookieListNote").textContent = state.capture.onlyLogin
+      ? `已过滤掉 ${Math.max(0, full.length - shown)} 个分析 / 实验 / 广告等非必要 Cookie；当前显示 ${shown} 个登录 Cookie，已选中 ${selected.length} 个。取消勾选「只选登录相关」可查看全部 ${full.length} 个。`
+      : `当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`;
+  });
+  $("sendCookiesBtn").addEventListener("click", sendSelectedCookies);
+  $("copyHeaderBtn").addEventListener("click", copySelectedHeader);
+  $("cancelCookiesBtn").addEventListener("click", resetCapture);
+  $("againCookiesBtn").addEventListener("click", () => {
+    resetCapture();
+    capture();
+  });
+  $("doneCookiesBtn").addEventListener("click", resetCapture);
+}
+
+async function init() {
+  state.settings = await getSettings();
+  const params = new URLSearchParams(location.search);
+  state.view = params.get("view") || "main";
+  if (state.view === "cookies") document.body.classList.add("popup-window");
+  const tabId = params.get("tabId");
+  state.tab = tabId ? await getTab(tabId) : await getActiveTab();
+  $("versionText").textContent = api.runtime.getManifest().version;
+  renderSupport();
+  bindEvents();
+  await renderBridge();
+  await renderPage();
+  if (state.view === "cookies") {
+    if (!(state.bridge && state.bridge.connected)) {
+      show($("connectionPanel"), true);
+      $("connectionPanel").scrollIntoView({ block: "start" });
+      $("pairingCode").focus();
+    } else {
+      $("cookiePanel").scrollIntoView({ block: "start" });
+      $("captureBtn").focus();
+    }
+  }
+}
+
+init().catch((e) => {
+  console.error("[vns] popup init failed", e);
+  toast("面板初始化失败", "error");
+});
