@@ -717,12 +717,7 @@ display() {
       .addButton((b) => b.setButtonText(this.plugin.hasBiliLogin() ? "重新登录" : "扫码登录").setCta().onClick(() => {
         new BiliLoginModal(this.app, this.plugin, async () => afterLogin()).open();
       }));
-    new Setting(bili).setName("B站使用原生播放器")
-      .setDesc("关掉用插件播放器")
-      .addToggle((t) => t.setValue(!!s.biliNative).onChange(async (v) => {
-        s.biliNative = v;
-        await this.plugin.saveSettings();
-      }));
+    // B站固定使用原生播放器（不提供开关）
     // 收藏笔记目录（抖音 + B站共用一套）在「笔记 → 收件箱目录」展开区，这里不重复
 
     // 抖音的设置与 B站 共用上面同一个展开区

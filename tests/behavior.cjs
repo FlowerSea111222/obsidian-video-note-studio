@@ -1536,13 +1536,15 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   assert.ok(!("noteMode" in I.DEFAULT_SETTINGS) && !("autoSummarize" in I.DEFAULT_SETTINGS)
     && !("deepNotes" in I.DEFAULT_SETTINGS) && !("autoTags" in I.DEFAULT_SETTINGS)
     && !("asrProofread" in I.DEFAULT_SETTINGS), "1.10.1：5 个强制固定项已移出 DEFAULT_SETTINGS");
-  eq(I.DEFAULT_SETTINGS.biliNative, true);
+  // B站原生播放器已固定开启（不再有设置开关 / 默认项）
+  eq("biliNative" in I.DEFAULT_SETTINGS, false);
+  eq("biliNativeMigrated" in I.DEFAULT_SETTINGS, false);
   eq(I.DEFAULT_SETTINGS.favLightTranscribe, true);
   eq(I.DEFAULT_SETTINGS.favSmartRoute, true, "1.11.12：转录为空时读画面文字固定开启");
   eq(I.DEFAULT_SETTINGS.asrModel, "small");
   eq(I.DEFAULT_SETTINGS.subtitleEnabled, true, "1.10.3：字幕生成默认开启");
 
-  // 2) 迁移：老配置 biliNative=false + 残留键 + 旧收藏目录名
+  // 2) 迁移：老配置残留键 + 旧收藏目录名
   const inst = makeInstance();
   let saved = 0;
   inst.loadData = async () => ({
@@ -1554,8 +1556,8 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   inst.saveSettings = async () => { saved += 1; };
   inst.app = { vault: { adapter: {} }, workspace: {} };
   await inst.loadSettings();
-  eq(inst.settings.biliNative, true, "老配置没迁移到原生播放器");
-  eq(inst.settings.biliNativeMigrated, true);
+  eq("biliNative" in inst.settings, false, "固定开启后旧 biliNative 键应清掉");
+  eq("biliNativeMigrated" in inst.settings, false);
   eq(inst.settings.favFolder, "", "旧默认收藏目录「抖音收藏」应视为未设置");
   eq(inst.settings.pdfEmbedded, true, "老配置应关闭内置 PDF 迁移改成开启");
   eq(inst.settings.pdfColor, "auto", "1.10.3：PDF 色彩固定标准 ICC");

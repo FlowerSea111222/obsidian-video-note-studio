@@ -241,13 +241,15 @@ for (const magpie of [true, false]) {
     const foldBody = foldEl ? foldEl.children.find((c) => String(c.cls || "").split(/\s+/).includes("vns-set-fold-body")) : null;
     const foldSum = foldEl ? foldEl.children.find((c) => c.tagName === "summary") : null;
     const inFold = (fold, name) => { const r = byName(name); return !!r && !!fold && r.container === fold; };
-    const biliRows = ["B站账号", "B站使用原生播放器"];
+    const biliRows = ["B站账号"];
+    const biliNativeRowGone = !byName("B站使用原生播放器");
     const dyRows = ["抖音 Cookie", "YouTube 登录", "TikTok 登录", "百度网盘登录", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "后台预取收藏夹个数"];
     const foldChecks = [
       ["平台折叠区是 details（和「其他选项」同一套）", folds.length === 1 && foldEl.tagName === "details"],
       ["平台折叠区带 summary 标题「平台登录情况」（整行可点）", !!foldSum && (() => { let f = false; const w = (n) => { if ((n.text || "") === "平台登录情况") f = true; for (const c of (n.children || [])) w(c); }; w(foldSum); return f; })()],
       ["平台折叠区默认收起（details.open=false）", !!foldEl && foldEl.open === false],
       ["B站相关设置全部落在平台折叠区里", biliRows.every((n) => inFold(foldBody, n))],
+      ["「B站使用原生播放器」开关已从设置页移除（固定开启）", biliNativeRowGone],
       ["抖音相关设置全部落在平台折叠区里", dyRows.every((n) => inFold(foldBody, n))],
       ["收件箱目录也是 details 折叠（vns-dir-fold）", all.some((n) => n.tagName === "details" && String(n.cls || "").includes("vns-dir-fold"))],
     ];

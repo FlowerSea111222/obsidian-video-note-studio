@@ -3286,12 +3286,9 @@ class VideoNoteStudio extends Plugin {
       this.settings.pdfEmbeddedMigrated = true;
       this.saveSettings().catch(() => {});
     }
-    // 0.9.25：三类入口统一用原生播放器，老配置里的 biliNative=false 迁移成 true（只做一次）
-    if (this.settings.biliNativeMigrated !== true) {
-      this.settings.biliNative = true;
-      this.settings.biliNativeMigrated = true;
-      this.saveSettings().catch(() => {});
-    }
+    // B站原生播放器已固定开启（不再有设置开关）：老配置里残留的 biliNative / biliNativeMigrated 键清掉
+    delete this.settings.biliNative;
+    delete this.settings.biliNativeMigrated;
     // 1.11.9：自动同步（启动时 + 定时）默认关闭；历史配置里开着的也一次性关掉，需要用户手动重新开启
     if (this.settings.favAutoSyncMigrated !== true) {
       this.settings.favAutoSync = false;

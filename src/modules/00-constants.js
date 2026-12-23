@@ -30,8 +30,7 @@ const DEFAULT_SETTINGS = {
   extraFrontmatter: "",       // 自定义 Frontmatter：每行 key: value，生成笔记时追加（不覆盖同名属性）
   ytDlpPath: "yt-dlp",
   asrEnabled: true,
-  biliNative: true,   // 0.9.25 起默认用原生播放器（与抖音同一个组件），失败自动回退内嵌
-  biliNativeMigrated: false,
+  // biliNative 已固定为 true（B站使用原生播放器，失败自动回退内嵌），不再是可配置项，见 70-player-favs.js
   pdfEmbedded: true,   // 内置 pdf.js 阅读器：直接在插件渲染进程里画，不走 webview
   pdfEmbeddedMigrated: false,
   debugMode: false,     // 开发诊断模式：才允许 vns:// 的 probe/selftest 等命令写临时文件

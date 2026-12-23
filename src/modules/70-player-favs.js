@@ -1417,7 +1417,7 @@ class VideoPlayerView extends ItemView {
     }
 
     if (link.kind === "bilibili") this.refreshEpisodeSelect(link).catch(() => {});
-    if (link.kind === "bilibili" && this.plugin.settings.biliNative) {
+    if (link.kind === "bilibili") {
       this.urlInput.value = link.url;
       this.loadBilibili(link, startAt);
       return;

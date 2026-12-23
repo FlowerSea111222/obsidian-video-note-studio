@@ -379,9 +379,12 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   ok("[契约·结构] G B站链接识别不受影响", biliLink.kind === "bilibili" && biliLink.page === 2, biliLink.kind + "/" + biliLink.page);
 
   /* ---------------- H. 三类入口统一播放器 + 标题兜底 ---------------- */
-  // H1/H2（biliNative 默认与老配置迁移）已由 tests/behavior.cjs 的 loadSettings 真调用覆盖；
-  // 这里只守「设置里那行文案还在」
-  ok("[契约·结构] H1 B站 原生播放器设置项仍在", /setName\("B站使用原生播放器"\)/.test(srcAll));
+  // B站原生播放器已固定开启：设置页不再提供「B站使用原生播放器」开关，B站链接永远走原生播放器分支
+  ok("[契约·结构] H1 B站 原生播放器已固定（设置页不再有开关，播放分支不再看 biliNative）",
+    !/setName\("B站使用原生播放器"\)/.test(srcAll)
+    && !/settings\.biliNative\s*\)/.test(srcAll)
+    && !/settings\.biliNative\s*[=;]/.test(srcAll.replace(/delete this\.settings\.biliNative[;\n]/g, ""))
+    && /if \(link\.kind === "bilibili"\) \{\n      this\.urlInput\.value = link\.url;\n      this\.loadBilibili\(link, startAt\);/.test(srcAll));
   const biliBody = sliceMethod("loadBilibili");
   ok("[契约·结构] H3 B站 原生播放器带「B站原页」按钮", biliBody.indexOf("B站原页") >= 0 && biliBody.indexOf("switchToBiliEmbed") >= 0);
   const biliEmbedBody = sliceMethod("switchToBiliEmbed");
