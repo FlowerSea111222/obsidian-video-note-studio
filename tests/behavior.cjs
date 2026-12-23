@@ -2534,7 +2534,7 @@ itAsync("kbSyncIndex：面板逐字稿进索引、按 source 关联笔记、带�
     transcript: [[0, "开场白" + "甲".repeat(600)], [12, "第二个段落提到 关键约定"], [30, "收尾"]],
   };
   const env = fakeKbEnv({
-    files: [{ path: "视频/A.md", mtime: 10, size: 3, fm: { source: "https://www.douyin.com/video/111", author: "作者甲" }, content: "---\nsource: x\n---\n## 要点\n\n- 上下文压缩很重要\n" }],
+    files: [{ path: "视频/A.md", mtime: 10, size: 3, fm: { source: "https://www.douyin.com/video/111", author: "作者甲", 课程: "课程甲" }, content: "---\nsource: x\n---\n## 要点\n\n- 上下文压缩很重要\n" }],
     adapter: { ".vns/panels/111.json": JSON.stringify(panel) },
   });
   inst.app = env.app;
@@ -2547,6 +2547,27 @@ itAsync("kbSyncIndex：面板逐字稿进索引、按 source 关联笔记、带�
   assert.strictEqual(tdoc.kind, "transcript");
   assert.strictEqual(tdoc.path, "视频/A.md");
   assert.strictEqual(tdoc.author, "作者甲");
+  const scoped = await inst.kbSearch("关键约定", { course: "课程甲", folder: "视频", noSync: true });
+  assert.strictEqual(scoped.stats.transcripts, 1);
+  assert.ok(scoped.results.some(x => x.kind === "transcript"));
+  assert.strictEqual((await inst.kbSearch("关键约定", { folder: "视", noSync: true })).results.length, 0);
+  assert.strictEqual((await inst.kbSearch("关键约定", { course: "课程乙", folder: "视频", noSync: true })).results.length, 0);
+  inst.hasLlm = () => true;
+  for (const scope of [{ course: "课程乙" }, { folder: "其他" }]) {
+    const answer = await inst.kbAsk("关键约定", { ...scope, noSync: true });
+    assert.strictEqual(answer.hits.length, 0);
+  }
+  const vectors = { model: "test", items: { other: { h: "old" } } };
+  inst.kbEmbedConfig = () => ({ model: "test" });
+  inst.kbLoadVectors = async () => vectors;
+  inst.kbSaveVectors = async () => {};
+  inst.kbEmbedTexts = async texts => texts.map(() => [1, 0]);
+  inst.settings.kbSemantic = true;
+  const sem = await inst.kbSearch("关键约定", { folder: "视频", noSync: true });
+  assert.ok(sem.semantic.ok && vectors.items.other, "局部检索保留范围外的向量缓存");
+  await inst.kbSearch("关键约定", { noSync: true });
+  assert.ok(!vectors.items.other, "全库检索仍清理失效向量");
+  inst.settings.kbSemantic = false;
   assert.strictEqual(tdoc.title, "面板标题");
   assert.strictEqual(tdoc.platform, "抖音");
   assert.strictEqual(tdoc.chunks.filter((c) => c.heading === "概要").length, 1);

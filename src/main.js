@@ -7659,8 +7659,9 @@ class VideoNoteStudio extends Plugin {
       const st = f.stat || {};
       const sig = `${Math.floor(Number(st.mtime) || 0)}:${Number(st.size) || 0}`;
       const prev = docs[docId];
-      if (!force && prev && prev.kind === "note" && prev.sig === sig && (prev.media !== false) === isMedia) continue;
-      todo.push({ docId, f, fm, sig, isMedia });
+      const course = String(fm?.课程 || fm?.course || "").trim();
+      if (!force && prev && prev.kind === "note" && (prev.course || "") === course && prev.sig === sig && (prev.media !== false) === isMedia) continue;
+      todo.push({ docId, f, fm, sig, isMedia, course });
     }
     for (const docId of Object.keys(docs)) {
       if (docId.startsWith("n:") && !seenNote.has(docId)) { delete docs[docId]; removed += 1; }
@@ -7686,6 +7687,7 @@ class VideoNoteStudio extends Plugin {
           sig: it.sig,
           title: String(fm.title || it.f.basename || it.f.path || ""),
           path: it.f.path,
+          course: it.course,
           url,
           platform: kbPlatformLabel(platformCode),
           author: String(fm.author || ""),
@@ -7794,6 +7796,9 @@ class VideoNoteStudio extends Plugin {
         return String(a.docId).length - String(b.docId).length || String(a.docId).localeCompare(String(b.docId));
       });
       const winner = group[0];
+      // 面板可能未变，但关联笔记已移动或修改了课程属性。
+      const note = winner.doc.url && urlToNote.get(canonicalUrl(winner.doc.url));
+      winner.doc = { ...winner.doc, path: note?.path || "", course: note?.course || "" };
       const prevJson = docs[winner.docId] ? JSON.stringify(docs[winner.docId]) : "";
       const nextJson = JSON.stringify(winner.doc);
       if (prevJson !== nextJson) { docs[winner.docId] = winner.doc; changed += 1; }
@@ -7881,7 +7886,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** 只为视频笔记 / 逐字稿算向量（media !== false）；文本没变（hash 相同）就复用旧向量 */
-  async kbEnsureVectors(chunks) {
+  async kbEnsureVectors(chunks, scoped = false) {
     if (this._kbEmbedDown && Date.now() < Number(this._kbEmbedDown.until || 0)) {
       // 冷却期内的「跳过」不是新的失败：标上 cooling，调用方不要再退避续期
       const err = new Error(this._kbEmbedDown.msg);
@@ -7893,7 +7898,8 @@ class VideoNoteStudio extends Plugin {
     if (!store || store.model !== cfg.model) store = { v: 1, model: cfg.model, updated: 0, items: {} };
     const items = store.items || (store.items = {});
     const media = (chunks || []).filter((c) => c && c.media !== false && c.text);
-    const pruned = kbPruneVectorItems(items, media.map((c) => c.id));
+    // 局部查询看不到其它课程的片段，仅全库检索时清理失效向量。
+    const pruned = !scoped && kbPruneVectorItems(items, media.map((c) => c.id));
     const todo = [];
     for (const c of media) {
       const h = kbTextHash(c.text || "");
@@ -7922,10 +7928,10 @@ class VideoNoteStudio extends Plugin {
     return { vectors, model: cfg.model, embedded: todo.length, mediaCount: media.length };
   }
 
-  async kbSemanticSearch(query, chunks) {
+  async kbSemanticSearch(query, chunks, scoped = false) {
     const media = (chunks || []).filter((c) => c && c.media !== false && c.text);
     if (!media.length) return { results: [], info: { skipped: "no-media" } };
-    const { vectors, model, embedded, mediaCount } = await this.kbEnsureVectors(media);
+    const { vectors, model, embedded, mediaCount } = await this.kbEnsureVectors(media, scoped);
     if (!Object.keys(vectors).length) throw new Error("还没有可用的向量（向量接口没返回结果）");
     // 查询向量缓存：同一问题连搜/连续追问不重复 embed（最多 50 条，模型名一起做键）
     const cfgModel = this.kbEmbedConfig().model;
@@ -7944,13 +7950,24 @@ class VideoNoteStudio extends Plugin {
     return { results, info: { model, embedded, mediaCount, count: Object.keys(vectors).length } };
   }
 
+  kbFilteredIndex(index, { course, folder } = {}) {
+    if (!course && !folder) return index;
+    const docs = {};
+    for (const [id, doc] of Object.entries(index.docs)) {
+      if (course && doc.course !== course) continue;
+      if (folder && !doc.path?.startsWith(folder + "/")) continue;
+      docs[id] = doc;
+    }
+    return { ...index, docs };
+  }
+
   /**
    * 预处理缓存：flatten + 小写只做一次（索引没变就复用）；同时重置轻量倒排缓存。
    * 全库模式下 9.7 万块也能在百毫秒级检索。
    */
-  kbPrepFor(index) {
+  kbPrepFor(index, { course = "", folder = "" } = {}) {
     const docs = index && index.docs ? index.docs : {};
-    const key = `${Number(index && index.built) || 0}:${Object.keys(docs).length}`;
+    const key = `${Number(index && index.built) || 0}:${Object.keys(docs).length}:${JSON.stringify([course, folder])}`;
     if (this._kbPrep && this._kbPrep.key === key) return this._kbPrep.prep;
     const prep = kbPrepareChunks(kbFlattenIndex(index));
     this._kbPrep = { key, prep };
@@ -7980,8 +7997,8 @@ class VideoNoteStudio extends Plugin {
     const q = String(query || "").trim().slice(0, 300);
     if (!q) return { query: "", results: [], stats: null, semantic: null };
     if (!opts.noSync) await this.kbSyncIndex({ force: !!opts.force });
-    const index = (await this.kbLoadIndex()) || { v: KB_INDEX_V, built: 0, docs: {} };
-    const prep = this.kbPrepFor(index);
+    const index = this.kbFilteredIndex(await this.kbLoadIndex() || { docs: {} }, opts);
+    const prep = this.kbPrepFor(index, opts);
     const terms = kbTermsForQuery(q);
     const results = (terms.length && prep.length)
       ? kbRankFromPostings(prep, terms, (t) => this.kbPostingFor(t), { limit: opts.limit || 12, snippetLen: opts.snippetLen || 180, phrase: q })
@@ -7990,7 +8007,7 @@ class VideoNoteStudio extends Plugin {
     if (this.settings.kbSemantic && !opts.noSemantic) {
       try {
         const chunks = prep.map((p) => p.c);
-        const sem = await this.kbSemanticSearch(q, chunks);
+        const sem = await this.kbSemanticSearch(q, chunks, !!(opts.course || opts.folder));
         if (sem.results && sem.results.length) {
           const merged = kbHybridMerge(results, sem.results, { limit: opts.limit || 12, snippetLen: opts.snippetLen || 180, terms: kbTokens(q) });
           return { query: q, results: merged, stats: kbIndexStats(index), semantic: Object.assign({ ok: true }, sem.info) };
@@ -8019,7 +8036,7 @@ class VideoNoteStudio extends Plugin {
     if (!q) throw new Error("问题不能为空");
     if (!this.hasLlm()) throw new Error("先配置模型 API Key（设置 → 模型 API）或开启 magpie 路由");
     if (typeof opts.onStatus === "function") opts.onStatus("检索相关片段…");
-    const found = await this.kbSearch(q, { limit: 8, noSync: !!opts.noSync, noSemantic: !!opts.noSemantic });
+    const found = await this.kbSearch(q, { limit: 8, course: opts.course, folder: opts.folder, noSync: !!opts.noSync, noSemantic: !!opts.noSemantic });
     const hits = found.results || [];
     if (!hits.length) return { query: q, answer: "", hits: [], stats: found.stats, semantic: found.semantic || null };
     if (typeof opts.onStatus === "function") opts.onStatus("正在让模型综合回答…");

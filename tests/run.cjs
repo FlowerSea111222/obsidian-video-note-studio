@@ -1578,7 +1578,7 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /kbChunkMarkdown\(row\.text, \{ maxChars: KB_CHUNK_CHARS \}\)/.test(src)
       && /kbChunkTranscript\(data\.transcript, \{ maxChars: KB_TRANSCRIPT_CHARS \}\)/.test(src)
       && /kbIndexPath\(\) \{ return "\.vns\/kb-index\.json"; \}/.test(src)
-      && /if \(!force && prev && prev\.kind === "note" && prev\.sig === sig && \(prev\.media !== false\) === isMedia\) continue;/.test(src)
+      && /if \(!force && prev && prev\.kind === "note" && \(prev\.course \|\| ""\) === course && prev\.sig === sig && \(prev\.media !== false\) === isMedia\) continue;/.test(src)
       && /if \(!force && sig && prev && prev\.kind === "transcript" && prev\.sig === sig\)/.test(src)
       && /if \(force \|\| changed \|\| removed \|\| !index\.built\)/.test(src)
       && /content: SYSTEM_KB/.test(src)
@@ -1613,7 +1613,7 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /const includeAll = !!this\.settings\.kbIncludeAll;/.test(src)
       && /media: !!it\.isMedia/.test(src)
       && /kbEmbedConfig\(\) \{/.test(src) && /\/embeddings/.test(src)
-      && /kbEnsureVectors\(chunks\) \{/.test(src) && /kbSemanticSearch\(query, chunks\) \{/.test(src)
+      && /kbEnsureVectors\(chunks, scoped = false\) \{/.test(src) && /kbSemanticSearch\(query, chunks, scoped = false\) \{/.test(src)
       && /kbVectorPath\(\) \{ return "\.vns\/kb-vectors\.json"; \}/.test(src)
       && /kbHybridMerge\(results, sem\.results/.test(src)
       && /semantic = \{ ok: false, error: msg \}/.test(src)
@@ -1698,7 +1698,7 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
     const kbModalR51 = readFileSync("src/modules/78-kb.js");
     const queueModalR51 = readFileSync("src/modules/79-queue.js");
     ok("[契约·结构] R51 知识库：预处理缓存 + 词→块倒排 + 目录包含/排除 + 语义退避/查询向量缓存/测试按钮",
-      (src.match(/  kbPrepFor\(index\) \{/g) || []).length === 1
+      (src.match(/  kbPrepFor\(index, \{ course = "", folder = "" \} = \{\}\) \{/g) || []).length === 1
       && /  kbPostingFor\(term\) \{/.test(src)
       && /const results = \(terms\.length && prep\.length\)\s*\n\s*\? kbRankFromPostings\(prep, terms, \(t\) => this\.kbPostingFor\(t\), \{ limit: opts\.limit \|\| 12, snippetLen: opts\.snippetLen \|\| 180, phrase: q \}\)/.test(src)
       && /kbPathAllowed\(f\.path, this\.settings\.kbFolders, this\.settings\.kbExcludeFolders\)/.test(src)
@@ -1753,7 +1753,7 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /function parseConceptLine\(line\) \{/.test(readFileSync("src/lib/concepts.js"))
       && /async runSearch\(more\) \{/.test(kbModalR51) && /显示更多（\+12）/.test(kbModalR51)
       && /this\.plugin\._kbLastQuery = q;/.test(kbModalR51)
-      && /this\.plugin\.kbAsk\(q, \{ onStatus: \(t\) => this\.setStatus\(t\), noSync: true \}\)/.test(kbModalR51)
+      && /this\.plugin\.kbAsk\(q, \{ \.\.\.this\.selectedScope\(\), onStatus: \(t\) => this\.setStatus\(t\), noSync: true \}\)/.test(kbModalR51)
       && /this\.plugin\._kbVecProgress = \(p\) =>/.test(kbModalR51)
       && /if \(this\.results\.length >= \(this\.limit \|\| 12\)\)/.test(kbModalR51));
     ok("[契约·结构] R51 已删除未使用的遗留方法（modelStatusText / tagFavPoints / loginDouyinFromGallery / hlsProxyUrl / coverFor）",

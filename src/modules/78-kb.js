@@ -35,6 +35,19 @@ class VnsKnowledgeModal extends Modal {
     this.rebuildBtn = tools.createEl("button", { cls: "vns-btn is-ghost", text: "重建索引", attr: { type: "button", "aria-label": "重建知识库索引" } });
     this.rebuildBtn.onclick = () => this.rebuild();
 
+    this.filters = c.createEl("fieldset", { cls: "vns-kb-filters" });
+    const select = (name) => {
+      const label = this.filters.createEl("label", { text: name });
+      return label.createEl("select", { cls: "dropdown", attr: { "aria-label": name } });
+    };
+    this.course = select("课程");
+    this.folder = select("文件夹（含子目录）");
+    this.filters.onchange = () => this.changeScope();
+    const reset = this.filters.createEl("button", { text: "重置", attr: { type: "button" } });
+    reset.onclick = () => {
+      this.course.value = this.folder.value = "";
+      this.changeScope();
+    };
     const row = c.createDiv({ cls: "vns-kb-row" });
     this.input = row.createEl("input", {
       cls: "vns-kb-input",
@@ -71,10 +84,53 @@ class VnsKnowledgeModal extends Modal {
     this.statusEl.setText(String(text || ""));
   }
 
+  selectedScope() {
+    return { course: this.course.value, folder: this.folder.value };
+  }
+
+  changeScope() {
+    this.results = [];
+    this.lastAnswer = null;
+    this.answerEl.empty();
+    this.resultsEl.empty();
+    this.setStatus("");
+    this.showStats();
+    if (this.input.value.trim()) this.runSearch();
+  }
+
+  updateFilters(index) {
+    this.index = index;
+    const courses = new Map();
+    const folders = new Map();
+    for (const doc of Object.values(index.docs)) {
+      const parts = (doc.path || "").split("/").slice(0, -1);
+      const leaf = parts.at(-1) || "";
+      if (doc.course && !courses.has(doc.course)) {
+        courses.set(doc.course, leaf.includes(" · ") ? leaf : doc.course);
+      }
+      for (let i = 1; i <= parts.length; i++) {
+        const path = parts.slice(0, i).join("/");
+        folders.set(path, path);
+      }
+    }
+    const fill = (select, items, all) => {
+      const previous = select.value;
+      select.empty();
+      select.createEl("option", { text: all, value: "" });
+      if (previous && !items.has(previous)) items.set(previous, previous + "（已移除）");
+      for (const [value, text] of [...items].sort((a, b) => a[1].localeCompare(b[1], "zh"))) {
+        select.createEl("option", { text, value, attr: { title: value } });
+      }
+      select.value = previous;
+    };
+    fill(this.course, courses, "全部课程");
+    fill(this.folder, folders, "全部文件夹");
+  }
+
   showStats() {
     if (!this.scopeEl) return;
-    const s = this.stats || {};
-    const bits = [`${Number(s.notes) || 0} 篇视频笔记`, `${Number(s.transcripts) || 0} 份逐字稿`, `${Number(s.chunks) || 0} 个片段`];
+    const s = this.index ? kbIndexStats(this.plugin.kbFilteredIndex(this.index, this.selectedScope())) : this.stats || {};
+    const bits = [`${Number(s.notes) || 0} 篇笔记`, `${Number(s.transcripts) || 0} 份逐字稿`, `${Number(s.chunks) || 0} 个片段`];
     try {
       if (this.plugin.settings.kbIncludeAll) bits.push("含普通笔记");
       if (this.plugin.settings.kbSemantic) bits.push("语义：开");
@@ -98,6 +154,10 @@ class VnsKnowledgeModal extends Modal {
         },
       });
       if (this._closed || this._idxReq !== request) return;
+      const index = await this.plugin.kbLoadIndex();
+      if (this._closed || this._idxReq !== request) return;
+      this.updateFilters(index || { docs: {} });
+      this.setStatus("");
       this.stats = stats;
       this.showStats();
     } catch (e) {
@@ -107,6 +167,7 @@ class VnsKnowledgeModal extends Modal {
 
   async rebuild() {
     if (this.busy || this.answering) return;
+    this.filters.disabled = true;
     this.busy = true;
     this.rebuildBtn.disabled = true;
     try {
@@ -116,6 +177,7 @@ class VnsKnowledgeModal extends Modal {
       if (this.answerEl) this.answerEl.empty();
       this.setStatus("索引已重建");
     } finally {
+      this.filters.disabled = false;
       this.busy = false;
       this.rebuildBtn.disabled = false;
     }
@@ -126,6 +188,7 @@ class VnsKnowledgeModal extends Modal {
     if (!q) { try { this.input.focus(); } catch (e) { /* ignore */ } return; }
     if (this.busy || this.answering) return;
     if (!more || this._lastQuery !== q) { this.limit = 12; this._lastQuery = q; }
+    this.filters.disabled = true;
     this.busy = true;
     this.query = q;
     try { this.plugin._kbLastQuery = q; } catch (e) { /* ignore */ }
@@ -137,7 +200,7 @@ class VnsKnowledgeModal extends Modal {
       const oldProg = this.plugin._kbVecProgress;
       this.plugin._kbVecProgress = (p) => { if (!this._closed && p && p.total) this.setStatus(`语义向量：embedding ${p.done}/${p.total}…`); };
       let res = null;
-      try { res = await this.plugin.kbSearch(q, { limit: this.limit, noSync: true }); }
+      try { res = await this.plugin.kbSearch(q, { ...this.selectedScope(), limit: this.limit, noSync: true }); }
       finally { this.plugin._kbVecProgress = oldProg; }
       if (this._closed) return;
       if (res && res.stats) { this.stats = res.stats; this.showStats(); }
@@ -153,6 +216,7 @@ class VnsKnowledgeModal extends Modal {
     } catch (e) {
       this.setStatus("检索失败：" + ((e && e.message) || e));
     } finally {
+      this.filters.disabled = false;
       this.busy = false;
       this.searchBtn.disabled = false;
     }
@@ -166,6 +230,7 @@ class VnsKnowledgeModal extends Modal {
       this.setStatus("问模型需要先配置模型（设置 → 模型 API，或开启 magpie 路由）");
       return;
     }
+    this.filters.disabled = true;
     this.answering = true;
     this.askedQuery = q;
     this.askBtn.disabled = true;
@@ -179,7 +244,7 @@ class VnsKnowledgeModal extends Modal {
       const oldProg = this.plugin._kbVecProgress;
       this.plugin._kbVecProgress = (p) => { if (!this._closed && p && p.total) this.setStatus(`语义向量：embedding ${p.done}/${p.total}…`); };
       let res = null;
-      try { res = await this.plugin.kbAsk(q, { onStatus: (t) => this.setStatus(t), noSync: true }); }
+      try { res = await this.plugin.kbAsk(q, { ...this.selectedScope(), onStatus: (t) => this.setStatus(t), noSync: true }); }
       finally { this.plugin._kbVecProgress = oldProg; }
       if (this._closed) return;
       if (res && res.stats) { this.stats = res.stats; this.showStats(); }
@@ -192,6 +257,7 @@ class VnsKnowledgeModal extends Modal {
       this.renderAnswerError((e && e.message) || e);
       this.setStatus("回答失败");
     } finally {
+      this.filters.disabled = false;
       this.answering = false;
       this.askBtn.disabled = false;
       this.askBtn.textContent = "问模型";
