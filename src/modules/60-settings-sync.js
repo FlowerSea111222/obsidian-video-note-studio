@@ -263,7 +263,10 @@ display() {
     const text = (id, name, key, desc, ph) => new Setting(sec(id)).setName(name).setDesc(desc || "")
       .addText((t) => {
         const tt = t.setPlaceholder(ph || "").setValue(s[key] ?? "")
-          .onChange((v) => { s[key] = v.trim(); this.scheduleSave(); });
+          .onChange((v) => {
+            if (key === "contentRoot") s.inboxFolder = v.trim();
+            s[key] = v.trim(); this.scheduleSave();
+          });
         try {
           if (tt && tt.inputEl && tt.inputEl.addEventListener) tt.inputEl.addEventListener("blur", () => { this.flushPendingSave(); });
         } catch (e) { /* ignore */ }

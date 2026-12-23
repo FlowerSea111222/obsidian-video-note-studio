@@ -7269,10 +7269,7 @@ class VideoNoteStudio extends Plugin {
     const raw = String(catName || "").replace(/[\u0000-\u001f]/g, "").trim();
     const isDefault = !raw || /^(未分类|默认收藏夹|全部收藏|默认|收藏夹|全部)$/.test(raw);
     // 默认/未分类收藏直接落「内容主目录」；用户指定了其它收件箱目录时不再在根目录造 Clippings
-    const rawRoot = String(this.settings.contentRoot || this.settings.inboxFolder || "Clippings")
-      .replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    const root = (!rawRoot || /^[A-Za-z]:/.test(rawRoot) || rawRoot.split("/").includes(".."))
-      ? "Clippings" : (normalizePath(rawRoot) || "Clippings");
+    const root = this.videoNoteFolder();
     if (isDefault) return root;
     const cat = this.favCategoryDir(raw);
     // 自定义了内容主目录时，命名收藏夹也收进该目录下（默认 Clippings 保持旧的根目录同名文件夹规则）
@@ -10446,10 +10443,32 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  videoNoteFolder() {
-    const root = String(this.settings.contentRoot || this.settings.inboxFolder || "").trim().replace(/\\/g, "/");
-    return !root || /^[\/]|^[A-Za-z]:|(?:^|\/)\.\.?(?:\/|$)/.test(root)
-      ? "VideoNote" : normalizePath(root);
+  videoNoteFolder(settings = this.settings) {
+    const root = String(settings.contentRoot || "").trim();
+    const inbox = String(settings.inboxFolder || "").trim();
+    const path = ((root && root !== "Clippings" ? root : inbox || root) || "Clippings").replace(/\\/g, "/");
+    if (/^\/|^[A-Za-z]:|(?:^|\/)\.\.?(?:\/|$)/.test(path)) throw new Error("内容主目录必须是库内相对路径");
+    return normalizePath(path);
+  }
+
+  async checkedVideoFolder(folder) {
+    const root = this.videoNoteFolder();
+    // 默认值可能来自未同步的运行配置，建目录前再对照持久化配置。
+    if (root === "Clippings" && typeof this.loadData === "function") {
+      const saved = await this.loadData();
+      if (saved && this.videoNoteFolder(saved) !== root) {
+        throw new Error("内容主目录与磁盘配置不一致，请保存设置并重载插件后重试");
+      }
+    }
+    const source = this.settings.contentRoot && this.settings.contentRoot !== "Clippings"
+      ? "contentRoot" : this.settings.inboxFolder ? "inboxFolder" : "default";
+    console.debug("[vns] 视频归档", source, root, "→", folder);
+    // 默认配置允许命名收藏夹直接放在库根目录。
+    if (this.videoNoteFolder() !== root || /^(?:\/|[A-Za-z]:)|(?:^|\/)\.\.?(?:\/|$)/.test(folder)
+        || (root !== "Clippings" && folder !== root && !folder.startsWith(root + "/"))) {
+      throw new Error("视频目录超出内容主目录，请检查设置：" + folder);
+    }
+    return folder;
   }
 
   videoCollectionFolder(link, title) {
@@ -10747,10 +10766,16 @@ class VideoNoteStudio extends Plugin {
     opts = opts || {};
     const url = link && link.url;
     const dedupe = opts.dedupe !== false;
-    const targetDir = opts.folder ? normalizePath(opts.folder) : meta.course
+    const root = this.videoNoteFolder();
+    let explicit = opts.folder ? normalizePath(opts.folder) : "";
+    if (root !== "Clippings" && (explicit === "Clippings" || explicit.startsWith("Clippings/"))
+        && explicit !== root && !explicit.startsWith(root + "/")) {
+      explicit = explicit === "Clippings" ? "" : root + explicit.slice("Clippings".length);
+    }
+    const targetDir = explicit || (meta.course
       ? await this.prepareCourseFolder(link, meta.course)
       : ["bilibili", "youtube", "tiktok", "douyin", "direct"].includes(link?.kind)
-        ? this.videoCollectionFolder(link, meta.title) : this.videoNoteFolder();
+        ? this.videoCollectionFolder(link, meta.title) : root);
     const hit = dedupe && url ? this.lookupNote(url) : "";
     const hitFile = hit ? this.app.vault.getAbstractFileByPath(hit) : null;
     if (hitFile instanceof TFile && !opts.force) {
@@ -10768,6 +10793,8 @@ class VideoNoteStudio extends Plugin {
       try { if (url) this.rememberNote(url, hit); } catch (e) { /* ignore */ }
       return { file: hitFile, path: hit, mode: merged.mode === "insert" ? "inserted" : "updated" };
     }
+    if (root !== this.videoNoteFolder()) throw new Error("内容主目录已更改，请重试");
+    await this.checkedVideoFolder(targetDir);
     await ensureFolder(this.app, targetDir);
     const path = uniquePath(this.app, targetDir, slug(meta.course?.basename || meta.title));
     const file = await this.app.vault.create(path, md);

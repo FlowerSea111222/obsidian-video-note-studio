@@ -683,6 +683,21 @@ itAsync("目录命名由简介和 UP 主评论补全，并忽略观众置顶评�
   assert.strictEqual(await inst.suggestCourseFolderName(course), "《运筹学》（第3版） · 陈明");
 });
 
+itAsync("视频归档拒绝越界和运行时默认目录覆盖已保存目录", async () => {
+  const inst = require("./harness.cjs").loadPlugin().makeInstance();
+  inst.settings = { contentRoot: "Clippings", inboxFolder: "VideoNote/Clippings" };
+  assert.strictEqual(inst.videoNoteFolder(), "VideoNote/Clippings");
+  await assert.rejects(inst.checkedVideoFolder("Clippings/课程"), /超出/);
+  await assert.rejects(inst.checkedVideoFolder("VideoNote/Clippings/../课程"), /超出/);
+  assert.strictEqual(await inst.checkedVideoFolder(inst.favNoteDir("课程")), "VideoNote/Clippings/课程");
+  await assert.rejects(inst.checkedVideoFolder("VideoNote/Clippings2/课程"), /超出/);
+  inst.settings.inboxFolder = "Clippings";
+  assert.strictEqual(await inst.checkedVideoFolder(inst.favNoteDir("课程")), "课程");
+  inst.loadData = async () => ({ contentRoot: "VideoNote/Clippings" });
+  inst.settings.inboxFolder = "Clippings";
+  await assert.rejects(inst.checkedVideoFolder("Clippings/课程"), /磁盘配置/);
+});
+
 itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更新且手写段落保留", async () => {
   const { internals: I, makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
   const TFile = obsidianStub.TFile;
@@ -759,6 +774,11 @@ itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更�
   const backup = [...files.keys()].find((k) => k.startsWith(".vns/backup/"));
   assert.ok(backup, "覆盖前没有备份");
   assert.ok(files.get(backup).includes("- 第一版"), "备份里应是旧版本");
+  inst.settings.contentRoot = "VideoNote/Clippings";
+  const next = { ...link, page: 2, url: link.url + "?p=2" };
+  const second = await inst.writeAutoNote(next, { course: { ...course, basename: "P02 第二讲" } },
+    md, { folder: "Clippings" });
+  assert.strictEqual(second.path, "VideoNote/Clippings/运筹学（期末速通） · 雨迹/P02 第二讲.md");
 });
 
 it("favCountLabel：计数文案不倒挂，总数缺失/偏小时只报已知条数", () => {
