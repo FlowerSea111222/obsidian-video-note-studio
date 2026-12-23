@@ -23,6 +23,8 @@ const READER_SHADOW_CSS = [
 ].join("\n");
 
 const DEFAULT_SETTINGS = {
+  localAutoArchive: false,
+  localArchiveAI: false,
   inboxFolder: "Clippings",
   contentRoot: "Clippings",   // 内容主目录：视频笔记 / 关联资源 / 默认收藏笔记的落盘根目录
   extraFrontmatter: "",       // 自定义 Frontmatter：每行 key: value，生成笔记时追加（不覆盖同名属性）

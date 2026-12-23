@@ -247,9 +247,9 @@ MIT
 | 事实 | 数值 |
 |---|---|
 | 版本 | `1.11.13` |
-| 必需分发文件 | 4214 KB（`main.js` 776 KB + `styles.css` 92 KB + `pdfjs.pack` 3.27 MB） |
+| 必需分发文件 | 4216 KB（`main.js` 778 KB + `styles.css` 92 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.40 MB（另含 `hls.light.min.js`） |
-| 设置项 | 104 个 |
+| 设置项 | 106 个 |
 | 命令面板条目 | 39 条 |
 | 测试套件 | 10 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
 <!-- vns:facts:end -->

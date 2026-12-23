@@ -437,6 +437,8 @@ display() {
       });
     // 模型选择项统一在「模型 API」分区（深度笔记 / 备用 / 省钱 / 校对 / 向量 / Whisper）
     sub("note", "其他选项", "", { fold: true });
+    toggle("note", "本地音视频按课程归档", "localAutoArchive", "新笔记按课程、父目录或文件名归档。已有笔记可通过「预览视频内容归档」整理。");
+    toggle("note", "本地归档使用 AI 命名", "localArchiveAI", "开启本地归档且缺少课程时，生成或预览会将文件名、父目录名及最多 2200 字正文发给配置的模型。关闭时仅用本地规则。");
     toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
     toggle("note", "字幕生成", "subtitleEnabled", "");
 

@@ -683,6 +683,23 @@ itAsync("目录命名由简介和 UP 主评论补全，并忽略观众置顶评�
   assert.strictEqual(await inst.suggestCourseFolderName(course), "《运筹学》（第3版） · 陈明");
 });
 
+itAsync("本地媒体归档：课程优先、通用目录回退、文档跳过", async () => {
+  const inst = makeInstance();
+  inst.settings = { contentRoot: "视频" };
+  let probes = 0;
+  inst.hasLlm = () => { probes++; return false; };
+  const link = { kind: "file", url: "/Users/test/Downloads/2-1.mp4" };
+  assert.ok(inst.isLocalMedia(link));
+  assert.ok(!inst.isLocalMedia({ kind: "file", url: "/Users/test/教材.pdf" }));
+  assert.strictEqual((await inst.localMediaArchive(link, "", "")).folder, "视频/2-1");
+  assert.strictEqual(probes, 0);
+  inst.settings.localArchiveAI = true;
+  link.url = "课程资料/2-1.mp4";
+  assert.strictEqual((await inst.localMediaArchive(link, "", "")).folder, "视频/课程资料");
+  assert.strictEqual((await inst.localMediaArchive(link, "线性代数", "")).folder, "视频/线性代数");
+  assert.strictEqual(probes, 1);
+});
+
 itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更新且手写段落保留", async () => {
   const { internals: I, makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
   const TFile = obsidianStub.TFile;
@@ -759,6 +776,14 @@ itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更�
   const backup = [...files.keys()].find((k) => k.startsWith(".vns/backup/"));
   assert.ok(backup, "覆盖前没有备份");
   assert.ok(files.get(backup).includes("- 第一版"), "备份里应是旧版本");
+  const local = { kind: "file", url: "/Users/test/课程资料/2-1.mp4" };
+  const localMd = "---\ntitle: 示例\n---\n正文";
+  const plain = await inst.writeAutoNote(local, { title: "示例" }, localMd, { dedupe: false });
+  assert.strictEqual(plain.path, "Clippings/示例.md");
+  inst.settings.localAutoArchive = true;
+  const grouped = await inst.writeAutoNote(local, { title: "示例" }, localMd, { dedupe: false });
+  assert.strictEqual(grouped.path, "Clippings/课程资料/2-1.md");
+  assert.ok(files.get(grouped.path).includes("课程: "));
 });
 
 it("favCountLabel：计数文案不倒挂，总数缺失/偏小时只报已知条数", () => {

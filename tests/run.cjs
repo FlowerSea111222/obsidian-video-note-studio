@@ -1637,7 +1637,7 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /async watchScanOnce\(opts\) \{/.test(src)
       && /const todo = watchPickNew\(entries, files, \{/.test(src)
       && /const link = \{ kind: "file", id: t\.path, url: t\.path, title: base, localPath: t\.path \};/.test(src)
-      && /noteSource: "本地转录", titleOverride: base, folder: folderRaw \|\| undefined, dedupe: true, force: isModified/.test(src)
+      && /noteSource: "本地转录", titleOverride: base, dedupe: true, force: isModified/.test(src)
       && /if \(opts && opts\.titleOverride\) meta\.title = String\(opts\.titleOverride\);/.test(src)
       && /toggle\("note", "目录监听：启动时自动开始", "watchEnabled"/.test(syncSrc)
       && /"目录监听：文件夹（本机绝对路径）"/.test(syncSrc)
