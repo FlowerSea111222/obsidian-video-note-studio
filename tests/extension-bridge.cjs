@@ -39,6 +39,12 @@ const vault = {
   async read(file) {
     return file.content;
   },
+  async createBinary(p, bytes) {
+    if (vaultFiles.has(p)) throw new Error("exists");
+    const f = new TFile(p, "[binary:" + Buffer.from(bytes).length + "]");
+    vaultFiles.set(p, f);
+    return f;
+  },
   async createFolder() {},
 };
 
@@ -249,9 +255,15 @@ async function req(port, method, p, { token = "", body = null, headers = {} } = 
     AUTO_MARK_START: "<!-- vns:auto:start -->",
     AUTO_MARK_END: "<!-- vns:auto:end -->",
   };
+  const fakeDetectLink = (raw) => {
+    const u = String(raw || "");
+    if (/youtube\.com|youtu\.be/.test(u)) return { kind: "youtube", id: "YT1", url: u };
+    if (/bilibili\.com|b23\.tv/.test(u)) return { kind: "bilibili", id: "BV1", url: u };
+    return { kind: "html", id: "", url: u };
+  };
   const factoryWithPrompts = new Function(
     "require", "ensureFolder", "normalizePath", "TFile", "WEB_PARTITION", "uniquePath", "console",
-    "requestUrlTimeout",
+    "detectLink", "requestUrlTimeout",
     ...Object.keys(PROMPTS),
     `${code}\nreturn { VnsExtensionBridge };`,
   );
@@ -269,7 +281,7 @@ async function req(port, method, p, { token = "", body = null, headers = {} } = 
   const notePlugin = { ...plugin, settings: noteSettings, hasLlm: () => !!(noteSettings.magpieEnabled || noteSettings.llmApiKey) };
   const { VnsExtensionBridge: BridgeWithPrompts } = factoryWithPrompts(
     require, ensureFolder, normalizePath, TFile, "persist:vns-web", uniquePath, console,
-    fakeRequestUrl, ...Object.values(PROMPTS),
+    fakeDetectLink, fakeRequestUrl, ...Object.values(PROMPTS),
   );
   const noteBridge = new BridgeWithPrompts(notePlugin);
   const cfg = noteBridge._noteConfigPayload();
@@ -314,10 +326,41 @@ async function req(port, method, p, { token = "", body = null, headers = {} } = 
   await assert.rejects(() => noteBridge._generateNote({ kind: "article", material: "x" }), (e) => e.code === "LLM_HTTP_ERROR" && e.status === 502);
   noteSettings.llmBaseUrl = "http://127.0.0.1:4999/v1";
 
+  // 视频 URL → 插件同款笔记：插件自己取字幕，再走同一套 /chat/completions。
+  notePlugin.fetchTranscript = async (link) => [[0, "第一段讲要点"], [75, "第二段给结论"]];
+  const beforeReqs = seenRequests.length;
+  const urlRes = await noteBridge._generateNoteFromUrl({ url: "https://www.bilibili.com/video/BV1xx411c7mD?p=2", title: "视频标题" });
+  assert.equal(urlRes.kind, "video");
+  assert.ok(urlRes.markdown.includes("## 概要"));
+  const urlReq = seenRequests[beforeReqs];
+  assert.equal(urlReq.body.model, "deepseek-chat");
+  assert.ok(String(urlReq.body.messages[1].content).includes("[00:00] 第一段讲要点"));
+  assert.ok(String(urlReq.body.messages[1].content).includes("[01:15] 第二段给结论"));
+  assert.ok(String(urlReq.body.messages[1].content).includes("VIDEO_PROMPT"));
+  await assert.rejects(() => noteBridge._generateNoteFromUrl({ url: "https://example.com/post" }), (e) => e.code === "UNSUPPORTED_URL");
+  notePlugin.fetchTranscript = async () => [];
+  await assert.rejects(() => noteBridge._generateNoteFromUrl({ url: "https://www.youtube.com/watch?v=abc" }), (e) => e.code === "NO_TRANSCRIPT");
+
   // Stub plugin is not LLM-configured: the route says NO_LLM (not a crash).
   r = await req(port, "POST", "/v1/note", { token, body: { kind: "video", material: "x" } });
   assert.equal(r.status, 400);
   assert.equal(r.data.code, "NO_LLM");
+
+  // 剪藏带图片：图片保存到 <目录>/_附件/ 并改写 Markdown 链接
+  const imgMarkdown = "---\ntitle: 带图剪藏\n---\n\n![图](https://images.example.com/a.png)\n";
+  r = await req(port, "POST", "/v1/clips", {
+    token,
+    body: {
+      title: "带图剪藏", folder: "Clippings", filename: "带图剪藏", mode: "create", open: false,
+      markdown: imgMarkdown,
+      images: [{ url: "https://images.example.com/a.png", filename: "a.png", mime: "image/png", base64: Buffer.from("PNGDATA").toString("base64") }],
+    },
+  });
+  assert.equal(r.status, 200);
+  const clipWithImg = vaultFiles.get("Clippings/带图剪藏.md");
+  assert.ok(clipWithImg, "带图剪藏笔记已写入");
+  assert.ok(clipWithImg.content.includes("_附件/a.png"), "图片链接改写为库内 _附件");
+  assert.ok(vaultFiles.has("Clippings/_附件/a.png"), "图片已保存到 _附件");
 
   // Regenerating pairing invalidates the old token.
   const oldCode = settings.extensionPairingCode;

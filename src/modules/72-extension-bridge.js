@@ -513,7 +513,80 @@ class VnsExtensionBridge {
       }
       return;
     }
+    // 展开「视频 URL → 插件同款视频笔记」：扩展只传 URL，插件自己取字幕 / 转录，
+    // 用插件相同的提示词和笔记格式生成 Markdown（不落盘，交回扩展编辑器保存）。
+    if (path === "/v1/note-url" && method === "POST") {
+      let body;
+      try { body = await this._readJson(req, 64 * 1024); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      try {
+        const result = await this._generateNoteFromUrl(body);
+        this._sendJson(res, 200, result);
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "取视频字幕 / 转录失败", code: e.code || "NOTE_URL_ERROR" });
+      }
+      return;
+    }
+    // 剪藏补全：对 Clippings 目录里缺时间戳的视频剪藏，用插件现有的 enrichClippings 逻辑补「## 时间戳」。
+    if (path === "/v1/enrich" && method === "POST") {
+      if (typeof this.plugin.enrichClippings !== "function") {
+        this._sendJson(res, 400, { error: "当前插件版本不支持补全剪藏", code: "UNSUPPORTED" });
+        return;
+      }
+      try {
+        await this.plugin.enrichClippings();
+        this._sendJson(res, 200, { ok: true, message: "已补全 Clippings 目录里的视频剪藏时间戳（最多 15 篇）" });
+      } catch (e) {
+        this._sendJson(res, 400, { error: e.message || "补全剪藏失败", code: e.code || "ENRICH_ERROR" });
+      }
+      return;
+    }
     this._sendJson(res, 404, { error: "接口不存在", code: "NOT_FOUND" });
+  }
+
+  async _generateNoteFromUrl(body) {
+    const url = String((body && body.url) || "").trim();
+    const link = detectLink(url);
+    const kinds = ["bilibili", "youtube", "tiktok", "douyin"];
+    if (!link || !link.url || !kinds.includes(link.kind)) {
+      const err = new Error("不是可识别的视频链接（支持 B站 / YouTube / 抖音 / TikTok）");
+      err.code = "UNSUPPORTED_URL";
+      throw err;
+    }
+    // 用用户给的 URL 覆盖规范化后的地址，避免丢分 P 之类参数。
+    link.url = url;
+    let transcript = [];
+    try {
+      if (typeof this.plugin.fetchTranscript === "function") transcript = await this.plugin.fetchTranscript(link);
+    } catch (e) { transcript = []; }
+    if (!Array.isArray(transcript) || !transcript.length) {
+      const err = new Error("没有取到该视频的字幕 / 转录（可能需要登录字幕或本机转录环境）");
+      err.code = "NO_TRANSCRIPT";
+      throw err;
+    }
+    const lines = [];
+    for (const row of transcript) {
+      const t = Array.isArray(row) ? row[0] : row.t;
+      const s = Array.isArray(row) ? row[1] : row.s;
+      if (!s) continue;
+      const mm = Math.floor((Number(t) || 0) / 60);
+      const ss = Math.floor((Number(t) || 0) % 60);
+      lines.push(`[${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}] ${String(s).replace(/\s+/g, " ").trim()}`);
+    }
+    const material = lines.join("\n").slice(0, 120000);
+    if (!material) {
+      const err = new Error("字幕内容为空");
+      err.code = "EMPTY_TRANSCRIPT";
+      throw err;
+    }
+    return await this._generateNote({
+      kind: "video",
+      material,
+      title: String((body && body.title) || "").slice(0, 200),
+      url,
+    });
   }
 
   _noteConfigPayload() {
@@ -761,7 +834,7 @@ class VnsExtensionBridge {
   }
 
   async _saveClip(body) {
-    const markdown = String(body && body.markdown != null ? body.markdown : "");
+    let markdown = String(body && body.markdown != null ? body.markdown : "");
     if (!markdown.trim()) {
       const err = new Error("剪藏内容是空的");
       err.code = "EMPTY_CLIP";
@@ -785,6 +858,45 @@ class VnsExtensionBridge {
       throw err;
     }
     await ensureFolder(this.plugin.app, folder);
+    // 剪藏图片：扩展在 downloadImages 开启时把正文里的远程图片以 base64 送来（最多 40 张、每张 ≤ 2MB），
+    // 插件保存到 <笔记目录>/_附件/ 并把 Markdown 里的图片地址改写成本地链接。
+    const images = Array.isArray(body && body.images) ? body.images : [];
+    if (images.length) {
+      const attachmentFolder = normalizePath(`${folder}/_附件`);
+      await ensureFolder(this.plugin.app, attachmentFolder);
+      for (const img of images.slice(0, 40)) {
+        const src = String((img && img.url) || "");
+        const b64 = String((img && img.base64) || "");
+        if (!src || !b64 || b64.length > 3 * 1024 * 1024) continue;
+        let bytes;
+        try { bytes = Buffer.from(b64, "base64"); } catch (e) { continue; }
+        if (!bytes.length) continue;
+        const rawName = String((img && img.filename) || "").trim() || src.split("/").pop().split("?")[0] || "image";
+        let name = vnsExtSanitizeFilename(rawName, "image");
+        if (!/\.[A-Za-z0-9]{2,5}$/.test(name)) {
+          const mt = String((img && img.mime) || "").toLowerCase();
+          const ext = mt.includes("png") ? ".png" : mt.includes("webp") ? ".webp" : mt.includes("gif") ? ".gif" : ".jpg";
+          name += ext;
+        }
+        let dest = normalizePath(`${attachmentFolder}/${name}`);
+        let n = 2;
+        while (vault.getAbstractFileByPath(dest)) {
+          const dot = name.lastIndexOf(".");
+          dest = normalizePath(`${attachmentFolder}/${dot > 0 ? name.slice(0, dot) + `-${n}` + name.slice(dot) : name + `-${n}`}`);
+          n += 1;
+        }
+        try { await vault.createBinary(dest, bytes); } catch (e) { continue; }
+        const link = `![[_附件/${dest.split("/").pop()}]]`;
+        markdown = markdown.split(`](${src})`).join(`](${link.slice(1, -1)})`);
+        markdown = markdown.split(`![](${src})`).join(link);
+      }
+      if (Buffer.byteLength(markdown, "utf8") > VNS_EXT_CLIP_MAX_BYTES) {
+        const err = new Error("剪藏内容过大");
+        err.code = "TOO_LARGE";
+        err.status = 413;
+        throw err;
+      }
+    }
     let path = normalizePath(`${folder}/${base}.md`);
     let file = vault.getAbstractFileByPath(path);
     if (file && !(file instanceof TFile)) {
