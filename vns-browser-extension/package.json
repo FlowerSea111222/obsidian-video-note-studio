@@ -1,6 +1,6 @@
 {
   "name": "vns-browser-extension",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Video Note Studio companion browser extension: login-cookie capture with explicit confirmation, plus Obsidian Web Clipper-style web clipping.",
@@ -19,4 +19,3 @@
     "web-ext": "^8.6.0"
   }
 }
-

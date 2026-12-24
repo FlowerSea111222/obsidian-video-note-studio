@@ -261,7 +261,60 @@ export async function generateNote({ kind = "article", material = "", title = ""
   });
 }
 
+/**
+ * 视频 URL → 插件同款视频笔记：只传 URL，插件自己取字幕 / 转录并生成 Markdown。
+ * 用于扩展里对 B站 / YouTube / 抖音 / TikTok 页面点「AI 生成笔记」时。
+ */
+export async function generateNoteFromUrl({ url = "", title = "" } = {}, timeout = 180000) {
+  return await authedRequest("/v1/note-url", { method: "POST", body: { url, title }, timeout });
+}
+
+/**
+ * 补全 Clippings 目录里视频剪藏的时间戳（用插件现有的 enrichClippings 逻辑）。
+ */
+export async function enrichClippings(timeout = 120000) {
+  return await authedRequest("/v1/enrich", { method: "POST", body: {}, timeout });
+}
+
+/**
+ * 从 Markdown 里收集远程图片 URL（![](http…)），扩展侧下载成 base64（最多 40 张、每张 ≤ 2MB），
+ * 随剪藏请求交给插件保存到库内 _附件/ 并改写链接。
+ */
+export async function collectClipImages(markdown, limit = 40) {
+  const text = String(markdown || "");
+  const urls = [];
+  const re = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g;
+  let m;
+  while ((m = re.exec(text)) && urls.length < limit) {
+    const u = m[1];
+    if (!urls.includes(u)) urls.push(u);
+  }
+  const images = [];
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { credentials: "omit", cache: "force-cache" });
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      if (blob.size > 2 * 1024 * 1024) continue;
+      const mime = blob.type || "image/png";
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < buf.length; i += 0x8000) binary += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      const filename = decodeURIComponent(url.split("?")[0].split("#")[0].split("/").pop() || "image");
+      images.push({ url, filename: filename.slice(0, 120), mime, base64: btoa(binary) });
+    } catch {
+      /* 单张图片失败不影响剪藏 */
+    }
+  }
+  return images;
+}
+
 export async function sendClip(note) {
+  const settings = await getSettings();
+  let images = [];
+  if (settings.downloadImages && note && note.markdown) {
+    images = await collectClipImages(note.markdown);
+  }
   return authedRequest("/v1/clips", {
     method: "POST",
     body: {
@@ -272,6 +325,7 @@ export async function sendClip(note) {
       sourceUrl: note.sourceUrl || "",
       mode: note.mode || "create",
       open: note.open !== false,
+      images,
     },
   });
 }

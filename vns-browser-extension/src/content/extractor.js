@@ -313,4 +313,52 @@ function getSelectionInfo() {
   return selectionInfo();
 }
 
-globalThis.__VNS_EXTRACTOR__ = { extractPage, getSelectionInfo };
+/**
+ * 元素选择模式：在页面上高亮鼠标悬停的元素，点击后提取该元素的 Markdown（作为剪藏正文）。
+ * 只响应一次点击，结束后自动解除监听。
+ */
+function pickElement() {
+  return new Promise((resolve) => {
+    let current = null;
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #3b82f6;background:rgba(59,130,246,.14);border-radius:3px;transition:all .05s;";
+    document.documentElement.appendChild(overlay);
+    const onMove = (e) => {
+      const el = e.target;
+      if (!el || el === overlay || overlay.contains(el)) return;
+      current = el;
+      const r = el.getBoundingClientRect();
+      overlay.style.left = r.left + "px";
+      overlay.style.top = r.top + "px";
+      overlay.style.width = r.width + "px";
+      overlay.style.height = r.height + "px";
+    };
+    const cleanup = () => {
+      document.removeEventListener("mousemove", onMove, true);
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+    };
+    const onClick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const el = current || e.target;
+      cleanup();
+      let markdown = "";
+      let title = "";
+      try {
+        markdown = htmlToMarkdown(el, { baseUrl: document.baseURI });
+        title = (el.querySelector && el.querySelector("h1,h2,h3")) ? String(el.querySelector("h1,h2,h3").textContent || "").trim() : "";
+      } catch (err) { markdown = ""; }
+      resolve({ markdown: String(markdown || "").trim(), title: title.slice(0, 200), tag: el && el.tagName ? el.tagName.toLowerCase() : "" });
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { cleanup(); resolve(null); }
+    };
+    document.addEventListener("mousemove", onMove, true);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("keydown", onKey, true);
+  });
+}
+
+globalThis.__VNS_EXTRACTOR__ = { extractPage, getSelectionInfo, pickElement };

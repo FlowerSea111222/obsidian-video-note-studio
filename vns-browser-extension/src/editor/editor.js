@@ -1,5 +1,5 @@
 import { api, openOptionsPage, isRestrictedUrl } from "../lib/browser.js";
-import { getSettings, getDraft, deleteDraft, addRecentClip } from "../lib/settings.js";
+import { getSettings, getDraft, deleteDraft, addRecentClip, saveDraft } from "../lib/settings.js";
 import {
   allTemplates,
   pickTemplate,
@@ -12,7 +12,7 @@ import {
 } from "../lib/templates.js";
 import { siteForUrl } from "../lib/sites.js";
 import { renderMarkdownPreview } from "../lib/preview.js";
-import { getBridgeStatus, sendClip, generateNote, getNoteConfig } from "../lib/bridge.js";
+import { getBridgeStatus, sendClip, generateNote, generateNoteFromUrl, getNoteConfig, enrichClippings } from "../lib/bridge.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -95,6 +95,32 @@ function setSaveStatus(text, type = "") {
   el.className = `save-status small${type ? ` ${type}` : " muted"}`;
 }
 
+/** 草稿自动保存：把当前编辑状态（属性 / 标签 / 目录 / 文件名 / 正文）写回 storage 里的草稿。 */
+function scheduleDraftSave() {
+  if (!state.draft || !state.draft.id) return;
+  clearTimeout(scheduleDraftSave._timer);
+  scheduleDraftSave._timer = setTimeout(() => {
+    const draft = state.draft;
+    if (!draft) return;
+    saveDraft({
+      ...draft,
+      edits: {
+        tags: state.tags,
+        folder: state.folder,
+        noteName: state.noteName,
+        bodyText: state.bodyText,
+        propertyValues: state.propertyValues,
+        templateId: state.template ? state.template.id : "",
+        selectionOnly: state.selectionOnly,
+        includeHighlights: state.includeHighlights,
+        savedAt: Date.now(),
+      },
+    }).then((saved) => {
+      state.draft = { ...draft, ...saved, id: draft.id };
+    }).catch(() => {});
+  }, 700);
+}
+
 function showLoadError(message) {
   $("loadErrorText").textContent = message;
   show($("loadError"), true);
@@ -159,12 +185,24 @@ async function aiGenerate() {
   setSaveStatus("正在调用插件里配置的大模型生成笔记…", "");
   try {
     const kind = state.page.kind === "video" ? "video" : "article";
-    const res = await generateNote({
-      kind,
-      material,
-      title: state.page.title || "",
-      url: state.page.url || state.page.pageUrl || "",
-    });
+    const pageUrl = state.page.url || state.page.pageUrl || "";
+    let res;
+    // 视频页优先让插件自己取字幕 / 转录（和插件「生成笔记」同一套提示词与格式），
+    // 取不到字幕（或不是视频）再退回用页面正文生成。
+    if (kind === "video" && pageUrl) {
+      try {
+        setSaveStatus("正在让插件读取视频字幕 / 转录并生成笔记…", "");
+        res = await generateNoteFromUrl({ url: pageUrl, title: state.page.title || "" });
+      } catch (e) {
+        if (e && (e.code === "UNSUPPORTED_URL" || e.code === "NO_TRANSCRIPT" || e.code === "EMPTY_TRANSCRIPT")) {
+          res = await generateNote({ kind, material, title: state.page.title || "", url: pageUrl });
+        } else {
+          throw e;
+        }
+      }
+    } else {
+      res = await generateNote({ kind, material, title: state.page.title || "", url: pageUrl });
+    }
     const markdown = String((res && res.markdown) || "").trim();
     if (!markdown) throw new Error("大模型没有返回内容");
     const sec = splitNoteSections(markdown);
@@ -206,6 +244,132 @@ async function aiGenerate() {
   }
 }
 
+/**
+ * 对当前笔记向模型追问：把笔记正文（+ 页面信息）作为材料，用 custom prompt 让
+ * 插件里配置的大模型回答，并把回答追加到正文末尾的「## 追问」或作为说明显示。
+ * 走同一个 /v1/note 桥接（prompt 覆盖默认模板）。
+ */
+async function aiAsk() {
+  if (state.aiBusy) return;
+  if (!state.bridge || !state.bridge.connected) {
+    toast("请先连接 Video Note Studio 插件", "error");
+    return;
+  }
+  const question = String(($("aiQuestionInput") && $("aiQuestionInput").value) || "").trim();
+  if (!question) { toast("先写要追问的问题", "error"); return; }
+  const material = String(state.bodyText || state.page.content || state.page.contentMarkdown || "").trim();
+  if (!material) { toast("正文为空，先有内容再追问", "error"); return; }
+  const btn = $("aiAskBtn");
+  state.aiBusy = true;
+  btn.disabled = true;
+  btn.textContent = "追问中…";
+  setSaveStatus("正在让插件里的大模型回答追问…", "");
+  try {
+    const prompt = [
+      "请只根据给定材料回答下面的问题，结论先行，再给依据，简洁分点，不超过 200 字；材料里没有就直说没有。",
+      "",
+      "问题：" + question,
+    ].join("\n");
+    const res = await generateNote({
+      kind: state.page.kind === "video" ? "video" : "article",
+      material,
+      title: state.page.title || "",
+      url: state.page.url || state.page.pageUrl || "",
+      prompt,
+    });
+    const answer = String((res && res.markdown) || "").trim();
+    if (!answer) throw new Error("大模型没有返回内容");
+    // 回答放到「## 追问」小节里（没有就追加），保持正文结构清晰。
+    const section = `## 追问\n\n- 问：${question}\n- 答：${answer.replace(/\n+/g, " ")}`;
+    if (/^##\s*追问\s*$/m.test(state.bodyText)) {
+      state.bodyText = `${state.bodyText}\n\n- 问：${question}\n- 答：${answer.replace(/\n+/g, " ")}`;
+    } else {
+      state.bodyText = `${state.bodyText.trimEnd()}\n\n${section}`;
+    }
+    state.bodyDirty = true;
+    $("bodyInput").value = state.bodyText;
+    updatePreview();
+    $("aiQuestionInput").value = "";
+    toast("追问已追加到正文");
+    setSaveStatus("已把追问回答追加到正文「## 追问」小节。", "ok");
+  } catch (e) {
+    const msg = String((e && e.message) || e || "追问失败");
+    setSaveStatus(msg, "error");
+    toast(msg, "error");
+  } finally {
+    state.aiBusy = false;
+    btn.disabled = false;
+    btn.textContent = "AI 追问";
+  }
+}
+
+/** 把当前笔记交给模型翻译成英文（追加到正文末尾「## English」小节）。 */
+async function aiTranslate() {
+  if (state.aiBusy) return;
+  if (!state.bridge || !state.bridge.connected) {
+    toast("请先连接 Video Note Studio 插件", "error");
+    return;
+  }
+  const material = String(state.bodyText || "").trim();
+  if (!material) { toast("正文为空，先有内容再翻译", "error"); return; }
+  const btn = $("aiTranslateBtn");
+  state.aiBusy = true;
+  btn.disabled = true;
+  btn.textContent = "翻译中…";
+  setSaveStatus("正在让插件里的大模型翻译笔记…", "");
+  try {
+    const prompt = "请把下面这段中文笔记翻译成自然、准确的英文 Markdown，保留原来的 ## 小节标题结构与时间戳，不要加解释，只输出译文。\n\n材料：";
+    const res = await generateNote({
+      kind: state.page.kind === "video" ? "video" : "article",
+      material,
+      title: state.page.title || "",
+      url: state.page.url || state.page.pageUrl || "",
+      prompt,
+    });
+    const translated = String((res && res.markdown) || "").trim();
+    if (!translated) throw new Error("大模型没有返回内容");
+    state.bodyText = `${state.bodyText.trimEnd()}\n\n## English\n\n${translated}`;
+    state.bodyDirty = true;
+    $("bodyInput").value = state.bodyText;
+    updatePreview();
+    toast("英文译文已追加到正文");
+    setSaveStatus("已把英文译文追加到正文「## English」小节。", "ok");
+  } catch (e) {
+    const msg = String((e && e.message) || e || "翻译失败");
+    setSaveStatus(msg, "error");
+    toast(msg, "error");
+  } finally {
+    state.aiBusy = false;
+    btn.disabled = false;
+    btn.textContent = "AI 翻译";
+  }
+}
+
+/** 让插件补全 Clippings 目录里视频剪藏的「## 时间戳」小节（最多 15 篇）。 */
+async function enrichFromEditor() {
+  if (!state.bridge || !state.bridge.connected) {
+    toast("请先连接 Video Note Studio 插件", "error");
+    return;
+  }
+  const btn = $("enrichBtn");
+  btn.disabled = true;
+  btn.textContent = "补全中…";
+  setSaveStatus("正在让插件补全 Clippings 里的视频剪藏时间戳…", "");
+  try {
+    const res = await enrichClippings();
+    const msg = (res && res.message) || "已补全 Clippings 目录里的视频剪藏时间戳";
+    setSaveStatus(msg, "ok");
+    toast(msg);
+  } catch (e) {
+    const msg = String((e && e.message) || e || "补全失败");
+    setSaveStatus(msg, "error");
+    toast(msg, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "补全剪藏时间戳";
+  }
+}
+
 function composeNote() {
   const ctx = getContext();
   return buildNote({
@@ -218,6 +382,7 @@ function composeNote() {
     bodyOverride: state.bodyText,
     bodyDirty: true,
     includeHighlights: state.includeHighlights,
+    extraFrontmatter: (state.settings && state.settings.pluginSync && state.settings.pluginSync.extraFrontmatter) || "",
   });
 }
 
@@ -231,7 +396,8 @@ function applyTemplateDefaults(resetAll) {
   }
   state.propertyValues = values;
   if (resetAll || !state.folderDirty) {
-    state.folder = renderString(template.folder || state.settings.defaultFolder || "Clippings", ctx);
+    const syncedFolder = state.settings && state.settings.pluginSync && state.settings.pluginSync.folder;
+    state.folder = renderString(template.folder || syncedFolder || state.settings.defaultFolder || "Clippings", ctx);
     state.folderDirty = false;
   }
   if (resetAll || !state.noteNameDirty) {
@@ -547,6 +713,11 @@ function bindEvents() {
   $("statusBtn").addEventListener("click", () => openOptionsPage());
   $("closeErrorBtn").addEventListener("click", closeSelf);
   $("cancelBtn").addEventListener("click", closeSelf);
+  // 草稿自动保存：任何一个编辑输入变化后都延迟写回草稿，关掉编辑器再打开能恢复。
+  for (const el of document.querySelectorAll("input, textarea, select")) {
+    el.addEventListener("input", scheduleDraftSave);
+    el.addEventListener("change", scheduleDraftSave);
+  }
 
   $("templateSelect").addEventListener("change", (e) => {
     state.template = findTemplate(state.templates, e.target.value);
@@ -601,6 +772,9 @@ function bindEvents() {
   $("sourceToggle").addEventListener("change", updatePreview);
 
   $("aiBtn").addEventListener("click", aiGenerate);
+  $("aiAskBtn").addEventListener("click", aiAsk);
+  $("aiTranslateBtn").addEventListener("click", aiTranslate);
+  $("enrichBtn").addEventListener("click", enrichFromEditor);
   $("saveBtn").addEventListener("click", saveNote);
   $("copyBtn").addEventListener("click", copyMarkdown);
   $("downloadBtn").addEventListener("click", downloadMarkdown);
@@ -639,7 +813,29 @@ async function init() {
   state.folderDirty = false;
   state.noteNameDirty = false;
   state.bodyDirty = false;
+  // 草稿里有上次未保存的编辑（自动保存）：恢复模板选择和这些输入
+  const edits = draft.edits;
+  if (edits && edits.templateId) {
+    const found = state.templates.find((t) => t.id === edits.templateId);
+    if (found) state.template = found;
+  }
   applyTemplateDefaults(true);
+  let restored = false;
+  if (edits) {
+    if (typeof edits.tags === "string") state.tags = edits.tags;
+    if (typeof edits.folder === "string" && edits.folder) { state.folder = edits.folder; state.folderDirty = true; }
+    if (typeof edits.noteName === "string" && edits.noteName) { state.noteName = edits.noteName; state.noteNameDirty = true; }
+    if (typeof edits.bodyText === "string" && edits.bodyText) { state.bodyText = edits.bodyText; state.bodyDirty = true; }
+    if (edits.propertyValues && typeof edits.propertyValues === "object") {
+      state.propertyValues = { ...state.propertyValues, ...edits.propertyValues };
+    }
+    if (typeof edits.selectionOnly === "boolean" && state.page.selectionMarkdown) state.selectionOnly = edits.selectionOnly;
+    if (typeof edits.includeHighlights === "boolean") state.includeHighlights = edits.includeHighlights;
+    restored = true;
+  }
+  if (state.selectionOnly && state.page.selectionMarkdown && !state.bodyDirty) {
+    state.bodyText = renderBody(state.template, getContext(), { includeHighlights: state.includeHighlights });
+  }
 
   renderPageHeader();
   renderTemplateOptions();
@@ -650,9 +846,11 @@ async function init() {
   bindEvents();
   renderBridge();
   show($("editorMain"), true);
-  setSaveStatus(state.settings.openAfterSave !== false
-    ? "保存后会写入 Obsidian 并自动打开笔记。"
-    : "保存后会写入 Obsidian。", "");
+  setSaveStatus(restored
+    ? "已恢复上次未保存的编辑内容（自动保存的草稿）。"
+    : (state.settings.openAfterSave !== false
+      ? "保存后会写入 Obsidian 并自动打开笔记。"
+      : "保存后会写入 Obsidian。"), "");
 }
 
 init().catch((e) => {

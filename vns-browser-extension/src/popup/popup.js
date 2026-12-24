@@ -18,6 +18,7 @@ import {
   cookieSummary,
   resolveCookieStoreId,
   isUsefulLoginCookie,
+  detectLoginState,
 } from "../lib/cookies.js";
 import { getSettings, saveSettings } from "../lib/settings.js";
 import { getBridgeStatus, pairBridge, sendCookies, openNote } from "../lib/bridge.js";
@@ -301,6 +302,61 @@ async function renderPage() {
   renderCookieIntro();
 }
 
+async function clipAllTabs() {
+  const btn = $("clipAllTabsBtn");
+  if (btn.disabled) return;
+  if (!(state.bridge && state.bridge.connected)) {
+    toast("批量剪藏需要先连接 Video Note Studio 插件（输入配对码）", "error");
+    show($("connectionPanel"), true);
+    $("pairingCode").focus();
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = "批量剪藏中…";
+  setPageError("");
+  try {
+    const res = await api.runtime.sendMessage({ type: "vns.clipAllTabs" });
+    if (!res || !res.ok) throw new Error((res && res.error) || "批量剪藏失败");
+    const failed = (res.items || []).filter((it) => !it.ok);
+    const msg = `批量剪藏完成：成功 ${res.saved} 篇${res.failed ? `，失败 ${res.failed} 个` : ""}${res.skipped ? `，跳过 ${res.skipped} 个受限页面` : ""}`;
+    toast(msg);
+    if (failed.length) setPageError(msg + `。失败示例：${failed[0].title || failed[0].url} — ${failed[0].error || ""}`);
+    $("recentCard") && renderRecent();
+  } catch (e) {
+    const msg = String((e && e.message) || e || "批量剪藏失败");
+    setPageError(msg);
+    toast(msg, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "批量剪藏本窗口标签页";
+  }
+}
+
+async function pickElement() {
+  if (!state.tab || state.tab.id == null) return;
+  const btn = $("pickElementBtn");
+  btn.disabled = true;
+  btn.textContent = "等待点击页面…";
+  setPageError("");
+  try {
+    // 需要先让面板收起在页面上点选，弹窗会失焦但消息会继续等待页面点击。
+    const res = await api.runtime.sendMessage({ type: "vns.pickElement", tabId: state.tab.id });
+    if (!res || !res.ok) {
+      if (res && res.cancelled) toast("已取消选择");
+      else throw new Error((res && res.error) || "选择页面区域失败");
+      return;
+    }
+    window.close();
+  } catch (e) {
+    const msg = String((e && e.message) || e || "选择页面区域失败");
+    setPageError(msg);
+    toast(msg, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "选择页面区域";
+  }
+}
+
 async function clip(selectionOnly) {
   if (!state.tab || state.tab.id == null) return;
   setPageError("");
@@ -402,6 +458,24 @@ function renderCookieList() {
   $("confirmSub").textContent = `${siteDisplayLabel(capture.site)} · ${summary.domains} 个域名 · 共 ${full.length} 个可用 Cookie · ${summary.login} 个登录相关 · ${summary.httpOnly} 个 HttpOnly`;
   $("onlyLoginCheck").checked = !!capture.onlyLogin;
   const noiseNote = noiseCount > 0 ? `已自动忽略 ${noiseCount} 个分析 / 实验 / 广告等无用 Cookie；` : "";
+  // 登录态判定：命中核心登录 Cookie 即可发；没命中时提示缺哪些，方便用户先登录再抓。
+  const loginState = capture.loginState || detectLoginState(full, capture.site);
+  const stateBadge = $("loginStateBadge");
+  const stateNote = $("loginStateNote");
+  if (stateBadge) {
+    stateBadge.textContent = loginState.loggedIn ? "已检测到登录态" : "未检测到登录态";
+    stateBadge.className = `badge ${loginState.loggedIn ? "ok" : "warn"}`;
+  }
+  if (stateNote) {
+    if (loginState.loggedIn) {
+      stateNote.textContent = `命中核心登录 Cookie：${loginState.matched.slice(0, 6).join("、")}${loginState.matched.length > 6 ? " 等" : ""}。可以发送到插件。`;
+    } else if (loginState.missing.length) {
+      stateNote.textContent = `没有找到核心登录 Cookie，缺少：${loginState.missing.slice(0, 8).join("、")}${loginState.missing.length > 8 ? " 等" : ""}。请先在网页里登录该网站并刷新，然后重新抓取。`;
+    } else {
+      stateNote.textContent = "没有匹配到登录相关 Cookie；通用网站会按 session / token / sid / auth 等名称判断。请确认当前页面已登录。";
+    }
+    stateNote.className = `small ${loginState.loggedIn ? "ok-text" : "warn-text"}`;
+  }
   $("cookieListNote").textContent = capture.onlyLogin
     ? `${noiseNote}当前显示 ${usefulCount} 个登录 Cookie，已选中 ${selected.length} 个。取消勾选「只选登录相关」可查看其余 ${Math.max(0, full.length - usefulCount)} 个非登录 Cookie。`
     : `${noiseNote}当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`;
@@ -453,6 +527,7 @@ async function capture() {
       allCookies: fullCookies,
       usefulCount: usefulCookies.length,
       noiseCount: res.noiseCount || 0,
+      loginState: res.loginState || detectLoginState(fullCookies, state.site),
       domains: res.domains,
       site: state.site,
       url: state.tab.url,
@@ -606,6 +681,8 @@ function bindEvents() {
   });
   $("clipBtn").addEventListener("click", () => clip(false));
   $("clipSelectionBtn").addEventListener("click", () => clip(true));
+  $("clipAllTabsBtn").addEventListener("click", clipAllTabs);
+  $("pickElementBtn").addEventListener("click", pickElement);
   $("cookieBtn").addEventListener("click", () => {
     $("cookiePanel").scrollIntoView({ block: "start" });
     if (!state.capture) $("captureBtn").focus();

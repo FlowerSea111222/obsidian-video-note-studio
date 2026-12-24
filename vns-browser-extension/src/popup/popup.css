@@ -268,3 +268,8 @@ main { padding: 12px 14px 4px; gap: 10px; }
 .link-btn:hover { text-decoration: underline; }
 
 body.popup-window { width: auto; min-width: 360px; max-width: 520px; }
+
+.login-state-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 9px; }
+.login-state-row .small { margin: 0; }
+.ok-text { color: var(--vns-ok, var(--text-success, #2e7d32)); }
+.warn-text { color: var(--vns-warn, var(--text-warning, #b26a00)); }

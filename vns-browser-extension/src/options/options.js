@@ -99,6 +99,22 @@ async function renderConnection() {
     if (cfg && cfg.enabled === false) {
       $("llmHint").textContent = "扩展的「AI 生成笔记」复用插件里配置的大模型：请到 Obsidian → 设置 → Video Note Studio →「模型 API」里填好 Base URL / API Key / 模型。";
     }
+    // 与插件同步：默认目录 / 自定义 Frontmatter（插件 extraFrontmatter）写进扩展设置，剪藏时沿用。
+    if (cfg) {
+      const synced = {
+        folder: String(cfg.folder || "Clippings"),
+        extraFrontmatter: String(cfg.extraFrontmatter || ""),
+        autoTags: cfg.autoTags !== false,
+        autoBlock: cfg.autoBlock || null,
+        syncedAt: Date.now(),
+      };
+      const prev = state.settings.pluginSync || {};
+      if (prev.folder !== synced.folder || prev.extraFrontmatter !== synced.extraFrontmatter || prev.autoTags !== synced.autoTags) {
+        state.settings = await saveSettings({ pluginSync: synced });
+        try { renderClipSettings(); } catch (e) { /* ignore */ }
+        $("pluginSyncInfo").textContent = `已同步插件设置：默认目录「${synced.folder}」${synced.extraFrontmatter ? "，自定义 Frontmatter " + synced.extraFrontmatter.split(/\r?\n/).filter(Boolean).length + " 行" : ""}`;
+      }
+    }
   } else {
     show($("llmHint"), false);
     $("detailLlm").textContent = "—";
@@ -388,6 +404,7 @@ function renderClipSettings() {
   $("openAfterSaveCheck").checked = state.settings.openAfterSave !== false;
   $("includeHighlightsCheck").checked = state.settings.includeHighlights !== false;
   $("preferLoginCookiesCheck").checked = state.settings.preferLoginCookies !== false;
+  $("downloadImagesCheck").checked = !!state.settings.downloadImages;
 }
 
 async function saveClipSettings() {
@@ -398,6 +415,7 @@ async function saveClipSettings() {
     openAfterSave: !!$("openAfterSaveCheck").checked,
     includeHighlights: !!$("includeHighlightsCheck").checked,
     preferLoginCookies: !!$("preferLoginCookiesCheck").checked,
+    downloadImages: !!$("downloadImagesCheck").checked,
   });
   renderClipSettings();
   toast("偏好已保存");

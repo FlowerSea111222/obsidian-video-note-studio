@@ -372,7 +372,7 @@ export function renderHighlights(markdown) {
   }).join("\n>\n");
 }
 
-export function renderFrontmatter(properties, tags) {
+export function renderFrontmatter(properties, tags, extraFrontmatter = "") {
   const lines = ["---"];
   const seen = new Set();
   for (const prop of properties || []) {
@@ -389,6 +389,19 @@ export function renderFrontmatter(properties, tags) {
       continue;
     }
     seen.add(key);
+  }
+  // 与插件设置「自定义 Frontmatter」同规则：每行 `键: 值`（或 `键=值`），已有同名属性不覆盖。
+  for (const raw of String(extraFrontmatter || "").split(/\r?\n/)) {
+    const line = String(raw || "").trim();
+    if (!line || line.startsWith("#")) continue;
+    const i = line.search(/[:=]/);
+    if (i <= 0) continue;
+    const key = line.slice(0, i).trim();
+    const val = line.slice(i + 1).trim();
+    if (!/^[\w\u4e00-\u9fff][\w\u4e00-\u9fff.-]*$/.test(key)) continue;
+    if (seen.has(key) || key === "tags") continue;
+    seen.add(key);
+    lines.push(val === "" ? `${key}:` : `${key}: ${val}`);
   }
   const tagList = normalizeTags(tags);
   if (tagList.length) {
@@ -454,7 +467,7 @@ export function buildNote(args) {
     body = renderBody(template, context, { includeHighlights: args.includeHighlights });
     if (args.bodyOverride != null && !args.bodyDirty) body = String(args.bodyOverride).trim();
   }
-  const frontmatter = renderFrontmatter(properties, tags);
+  const frontmatter = renderFrontmatter(properties, tags, args.extraFrontmatter || "");
   const markdown = `${frontmatter}\n\n${body}\n`;
   return {
     markdown,

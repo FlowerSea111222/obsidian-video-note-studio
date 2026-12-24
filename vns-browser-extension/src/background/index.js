@@ -5,11 +5,16 @@
  * permission prompt and the confirmation UI happen in the same user gesture.
  */
 import { api, isRestrictedUrl, getActiveTab, getTab } from "../lib/browser.js";
-import { cleanupDrafts, saveDraft, deleteDraft, STORAGE_KEYS } from "../lib/settings.js";
+import { cleanupDrafts, saveDraft, deleteDraft, getSettings, STORAGE_KEYS } from "../lib/settings.js";
+import { allTemplates, pickTemplate, buildContext, renderString, renderBody, buildNote, sanitizeFilename } from "../lib/templates.js";
+import { siteForUrl } from "../lib/sites.js";
+import { sendClip } from "../lib/bridge.js";
 
 const MENU = {
   clipPage: "vns-clip-page",
   clipSelection: "vns-clip-selection",
+  clipLink: "vns-clip-link",
+  clipImage: "vns-clip-image",
   captureCookies: "vns-capture-cookies",
 };
 
@@ -60,6 +65,16 @@ async function ensureMenus() {
       id: MENU.clipSelection,
       title: "剪藏选中文本到 Video Note Studio",
       contexts: ["selection"],
+    });
+    create({
+      id: MENU.clipLink,
+      title: "剪藏此链接为笔记（Video Note Studio）",
+      contexts: ["link"],
+    });
+    create({
+      id: MENU.clipImage,
+      title: "剪藏此图片为笔记（Video Note Studio）",
+      contexts: ["image"],
     });
     create({ id: MENU.captureCookies, title: "抓取本站登录 Cookie…", contexts: ["page", "frame", "action"] });
   } catch (e) {
@@ -145,10 +160,72 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
     await safeOpenEditor(target, false);
   } else if (info.menuItemId === MENU.clipSelection) {
     await safeOpenEditor(target, true);
+  } else if (info.menuItemId === MENU.clipLink) {
+    await safeClipLink(target, info);
+  } else if (info.menuItemId === MENU.clipImage) {
+    await safeClipImage(target, info);
   } else if (info.menuItemId === MENU.captureCookies) {
     await openPopupWindow(target && target.id, "cookies");
   }
 });
+
+/**
+ * 右键「剪藏此链接为笔记」：新建一篇草稿，page 内容就是链接本身（标题/URL/正文一行链接），
+ * 打开编辑器让用户补全并保存。
+ */
+async function safeClipLink(tab, info) {
+  try {
+    const url = String((info && info.linkUrl) || "").trim();
+    if (!url) throw new Error("没有链接地址");
+    const page = {
+      url,
+      pageUrl: (tab && tab.url) || url,
+      title: String((info && info.linkText) || url).slice(0, 300),
+      content: `[${String((info && info.linkText) || url)}](${url})`,
+      contentMarkdown: `[${String((info && info.linkText) || url)}](${url})`,
+      kind: "article",
+      extractedAt: new Date().toISOString(),
+    };
+    const draft = await saveDraft({
+      id: crypto.randomUUID(),
+      tabId: tab && tab.id,
+      url,
+      page,
+      selectionOnly: false,
+    });
+    await api.tabs.create({ url: api.runtime.getURL(`editor/editor.html?draft=${encodeURIComponent(draft.id)}`) });
+  } catch (e) {
+    await notify("剪藏链接失败", String((e && e.message) || e || "剪藏链接失败"));
+  }
+}
+
+/** 右键「剪藏此图片为笔记」：草稿里放图片 Markdown，编辑器里可直接保存。 */
+async function safeClipImage(tab, info) {
+  try {
+    const src = String((info && info.srcUrl) || "").trim();
+    if (!src) throw new Error("没有图片地址");
+    const alt = String((info && info.linkText) || (tab && tab.title) || "图片").slice(0, 120);
+    const page = {
+      url: (tab && tab.url) || src,
+      pageUrl: (tab && tab.url) || src,
+      title: alt,
+      content: `![${alt}](${src})`,
+      contentMarkdown: `![${alt}](${src})`,
+      kind: "article",
+      extractedAt: new Date().toISOString(),
+    };
+    const draft = await saveDraft({
+      id: crypto.randomUUID(),
+      tabId: tab && tab.id,
+      url: page.url,
+      page,
+      selectionOnly: false,
+    });
+    await api.tabs.create({ url: api.runtime.getURL(`editor/editor.html?draft=${encodeURIComponent(draft.id)}`) });
+  } catch (e) {
+    await notify("剪藏图片失败", String((e && e.message) || e || "剪藏图片失败"));
+  }
+}
 
 api.commands.onCommand.addListener(async (command) => {
   const tab = await getActiveTab();
@@ -188,8 +265,107 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     );
     return true;
   }
+  if (message.type === "vns.clipAllTabs") {
+    clipAllTabs(message.tabIds || null).then(
+      (summary) => sendResponse({ ok: true, ...summary }),
+      (e) => sendResponse({ ok: false, error: String((e && e.message) || e || "批量剪藏失败") }),
+    );
+    return true;
+  }
+  if (message.type === "vns.pickElement") {
+    pickElementToDraft(message.tabId).then(
+      (res) => sendResponse(res),
+      (e) => sendResponse({ ok: false, error: String((e && e.message) || e || "选择页面区域失败") }),
+    );
+    return true;
+  }
   return undefined;
 });
+
+/** 让用户在页面上点选一个区域，提取它的 Markdown，作为新草稿打开编辑器。 */
+async function pickElementToDraft(tabId) {
+  const tab = tabId != null ? await getTab(tabId) : await getActiveTab();
+  if (!tab || isRestrictedUrl(tab.url)) throw new Error("当前页面不能选择区域（浏览器内部页面 / 本地文件）");
+  await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["content/extractor.js"] });
+  const results = await api.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => globalThis.__VNS_EXTRACTOR__ && globalThis.__VNS_EXTRACTOR__.pickElement
+      ? globalThis.__VNS_EXTRACTOR__.pickElement()
+      : Promise.resolve(null),
+  });
+  const picked = results && results[0] ? results[0].result : null;
+  if (!picked || !picked.markdown) return { ok: false, cancelled: true, error: "没有选中内容" };
+  const page = await runExtractor(tab.id, { selectionOnly: false });
+  page.content = picked.markdown;
+  page.contentMarkdown = picked.markdown;
+  if (picked.title) page.title = picked.title;
+  page.kind = page.kind || "article";
+  const draft = await saveDraft({
+    id: crypto.randomUUID(),
+    tabId: tab.id,
+    url: page.url || tab.url || "",
+    page,
+    selectionOnly: false,
+  });
+  await api.tabs.create({ url: api.runtime.getURL(`editor/editor.html?draft=${encodeURIComponent(draft.id)}`) });
+  return { ok: true, draftId: draft.id };
+}
+
+/**
+ * 批量剪藏：把窗口里所有普通网页标签都提取一遍，逐个通过本机插件保存到 Clippings。
+ * 没有连接插件时全部跳过并提示（不落本地草稿，避免留一堆垃圾）。
+ * 返回 { total, saved, skipped, failed, items:[{title,url,path,error,reason}] }。
+ */
+async function clipAllTabs(tabIds) {
+  let tabs = Array.isArray(tabIds) ? tabIds.map((id) => ({ id })) : (await api.tabs.query({ currentWindow: true }));
+  const summary = { total: 0, saved: 0, skipped: 0, failed: 0, items: [] };
+  if (!tabs.length) throw new Error("当前窗口没有标签页");
+  let settings = await getSettings();
+  if (!settings.bridgeToken) {
+    throw new Error("还没有连接 Video Note Studio 插件：先打开扩展面板输入配对码，再批量剪藏");
+  }
+  for (const t of tabs) {
+    let tab = t && t.id != null ? await getTab(t.id) : null;
+    if (!tab || !tab.url || isRestrictedUrl(tab.url)) {
+      summary.skipped += 1;
+      continue;
+    }
+    summary.total += 1;
+    try {
+      const page = await runExtractor(tab.id, { selectionOnly: false });
+      const site = siteForUrl(page.url || tab.url || "");
+      const templates = allTemplates(settings.customTemplates);
+      const template = pickTemplate(templates, page.url || tab.url || "", settings.defaultTemplateId, page.kind || "");
+      const context = buildContext(page);
+      const folder = renderString(template.folder || settings.defaultFolder || "Clippings", context);
+      const noteName = sanitizeFilename(renderString(template.noteName || "{{title}}", context) || "未命名剪藏", "未命名剪藏");
+      const body = renderBody(template, context, { includeHighlights: settings.includeHighlights !== false });
+      const note = buildNote({
+        template,
+        context,
+        tags: "",
+        folder,
+        noteName,
+        bodyOverride: body,
+        bodyDirty: true,
+      });
+      const res = await sendClip({
+        ...note,
+        mode: settings.saveMode || "create",
+        open: false,
+      });
+      summary.saved += 1;
+      summary.items.push({ ok: true, title: page.title || tab.title || "", url: page.url || tab.url || "", path: (res && res.path) || "" });
+    } catch (e) {
+      summary.failed += 1;
+      summary.items.push({ ok: false, title: tab.title || "", url: tab.url || "", error: String((e && e.message) || e || "剪藏失败") });
+      if (e && (e.code === "NOT_PAIRED" || e.code === "UNAUTHORIZED")) {
+        throw e;
+      }
+    }
+  }
+  return summary;
+}
 
 // Keep the event page warm briefly after install so menus are registered.
 ensureMenus();

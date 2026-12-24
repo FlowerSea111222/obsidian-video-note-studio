@@ -100,9 +100,14 @@
           <div class="row">
             <h2 class="card-title grow">正文</h2>
             <button id="aiBtn" class="btn ghost small" type="button" title="调用 Video Note Studio 插件里配置的大模型生成笔记（与插件同款提示词）">AI 生成笔记</button>
+            <button id="aiTranslateBtn" class="btn ghost small" type="button" title="让大模型把当前笔记翻译成英文，追加到正文末尾">AI 翻译</button>
             <button id="regenerateBtn" class="btn ghost small" type="button" title="按当前模板与属性重新生成正文">从模板重新生成</button>
           </div>
           <p id="aiHint" class="field-hint hidden" style="margin:6px 0 0"></p>
+          <div class="row ai-ask-row" style="margin-top:6px;gap:6px">
+            <input id="aiQuestionInput" class="input grow" type="text" placeholder="对这篇笔记追问，例如：第 3 点是什么意思？" aria-label="AI 追问问题">
+            <button id="aiAskBtn" class="btn ghost small" type="button" title="用插件里的大模型根据当前正文回答">AI 追问</button>
+          </div>
           <div class="body-options">
             <label id="selectionOnlyWrap" class="check hidden"><input id="selectionOnlyCheck" type="checkbox"><span>只剪藏选中文本</span></label>
             <label id="highlightsWrap" class="check hidden"><input id="highlightsCheck" type="checkbox"><span>把选中文本作为「高亮」附在正文后</span></label>
@@ -128,6 +133,7 @@
       <div id="saveStatus" class="save-status small muted">保存前不会向插件发送任何内容。</div>
       <div class="save-actions">
         <button id="cancelBtn" class="btn ghost" type="button">关闭</button>
+        <button id="enrichBtn" class="btn" type="button" title="保存后让插件补全 Clippings 目录里视频剪藏的历史时间戳（最多 15 篇）">补全剪藏时间戳</button>
         <button id="obsidianBtn" class="btn" type="button" title="通过 obsidian:// 写入（内容较长时可能失败）">用 Obsidian 打开</button>
         <button id="downloadBtn" class="btn" type="button">下载 .md</button>
         <button id="copyBtn" class="btn" type="button">复制 Markdown</button>

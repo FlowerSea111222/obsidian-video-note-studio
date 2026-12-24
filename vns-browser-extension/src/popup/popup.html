@@ -77,6 +77,10 @@
             Cookie
           </button>
         </div>
+        <div class="row" style="margin-top:8px;gap:8px">
+          <button id="clipAllTabsBtn" class="btn ghost small grow" type="button" title="把当前窗口里所有普通网页标签逐个剪藏到 Clippings（需要先连接插件）">批量剪藏本窗口标签页</button>
+          <button id="pickElementBtn" class="btn ghost small" type="button" title="到页面上点选一个区域，只剪藏该区域的正文">选择页面区域</button>
+        </div>
         <div id="pageError" class="alert danger hidden" style="margin-top:10px"><span class="alert-icon">!</span><span id="pageErrorText"></span></div>
       </section>
 
@@ -112,6 +116,10 @@
               <p class="card-sub" id="confirmSub"></p>
             </div>
             <span class="badge warn dot">请确认</span>
+          </div>
+          <div id="loginStateRow" class="login-state-row">
+            <span id="loginStateBadge" class="badge">登录态检测</span>
+            <span id="loginStateNote" class="small muted"></span>
           </div>
           <div class="alert warn" style="margin-top:9px">
             <span class="alert-icon">!</span>

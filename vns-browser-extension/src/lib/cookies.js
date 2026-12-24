@@ -90,6 +90,33 @@ export function isUsefulLoginCookie(name, site) {
   return isLoginCookieName(name, site);
 }
 
+/**
+ * 登录态判定：从抓到的 Cookie 名称判断是否已登录，并列出缺失的关键 Cookie 名称。
+ * 对内置站点：核心登录 Cookie（coreLoginNames）里出现任一项即视为「有登录态」；
+ * 对通用站点：按登录名称启发式（isLoginCookieName）判断。
+ * 返回 { loggedIn, matched:[], missing:[], keyNames:[] }。
+ */
+export function detectLoginState(cookies, site) {
+  const names = new Set((cookies || []).map((c) => String(c.name || "")));
+  let keyNames = [];
+  if (site && !site.generic) keyNames = coreLoginNames(site).slice();
+  if (!keyNames.length) keyNames = (site && Array.isArray(site.loginNames) ? site.loginNames : []).slice();
+  const matched = [];
+  const missing = [];
+  for (const name of keyNames) {
+    if (names.has(name)) matched.push(name);
+    else missing.push(name);
+  }
+  let loggedIn;
+  if (keyNames.length) {
+    loggedIn = matched.length > 0;
+  } else {
+    // 通用站点：没有固定的核心名单，按登录名称启发式看看有没有命中
+    loggedIn = (cookies || []).some((c) => isLoginCookieName(c.name, site));
+  }
+  return { loggedIn, matched, missing, keyNames };
+}
+
 /** Ask for host permission for this site. Must be called from a user gesture. */
 export async function requestSitePermissions(site, url) {
   const origins = permissionOriginsFor(site, url);
@@ -219,6 +246,7 @@ export async function readSiteCookies(site, url, options = {}) {
     total: sorted.length,
     loginCount: useful.length,
     noiseCount: noise.length,
+    loginState: detectLoginState(sorted, site),
   };
 }
 

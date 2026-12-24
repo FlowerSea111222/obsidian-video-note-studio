@@ -62,6 +62,7 @@
             <div class="kv"><span>插件大模型</span><span id="detailLlm">—</span></div>
           </div>
           <p id="llmHint" class="hint hidden" style="margin-top:8px"></p>
+          <p id="pluginSyncInfo" class="hint" style="margin-top:8px"></p>
           <div class="row" style="margin-top:12px">
             <button id="disconnectBtn" class="btn danger small hidden" type="button">断开连接</button>
           </div>
@@ -185,10 +186,22 @@
             <label class="check"><input id="openAfterSaveCheck" type="checkbox"><span>保存后在 Obsidian 中打开笔记</span></label>
             <label class="check"><input id="includeHighlightsCheck" type="checkbox"><span>剪藏时默认把选中文本作为「高亮」附在正文后</span></label>
             <label class="check"><input id="preferLoginCookiesCheck" type="checkbox"><span>抓取 Cookie 时默认只勾选登录相关项（你仍可手动勾选其他项）</span></label>
+            <label class="check"><input id="downloadImagesCheck" type="checkbox"><span>剪藏时把正文图片下载到库内 _附件 并改写本地链接（需要插件连接）</span></label>
           </div>
           <div class="row" style="margin-top:14px">
             <button id="saveClipSettingsBtn" class="btn primary" type="button">保存偏好</button>
           </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">快捷键与右键菜单</h2>
+          <p class="card-sub">在浏览器扩展设置里可修改（chrome://extensions/shortcuts 或 about:addons 快捷键），当前默认：</p>
+          <ul class="shortcut-list small">
+            <li><b>Alt+Shift+V</b>：打开剪藏面板</li>
+            <li><b>剪藏快捷键</b>（见扩展快捷键设置）：剪藏当前页面到 Video Note Studio</li>
+            <li><b>抓取 Cookie 快捷键</b>（见扩展快捷键设置）：打开 Cookie 面板</li>
+          </ul>
+          <p class="card-sub">右键菜单：剪藏当前页面 / 剪藏选中文本 / 剪藏此链接为笔记 / 剪藏此图片为笔记 / 抓取本站登录 Cookie。</p>
         </div>
 
         <div class="card">

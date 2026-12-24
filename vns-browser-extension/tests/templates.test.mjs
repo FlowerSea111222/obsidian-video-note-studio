@@ -175,3 +175,19 @@ test("custom template helpers create independent copies", () => {
   assert.equal(copy.builtin, false);
   assert.match(copy.name, /副本/);
 });
+
+test("extraFrontmatter appends plugin-style frontmatter lines without overriding template keys", () => {
+  const ctx = buildContext(page(), { __now: NOW });
+  const note = buildNote({
+    template: BUILTIN_TEMPLATES[0],
+    context: ctx,
+    tags: "AI",
+    extraFrontmatter: "type: Clippings\n# comment\ntitle: 不要覆盖\nstatus: draft",
+  });
+  assert.match(note.markdown, /^---\n/);
+  assert.match(note.markdown, /type: Clippings/);
+  assert.match(note.markdown, /status: draft/);
+  // 已有 title 不被额外 Frontmatter 覆盖
+  assert.equal((note.markdown.match(/^title:/gm) || []).length, 1);
+  assert.match(note.markdown, /title: "测试文章"/);
+});

@@ -13,6 +13,7 @@ import {
   isUsefulLoginCookie,
   isNoiseCookieName,
   coreLoginNames,
+  detectLoginState,
 } from "../src/lib/cookies.js";
 import { siteForHostname, siteForUrl } from "../src/lib/sites.js";
 
@@ -139,4 +140,22 @@ test("formatExpiry and maskValue never reveal the full value", () => {
   assert.notEqual(masked, "abcdef123456");
   assert.ok(masked.startsWith("ab"));
   assert.ok(masked.endsWith("56"));
+});
+
+test("detectLoginState reports logged-in core cookie hits and missing key names", () => {
+  const yt = siteForHostname("www.youtube.com");
+  const state = detectLoginState(
+    [cookie("SID", "x", ".youtube.com"), cookie("PREF", "p", ".youtube.com"), cookie("_ga", "g", ".youtube.com")],
+    yt,
+  );
+  assert.equal(state.loggedIn, true);
+  assert.ok(state.matched.includes("SID"));
+  assert.ok(state.missing.includes("LOGIN_INFO"));
+  const loggedOut = detectLoginState([cookie("PREF", "p", ".youtube.com")], yt);
+  assert.equal(loggedOut.loggedIn, false);
+  assert.ok(loggedOut.missing.includes("SID"));
+  // 通用站点：按登录名称启发式
+  const generic = siteForUrl("https://example.com/");
+  assert.equal(detectLoginState([cookie("sessionid", "x", ".example.com")], generic).loggedIn, true);
+  assert.equal(detectLoginState([cookie("theme", "dark", ".example.com")], generic).loggedIn, false);
 });

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Video Note Studio 剪藏与登录助手",
   "short_name": "VNS 剪藏",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "为 Video Note Studio 抓取网页登录 Cookie，并按 Obsidian Web Clipper 的方式把网页剪藏成笔记。数据只在本机流转。",
   "author": "Video Note Studio",
   "homepage_url": "https://github.com/FlowerSea111222/obsidian-video-note-studio",
@@ -69,4 +69,3 @@
     }
   }
 }
-
