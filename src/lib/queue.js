@@ -1,9 +1,16 @@
 // 跨收藏夹统一队列（1.9.22）纯函数：队列状态读写/续跑/统计。不依赖 Obsidian / this，可单测。
 
-/** 每条间隔（秒）→ 毫秒，夹到 0–60 秒，非法值按 2 秒 */
+/** 统一队列的固定间隔：普通条目 2 秒、B站 3 秒（不在设置页提供调节） */
+const QUEUE_DELAY_SEC = 2;
+const QUEUE_BILI_DELAY_SEC = 3;
+
+/** 字幕生成固定开启：1.12.7 起不在设置页提供开关，运行时不读也不认 settings.subtitleEnabled */
+const SUBTITLE_GEN_ENABLED = true;
+
+/** 每条间隔（秒）→ 毫秒，夹到 0–60 秒，非法值按固定默认 2 秒 */
 function queueDelayMs(sec) {
   const n = Number(sec);
-  return Math.round(Math.max(0, Math.min(60, Number.isFinite(n) ? n : 2)) * 1000);
+  return Math.round(Math.max(0, Math.min(60, Number.isFinite(n) ? n : QUEUE_DELAY_SEC)) * 1000);
 }
 
 /** 队列条目的唯一键：平台:id */
@@ -66,4 +73,4 @@ function queueJitterDelay(baseMs, rnd) {
   return Math.round(b * (0.7 + 0.6 * r));
 }
 
-module.exports = { queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable, queueJitterDelay };
+module.exports = { QUEUE_DELAY_SEC, QUEUE_BILI_DELAY_SEC, SUBTITLE_GEN_ENABLED, queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable, queueJitterDelay };

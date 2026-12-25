@@ -22,7 +22,7 @@ const OCR_PROBE = [
 
 module.exports = function build(h) {
   const {
-    runProcess, runProcessBinary, externalProcessEnv, mapLimit, chat,
+    runProcess, runProcessBinary, externalProcessEnv, resolveExecutableBin, mapLimit, chat,
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
@@ -168,8 +168,15 @@ module.exports = function build(h) {
     list.push("python", "py");
     try {
       const fs = nodeFs;
+      let localAppData = "";
+      // 不读 process.env.LOCALAPPDATA（目录扫描把 process.env 列为系统身份信息警告）；
+      // Windows 的「每用户安装」Python 默认就在 %USERPROFILE%\AppData\Local\Programs\Python。
+      try {
+        const home = nodeOs && nodeOs.homedir ? nodeOs.homedir() : "";
+        if (home) localAppData = nodePath.join(home, "AppData", "Local");
+      } catch (e) { /* ignore */ }
       const roots = [
-        process.env.LOCALAPPDATA && nodePath.join(process.env.LOCALAPPDATA, "Programs", "Python"),
+        localAppData && nodePath.join(localAppData, "Programs", "Python"),
         "C:\\Python312",
         "C:\\Python311",
         "C:\\Program Files\\Python312",
@@ -217,7 +224,7 @@ module.exports = function build(h) {
       : ["-c", Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8"), "--serve"];
     const cwd = useFile ? nodePath.dirname(script) : nodeOs.tmpdir();
     let proc = null;
-    try { proc = cp.spawn(bin, args, { cwd, windowsHide: true, env: externalProcessEnv() }); } catch (e) { swallow("启动转录 worker", e); return null; }
+    try { proc = cp.spawn(resolveExecutableBin ? resolveExecutableBin(bin) : bin, args, { cwd, windowsHide: true, env: externalProcessEnv() }); } catch (e) { swallow("启动转录 worker", e); return null; }
     const w = { proc, buf: "", waiters: new Map(), seq: 0, dead: false };
     LIVE_PROCS.add(proc);
     proc.stdout.setEncoding("utf8");

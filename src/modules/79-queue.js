@@ -77,7 +77,7 @@ class VnsQueueModal extends Modal {
         this.plugin.queueResume({}).catch((e) => this.setStatus("继续失败：" + ((e && e.message) || e)));
       }, 800);
     } else if (this.selected.size) {
-      this.setStatus(`自动开始队列：${this.selected.size} 条未生成（间隔 ${this.plugin.settings.queueDelaySec || 2} 秒）…`);
+      this.setStatus(`自动开始队列：${this.selected.size} 条未生成（间隔 ${QUEUE_DELAY_SEC} 秒）…`);
       this._autoTimer = setTimeout(() => { if (!this._closed) this.startNew(); }, 800);
     }
   }
@@ -239,7 +239,7 @@ class VnsQueueModal extends Modal {
     if (!picked.length) { this.setStatus("没有可开始的条目：勾选「未生成」的视频，或先点「全选未生成」"); return; }
     const mode = "light";   // 同步模式固定轻量（设置页不再提供重量模式）
     const list = picked.map((it) => ({ key: it.key, platform: it.platform, id: it.id, title: it.title, folder: it.folder, item: it.item }));
-    this.setStatus(`开始队列：${list.length} 条（间隔 ${this.plugin.settings.queueDelaySec || 2} 秒）`);
+    this.setStatus(`开始队列：${list.length} 条（间隔 ${QUEUE_DELAY_SEC} 秒）`);
     this.plugin.queueStart(list, mode, {}).catch((e) => this.setStatus("队列失败：" + ((e && e.message) || e)));
   }
 }

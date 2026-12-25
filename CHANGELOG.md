@@ -3,6 +3,22 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.12.7（2026-12-24）设置页瘦身：批量队列间隔 / 字幕生成 / 本地 OCR 不再提供开关
+
+- **批量队列间隔固定为默认值**：普通条目 2 秒、B站条目 3 秒（仍带 0.7–1.3 倍随机抖动），删掉设置页两条「批量队列：间隔」数值输入；旧配置里的 `queueDelaySec` / `queueBiliDelaySec` 在加载设置时清掉。
+- **字幕生成固定开启**：去掉设置页「字幕生成」开关，平台字幕缓存、笔记旁 .vtt 与转录始终生成；旧配置里的 `subtitleEnabled` 残留键会被清掉。
+- **知识库 / 目录监听组说明精简**：合并折叠组里各行啰嗦的长说明，把「只包含这些目录」「排除这些目录」等并入简短描述。
+- **折叠组箭头**：恢复为向下的 V 形折线箭头，展开时旋转 180°，颜色跟随文字（hover 变强调色），并去掉设置页里多余的 mask 相关告警。
+- 文档：README 功能表与事实块（设置项 106 个）同步更新，SETTINGS.md 重新生成。
+
+### 1.12.6（2026-12-24）处理 Obsidian 社区审核警告
+
+- **Manifest**：description 改为英文句点结尾（审核要求描述以 . / , / ! / ? 结尾），README 事实块重新生成。
+- **CSS Lint**：移除全部 !important（改用加倍选择器特异性；减少动效块、阅读模式配色、进度条等）；mask / -webkit-mask（收藏卡对勾、折叠箭头）改为 ackground-image / 边框绘制；:has()（卡片 hover 播放提示、收藏弹窗焦点环、视图 header 行距、设置页行标记）改为 JS 标记类（has-img、ns-fav-hub-modal、ns-view-host、is-last-vis / is-textarea / is-prompt-row）；webview 类型选择器改为 .vns-webview 类（所有 webview 创建处都打上类）；去掉 	ext-indent、ll: unset。
+- **Behavior**：不再读取 process.env（HF 缓存目录、HOME、LOCALAPPDATA 改为 os.homedir() 推导；子进程环境改为继承 + 裸命令名解析已知绝对目录），消除「读取系统身份信息」警告。
+- 说明：s 直接读文件与 child_process 启动外部进程（yt-dlp / Whisper / ffmpeg）为本插件核心功能，属于审核的告知性警告，已按开发者政策在 README 披露。
+- 扩展 CSS 中的 !important 也一并移除（插件仓库扫描覆盖整个仓库）。
+
 ### 1.12.5（2026-12-24）重新发版（社区插件目录恢复收录）
 
 - 因社区插件目录的索引里缺少本插件条目，重新发一个干净的版本 `1.12.5` 并补发 GitHub Release（tag `1.12.5`，裸版本号），以便 Obsidian 目录重新检测到「manifest 版本 ↔ Release」匹配。

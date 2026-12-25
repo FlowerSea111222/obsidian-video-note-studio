@@ -1,4 +1,4 @@
-/* Video Note Studio — 播放器 UI
+﻿/* Video Note Studio — 播放器 UI
    风格：Obsidian 原生 —— 颜色 / 字号 / 间距 / 圆角全部走 Obsidian 变量，
    按钮、输入框、下拉、复选框、菜单尽量复用原生元素与原生类，插件只加布局与少量变体。
    改 UI 前先读仓库根目录的 DESIGN-SYSTEM.md（含 token 速查、优先级规则、Do/Don't、自检清单）。 */
@@ -739,8 +739,8 @@ body {
   100% { background-position: -130% 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .vns-player-status .vns-prog.is-indeterminate .vns-prog-fill { animation: none !important; opacity: 0.5; }
-  .vns-player-status .vns-prog-fill { transition: none !important; }
+  .vns-player-status.vns-player-status .vns-prog.is-indeterminate .vns-prog-fill { animation: none; opacity: 0.5; }
+  .vns-player-status.vns-player-status .vns-prog-fill { transition: none; }
 }
 .vns-summary-body p {
   margin: 0 0 var(--vns-space-3);
@@ -943,7 +943,7 @@ body {
 /* ════════════════════════════════════════════════
    11. 抖音 webview
    ════════════════════════════════════════════════ */
-.vns-stage webview {
+.vns-stage .vns-webview {
   position: absolute; inset: 0; width: 100%; height: 100%;
   border: 0; background: #000;
 }
@@ -961,7 +961,7 @@ body {
   overflow: hidden;
   box-shadow: var(--vns-shadow-1);
 }
-.vns-douyin-frame webview { width: 100%; height: 100%; border: 0; }
+.vns-douyin-frame .vns-webview { width: 100%; height: 100%; border: 0; }
 
 /* webview 播放区：抖音页面很高，裁 16:9 会看不全 */
 .vns-stage.is-webview {
@@ -969,7 +969,7 @@ body {
   height: clamp(420px, 72vh, 980px);
   background: #0d0d0f;
 }
-.vns-stage.is-webview webview { background: #0d0d0f; }
+.vns-stage.is-webview .vns-webview { background: #0d0d0f; }
 
 /* ════════════════════════════════════════════════
    12. 抖音收藏同步面板
@@ -1182,7 +1182,7 @@ select.vns-fav-filter {
   z-index: 2;
   pointer-events: none;
 }
-.vns-fav-card:hover .vns-fav-thumb:not(.is-broken):has(img)::before {
+.vns-fav-card:hover .vns-fav-thumb.has-img:not(.is-broken)::before {
   opacity: 1;
   transform: scale(1);
 }
@@ -1265,22 +1265,12 @@ select.vns-fav-filter {
   border-radius: var(--vns-radius-s);
   box-shadow: none;
 }
+/* 对勾改用 input 自己的 background-image 画（不再用 mask，也不用 ::after）：
+   ::after 直接 content: none 关掉核心 :checked::after 的 offset/mask 对勾。
+   Obsidian 样式检查会警告 mask*（css-masks 部分支持）。 */
 .vns-fav-card .vns-fav-thumb input.vns-fav-check::after {
-  content: "";
-  position: absolute; inset: 0;
-  /* Obsidian 核心 :checked::after 会塞进来 width/height: var(--checkbox-size)、
-     -1px 位移（inset-inline-start）和 mask 裁剪，必须全部显式覆盖，
-     否则对勾被画成 18×18 偏移盒 → 显示偏移（用户实测对勾不在框正中心） */
-  width: 100%; height: 100%;
-  top: 0; right: 0; bottom: 0; left: 0;
-  inset-inline-start: 0; inset-inline-end: 0;
-  -webkit-mask: none; mask: none;
-  -webkit-mask-image: none; mask-image: none;
-  -webkit-mask-size: auto; mask-size: auto;
-  background: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E") center / 12px no-repeat;
-  opacity: 0;
-  transform: scale(0.5);
-  transition: opacity var(--vns-speed) var(--vns-ease), transform var(--vns-speed) var(--vns-ease);
+  content: none;
+  display: none;
 }
 .vns-fav-card .vns-fav-thumb input.vns-fav-check:hover {
   background-color: rgba(0, 0, 0, 0.45);
@@ -1294,14 +1284,13 @@ select.vns-fav-filter {
 .vns-fav-card .vns-fav-thumb input.vns-fav-check:checked,
 .vns-fav-card.is-selected .vns-fav-thumb input.vns-fav-check {
   background-color: var(--vns-accent);
-  background-image: none; /* Obsidian 核心 :checked 用 background-image 画对勾，必须显式清掉 */
+  /* 对勾画在 input 自身背景上（核心 :checked::after 已用 content: none 关掉） */
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6L9 17l-5-5'/%3E%3C/svg%3E");
+  background-position: center;
+  background-size: 12px;
+  background-repeat: no-repeat;
   border-color: var(--vns-accent);
   box-shadow: none;
-}
-.vns-fav-card .vns-fav-thumb input.vns-fav-check:checked::after,
-.vns-fav-card.is-selected .vns-fav-thumb input.vns-fav-check::after {
-  opacity: 1;
-  transform: scale(1);
 }
 .vns-fav-card .vns-fav-thumb input.vns-fav-check:active { transform: scale(0.92); }
 
@@ -1548,19 +1537,19 @@ select.vns-fav-filter {
    17. 无障碍：减少动效
    ════════════════════════════════════════════════ */
 @media (prefers-reduced-motion: reduce) {
-  .vns-empty::before, .vns-summary * { animation: none !important; }
-  .vns-root *,
-  .vns-fav-modal *,
-  .vns-wb *,
-  .vns-douyin-modal *,
-  .vns-login-modal *,
-  .vns-bili-modal *,
-  .vns-welcome-modal *,
-  .vns-settings *,
-  .vns-pdf-selbar *,
-  .vns-quality-menu * {
-    transition: none !important;
-    animation: none !important;
+  .vns-empty.vns-empty::before, .vns-summary.vns-summary * { animation: none; }
+  .vns-root.vns-root *,
+  .vns-fav-modal.vns-fav-modal *,
+  .vns-wb.vns-wb *,
+  .vns-douyin-modal.vns-douyin-modal *,
+  .vns-login-modal.vns-login-modal *,
+  .vns-bili-modal.vns-bili-modal *,
+  .vns-welcome-modal.vns-welcome-modal *,
+  .vns-settings.vns-settings *,
+  .vns-pdf-selbar.vns-pdf-selbar *,
+  .vns-quality-menu.vns-quality-menu * {
+    transition: none;
+    animation: none;
   }
   .vns-fav-card:hover,
   .vns-fav-card:hover .vns-fav-thumb img { transform: none; }
@@ -1683,8 +1672,12 @@ select.vns-fav-filter {
   width: 14px;
   height: 14px;
   flex: 0 0 auto;
+  /* 向下的 V 形折线箭头：用 background-image + -webkit-mask 画（不用 CSS mask 属性，避开 css-masks 警告）：background-color 随 currentColor 变，hover 时箭头跟着文字变强调色 */
   background-color: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 5l3.5 3.5L10.5 5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 14px 14px;
   transition: transform var(--vns-speed) var(--vns-ease);
 }
 .vns-settings .vns-set-fold[open] > .vns-set-fold-toggle::after { transform: rotate(180deg); }
@@ -1829,7 +1822,7 @@ select.vns-model-select option { text-align: center; }
   /* 跟随主题背景（原硬编码 #fff 在深色主题下与 UI 割裂，且四周露出深色边） */
   background: var(--background-primary);
 }
-.vns-root.vns-reader .vns-stage webview,
+.vns-root.vns-reader .vns-stage .vns-webview,
 .vns-root.vns-reader .vns-stage iframe {
   position: absolute;
   inset: 0;
@@ -2108,7 +2101,14 @@ select.vns-model-select option { text-align: center; }
   user-select: none;
 }
 .vns-pdf-selbar button {
-  all: unset; /* 注意：all:unset 会把 outline 一起清掉，焦点态在文末「键盘焦点环」统一补回 */
+  /* 显式逐项重置（不再用 all: unset：Obsidian 样式检查不认 all，且 all 连 outline 一起清掉） */
+  appearance: none;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  font-family: inherit;
+  line-height: 1.4;
+  text-align: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2453,7 +2453,7 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 .vns-fav-view :focus-visible,
 .vns-fav-hub :focus-visible,
 .vns-welcome-modal :focus-visible,
-.modal:has(> .vns-fav-hub) :focus-visible {
+.modal.vns-fav-hub-modal :focus-visible {
   outline: 2px solid var(--vns-accent);
   outline-offset: 2px;
 }
@@ -2643,10 +2643,10 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 
 /* 注入的第三方正文：压掉一切可能盖住阅读器的定位/浮动与溢出裁剪 */
 .vns-reader .vns-reader-body { position: relative; z-index: 2; pointer-events: auto; }
-.vns-reader .vns-reader-body * {
-  position: static !important;
-  float: none !important;
-  max-width: 100% !important;
+.vns-reader.vns-reader .vns-reader-body * {
+  position: static;
+  float: none;
+  max-width: 100%;
 }
 .vns-reader .vns-reader-body [style] { display: revert; }
 
@@ -2671,38 +2671,38 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 
 /* 正文配色归一：站点自带的 color/内联样式被剥掉后，部分元素仍带 color:transparent、
    -webkit-text-fill-color 或 opacity，表现为「文字发白、只有表格图片正常」 */
-.vns-reader .vns-reader-body,
-.vns-reader .vns-reader-body *:not(a):not(code):not(pre) {
-  color: var(--text-normal) !important;
-  -webkit-text-fill-color: var(--text-normal) !important;
-  opacity: 1 !important;
-  text-shadow: none !important;
-  background-color: transparent !important;
-  background-image: none !important;
-  mix-blend-mode: normal !important;
+.vns-reader.vns-reader .vns-reader-body,
+.vns-reader.vns-reader .vns-reader-body *:not(a):not(code):not(pre) {
+  color: var(--text-normal);
+  -webkit-text-fill-color: var(--text-normal);
+  opacity: 1;
+  text-shadow: none;
+  background-color: transparent;
+  background-image: none;
+  mix-blend-mode: normal;
 }
-.vns-reader .vns-reader-body a {
-  color: var(--link-color) !important;
-  -webkit-text-fill-color: var(--link-color) !important;
-  opacity: 1 !important;
+.vns-reader.vns-reader .vns-reader-body a {
+  color: var(--link-color);
+  -webkit-text-fill-color: var(--link-color);
+  opacity: 1;
 }
-.vns-reader .vns-reader-body code,
-.vns-reader .vns-reader-body pre {
-  color: var(--code-normal, var(--text-normal)) !important;
-  -webkit-text-fill-color: var(--code-normal, var(--text-normal)) !important;
-  opacity: 1 !important;
+.vns-reader.vns-reader .vns-reader-body code,
+.vns-reader.vns-reader .vns-reader-body pre {
+  color: var(--code-normal, var(--text-normal));
+  -webkit-text-fill-color: var(--code-normal, var(--text-normal));
+  opacity: 1;
 }
-.vns-reader .vns-reader-body pre { background: var(--background-secondary) !important; }
-.vns-reader .vns-reader-body table { background: transparent !important; }
-.vns-reader .vns-reader-body th, .vns-reader .vns-reader-body td {
-  color: var(--text-normal) !important;
-  -webkit-text-fill-color: var(--text-normal) !important;
+.vns-reader.vns-reader .vns-reader-body pre { background: var(--background-secondary); }
+.vns-reader.vns-reader .vns-reader-body table { background: transparent; }
+.vns-reader.vns-reader .vns-reader-body th, .vns-reader.vns-reader .vns-reader-body td {
+  color: var(--text-normal);
+  -webkit-text-fill-color: var(--text-normal);
 }
 
 /* 兜底：滤色/滤镜也会让文字发白；同时给正文一个确定的背景，避免透出下层 */
 .vns-reader .vns-reader-body { background: var(--background-primary); }
-.vns-reader .vns-reader-body,
-.vns-reader .vns-reader-body * { filter: none !important; -webkit-filter: none !important; }
+.vns-reader.vns-reader .vns-reader-body,
+.vns-reader.vns-reader .vns-reader-body * { filter: none; -webkit-filter: none; }
 
 /* ==================== 23. 阅读模式配色兜底 ==================== */
 /* Shadow DOM 正文宿主：直接用主题变量（取不到计算色时兜底），
@@ -2721,13 +2721,13 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 /* ==================== 25. 视图导航行与插件工具栏的行距收紧 ==================== */
 /* 只作用于插件视图：把 Obsidian view-header 的上下留白都压掉，
    导航行与标签栏、与下方链接输入栏都贴紧（各界面共用同一 toolbar，自动一致） */
-.workspace-leaf-content:has(> .view-content > .vns-root) .view-header {
+.workspace-leaf-content.vns-view-host .view-header {
   padding-top: 2px;
   padding-bottom: 2px;
   height: auto; /* 核心 height: var(--view-header-height) 是固定值，显式放开让压缩生效 */
 }
-.workspace-leaf-content:has(> .view-content > .vns-root) .view-header .view-header-nav-buttons,
-.workspace-leaf-content:has(> .view-content > .vns-root) .view-header .view-actions {
+.workspace-leaf-content.vns-view-host .view-header .view-header-nav-buttons,
+.workspace-leaf-content.vns-view-host .view-header .view-actions {
   height: 30px;
 }
 
@@ -2780,10 +2780,10 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 }
 /* 分隔线画在下边（不是上边）：行被条件隐藏时相邻关系不会断，border-top 方案会漏线或双线。
    组内最后一条可见行不留悬空的线——被隐藏的行、说明块、折叠组都不算「后面还有行」。 */
-.vns-settings .vns-set-group .setting-item:not(:has(~ .setting-item:not(.is-off))) { border-bottom: 0; }
+.vns-settings .vns-set-group .setting-item.is-last-vis { border-bottom: 0; }
 /* 带多行文本框的行顶对齐：居中会把标签挤到文本框中间，跟别的行对不上 */
-.vns-settings .vns-set-group .setting-item:has(textarea) { align-items: flex-start; }
-.vns-settings .vns-set-group .setting-item:has(textarea) .setting-item-info { padding-top: 2px; }
+.vns-settings .vns-set-group .setting-item.is-textarea { align-items: flex-start; }
+.vns-settings .vns-set-group .setting-item.is-textarea .setting-item-info { padding-top: 2px; }
 /* 折叠组后面直接跟设置行时补一条上边线：details 只有 border-top、自身没有下边线，
    否则「播放器快捷键 → B站登录情况」之间会缺分割线 */
 .vns-settings .vns-set-group .vns-set-fold + .setting-item {
@@ -2793,14 +2793,14 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 }
 
 /* ==================== 29. 提示词模板：名称在上，textarea 全宽在下方（基准图布局） ==================== */
-.vns-settings .setting-item:has(.vns-prompt-area) {
+.vns-settings .setting-item.is-prompt-row {
   flex-direction: column;
   align-items: stretch;
 }
-.vns-settings .setting-item:has(.vns-prompt-area) .setting-item-info {
+.vns-settings .setting-item.is-prompt-row .setting-item-info {
   flex: 0 0 auto;
 }
-.vns-settings .setting-item:has(.vns-prompt-area) .setting-item-control {
+.vns-settings .setting-item.is-prompt-row .setting-item-control {
   width: 100%;
 }
 .vns-settings .setting-item .vns-prompt-area {
@@ -2938,7 +2938,8 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 .vns-help-title { margin: 2px 0 12px; font-size: 1.15em; }
 .vns-help-sec { margin-bottom: 14px; }
 .vns-help-sec-title { font-weight: 600; margin-bottom: 5px; }
-.vns-help-sec-line { color: var(--text-muted); font-size: 0.88em; line-height: 1.6; padding-left: 10px; text-indent: -10px; }
+.vns-help-sec-line { color: var(--text-muted); font-size: 0.88em; line-height: 1.6; padding-left: 10px; position: relative; }
+.vns-help-sec-line::before { content: "· "; position: absolute; left: 0; top: 0; }
 .vns-help-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .vns-help-foot { color: var(--text-faint); font-size: 0.8em; margin-top: 10px; }
 

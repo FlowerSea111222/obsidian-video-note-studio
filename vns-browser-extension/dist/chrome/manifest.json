@@ -1,0 +1,72 @@
+{
+  "manifest_version": 3,
+  "name": "Video Note Studio 剪藏与登录助手",
+  "short_name": "VNS 剪藏",
+  "version": "1.1.0",
+  "description": "为 Video Note Studio 抓取网页登录 Cookie，并按 Obsidian Web Clipper 的方式把网页剪藏成笔记。数据只在本机流转。",
+  "author": "Video Note Studio",
+  "homepage_url": "https://github.com/FlowerSea111222/obsidian-video-note-studio",
+  "icons": {
+    "16": "assets/icon16.png",
+    "32": "assets/icon32.png",
+    "48": "assets/icon48.png",
+    "128": "assets/icon128.png"
+  },
+  "action": {
+    "default_title": "Video Note Studio 剪藏",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "assets/icon16.png",
+      "32": "assets/icon32.png",
+      "48": "assets/icon48.png",
+      "128": "assets/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "cookies",
+    "storage",
+    "contextMenus",
+    "clipboardWrite",
+    "notifications"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; base-uri 'none'; form-action 'none'"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+V",
+        "mac": "Alt+Shift+V"
+      },
+      "description": "打开剪藏面板"
+    },
+    "clip-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+C",
+        "mac": "Alt+Shift+C"
+      },
+      "description": "剪藏当前页面到 Video Note Studio"
+    },
+    "capture-cookies": {
+      "suggested_key": {
+        "default": "Alt+Shift+K",
+        "mac": "Alt+Shift+K"
+      },
+      "description": "抓取当前网站登录 Cookie"
+    }
+  },
+  "minimum_chrome_version": "121"
+}

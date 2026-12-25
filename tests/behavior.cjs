@@ -1542,7 +1542,9 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   eq(I.DEFAULT_SETTINGS.favLightTranscribe, true);
   eq(I.DEFAULT_SETTINGS.favSmartRoute, true, "1.11.12：转录为空时读画面文字固定开启");
   eq(I.DEFAULT_SETTINGS.asrModel, "small");
-  eq(I.DEFAULT_SETTINGS.subtitleEnabled, true, "1.10.3：字幕生成默认开启");
+  eq(I.SUBTITLE_GEN_ENABLED, true, "1.12.7：字幕生成固定开启（常量，不在设置里提供开关）");
+  assert.ok(I.SUBTITLE_GEN_ENABLED === true, "1.12.7：字幕生成固定开启（常量，不在设置里提供开关）");
+  eq("subtitleEnabled" in I.DEFAULT_SETTINGS, false, "1.12.7：设置里不再有字幕生成开关");
 
   // 2) 迁移：老配置残留键 + 旧收藏目录名
   const inst = makeInstance();
@@ -1552,6 +1554,7 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
     favFolder: "抖音收藏", pdfEmbedded: false, pdfColor: "noicc", readerMode: "page", llmApiKey: "sk-plain",
     clipperCompat: false, favCoverCache: false, favPrefetch: false, favGuessFolder: false, localOcr: false,
     linkAutoFill: true,
+    subtitleEnabled: false,
   });
   inst.saveSettings = async () => { saved += 1; };
   inst.app = { vault: { adapter: {} }, workspace: {} };
@@ -1575,6 +1578,7 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   eq(inst.settings.favGuessFolder, true, "1.10.3：选片反查收藏夹固定开启");
   eq(inst.settings.localOcr, true, "1.10.3：本地 OCR 固定开启");
   eq("linkAutoFill" in inst.settings, false, "已删除的链接即笔记残留键要清掉");
+  eq("subtitleEnabled" in inst.settings, false, "1.12.7：字幕生成固定开启，老配置残留的 subtitleEnabled 要清掉");
   assert.ok(saved >= 1, "迁移后应该落盘");
 });
 
@@ -2787,7 +2791,6 @@ itAsync("queueStart：串行执行 + 状态落盘；暂停后待续；queueResum
   const inst = makeInstance();
   const env = fakeKbEnv({ adapter: {} });
   inst.app = env.app;
-  inst.settings = Object.assign({}, inst.settings, { queueDelaySec: 0, queueBiliDelaySec: 0 });
   const calls = [];
   inst.importFavItem = async (item, mode, opts) => {
     calls.push(["douyin", item.id, mode, opts && opts.subFolder]);
@@ -3095,7 +3098,6 @@ itAsync("queueStart：已有任务在跑时不覆盖 job；job 结束后正常�
   const inst = makeInstance();
   const env = fakeKbEnv({});
   inst.app = env.app;
-  inst.settings = Object.assign({}, inst.settings, { queueDelaySec: 0, queueBiliDelaySec: 0 });
   let started = 0;
   inst.jobStart = () => { started += 1; return {}; };
   inst.jobUpdate = () => {}; inst.jobLog = () => {}; inst.jobEnd = () => {};
@@ -3199,30 +3201,10 @@ itAsync("collectQueueSources：B站优先用 30 分钟内缓存（读时跳过�
   assert.ok(Date.now() - cache.at < 5000);
 });
 
-itAsync("字幕生成开关：关闭时 saveSubtitleVtt / saveNoteTranscript / ensureSubtitleVtt 不落盘，重试字幕直接报错；开启时正常写 .vns/subs", async () => {
+itAsync("字幕生成固定开启（1.12.7）：旧配置里 subtitleEnabled:false 也照常写 .vns/subs，不再报「设置里关闭」", async () => {
   const inst = makeInstance();
+  // 老版本关过字幕的用户：残留 false 不应再生效
   inst.settings = Object.assign({}, inst.settings, { subtitleEnabled: false });
-  let touched = 0;
-  const guardVault = {
-    adapter: {
-      exists: async () => { touched += 1; return false; },
-      mkdir: async () => { touched += 1; },
-      read: async () => { touched += 1; return ""; },
-      write: async () => { touched += 1; },
-    },
-    getAbstractFileByPath: () => { touched += 1; return null; },
-  };
-  inst.app = { vault: guardVault, workspace: {}, metadataCache: {} };
-  const link = { kind: "bilibili", url: "https://www.bilibili.com/video/BV1xxxxxxxxx", page: 1 };
-  assert.strictEqual(await inst.saveSubtitleVtt(link, "WEBVTT\n\n00:00.000 --> 00:01.000\nhi"), "");
-  await inst.saveNoteTranscript({ path: "Clippings/a.md", basename: "a" }, link, [[0, "hi"]]);
-  assert.strictEqual(await inst.ensureSubtitleVtt(link), "");
-  assert.strictEqual(touched, 0, "关闭后不碰任何文件/目录");
-  let err = "";
-  try { await inst.retryActiveVideoSubtitle(null); } catch (e) { err = String((e && e.message) || e); }
-  assert.ok(/字幕生成已在设置里关闭/.test(err), err);
-  // 开启：正常写 .vns/subs/<key>.vtt
-  inst.settings.subtitleEnabled = true;
   const store = {};
   inst.app = {
     vault: {
@@ -3236,9 +3218,14 @@ itAsync("字幕生成开关：关闭时 saveSubtitleVtt / saveNoteTranscript / e
     workspace: {},
     metadataCache: {},
   };
+  const link = { kind: "bilibili", url: "https://www.bilibili.com/video/BV1xxxxxxxxx", page: 1 };
   const saved = await inst.saveSubtitleVtt(link, "WEBVTT\n\n00:00.000 --> 00:01.000\nhi");
   assert.ok(/^\.vns\/subs\/.+\.vtt$/.test(saved), saved);
   assert.ok(store[saved].includes("WEBVTT"));
+  // 重试字幕的入口不应再因「设置里关闭」抛错（null player 会走别的分支，而不是旧开关报错）
+  let err = "";
+  try { await inst.retryActiveVideoSubtitle(null); } catch (e) { err = String((e && e.message) || e); }
+  assert.ok(!/设置里关闭/.test(err), err);
 });
 
 /* ---------------- 1.11.2 修复回归 ---------------- */

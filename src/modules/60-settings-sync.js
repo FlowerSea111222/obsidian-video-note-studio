@@ -255,8 +255,42 @@ display() {
     /** 一条设置对应的 DOM 行（Obsidian 是 settingEl；测试桩只有 controlEl） */
     const rowEl = (st) => st.settingEl || st.controlEl;
     /** 条件显示：cond() 为假时整行隐藏（只切 class，不重渲染、不丢滚动位置） */
+    // 标记设置行（替代 CSS 的 :has 选择器——Obsidian 样式检查警告 :has 有性能问题）：
+    //  - 组内最后一条「未隐藏」的 .setting-item → is-last-vis
+    //  - 行内含 textarea → is-textarea；行内含 .vns-prompt-area → is-prompt-row
+    const markSettingRows = () => {
+      try {
+        for (const secEl of Object.values(sections)) {
+          if (!secEl || typeof secEl.querySelectorAll !== "function") continue;
+          let groups = [];
+          try { groups = Array.from(secEl.querySelectorAll(".vns-set-group")); } catch (e) { groups = []; }
+          for (const group of groups) {
+            let items = [];
+            try { items = Array.from(group.querySelectorAll(".setting-item")); } catch (e) { items = []; }
+            let lastVis = null;
+            for (const it of items) {
+              const cls = it && it.classList;
+              const off = cls && typeof cls.contains === "function" && cls.contains("is-off");
+              if (!off) lastVis = it;
+              const hasTa = typeof it.querySelector === "function" && !!it.querySelector("textarea");
+              const hasPrompt = typeof it.querySelector === "function" && !!it.querySelector(".vns-prompt-area");
+              try {
+                it.classList.toggle("is-textarea", hasTa);
+                it.classList.toggle("is-prompt-row", hasPrompt);
+              } catch (e) { /* ignore */ }
+            }
+            for (const it of items) {
+              try { it.classList.toggle("is-last-vis", it === lastVis); } catch (e) { /* ignore */ }
+            }
+          }
+        }
+      } catch (e) { /* 测试桩没有这些 DOM API 时忽略 */ }
+    };
     const hideWhen = (st, cond) => {
-      const paint = () => { try { rowEl(st).toggleClass("is-off", !cond()); } catch (e) { /* ignore */ } };
+      const paint = () => {
+        try { rowEl(st).toggleClass("is-off", !cond()); } catch (e) { /* ignore */ }
+        markSettingRows();
+      };
       paint();
       return paint;
     };
@@ -443,7 +477,7 @@ display() {
     toggle("note", "本地音视频按课程归档", "localAutoArchive", "新笔记按课程、父目录或文件名归档。已有笔记可通过「预览视频内容归档」整理。");
     toggle("note", "本地归档使用 AI 命名", "localArchiveAI", "开启本地归档且缺少课程时，生成或预览会将文件名、父目录名及最多 2200 字正文发给配置的模型。关闭时仅用本地规则。");
     toggle("note", "生成笔记时自动画 Canvas", "autoCanvas", "");
-    toggle("note", "字幕生成", "subtitleEnabled", "");
+    // 字幕生成固定开启（1.12.7）：不再在设置页提供开关
 
     let translateRow = null;
     const syncTranslate = () => { if (translateRow) hideWhen(translateRow, () => !!s.autoTranslate); };
@@ -480,30 +514,14 @@ display() {
       });
 
     // ---------- 知识库二期 / 批量队列 / 目录监听（1.9.22） ----------
-    sub("note", "知识库、批量队列与目录监听", "知识库默认只索引视频笔记和逐字稿；需要时再打开下面的开关", { fold: true });
-    toggle("note", "知识库：包含全部笔记（不只视频笔记）", "kbIncludeAll", "打开后普通 Markdown 笔记也进知识库索引；笔记多时索引更大、首次构建更慢（实测 3000 篇约 3 秒 / 索引约 110 MB，语义检索仍只做视频笔记与逐字稿）");
-    text("note", "知识库：只包含这些目录（逗号/换行分隔，留空=全部）", "kbFolders", "按目录前缀过滤（如 ai, 长视频）；普通笔记要进索引仍需打开「包含全部笔记」", "留空=不限制");
-    text("note", "知识库：排除这些目录（逗号/换行分隔）", "kbExcludeFolders", "这些目录里的笔记不进索引（优先于包含）；如 公务员考试", "例如 公务员考试");
-    toggle("note", "知识库：语义检索（向量）", "kbSemantic", "需要模型接口支持 /embeddings；不支持或失败时自动退回关键词检索，状态行会写明原因（冷却按 30s 起指数退避）");
-    new Setting(sec("note")).setName("批量队列：每条间隔（秒）")
-      .setDesc("跨收藏夹统一队列两条之间等多久，默认 2 秒（0–60）；太快容易触发平台风控")
-      .addText((t) => t.setPlaceholder("2").setValue(String(s.queueDelaySec == null ? 2 : s.queueDelaySec))
-        .onChange(async (v) => {
-          const n = Number(String(v || "").trim());
-          s.queueDelaySec = Number.isFinite(n) ? Math.max(0, Math.min(60, Math.round(n))) : 2;
-          await this.plugin.saveSettings();
-        }));
-    new Setting(sec("note")).setName("批量队列：B站每条间隔（秒）")
-      .setDesc("队列里下一条是 B站收藏时等的秒数（0–60，默认 3）；B站翻页/接口更容易限流")
-      .addText((t) => t.setPlaceholder("3").setValue(String(s.queueBiliDelaySec == null ? 3 : s.queueBiliDelaySec))
-        .onChange(async (v) => {
-          const n = Number(String(v || "").trim());
-          s.queueBiliDelaySec = Number.isFinite(n) ? Math.max(0, Math.min(60, Math.round(n))) : 3;
-          await this.plugin.saveSettings();
-        }));
-    toggle("note", "目录监听：启动时自动开始", "watchEnabled", "监听下面的文件夹：新视频/音频自动本地转录并生成笔记（只扫第一层，不递归）", () => { if (this.plugin.restartWatch) this.plugin.restartWatch(); });
+    sub("note", "知识库、批量队列与目录监听", "只索引视频笔记和逐字稿，需要时再打开", { fold: true });
+  toggle("note", "知识库：包含全部笔记（不只视频笔记）", "kbIncludeAll", "普通笔记也进索引（更慢更大），语义仍只做视频笔记与逐字稿");
+  text("note", "知识库：只包含这些目录（逗号/换行分隔，留空=全部）", "kbFolders", "只索引这些目录（含子目录）；普通笔记仍需开「包含全部笔记」", "留空=不限制");
+  text("note", "知识库：排除这些目录（逗号/换行分隔）", "kbExcludeFolders", "这些目录不进索引（优先于包含）", "例如 公务员考试");
+  toggle("note", "知识库：语义检索（向量）", "kbSemantic", "需接口支持 /embeddings；不支持或失败时自动退回关键词检索");
+  toggle("note", "目录监听：启动时自动开始", "watchEnabled", "监听下方文件夹：新视频/音频自动转录并生成笔记", () => { if (this.plugin.restartWatch) this.plugin.restartWatch(); });
     new Setting(sec("note")).setName("目录监听：文件夹（本机绝对路径）")
-      .setDesc("把本地视频/音频丢进这个文件夹，插件每 15 秒扫一次并自动生成笔记；留空=关闭。命令「目录监听：立即扫描一次」可手动触发")
+    .setDesc("新视频/音频自动转录并生成笔记（每 15 秒扫描）；留空=关闭")
       .addText((t) => {
         const tt = t.setPlaceholder("D:\\Videos\\待转笔记").setValue(s.watchFolder || "")
           .onChange((v) => {
@@ -525,8 +543,8 @@ display() {
         } catch (e) { /* ignore */ }
         return tt;
       });
-    toggle("note", "目录监听：递归子目录（最多 3 层）", "watchRecursive", "默认只扫文件夹第一层；打开后下探最多 3 层子目录（跳过隐藏目录）");
-    text("note", "目录监听：扩展名（逗号分隔，留空=默认音视频）", "watchExts", "如 mp4,mkv,mp3,wav；留空用默认列表（mp4/mkv/mov/m4v/webm/avi/flv/ts/mp3/m4a/wav/flac/aac/ogg/opus/m4b）", "留空=默认列表");
+  toggle("note", "目录监听：递归子目录（最多 3 层）", "watchRecursive", "扫描最多 3 层子目录（默认只扫第一层）");
+  text("note", "目录监听：扩展名（逗号分隔，留空=默认音视频）", "watchExts", "如 mp4,mkv,mp3,wav；留空用默认音视频列表", "留空=默认列表");
 
     // ---------- ② 播放与阅读：播放器行为 + 视频源与登录 + PDF/阅读器 ----------
     sub("play", "播放器行为", "");
@@ -697,7 +715,10 @@ display() {
     const playGroup = mount;
     const repaintRow = (st, cond) => {
       const el = st.settingEl || st.controlEl;
-      const paint = () => { try { el.toggleClass("is-off", !cond()); } catch (e) { /* ignore */ } };
+      const paint = () => {
+        try { el.toggleClass("is-off", !cond()); } catch (e) { /* ignore */ }
+        markSettingRows();
+      };
       paint();
       return paint;
     };
@@ -1305,6 +1326,7 @@ display() {
       }
     };
     moveFoldsToBottom();
+    markSettingRows();
 
     // 页面内重画：把滚动位置写回去（外部跳转 / 首次打开走上面的 scrollToSection）
     this._rendered = true;
@@ -1603,6 +1625,3 @@ class DouyinFavSyncModal extends Modal {
     if (imported) vnsNotice(`抖音收藏：新增 ${imported} 篇笔记`, 8000);
   }
 }
-
-
-

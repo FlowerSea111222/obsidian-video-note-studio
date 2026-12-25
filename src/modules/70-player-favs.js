@@ -53,6 +53,12 @@ class VideoPlayerView extends ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("vns-root");
+    // 给外层 .workspace-leaf-content 打标记：样式里不用 :has(.vns-root) 选择器
+    // （Obsidian 样式检查警告 :has 选择器有性能问题），改用这个类收紧 view-header 行距。
+    try {
+      const hostLeaf = this.containerEl && this.containerEl.closest ? this.containerEl.closest(".workspace-leaf-content") : null;
+      if (hostLeaf) hostLeaf.classList.add("vns-view-host");
+    } catch (e) { /* ignore */ }
 
     const toolbar = root.createDiv({ cls: "vns-toolbar" });
     const btn = (parent, label, fn, cls, icon) => {
@@ -1868,14 +1874,14 @@ class VideoPlayerView extends ItemView {
       // 文字色与背景色必须取自同一个元素（Obsidian 阅读区）：
       // 以前背景取 document.body（在 Obsidian 里常是 transparent/错误色），
       // 字色取阅读区 → 字色与背景来源脱节，会出现黑字白底 / 浅字白底等对比度问题。
-      if (cs && cs.color) extra.push(`.vns-doc-host { color: ${cs.color} !important; }`);
+      if (cs && cs.color) extra.push(`.vns-doc-host.vns-doc-host { color: ${cs.color}; }`);
       const probeBg = cs ? cs.backgroundColor : "";
       if (probeBg && probeBg !== "rgba(0, 0, 0, 0)" && probeBg !== "transparent") {
         extra.push(`.vns-doc-host { background: ${probeBg}; }`);
       }
-      extra.push(".vns-doc-host * { color: inherit !important; -webkit-text-fill-color: currentColor !important; opacity: 1 !important; }");
-      extra.push(".vns-doc-host a { color: var(--link-color) !important; -webkit-text-fill-color: var(--link-color) !important; }");
-      extra.push(".vns-doc-host th, .vns-doc-host td { color: inherit !important; }");
+      extra.push(".vns-doc-host.vns-doc-host * { color: inherit; -webkit-text-fill-color: currentColor; opacity: 1; }");
+      extra.push(".vns-doc-host.vns-doc-host a { color: var(--link-color); -webkit-text-fill-color: var(--link-color); }");
+      extra.push(".vns-doc-host.vns-doc-host th, .vns-doc-host.vns-doc-host td { color: inherit; }");
       styleEl.textContent = READER_SHADOW_CSS + "\n" + extra.join("\n");
     } catch (e) { /* 取不到就用主题变量兜底 */ }
     const setTip = (t) => { try { tipEl.textContent = t; } catch (e) { /* ignore */ } };
@@ -3185,6 +3191,7 @@ class FavHubModal extends Modal {
     const c = this.contentEl;
     c.empty();
     c.addClass("vns-fav-hub");
+    try { if (this.modalEl) this.modalEl.classList.add("vns-fav-hub-modal"); } catch (e) { /* ignore */ }
     c.createEl("p", { cls: "vns-fav-hub-desc", text: "挑一个平台，选片播放 / 生成笔记。" });
     const tabs = c.createDiv({ cls: "vns-fav-hub-tabs" });
     const mkTab = (id, label, desc, iconName) => {
@@ -3694,10 +3701,11 @@ class YouTubeFavModal extends Modal {
       const thumb = card.createDiv({ cls: "vns-fav-thumb" });
       const coverSrc = this.plugin.coverUrlFor(item.id);
       const img = thumb.createEl("img");
+      thumb.addClass("has-img");
       img.loading = "lazy";
       img.alt = "";
       if (coverSrc) img.src = coverSrc;
-      img.onerror = () => { try { img.remove(); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
+      img.onerror = () => { try { img.remove(); thumb.removeClass("has-img"); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
       if (this.plugin.settings.favCoverCache !== false) {
         if (!this.plugin._coverImgs) this.plugin._coverImgs = new Map();
         this.plugin._coverImgs.set(String(item.id), img);
@@ -4036,10 +4044,11 @@ class BiliFavModal extends Modal {
       // B站条目没有 id 字段，封面缓存键与选中键一致（bvid 优先，退回 aid）
       const coverSrc = this.plugin.coverUrlFor(key);
       const img = thumb.createEl("img");
+      thumb.addClass("has-img");
       img.loading = "lazy";
       img.alt = "";
       if (coverSrc) img.src = coverSrc;
-      img.onerror = () => { try { img.remove(); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
+      img.onerror = () => { try { img.remove(); thumb.removeClass("has-img"); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
       if (this.plugin.settings.favCoverCache !== false) {
         if (!this.plugin._coverImgs) this.plugin._coverImgs = new Map();
         this.plugin._coverImgs.set(String(key), img);

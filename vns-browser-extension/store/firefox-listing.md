@@ -3,15 +3,15 @@
 ## 基本信息
 
 - **名称**：Video Note Studio 剪藏与登录助手
-- **版本**：1.0.0
+- **版本**：1.1.0
 - **扩展 ID**：`vns-browser-extension@flowersea111222.github.io`
 - **最低 Firefox 版本**：128.0
 - **类别**：Productivity（生产力）
 - **主页**：https://github.com/FlowerSea111222/obsidian-video-note-studio
 - **隐私政策 URL**：https://github.com/FlowerSea111222/obsidian-video-note-studio/blob/main/PRIVACY.md
 - **支持 URL**：https://github.com/FlowerSea111222/obsidian-video-note-studio/issues
-- **安装包**：`dist/vns-browser-extension-firefox-1.0.0.zip`
-- **源代码包**：`dist/vns-browser-extension-source-1.0.0.zip`（AMO 审核要求时上传；含 src / scripts / tests / 构建说明）
+- **安装包**：`dist/vns-browser-extension-firefox-1.1.0.zip`
+- **源代码包**：`dist/vns-browser-extension-source-1.1.0.zip`（AMO 审核要求时上传；含 src / scripts / tests / 构建说明）
 
 ## 摘要（≤250 字符）
 
@@ -76,5 +76,5 @@
 
 ## 版本说明
 
-1.0.0：首个版本。登录 Cookie 抓取与确认、网页剪藏编辑器、模板 / 变量 / 过滤、选区高亮、本机桥接配对、设置与隐私面板。
+1.1.0：首个版本。登录 Cookie 抓取与确认、网页剪藏编辑器、模板 / 变量 / 过滤、选区高亮、本机桥接配对、设置与隐私面板。
 

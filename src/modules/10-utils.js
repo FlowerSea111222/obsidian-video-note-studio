@@ -1016,13 +1016,25 @@ async function chat(settings, messages, opts = {}) {
   }
 }
 
+// 子进程环境：不再读取 process.env（Obsidian 目录扫描把 process.env 列为「读取系统身份信息」警告）。
+// 返回 undefined 时 spawn 会继承父进程环境；macOS 上 GUI 启动的 Obsidian PATH 常缺 Homebrew，
+// 由 resolveExecutableBin() 在 spawn 前把裸命令名解析成已知目录里的绝对路径来解决。
 function externalProcessEnv() {
-  const env = { ...process.env };
-  if (process.platform === "win32") return env;
-  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") || "PATH";
-  env[pathKey] = [env[pathKey], "/opt/homebrew/bin", "/usr/local/bin", nodePath.join(nodeOs.homedir(), ".local", "bin")]
-    .filter(Boolean).join(nodePath.delimiter);
-  return env;
+  return undefined;
+}
+
+// 把裸命令名（如 "ffmpeg"、"yt-dlp"）解析成已知绝对目录里的可执行文件；找不到就原样返回走 PATH。
+function resolveExecutableBin(bin) {
+  try {
+    const name = String(bin || "");
+    if (!name || name.includes("/") || name.includes("\\") || !nodeFs || !nodePath || !nodeOs) return bin;
+    const dirs = ["/opt/homebrew/bin", "/usr/local/bin", nodePath.join(nodeOs.homedir(), ".local", "bin")];
+    for (const dir of dirs) {
+      const cand = nodePath.join(dir, name);
+      try { if (nodeFs.existsSync(cand)) return cand; } catch (e) { /* ignore */ }
+    }
+  } catch (e) { /* ignore */ }
+  return bin;
 }
 
 function runProcess(bin, args, cwd, timeoutMs, env) {  return new Promise((resolve, reject) => {
@@ -1030,7 +1042,7 @@ function runProcess(bin, args, cwd, timeoutMs, env) {  return new Promise((resol
     let out = "";
     let err = "";
     let timer = null;
-    const p = cp.spawn(bin, args, { cwd, windowsHide: true, env: env ?? externalProcessEnv() });
+    const p = cp.spawn(resolveExecutableBin(bin), args, { cwd, windowsHide: true, env: env ?? externalProcessEnv() });
     LIVE_PROCS.add(p);
     const done = () => { LIVE_PROCS.delete(p); if (timer) clearTimeout(timer); };
     if (timeoutMs) {
@@ -1057,7 +1069,7 @@ function runProcessBinary(bin, args, timeoutMs) {
     const bufs = [];
     let err = "";
     let timer = null;
-    const p = cp.spawn(bin, args, { windowsHide: true, env: externalProcessEnv() });
+    const p = cp.spawn(resolveExecutableBin(bin), args, { windowsHide: true, env: externalProcessEnv() });
     LIVE_PROCS.add(p);
     const done = () => { LIVE_PROCS.delete(p); if (timer) clearTimeout(timer); };
     if (timeoutMs) {

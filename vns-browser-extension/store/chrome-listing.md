@@ -4,13 +4,13 @@
 
 - **名称**：Video Note Studio 剪藏与登录助手
 - **短名称**：VNS 剪藏
-- **版本**：1.0.0
+- **版本**：1.1.0
 - **类别**：Productivity（生产力工具）
 - **语言**：中文（简体）；可补充英文
 - **主页**：https://github.com/FlowerSea111222/obsidian-video-note-studio
 - **隐私政策 URL**：https://github.com/FlowerSea111222/obsidian-video-note-studio/blob/main/PRIVACY.md （仓库公开后可用；若使用 GitHub Pages，请替换为实际 URL）
 - **支持 URL**：https://github.com/FlowerSea111222/obsidian-video-note-studio/issues
-- **安装包**：`dist/vns-browser-extension-chrome-1.0.0.zip`（Chrome 与 Edge 共用）
+- **安装包**：`dist/vns-browser-extension-chrome-1.1.0.zip`（Chrome 与 Edge 共用）
 
 ## 短描述（≤132 字符）
 
@@ -97,4 +97,4 @@ Video Note Studio 把视频和网页变成能检索的 Obsidian 笔记：B站 / 
 
 ## 版本说明
 
-1.0.0：首个版本。登录 Cookie 抓取与确认、网页剪藏编辑器、模板 / 变量 / 过滤、选区高亮、本机桥接配对、设置与隐私面板。
+1.1.0：在 1.0.x 基础上新增——Cookie 噪声过滤（自动忽略分析/实验/广告类 Cookie）、登录态检测、内置模板与插件笔记格式对齐、自动识别文章/视频页、编辑器 AI 生成笔记/追问/翻译（调用插件配置的大模型）、批量剪藏本窗口标签页、选择页面区域、右键剪藏链接/图片、补全剪藏时间戳、草稿自动保存与恢复、与插件同步默认目录与自定义 Frontmatter、可选把正文图片下载到库内 _附件。

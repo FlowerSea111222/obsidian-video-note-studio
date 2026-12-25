@@ -5,13 +5,13 @@
 ## 0. 提交前检查
 
 - [ ] 版本号已更新：`vns-browser-extension/package.json` 的 `version`（构建时写入两个 manifest）。
-- [ ] `npm test` 全部通过（当前 47 项）。
+- [ ] `npm test` 全部通过（当前 56 项）。
 - [ ] `npm run build` 成功。
 - [ ] `npm run lint:firefox`：0 error / 0 warning。
 - [ ] `npm run package` 生成：
-  - `dist/vns-browser-extension-chrome-1.0.0.zip`
-  - `dist/vns-browser-extension-firefox-1.0.0.zip`
-  - `dist/vns-browser-extension-source-1.0.0.zip`（AMO 源码包）
+  - `dist/vns-browser-extension-chrome-1.1.0.zip`
+  - `dist/vns-browser-extension-firefox-1.1.0.zip`
+  - `dist/vns-browser-extension-source-1.1.0.zip`（AMO 源码包）
 - [ ] `node scripts/e2e.mjs` 通过（需要本机 Edge；`27125` 未被其他桥接占用）。
 - [ ] 真实插件联调通过（可选但推荐）：Obsidian 运行、插件 ≥ 1.12.0、桥接开启，`VNS_PAIR_CODE` 指向当前配对码，运行 `node scripts/e2e-real.mjs`。
 - [ ] 截图与 `store/screenshots/` 一致，不含真实 Cookie 值 / 私人笔记。
@@ -33,7 +33,7 @@ https://github.com/FlowerSea111222/obsidian-video-note-studio/blob/main/PRIVACY.
 
 1. 注册 Chrome Web Store 开发者账号（一次性 $5，需邮箱与发布者验证）。
 2. 打开 [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole)，创建新项目。
-3. 上传 `dist/vns-browser-extension-chrome-1.0.0.zip`。
+3. 上传 `dist/vns-browser-extension-chrome-1.1.0.zip`。
 4. **Store listing**：填写 `store/chrome-listing.md` 中的名称、短描述、详细描述、类别、语言、主页、支持 URL。
 5. **Graphics**：上传 `store/screenshots/` 下的 1280×800 截图（1–5 张）和 `store/promo-440x280.png`。
 6. **Privacy practices**：
@@ -48,7 +48,7 @@ https://github.com/FlowerSea111222/obsidian-video-note-studio/blob/main/PRIVACY.
 ## 2. Microsoft Edge Add-ons
 
 1. 注册 [Microsoft Partner Center](https://partner.microsoft.com/) 开发者账号（免费）。
-2. 创建新扩展提交，上传同一个 Chrome zip（`dist/vns-browser-extension-chrome-1.0.0.zip`）。
+2. 创建新扩展提交，上传同一个 Chrome zip（`dist/vns-browser-extension-chrome-1.1.0.zip`）。
 3. 填写商店信息（可直接复用 Chrome 文案）、截图、隐私政策 URL。
 4. 在「权限」/「隐私」部分说明 Cookie 与网页内容的本地处理方式。
 5. 提交审核。Edge 审核通常也需要说明与外部 Obsidian 插件的关系；可复用 Chrome 的审核测试说明。
@@ -57,14 +57,14 @@ https://github.com/FlowerSea111222/obsidian-video-note-studio/blob/main/PRIVACY.
 
 1. 登录 [Firefox Add-ons Developer Hub](https://addons.mozilla.org/developers/)。
 2. 点击「Submit a New Add-on」。
-3. 上传 `dist/vns-browser-extension-firefox-1.0.0.zip`。
+3. 上传 `dist/vns-browser-extension-firefox-1.1.0.zip`。
 4. 选择发布方式：
    - **On this site**（AMO 列表公开）——推荐，用户可直接搜索安装。
    - **On your own site**（仅签名，不公开列表）——如果你要自己分发。
 5. 填写 `store/firefox-listing.md` 中的名称、摘要、详细描述、类别、主页、支持 URL、隐私政策 URL。
 6. 数据收集权限：确认 manifest 已声明 `["none"]`（按 AMO 定义，数据仅在本机与用户自己的 Obsidian 插件之间流转，不传输到开发者或第三方服务器），并在后台备注中说明这一点。
 7. 上传截图（`store/screenshots/` 下 1280×800）。
-8. 如审核要求源代码：上传 `dist/vns-browser-extension-source-1.0.0.zip`，并备注构建命令 `npm install && npm run build`、无混淆 / 无远程代码。
+8. 如审核要求源代码：上传 `dist/vns-browser-extension-source-1.1.0.zip`，并备注构建命令 `npm install && npm run build`、无混淆 / 无远程代码。
 9. 提交审核。首次提交可能被要求补充权限 / 数据流说明；按 `store/firefox-listing.md` 的「审核备注」回复。
 
 ## 4. 常见审核风险与应对

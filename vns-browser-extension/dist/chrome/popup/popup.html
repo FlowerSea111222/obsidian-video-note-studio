@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video Note Studio 剪藏</title>
+  <link rel="stylesheet" href="../ui/theme.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../assets/icon48.png" alt="" width="30" height="30">
+        <div>
+          <div class="brand-title">Video Note Studio</div>
+          <div class="brand-sub">剪藏与登录助手</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="statusBtn" class="status-pill" type="button" title="连接状态">
+          <span class="status-dot"></span><span id="statusText">检测中</span>
+        </button>
+        <button id="settingsBtn" class="icon-btn" type="button" title="模板与设置" aria-label="模板与设置">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.9a1.7 1.7 0 0 0-.34-1.88l-.06-.06A2 2 0 1 1 7.08 4.13l.06.06a1.7 1.7 0 0 0 1.88.34H9.1A1.7 1.7 0 0 0 10.13 3V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88v.09A1.7 1.7 0 0 0 21 10.13H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15Z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="stack">
+      <section id="connectionPanel" class="card connection hidden" aria-live="polite">
+        <div class="row top">
+          <div class="grow">
+            <h2 class="card-title" id="connectionTitle">连接 Video Note Studio</h2>
+            <p class="card-sub" id="connectionSub">在 Obsidian 插件设置里复制配对码，粘贴到下面。</p>
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <input id="pairingCode" class="input grow mono" type="text" autocomplete="off" spellcheck="false" placeholder="例如：ABCD-EFGH" aria-label="配对码">
+          <button id="pairBtn" class="btn primary" type="button">连接</button>
+        </div>
+        <div id="connectionError" class="alert danger hidden" style="margin-top:9px"><span class="alert-icon">!</span><span id="connectionErrorText"></span></div>
+        <details class="howto">
+          <summary>配对码在哪里？</summary>
+          <ol>
+            <li>打开 Obsidian → 设置 → <b>Video Note Studio</b>。</li>
+            <li>展开 <b>平台登录情况</b> → <b>浏览器扩展</b>。</li>
+            <li>复制 10 位配对码，粘贴到上面，点击「连接」。</li>
+          </ol>
+          <p class="small muted">连接只访问本机 <span class="mono">127.0.0.1</span>，不经过任何远程服务器。</p>
+        </details>
+      </section>
+
+      <section id="pageCard" class="card">
+        <div class="row top">
+          <div id="siteBadge" class="site-badge">…</div>
+          <div class="grow">
+            <h2 id="pageTitle" class="page-title">正在读取当前页面…</h2>
+            <div id="pageUrl" class="page-url mono"></div>
+          </div>
+        </div>
+        <div id="selectionRow" class="selection-row hidden">
+          <div class="selection-label">已选中文本</div>
+          <div id="selectionPreview" class="selection-preview"></div>
+        </div>
+        <div class="actions">
+          <button id="clipBtn" class="btn primary grow" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            剪藏为笔记
+          </button>
+          <button id="clipSelectionBtn" class="btn hidden" type="button" title="只剪藏选中的文本">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M20 7V5a1 1 0 0 0-1-1h-2M4 17v2a1 1 0 0 0 1 1h2M20 17v2a1 1 0 0 1-1 1h-2M8 12h8"/></svg>
+            剪藏选区
+          </button>
+          <button id="cookieBtn" class="btn" type="button" title="抓取当前网站的登录 Cookie">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 3 3 0 0 0 3 3 3 3 0 0 0 3 3 3 3 0 0 0 3 3Z"/><circle cx="8.5" cy="10.5" r="1"/><circle cx="12" cy="15.5" r="1"/><circle cx="15.5" cy="11.5" r="1"/></svg>
+            Cookie
+          </button>
+        </div>
+        <div class="row" style="margin-top:8px;gap:8px">
+          <button id="clipAllTabsBtn" class="btn ghost small grow" type="button" title="把当前窗口里所有普通网页标签逐个剪藏到 Clippings（需要先连接插件）">批量剪藏本窗口标签页</button>
+          <button id="pickElementBtn" class="btn ghost small" type="button" title="到页面上点选一个区域，只剪藏该区域的正文">选择页面区域</button>
+        </div>
+        <div id="pageError" class="alert danger hidden" style="margin-top:10px"><span class="alert-icon">!</span><span id="pageErrorText"></span></div>
+      </section>
+
+      <section id="cookiePanel" class="card cookie-panel">
+        <div id="cookieIntro">
+          <div class="row">
+            <div class="grow">
+              <h2 class="card-title">抓取本站登录 Cookie</h2>
+              <p class="card-sub" id="cookieSiteLine">识别当前网站…</p>
+            </div>
+            <span id="cookieCountBadge" class="badge">未抓取</span>
+          </div>
+          <div id="cookieDomains" class="domain-chips"></div>
+          <div id="cookieNamesWrap" class="login-names-wrap">
+            <div class="small muted">常见登录 Cookie：</div>
+            <div id="cookieNames" class="name-chips"></div>
+          </div>
+          <p id="cookieSiteNote" class="small muted" style="margin:8px 0 0"></p>
+          <div class="row" style="margin-top:10px">
+            <button id="captureBtn" class="btn primary grow" type="button">抓取当前网站 Cookie</button>
+          </div>
+          <p class="tiny-note">只读取当前网站所需的域名；抓取后会先展示完整 Cookie 清单，由你勾选确认，绝不会静默发送。</p>
+        </div>
+
+        <div id="cookieLoading" class="loading hidden" aria-live="polite">
+          <span class="spin"></span><span>正在读取 Cookie…</span>
+        </div>
+
+        <div id="cookieConfirm" class="hidden">
+          <div class="row top">
+            <div class="grow">
+              <h2 class="card-title" id="confirmTitle">已抓取 0 个 Cookie</h2>
+              <p class="card-sub" id="confirmSub"></p>
+            </div>
+            <span class="badge warn dot">请确认</span>
+          </div>
+          <div id="loginStateRow" class="login-state-row">
+            <span id="loginStateBadge" class="badge">登录态检测</span>
+            <span id="loginStateNote" class="small muted"></span>
+          </div>
+          <div class="alert warn" style="margin-top:9px">
+            <span class="alert-icon">!</span>
+            <span>Cookie 可能包含你的登录凭证。它们只会发送到你本机的 Video Note Studio 插件（<span class="mono">127.0.0.1</span>），不会上传到任何服务器。请确认下面的清单。</span>
+          </div>
+          <div class="cookie-toolbar">
+            <label class="check"><input id="onlyLoginCheck" type="checkbox" checked><span>只选登录相关</span></label>
+            <div class="row">
+              <button id="selectAllBtn" class="btn ghost small" type="button">全选</button>
+              <button id="selectNoneBtn" class="btn ghost small" type="button">全不选</button>
+            </div>
+          </div>
+          <div id="cookieList" class="cookie-list" role="group" aria-label="抓取到的 Cookie 清单"></div>
+          <div id="cookieListNote" class="small muted" style="margin-top:7px"></div>
+          <div class="row wrap" style="margin-top:11px">
+            <button id="sendCookiesBtn" class="btn primary grow" type="button">发送到插件</button>
+            <button id="copyHeaderBtn" class="btn" type="button" title="复制 Cookie 请求头（包含值）">复制请求头</button>
+            <button id="cancelCookiesBtn" class="btn ghost" type="button">取消</button>
+          </div>
+          <div id="sendHint" class="small muted" style="margin-top:7px"></div>
+          <div id="cookieError" class="alert danger hidden" style="margin-top:9px"><span class="alert-icon">!</span><span id="cookieErrorText"></span></div>
+        </div>
+
+        <div id="cookieSuccess" class="hidden" aria-live="polite">
+          <div class="success-mark">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>
+          </div>
+          <h2 class="card-title" id="successTitle">已发送到 Video Note Studio</h2>
+          <p class="card-sub" id="successSub"></p>
+          <div id="successNames" class="sent-names"></div>
+          <div class="row" style="margin-top:11px">
+            <button id="againCookiesBtn" class="btn" type="button">重新抓取</button>
+            <button id="doneCookiesBtn" class="btn primary grow" type="button">完成</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card support-card">
+        <h2 class="card-title">支持所有网页平台</h2>
+        <p class="card-sub">内置登录 Cookie 识别：</p>
+        <div id="supportChips" class="support-chips"></div>
+        <p class="tiny-note" style="margin-top:8px">其他网站会自动按域名读取，并按 <span class="mono">session / token / sid / auth</span> 等名称识别登录相关 Cookie。</p>
+      </section>
+
+      <section id="recentCard" class="card hidden">
+        <h2 class="card-title">最近剪藏</h2>
+        <div id="recentList" class="recent-list"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>v<span id="versionText">1.0.0</span> · 数据只在本机流转</span>
+      <button id="optionsLink" class="link-btn" type="button">模板与设置</button>
+    </footer>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

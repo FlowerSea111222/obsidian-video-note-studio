@@ -734,7 +734,8 @@ class DouyinFavGalleryModal extends Modal {
       const localCover = this.plugin.coverLocalPath(item.id);
       const src = localCover ? this.app.vault.adapter.getResourcePath(localCover) : "";
       const img = thumb.createEl("img", { attr: { loading: "lazy", src: src, alt: "" } });
-      img.onerror = () => { try { img.remove(); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
+      thumb.addClass("has-img");   // CSS 不用 :has(img)：JS 打标记（Obsidian 样式检查警告 :has）
+      img.onerror = () => { try { img.remove(); thumb.removeClass("has-img"); } catch (e) { /* ignore */ } thumb.addClass("is-broken"); };
       if (!localCover && this.plugin.settings.favCoverCache !== false) {
         this.plugin._coverImgs.set(String(item.id), img);   // 落盘后原地换成本地图
       }

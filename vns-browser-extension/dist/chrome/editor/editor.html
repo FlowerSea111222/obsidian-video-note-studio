@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>剪藏编辑器 · Video Note Studio</title>
+  <link rel="stylesheet" href="../ui/theme.css">
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="../assets/icon48.png" alt="" width="30" height="30">
+      <div>
+        <div class="brand-title">剪藏编辑器</div>
+        <div class="brand-sub">Video Note Studio</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="statusBtn" class="status-pill" type="button" title="连接状态">
+        <span class="status-dot"></span><span id="statusText">检测中</span>
+      </button>
+      <button id="optionsBtn" class="btn ghost small" type="button">模板与设置</button>
+    </div>
+  </header>
+
+  <div id="loadError" class="load-error hidden">
+    <div class="card">
+      <h2 class="card-title">无法打开这篇剪藏</h2>
+      <p id="loadErrorText" class="card-sub"></p>
+      <div class="row" style="margin-top:12px">
+        <button id="closeErrorBtn" class="btn" type="button">关闭页面</button>
+      </div>
+    </div>
+  </div>
+
+  <main id="editorMain" class="editor-layout hidden">
+    <section class="page-head card">
+      <div class="row top">
+        <div id="siteBadge" class="site-badge">—</div>
+        <div class="grow">
+          <h1 id="pageTitle" class="page-title">—</h1>
+          <div id="pageUrl" class="page-url mono"></div>
+        </div>
+        <div class="page-meta">
+          <span id="pageKind" class="badge">—</span>
+          <span id="wordCount" class="badge">0 字</span>
+          <span id="readTime" class="badge">约 1 分钟</span>
+        </div>
+      </div>
+      <div id="selectionBox" class="selection-box hidden">
+        <div class="selection-head">
+          <span class="badge accent">页面中有选中文本</span>
+          <span id="selectionLength" class="small muted"></span>
+        </div>
+        <div id="selectionText" class="selection-text"></div>
+      </div>
+    </section>
+
+    <div class="editor-grid">
+      <section class="editor-form stack">
+        <div class="card">
+          <div class="row">
+            <h2 class="card-title grow">保存位置</h2>
+            <span id="pathPreview" class="path-preview mono"></span>
+          </div>
+          <div class="form-grid" style="margin-top:11px">
+            <div class="field">
+              <label for="templateSelect">模板</label>
+              <select id="templateSelect" class="input"></select>
+            </div>
+            <div class="field">
+              <label for="folderInput">笔记目录</label>
+              <input id="folderInput" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="Clippings">
+            </div>
+            <div class="field span-2">
+              <label for="noteNameInput">笔记文件名</label>
+              <div class="filename-row">
+                <input id="noteNameInput" class="input grow" type="text" spellcheck="false" autocomplete="off" placeholder="未命名剪藏">
+                <span class="filename-ext mono">.md</span>
+              </div>
+            </div>
+            <div class="field span-2">
+              <label for="tagsInput">标签 <span class="label-hint">用逗号或空格分隔</span></label>
+              <input id="tagsInput" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="例如：AI, 视频笔记">
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <h2 class="card-title grow">属性</h2>
+            <span class="small muted">写入笔记 frontmatter</span>
+          </div>
+          <div id="properties" class="properties" style="margin-top:10px"></div>
+          <p id="propertiesEmpty" class="small muted hidden" style="margin:8px 0 0">这个模板没有自定义属性。</p>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <h2 class="card-title grow">正文</h2>
+            <button id="aiBtn" class="btn ghost small" type="button" title="调用 Video Note Studio 插件里配置的大模型生成笔记（与插件同款提示词）">AI 生成笔记</button>
+            <button id="aiTranslateBtn" class="btn ghost small" type="button" title="让大模型把当前笔记翻译成英文，追加到正文末尾">AI 翻译</button>
+            <button id="regenerateBtn" class="btn ghost small" type="button" title="按当前模板与属性重新生成正文">从模板重新生成</button>
+          </div>
+          <p id="aiHint" class="field-hint hidden" style="margin:6px 0 0"></p>
+          <div class="row ai-ask-row" style="margin-top:6px;gap:6px">
+            <input id="aiQuestionInput" class="input grow" type="text" placeholder="对这篇笔记追问，例如：第 3 点是什么意思？" aria-label="AI 追问问题">
+            <button id="aiAskBtn" class="btn ghost small" type="button" title="用插件里的大模型根据当前正文回答">AI 追问</button>
+          </div>
+          <div class="body-options">
+            <label id="selectionOnlyWrap" class="check hidden"><input id="selectionOnlyCheck" type="checkbox"><span>只剪藏选中文本</span></label>
+            <label id="highlightsWrap" class="check hidden"><input id="highlightsCheck" type="checkbox"><span>把选中文本作为「高亮」附在正文后</span></label>
+          </div>
+          <textarea id="bodyInput" class="input body-input mono" spellcheck="false" aria-label="笔记正文 Markdown"></textarea>
+          <p class="field-hint" style="margin-top:6px">正文支持 Markdown。改动正文后会标记为手动编辑；再改属性不会覆盖你的文字，除非点「从模板重新生成」。</p>
+        </div>
+      </section>
+
+      <section class="editor-preview stack">
+        <div class="card preview-card">
+          <div class="row">
+            <h2 class="card-title grow">预览</h2>
+            <label class="check small"><input id="sourceToggle" type="checkbox"><span>Markdown 源码</span></label>
+          </div>
+          <div id="preview" class="preview"></div>
+          <pre id="sourcePreview" class="source-preview mono hidden"></pre>
+        </div>
+      </section>
+    </div>
+
+    <div class="save-bar card">
+      <div id="saveStatus" class="save-status small muted">保存前不会向插件发送任何内容。</div>
+      <div class="save-actions">
+        <button id="cancelBtn" class="btn ghost" type="button">关闭</button>
+        <button id="enrichBtn" class="btn" type="button" title="保存后让插件补全 Clippings 目录里视频剪藏的历史时间戳（最多 15 篇）">补全剪藏时间戳</button>
+        <button id="obsidianBtn" class="btn" type="button" title="通过 obsidian:// 写入（内容较长时可能失败）">用 Obsidian 打开</button>
+        <button id="downloadBtn" class="btn" type="button">下载 .md</button>
+        <button id="copyBtn" class="btn" type="button">复制 Markdown</button>
+        <button id="saveBtn" class="btn primary" type="button">保存到 Video Note Studio</button>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="editor.js"></script>
+</body>
+</html>

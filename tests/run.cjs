@@ -44,6 +44,10 @@ const srcAll = SRC_FILES
   .filter((f) => fs.existsSync(path.join(ROOT, f)))
   .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"))
   .join("\n");
+// 队列纯函数库：队列间隔常量实际定义在这里，不在 main.js 里
+const libQueue = (() => {
+  try { return fs.readFileSync(path.join(ROOT, "src/lib/queue.js"), "utf8").replace(/\r\n/g, "\n"); } catch (e) { return ""; }
+})();
 
 /** 读 prompts 生成的数据模块：{ "deep-video": "…", … } */
 function promptData() {
@@ -228,7 +232,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
 (async () => {
   const t = new T();
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vns-test-"));
-  const savedHf = process.env.HF_HOME;
 
   ok("[契约·结构] D1 默认模型目录在 ~/.vns/models", t.modelRootDir() === path.join(os.homedir(), ".vns", "models"), t.modelRootDir());
   t.settings.modelDir = tmpRoot;
@@ -244,7 +247,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   const snap = path.join(fakeHome, "hub", "models--Systran--faster-whisper-medium", "snapshots", "abc");
   fs.mkdirSync(snap, { recursive: true });
   fs.writeFileSync(path.join(snap, "model.bin"), Buffer.alloc(2 * 1024 * 1024, 2));
-  process.env.HF_HOME = fakeHome;
+  // 不再读 HF_HOME 环境变量（目录扫描警告 process.env）；用 hfCacheRoots 注入模拟缓存目录
+  t.hfCacheRoots = () => [path.join(fakeHome, "hub")];
   ok("[契约·结构] D7 识别 HF 缓存里的模型", t.hfCachedModel("medium") === true);
   ok("[契约·结构] D8 缓存命中但本地目录未下时不标记目录就绪", t.localModelDirReady("medium") === false);
 
@@ -325,7 +329,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   t.settings.ytDlpPath = custom;
   ok("[契约·结构] D18 自定义 yt-dlp 路径优先", t.ytDlpCmd() === custom);
 
-  if (savedHf === undefined) delete process.env.HF_HOME; else process.env.HF_HOME = savedHf;
 
   /* ---------------- E. 搜索防抖 ---------------- */
   {
@@ -1629,8 +1632,12 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /async queueStart\(items, mode, opts\) \{/.test(src)
       && /queuePause\(\) \{/.test(src) && /async queueResume\(opts\) \{/.test(src)
       && /const delayFor = \(platform\) => queueDelayMs\(platform === "bili"/.test(src)
-      && /queueDelaySec: 2/.test(srcAll) && /queueBiliDelaySec: 3/.test(srcAll)
-      && /setName\("批量队列：每条间隔/.test(syncSrc)
+      && /QUEUE_DELAY_SEC = 2/.test(libQueue) && /QUEUE_BILI_DELAY_SEC = 3/.test(libQueue)
+      && /platform === "bili" \? QUEUE_BILI_DELAY_SEC : QUEUE_DELAY_SEC/.test(src)
+      && /delete this\.settings\.queueDelaySec/.test(src) && /delete this\.settings\.queueBiliDelaySec/.test(src)
+      && !/queueDelaySec/.test(syncSrc) && !/queueBiliDelaySec/.test(syncSrc)
+      && !/批量队列：每条间隔/.test(syncSrc) && !/批量队列：B站每条间隔/.test(syncSrc)
+      && !/queueDelaySec: 2/.test(srcAll) && !/queueBiliDelaySec: 3/.test(srcAll)
       && /queueNormalizeState\(/.test(src) && /queueStats\(/.test(src)
       && /\.vns-q-modal \{ width: min\(760px, 94vw\)/.test(queueCss)
       && /cmd\("watch-scan", "高级 · 目录监听：立即扫描一次"/.test(src)
@@ -1679,7 +1686,8 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       /"字幕转写抽帧间隔（秒）"/.test(syncR50) && /visualSubtitleStep = Number\.isFinite/.test(syncR50)
       && /"后台预取收藏夹个数"/.test(syncR50) && /favPrefetchMax = Number\.isFinite/.test(syncR50)
       && !/"选片时反查所属收藏夹"/.test(syncR50) && !/s\.favGuessFolder = v/.test(syncR50)
-      && /queueDelaySec = Number\.isFinite\(n\) \? Math\.max\(0, Math\.min\(60, Math\.round\(n\)\)\) : 2/.test(syncR50));
+      && !/queueDelaySec|queueBiliDelaySec/.test(syncR50) && !/批量队列：每条间隔|批量队列：B站每条间隔/.test(syncR50)
+      && /const QUEUE_DELAY_SEC = 2;/.test(libQueue) && /const QUEUE_BILI_DELAY_SEC = 3;/.test(libQueue));
     ok("[契约·结构] R50 向量缓存清理旧条目 + 查询长度上限 300；监听目录支持清空记录与改动文件 force 重生成；缺的习惯标签补齐",
       /kbPruneVectorItems\(items, media\.map\(\(c\) => c\.id\)\)/.test(src)
       && /const q = String\(query \|\| ""\)\.trim\(\)\.slice\(0, 300\)/.test(src)
@@ -1713,18 +1721,18 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /this\._kbVecQ \|\| \(this\._kbVecQ = new Map\(\)\)/.test(src)
       && /kbPrepareChunks, kbBuildPosting, kbRankFromPostings/.test(readFileSync("src/modules/00a-imports.js")));
     ok("[契约·结构] R51 队列：B站缓存/并发收集/进度回调/跳过音频；启动续跑提醒；运行中任务互斥；分平台间隔+抖动",
-      /biliFavCachePath\(\) \{ return "\.vns\/bili-fav-cache\.json"; \}/.test(src)
+      /biliFavCachePath\(\) \{ return ["'][^"']*bili-fav-cache\.json["']; \}/.test(srcAll.replace(/\r\n/g, "\n"))
       && /async biliFavCollectFolders\(opts\) \{/.test(src)
       && /await mapLimit\(folders, 2, async \(f\) => \{/.test(src)
       && /it\.invalid \|\| it\.audio \|\| !it\.bvid/.test(src)
-      && /onProgress: \(t\) => \{ if \(!this\._closed\) this\.setStatus\(String\(t \|\| ""\)\); \}/.test(queueModalR51)
+      && /onProgress: \(t\) => \{ if \(!this\._closed\) this\.setStatus\(String\(t \|\| ["']{2}\)\); \}/.test(queueModalR51.replace(/\r\n/g, "\n"))
       && /async maybePromptResumeQueue\(\) \{/.test(src)
       && /统一队列还有 \$\{pending\.length\} 条未完成：点这里打开继续/.test(src)
       && /if \(this\._job && this\._job\.running\) \{/.test(src)
       && /已有任务在跑/.test(src)
       && /queueJitterDelay\(baseDelay, Math\.random\(\)\)/.test(src)
-      && /queueBiliDelaySec: 3/.test(constsR51)
-      && /"批量队列：B站每条间隔（秒）"/.test(syncR51)
+      && /QUEUE_BILI_DELAY_SEC = 3/.test(libQueue) && !/queueBiliDelaySec/.test(syncR51)
+      && !/"批量队列：B站每条间隔（秒）"/.test(syncR51)
       && /maybePromptResumeQueue\(\)\.catch/.test(src));
     ok("[契约·结构] R51 设置输入防抖（350ms + 失焦/离开刷盘；watchFolder 600ms 后才重启监听）；固定 5 项移出 DEFAULT_SETTINGS",
       /scheduleSave\(\) \{/.test(syncR51) && /flushPendingSave\(\) \{/.test(syncR51)
@@ -1783,15 +1791,19 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /if \(this\.settings\.favGuessFolder === false\) return/.test(src)
       && /if \(this\.settings\.localOcr === false\) return "";/.test(srcAll));
   }
-  /* ---------------- R53 字幕生成开关（1.10.3） ---------------- */
+  /* ---------------- R53 字幕生成开关（1.10.3；1.12.7 起固定开启、设置页不再提供开关） ---------------- */
   {
-    ok("[契约·结构] R53 字幕生成开关：默认开启、设置页有「字幕生成」；关闭时 ensureSubtitleVtt / saveSubtitleVtt / saveNoteTranscript 不落盘、重试字幕直接报错",
-      (src.match(/toggle\("note", "字幕生成", "subtitleEnabled"/g) || []).length === 1
-      && /subtitleEnabled: true,/.test(srcAll)
-      && /if \(this\.settings\.subtitleEnabled === false\) return "";/.test(src)
-      && /async saveSubtitleVtt\(link, raw\) \{[\s\S]{0,120}?subtitleEnabled === false/.test(src)
-      && /async saveNoteTranscript\(file, link, rows\) \{[\s\S]{0,120}?subtitleEnabled === false/.test(src)
-      && /async retryActiveVideoSubtitle\(player\) \{[\s\S]{0,140}?subtitleEnabled === false/.test(src));
+    const syncR53 = readFileSync("src/modules/60-settings-sync.js", "utf8");
+    ok("[契约·结构] R53 字幕生成：固定开启（常量 SUBTITLE_GEN_ENABLED），设置页不再有「字幕生成」开关；运行时不再读 settings.subtitleEnabled，加载时清掉残留键",
+      !/toggle\("note", "字幕生成", "subtitleEnabled"/.test(syncR53)
+      && !/"字幕生成", "subtitleEnabled"/.test(syncR53)
+      && /const SUBTITLE_GEN_ENABLED = true;/.test(libQueue)
+      && /QUEUE_DELAY_SEC, QUEUE_BILI_DELAY_SEC, SUBTITLE_GEN_ENABLED,/.test(readFileSync("src/modules/00a-imports.js", "utf8"))
+      && !/subtitleEnabled\s*===|!this\.settings\.subtitleEnabled|settings\.subtitleEnabled\s*\)/.test(src)
+      && /delete this\.settings\.subtitleEnabled;/.test(src)
+      && /async ensureSubtitleVtt\(link\) \{\s*\n\s*const exist = await this\.readSubtitleVtt/.test(src)
+      && /async saveSubtitleVtt\(link, raw\) \{\s*\n\s*const text = String\(raw \|\| ""\)/.test(src)
+      && /async saveNoteTranscript\(file, link, rows\) \{\s*\n\s*if \(!rows\?\.length/.test(src));
   }
   /* ---------------- R54 我的收藏：YouTube / TikTok 入口（1.11.6） ---------------- */
   {

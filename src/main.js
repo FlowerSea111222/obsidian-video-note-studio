@@ -3024,15 +3024,18 @@ class VideoNoteStudio extends Plugin {
   }
 
   /** faster-whisper 自己下到 HF 缓存里的权重也算“能用”，避免让人重复下 3 GB */
+  hfCacheRoots() {
+    // 不再读取 HF_HOME / HF_HUB_CACHE 环境变量（Obsidian 目录扫描把 process.env 列为
+    // 「读取系统身份信息」警告）；默认缓存位置就是 ~/.cache/huggingface/hub。
+    const dirs = [];
+    try { dirs.push(nodePath.join(nodeOs.homedir(), ".cache", "huggingface", "hub")); } catch (e) { /* ignore */ }
+    return dirs;
+  }
+
   hfCachedModel(model) {
     const name = String(model || "small").trim() || "small";
     const fs = nodeFs;
-    const hubDirs = [];
-    const envHub = String(process.env.HF_HUB_CACHE || process.env.HUGGINGFACE_HUB_CACHE || "").trim();
-    if (envHub) hubDirs.push(envHub);
-    const envHome = String(process.env.HF_HOME || "").trim();
-    if (envHome) hubDirs.push(nodePath.join(envHome, "hub"));
-    try { hubDirs.push(nodePath.join(nodeOs.homedir(), ".cache", "huggingface", "hub")); } catch (e) { /* ignore */ }
+    const hubDirs = this.hfCacheRoots ? this.hfCacheRoots() : [];
     const repo = `models--Systran--faster-whisper-${name}`;
     for (const hub of hubDirs) {
       try {
@@ -3216,7 +3219,8 @@ class VideoNoteStudio extends Plugin {
     const installed = nodePath.join(nodePath.dirname(venv), process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
     if (isFile(installed)) return installed;
     const win = process.platform === "win32";
-    const home = process.env.HOME || process.env.USERPROFILE || "";
+    let home = "";
+    try { home = nodeOs ? String(nodeOs.homedir() || "") : ""; } catch (e) { home = ""; }
     const cands = ytDlpPythonCandidates(this.asrVenv().bin, win, home);
     for (const py of this.pythonCandidates()) {
       if (!py || /^(py|python3?|python3\.\d+)$/.test(py)) continue;
@@ -3247,6 +3251,14 @@ class VideoNoteStudio extends Plugin {
     delete this.settings.biliNativeQn;
     // 1.10.3：「链接即笔记」功能已删除，清掉老配置里残留的开关
     delete this.settings.linkAutoFill;
+    // 批量队列间隔固定为默认值（2s / B站 3s），老配置里残留的可调项也清掉
+    delete this.settings.queueDelaySec;
+    delete this.settings.queueBiliDelaySec;
+    // 1.12.7：字幕生成固定开启，不再在设置页提供开关；老配置里残留的关闭值也清掉（否则关过的人会一直不生成）
+    if (this.settings.subtitleEnabled !== undefined) {
+      delete this.settings.subtitleEnabled;
+      this.saveSettings().catch(() => {});
+    }
     // 1.5.1：字段层面的迁移先跑，后面的逻辑才能假定类型正确（返回变更数，便于诊断）
     this.schemaMigrated = migrateSettingsSchema(this.settings);
     // 密钥字段：磁盘只存密文，内存里用明文；老版本留下的明文配置在下次保存时自动换成密文
@@ -3730,7 +3742,6 @@ class VideoNoteStudio extends Plugin {
 
   /** 播放器「字幕」按钮用：没有就抓一次（走 yt-dlp，抓到即落盘），返回 vtt 路径或空串 */
   async ensureSubtitleVtt(link) {
-    if (this.settings.subtitleEnabled === false) return "";
     const exist = await this.readSubtitleVtt(link).catch(() => "");
     if (exist) return this.noteSubtitlePath(link) || this.subtitleVttPath(link);
     if (!["bilibili", "youtube", "tiktok"].includes(link && link.kind)) return "";
@@ -3742,7 +3753,6 @@ class VideoNoteStudio extends Plugin {
 
   /** 把平台字幕（原始 WebVTT）落盘：分集各自一份，复看 / 切集都能直接挂字幕轨 */
   async saveSubtitleVtt(link, raw) {
-    if (this.settings.subtitleEnabled === false) return "";
     const text = String(raw || "");
     if (!text.trim() || text.indexOf("WEBVTT") < 0) return "";
     try {
@@ -4018,6 +4028,7 @@ class VideoNoteStudio extends Plugin {
     const out = { at: new Date().toISOString(), codeVersion: "fav-diag-r1" };
     const modal = new Modal(this.app);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", "https://www.douyin.com/user/self?showTab=favorite_collection");
     wv.style.width = "100%";
@@ -4106,6 +4117,7 @@ class VideoNoteStudio extends Plugin {
     const target = (params && params.u) || "https://www.douyin.com/video/7298145681699622182";
     const modal = new Modal(this.app);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", target);
     out.target = target;
@@ -4189,6 +4201,7 @@ class VideoNoteStudio extends Plugin {
     const out = { at: new Date().toISOString(), codeVersion: "probe-r1", target: url };
     const modal = new Modal(this.app);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", url);
     wv.style.width = "100%";
@@ -4261,6 +4274,7 @@ class VideoNoteStudio extends Plugin {
       box.className = "vns-hidden-wv";
       document.body.appendChild(box);
       const wv = document.createElement("webview");
+        wv.classList.add("vns-webview");
       wv.setAttribute("partition", DOUYIN_PARTITION);
       wv.setAttribute("src", "https://www.douyin.com/user/self?showTab=favorite_collection");
       wv.setAttribute("webpreferences", "backgroundThrottling=false");
@@ -5277,6 +5291,7 @@ class VideoNoteStudio extends Plugin {
     const out = { at: new Date().toISOString(), codeVersion: "favfolder-test-1" };
     const modal = new Modal(this.app);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", this.douyinFolderUrl());
     wv.style.width = "100%";
@@ -5315,6 +5330,7 @@ class VideoNoteStudio extends Plugin {
     const out = { at: new Date().toISOString(), codeVersion: "favgen-test-1" };
     const modal = new Modal(this.app);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", this.douyinFolderUrl());
     wv.style.width = "100%";
@@ -5413,6 +5429,7 @@ class VideoNoteStudio extends Plugin {
     const out = { at: new Date().toISOString(), codeVersion: "folderapi-1" };
     const modal = new Modal(this.app);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", this.douyinFolderUrl());
     wv.style.width = "100%";
@@ -5454,6 +5471,7 @@ class VideoNoteStudio extends Plugin {
     const out = { at: new Date().toISOString(), codeVersion: "folderpage-1" };
     const modal = new Modal(this.app);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", this.douyinFolderUrl());
     wv.style.width = "100%";
@@ -6151,6 +6169,7 @@ class VideoNoteStudio extends Plugin {
     const host = this.getFavHost();
     const mk = (src) => {
       const wv = document.createElement("webview");
+        wv.classList.add("vns-webview");
       wv.setAttribute("partition", DOUYIN_PARTITION);
       wv.setAttribute("src", src);
       wv.setAttribute("webpreferences", "backgroundThrottling=false");
@@ -8435,7 +8454,7 @@ class VideoNoteStudio extends Plugin {
   }
 
   /**
-   * 跑队列：串行处理，每条之间等待 queueDelaySec（限速）；每条状态实时落盘 .vns/batch-queue.json。
+   * 跑队列：串行处理，每条之间等待固定间隔（默认 2 秒 / B站 3 秒，见 QUEUE_DELAY_SEC）；每条状态实时落盘 .vns/batch-queue.json。
    * 暂停 / 关闭 Obsidian 后，下次「继续队列」会跳过已完成的，只跑 pending/running（failed 只在重试时跑）。
    */
   async queueStart(items, mode, opts) {
@@ -8448,9 +8467,7 @@ class VideoNoteStudio extends Plugin {
       return { ok: false, busy: true };
     }
     const state = queueNormalizeState({ mode, items: incoming });
-    const delayFor = (platform) => queueDelayMs(platform === "bili"
-      ? (this.settings.queueBiliDelaySec == null ? 3 : this.settings.queueBiliDelaySec)
-      : this.settings.queueDelaySec);
+    const delayFor = (platform) => queueDelayMs(platform === "bili" ? QUEUE_BILI_DELAY_SEC : QUEUE_DELAY_SEC);
     const run = { running: true, paused: false, state };
     this._queueRun = run;
     const list = state.items;
@@ -9023,6 +9040,7 @@ class VideoNoteStudio extends Plugin {
     box.className = "vns-hidden-wv";
     document.body.appendChild(box);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", WEB_PARTITION);
     wv.setAttribute("webpreferences", "backgroundThrottling=false");
     wv.setAttribute("useragent", BROWSER_UA);
@@ -9187,6 +9205,7 @@ class VideoNoteStudio extends Plugin {
     box.className = "vns-hidden-wv";
     document.body.appendChild(box);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", WEB_PARTITION);
     wv.setAttribute("webpreferences", "backgroundThrottling=false");
     wv.setAttribute("useragent", BROWSER_UA);
@@ -9742,6 +9761,7 @@ class VideoNoteStudio extends Plugin {
   /** 在任意容器里挂一个复用抖音分区的 webview */
   createDouyinWebview(container, url, kind) {
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", kind && kind !== "douyin" ? "persist:vns-web" : DOUYIN_PARTITION);
     wv.setAttribute("src", url);
     wv.setAttribute("webpreferences", "backgroundThrottling=false");
@@ -10320,6 +10340,7 @@ class VideoNoteStudio extends Plugin {
     box.className = "vns-hidden-wv";
     document.body.appendChild(box);
     const wv = document.createElement("webview");
+      wv.classList.add("vns-webview");
     wv.setAttribute("partition", WEB_PARTITION);
     wv.setAttribute("webpreferences", "backgroundThrottling=false");
     wv.setAttribute("useragent", BROWSER_UA);
@@ -11262,7 +11283,6 @@ class VideoNoteStudio extends Plugin {
   }
 
   async saveNoteTranscript(file, link, rows) {
-    if (this.settings.subtitleEnabled === false) return;
     if (!rows?.length || !["bilibili", "youtube", "tiktok", "douyin", "direct"].includes(link?.kind)) return;
     // 字幕 vtt 直接放笔记同层（单层文件夹；不再创建 _字幕 子文件夹）
     const folder = this.noteParentFolder(file);
@@ -11280,7 +11300,6 @@ class VideoNoteStudio extends Plugin {
   }
 
   async retryActiveVideoSubtitle(player) {
-    if (this.settings.subtitleEnabled === false) throw new Error("字幕生成已在设置里关闭（设置 → 笔记 → 其他选项 → 字幕生成）");
     const path = player?.link && this.lookupNote(player.link.url);
     const file = player ? path && this.app.vault.getAbstractFileByPath(path) : this.app.workspace.getActiveFile();
     const source = file && this.noteSource(file);
@@ -12297,6 +12316,7 @@ class VideoNoteStudio extends Plugin {
 // toolbox 是它们用到的模块级工具；tools/check-mixin.cjs 会校验没有漏传。
 const SUBSYS_TOOLS = {
   externalProcessEnv,
+  resolveExecutableBin,
   runProcess, runProcessBinary, mapLimit, chat,
   cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
   frameHash, frameHashDistance, brightMaskXor, fmtTime, slug, splitSummary,
@@ -12371,6 +12391,8 @@ module.exports.__internals = {
   conceptNormKey, conceptSafeName, conceptCleanTerm, parseConceptLine, extractConcepts, conceptNoteMarkdown, conceptIndexMarkdown,
   // 批量队列 / 目录监听 / 语义检索（1.9.22）
   VnsQueueModal, queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable, queueJitterDelay,
+  // 固定间隔 / 字幕生成固定开启（1.12.7）：给行为测试验证「设置页无选项、值固定」
+  QUEUE_DELAY_SEC, QUEUE_BILI_DELAY_SEC, SUBTITLE_GEN_ENABLED,
   WATCH_DEFAULT_EXTS, WATCH_MEDIA_RE, WATCH_RETRY_BACKOFF_MS, WATCH_MAX_FAILS, watchExtRe, watchMediaName, watchFileSig, watchRetryPlan, watchPickNew, watchPruneState,
   kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge, kbPruneVectorItems,
 };

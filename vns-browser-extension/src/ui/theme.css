@@ -77,7 +77,7 @@ a:hover { text-decoration: underline; }
   outline-offset: 2px;
 }
 
-.hidden { display: none !important; }
+.hidden.hidden { display: none; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .mono { font-family: var(--mono); }
@@ -247,7 +247,7 @@ select.input { appearance: auto; }
 @keyframes vns-spin { to { transform: rotate(360deg); } }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+  html:root *, html:root *::before, html:root *::after { animation-duration: 0.001ms; transition-duration: 0.001ms; }
 }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }

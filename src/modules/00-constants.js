@@ -12,7 +12,7 @@ const READER_SHADOW_CSS = [
   ".vns-doc-host h1, .vns-doc-host h2, .vns-doc-host h3, .vns-doc-host h4 { line-height: 1.4; margin: 1.4em 0 .6em; }",
   ".vns-doc-host p { margin: 0 0 1em; }",
   ".vns-doc-host blockquote { margin: 1em 0; padding-left: 12px; border-left: 3px solid var(--background-modifier-border); color: var(--text-muted); }",
-  ".vns-doc-host pre { background: var(--background-secondary) !important; padding: 12px; border-radius: 8px; overflow-x: auto; }",
+  ".vns-doc-host pre { background: var(--background-secondary); padding: 12px; border-radius: 8px; overflow-x: auto; }",
   ".vns-doc-host code { color: var(--code-normal, var(--text-normal)); background: transparent; }",
   ".vns-doc-host pre code { color: var(--text-normal); }",
   ".vns-doc-host table { border-collapse: collapse; width: 100%; margin: 1em 0; }",
@@ -74,7 +74,7 @@ const DEFAULT_SETTINGS = {
   favSmartRoute: true, // 抖音收藏单条生成也走自动挑路（固定开启）
   summaryCache: {},   // 摘要缓存 { key: { summary, at } }：同一视频重复生成笔记时直接复用
   noteBodyTranscript: false,
-  subtitleEnabled: true,   // 生成笔记时把逐字稿/平台字幕保存成 vtt（笔记旁单层 .vtt + .vns/subs 缓存）；关闭后不写任何字幕文件
+  // 字幕生成固定开启（1.12.7 起不在设置页提供开关）：生成笔记时把逐字稿/平台字幕保存成 vtt（笔记旁单层 .vtt + .vns/subs 缓存）；常量见 SUBTITLE_GEN_ENABLED
   favAsrMaxMin: 30,
   lastAsrError: "",
   subsLangs: "zh-Hans,zh-CN,zh,en",
@@ -123,13 +123,13 @@ const DEFAULT_SETTINGS = {
   kbIncludeAll: false,   // 知识库是否把普通 Markdown 笔记也纳入索引（默认只视频笔记 + 逐字稿）
   kbSemantic: false,     // 知识库语义检索（/embeddings 向量 + BM25 混合）
   kbEmbedModel: "",      // 向量模型；留空 = 当前笔记模型
-  queueDelaySec: 2,      // 跨收藏夹统一队列每条之间的等待秒数（0–60）
+  // 批量队列间隔固定为默认值（普通 2 秒 / B站 3 秒），不在设置页提供调节
   watchFolder: "",       // 目录监听：本机视频/音频文件夹（绝对路径）
   watchEnabled: false,   // 目录监听：启动时自动开着
   // 1.10.1：知识库目录范围 / 批量队列 B站间隔 / 目录监听递归与扩展名
   kbFolders: "",          // 知识库只索引这些目录（逗号/换行分隔，留空=不限制；目录前缀匹配）
   kbExcludeFolders: "",   // 知识库排除这些目录（优先于包含）
-  queueBiliDelaySec: 3,   // 统一队列里 B站 条目之间的间隔（秒，0–60）
+  // 批量队列 B站间隔固定为默认值（见 src/lib/queue.js 的 QUEUE_DELAY_SEC / QUEUE_BILI_DELAY_SEC）
   watchRecursive: false,  // 目录监听是否下探子目录（最多 3 层）
   watchExts: "",          // 目录监听自定义扩展名（逗号分隔；留空=默认音视频列表）
   // 1.12.0：浏览器扩展桥接（只监听 127.0.0.1，配对令牌由扩展保存）

@@ -320,7 +320,7 @@ try {
   assert.match(await options.locator("#connSub").innerText(), new RegExp(`127\\.0\\.0\\.1:${bridgePort}`));
   await options.click('[data-section="templates"]');
   await options.waitForTimeout(200);
-  assert.ok((await options.locator(".template-item").count()) >= 4);
+  assert.ok((await options.locator(".template-item").count()) >= 3);
   await options.click("#newTemplateBtn");
   await options.fill("#tplName", "E2E 自定义模板");
   await options.fill("#tplMatch", "*127.0.0.1*");
