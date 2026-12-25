@@ -1,0 +1,109 @@
+/* 自带阅读器外壳样式（其余排版由 pdf_viewer.css 提供） */
+:root {
+  color-scheme: dark light;
+}
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #2b2b2f;
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  overflow: hidden;
+}
+body { display: flex; flex-direction: column; }
+
+#toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #202024;
+  color: #d7d7db;
+  border-bottom: 1px solid #3a3a40;
+  font-size: 12px;
+  user-select: none;
+}
+#toolbar .group { display: flex; align-items: center; gap: 6px; }
+#toolbar .grow { flex: 1 1 auto; min-width: 0; justify-content: center; }
+#toolbar button {
+  background: #2e2e34;
+  color: #e6e6ea;
+  border: 1px solid #46464e;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+#toolbar button:hover { background: #3a3a42; }
+#toolbar button:active { transform: translateY(1px); }
+#toolbar button:disabled { opacity: 0.4; cursor: default; }
+#pageNo {
+  width: 52px;
+  background: #2e2e34;
+  border: 1px solid #46464e;
+  border-radius: 5px;
+  color: #e6e6ea;
+  padding: 2px 4px;
+  font-size: 12px;
+  text-align: center;
+}
+#pageCount { opacity: 0.7; }
+#zoomLabel { min-width: 42px; text-align: center; opacity: 0.85; }
+#docTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; max-width: 100%; }
+#hint { opacity: 0.55; }
+
+#viewerContainer {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 16px 0 40px;
+}
+#viewer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.page {
+  position: relative;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.page canvas { display: block; }
+.page .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 1;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+}
+.page .textLayer span,
+.page .textLayer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.page .textLayer ::selection { background: rgba(64, 132, 255, 0.35); }
+
+.err {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: #f0c0c0;
+  background: #202024;
+  font-size: 13px;
+  text-align: center;
+  white-space: pre-wrap;
+  z-index: 10;
+}
