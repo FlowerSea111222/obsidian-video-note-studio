@@ -185,7 +185,8 @@ class VnsExtensionBridge {
   }
 
   get enabled() {
-    return !this.plugin || !this.plugin.settings || this.plugin.settings.extensionBridgeEnabled !== false;
+    // 必须显式开启：老版本存过 true 的用户保持开启，新用户默认不监听端口
+    return !!(this.plugin && this.plugin.settings && this.plugin.settings.extensionBridgeEnabled === true);
   }
 
   getPairingCode() {

@@ -26,7 +26,8 @@ module.exports = function build(h) {
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
-    ensureFolder, uniquePath, normalizePath, Notice, vnsNotice, asrErrorText, splitSummary, douyinTitleFromDesc, VideoPlayerView
+    ensureFolder, uniquePath, normalizePath, Notice, vnsNotice, asrErrorText, splitSummary, douyinTitleFromDesc, VideoPlayerView,
+    isRealPlayUrl
   } = h;
   const { swallow } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;

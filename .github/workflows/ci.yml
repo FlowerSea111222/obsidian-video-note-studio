@@ -36,3 +36,17 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Install browser extension dependencies
+        working-directory: vns-browser-extension
+        run: npm ci
+
+      - name: Run browser extension tests
+        run: npm run test:ext
+
+      - name: Lint JS (minimal preset, warnings only)
+        run: npm run lint:js
+
+      - name: Lint Firefox extension manifest
+        working-directory: vns-browser-extension
+        run: npm run lint:firefox

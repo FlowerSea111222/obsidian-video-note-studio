@@ -2,7 +2,12 @@
 
 function writeTmpJson(name, data) {
   if (!nodeFs || !nodePath || !nodeOs) return;
-  try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), name), JSON.stringify(data, null, 2)); } catch (e) { /* 诊断失败不影响主流程 */ }
+  // 诊断文件只在「开发诊断模式」下落盘：普通用户不产生任何临时文件
+  try {
+    const on = typeof ACTIVE_PLUGIN !== "undefined" && ACTIVE_PLUGIN && ACTIVE_PLUGIN.settings && ACTIVE_PLUGIN.settings.debugMode === true;
+    if (!on) return;
+    nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), name), JSON.stringify(data, null, 2));
+  } catch (e) { /* 诊断失败不影响主流程 */ }
 }
 
 function looksLikeLoginWall(html) {
@@ -237,28 +242,61 @@ function extractMainHtml(html, baseUrl) {
     Array.from(clone.querySelectorAll("script,style,noscript,iframe,object,embed,link,meta,base,form,input,textarea,select,button,svg,video,audio,canvas,math,template"))
       .forEach((n) => { try { n.remove(); } catch (e2) { /* ignore */ } });
   } catch (e) { /* ignore */ }
-  // 属性清洗：去事件、去 javascript:、补绝对地址
+  // 白名单清洗：只保留文章类标签与少量属性，其余标签解包（保留子内容）、其余属性丢弃。
+  // 黑名单只能挡住已知的危险写法，第三方页面的新标签/新属性会漏；白名单默认全拒绝。
   try {
+    const KEEP_TAGS = new Set([
+      "ARTICLE", "MAIN", "SECTION", "DIV", "P", "H1", "H2", "H3", "H4", "H5", "H6",
+      "UL", "OL", "LI", "BLOCKQUOTE", "PRE", "CODE", "TABLE", "THEAD", "TBODY", "TFOOT",
+      "TR", "TD", "TH", "CAPTION", "COLGROUP", "COL", "A", "IMG", "FIGURE", "FIGCAPTION",
+      "STRONG", "B", "EM", "I", "U", "S", "DEL", "INS", "MARK", "SUB", "SUP", "SMALL", "HR", "BR",
+      "SPAN", "DL", "DT", "DD", "TIME", "ABBR", "CITE", "Q", "DETAILS", "SUMMARY", "KBD", "SAMP", "VAR", "WBR",
+    ]);
+    const ATTR_ALLOW = {
+      A: ["href", "title"],
+      IMG: ["src", "alt", "title", "width", "height"],
+      TD: ["colspan", "rowspan"],
+      TH: ["colspan", "rowspan"],
+      COL: ["span"],
+      COLGROUP: ["span"],
+    };
     for (const el of Array.from(clone.querySelectorAll("*"))) {
+      const tag = String(el.tagName || "").toUpperCase();
+      if (!KEEP_TAGS.has(tag)) {
+        // 未知/布局标签解包：孩子提上来，标签本身去掉
+        try {
+          const parent = el.parentNode;
+          if (parent) { while (el.firstChild) parent.insertBefore(el.firstChild, el); parent.removeChild(el); }
+        } catch (e2) { /* ignore */ }
+        continue;
+      }
+      const allow = ATTR_ALLOW[tag] || [];
       for (const attr of Array.from(el.attributes || [])) {
         const name = String(attr.name || "").toLowerCase();
-        if (name.startsWith("on") || name === "srcdoc" || name === "srcset" || name === "integrity") {
-          try { el.removeAttribute(attr.name); } catch (e2) { /* ignore */ }
-        }
+        if (allow.indexOf(name) < 0) { try { el.removeAttribute(attr.name); } catch (e2) { /* ignore */ } }
       }
       const href = el.getAttribute && el.getAttribute("href");
       if (href) {
         if (/^\s*(javascript|data):/i.test(href)) el.removeAttribute("href");
-        else if (!href.startsWith("#")) el.setAttribute("href", absUrl(href, baseUrl));
+        else if (!href.startsWith("#")) {
+          const abs = absUrl(href, baseUrl);
+          if (/^https?:/i.test(abs)) el.setAttribute("href", abs); else el.removeAttribute("href");
+        }
       }
       const src = el.getAttribute && el.getAttribute("src");
       if (src) {
         if (/^\s*(javascript|data):/i.test(src)) el.removeAttribute("src");
-        else el.setAttribute("src", absUrl(src, baseUrl));
+        else {
+          const abs = absUrl(src, baseUrl);
+          // 只放行远程 http(s) 图片；懒加载 + 不带 Referer，减少追踪像素与流量
+          if (/^https?:/i.test(abs)) {
+            el.setAttribute("src", abs);
+            el.setAttribute("loading", "lazy");
+            el.setAttribute("referrerpolicy", "no-referrer");
+            el.setAttribute("decoding", "async");
+          } else el.removeAttribute("src");
+        }
       }
-      // 内联样式一律剥掉：站点常带 position:fixed 的透明遮罩或 height:100vh;overflow:hidden 的容器，
-      // 会把阅读器盖住（表现为「内容卡住、点击没反应」）
-      if (el.removeAttribute && el.hasAttribute && el.hasAttribute("style")) el.removeAttribute("style");
     }
   } catch (e) { /* ignore */ }
   const am = extractArticleMeta(raw);
@@ -665,6 +703,19 @@ function decryptSecret(enc) {
   }
 }
 
+// 解密后的值还原成原来的类型（对象字段解析 JSON，解析不了就当空对象）
+function secretFromPlain(field, plain) {
+  if (!SECRET_OBJECT_FIELDS.has(field)) return plain;
+  try { const v = JSON.parse(plain); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; }
+}
+
+// 加密前的值转成字符串（对象字段序列化成 JSON；空对象当「没有值」）
+function secretToPlain(field, value) {
+  if (!SECRET_OBJECT_FIELDS.has(field)) return value;
+  if (!value || typeof value !== "object" || !Object.keys(value).length) return "";
+  return JSON.stringify(value);
+}
+
 function renderEnvPanel(plugin, host, foldContent) {
   const card = host.createDiv({ cls: "vns-env" });
   // 「可选增强」说明段已删（用户要求）：行内状态文字已经足够，弹窗里的引导文案仍在
@@ -888,7 +939,7 @@ function addTokenUsage(settings, tag, usage, model) {
   // 账本随设置落盘；2 秒内连续调用合并成一次写盘
   if (!ACTIVE_PLUGIN) return;
   clearTimeout(ACTIVE_PLUGIN._usageTimer);
-  ACTIVE_PLUGIN._usageTimer = setTimeout(() => { try { ACTIVE_PLUGIN.saveSettings().catch(() => {}); } catch (e) { /* ignore */ } }, 2000);
+  ACTIVE_PLUGIN._usageTimer = setTimeout(() => { try { ACTIVE_PLUGIN.saveSettings().catch((e) => swallow("保存设置", e)); } catch (e) { /* ignore */ } }, 2000);
 }
 
 function hashString(s) {

@@ -41,7 +41,6 @@ const { makeInstance, internals } = loadPlugin();
 const inst = makeInstance();
 
 it("抽帧：本地文件能抽出帧，且每帧都带时间与 base64", () => {
-  const signalled = [];
   // extractKeyFrames 是 async，这里用同步等待（测试脚本允许顶层 await 的替代）
   return undefined;
 });

@@ -23,6 +23,27 @@ class LocalChooserModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+/* 确认弹窗：外部协议链接（obsidian://vns?...）触发「导入 / 打开收藏同步」前先问一句 */
+class VnsConfirmModal extends Modal {
+  constructor(app, opts, onOk) {
+    super(app);
+    this.opts = opts || {};
+    this.onOk = onOk;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("h3", { text: this.opts.title || "确认操作" });
+    if (this.opts.detail) contentEl.createEl("p", { text: this.opts.detail, cls: "setting-item-description" });
+    const row = contentEl.createDiv({ cls: "vns-confirm-row" });
+    const ok = row.createEl("button", { cls: "mod-cta", text: this.opts.okText || "继续" });
+    // 必须先执行 onOk 再 close：close() 会同步回调 onClose，调用方的 onClose 可能会把结果判成「取消」
+    ok.onclick = () => { this.chosen = true; try { this.onOk(); } catch (e) { /* ignore */ } this.close(); };
+    const cancel = row.createEl("button", { text: this.opts.cancelText || "取消" });
+    cancel.onclick = () => { this.chosen = false; this.close(); };
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
 class UrlModal extends Modal {
   constructor(app, onSubmit, initial, titleText, okText) {
     super(app);

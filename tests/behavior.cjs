@@ -720,7 +720,7 @@ itAsync("本地媒体归档：课程优先、通用目录回退、文档跳过",
 });
 
 itAsync("writeAutoNote：重复导入不产生第二个文件；force 原地更新且手写段落保留", async () => {
-  const { internals: I, makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
+  const { makeInstance, obsidianStub } = require("./harness.cjs").loadPlugin();
   const TFile = obsidianStub.TFile;
   const files = new Map();
   const mkFile = (p) => Object.assign(new TFile(), { path: p, extension: "md", basename: p.split("/").pop().replace(/\.md$/, "") });
@@ -1539,8 +1539,8 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   // B站原生播放器已固定开启（不再有设置开关 / 默认项）
   eq("biliNative" in I.DEFAULT_SETTINGS, false);
   eq("biliNativeMigrated" in I.DEFAULT_SETTINGS, false);
-  eq(I.DEFAULT_SETTINGS.favLightTranscribe, true);
-  eq(I.DEFAULT_SETTINGS.favSmartRoute, true, "1.11.12：转录为空时读画面文字固定开启");
+  eq("favLightTranscribe" in I.DEFAULT_SETTINGS, false, "固定开启项已移出 DEFAULT_SETTINGS");
+  eq("favSmartRoute" in I.DEFAULT_SETTINGS, false, "固定开启项已移出 DEFAULT_SETTINGS");
   eq(I.DEFAULT_SETTINGS.asrModel, "small");
   eq(I.SUBTITLE_GEN_ENABLED, true, "1.12.7：字幕生成固定开启（常量，不在设置里提供开关）");
   assert.ok(I.SUBTITLE_GEN_ENABLED === true, "1.12.7：字幕生成固定开启（常量，不在设置里提供开关）");

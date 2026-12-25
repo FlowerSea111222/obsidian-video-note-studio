@@ -1,10 +1,10 @@
 # Video Note Studio —— 二次开发工作目录
 
-> **适用版本：1.1.0（2026-12-05）**
+> **历史存档：本文前半部分的版本信息停在 1.1.0（2026-12-05），仅供参考**（当前版本以 `manifest.json` 为准；`CHANGELOG.md` 记录 1.12.x 的变更）。
 >
-> - 当前版本 **1.1.0**：`manifest.json` / `package.json` / `README.md` / `CHANGELOG.md` 已同步（测试 A8/A8b 会校验四处一致）。
-> - 测试规模：`tests/run.cjs` **130 项** + `tests/proxy.cjs` **15 项代理行为测试** + `tests/dist-load.cjs`（三文件独立加载 + **真跑一遍 PDF 引擎解包**）+ `tests/settings-render.cjs`（设置页渲染）；`npm test` 串跑这四条。
-> - 源码 `src/main.js` 约 **1.3 万行**；`node build.mjs` 产出 `main.js`（**约 400 KB**）。
+> - `package.json` / `manifest.json` / `README.md` 版本一致性由测试 A8/A8b 校验。
+> - 源码入口 `src/main.js`（当前约 1 万行，另有 `src/modules/*.js`）；`node build.mjs` 产出 `main.js`（当前约 810 KB）。
+> - 测试：`npm test` 串跑契约 / 行为 / 冒烟 / 抽帧 / 代理 / 加载 / 渲染 / 设置页等 11 个套件。
 >
 > **发版必读 ①：tag 必须用裸版本号（`1.1.2`，不是 `v1.1.2`）**
 >
@@ -482,18 +482,18 @@ CSS: font-size: calc(var(--text-scale-factor) * var(--font-height))
 
 ### 10.1 PDF 工具栏被裁 + 气泡被 Obsidian 自己的选择工具栏盖住
 
-- .vns-pdf-bar { overflow: hidden } + 不换行 → 窗口一窄，「复制本页/复制所选/复制全文」直接跑到可视区外。**用户看到的不是「没做功能」，而是「没有按钮」**。改 lex-wrap: wrap。
+- .vns-pdf-bar { overflow: hidden } + 不换行 → 窗口一窄，「复制本页/复制所选/复制全文」直接跑到可视区外。**用户看到的不是「没做功能」，而是「没有按钮」**。改 flex-wrap: wrap。
 - Obsidian 1.15 有原生的选区工具栏（AI 搜索/复制/翻译/朗读/总结），固定弹在选区**上方**。插件自己加的复制气泡如果也在上方、z-index 只有 60，就会被**完全遮住**。→ 气泡 z-index 提到 9999、位置改到选区**下方**。
-- 验证手段（重要）：给 PDF 渲染加探针 writePdfProbe() → .vns/pdf-probe.json，每条记录 scale / dpr / spans / fontHeight / fontSize / textLayerCss。真实 Obsidian 里跑出来 spans=20, fontHeight=14.05px, fontSize=10.3375px, textLayerCss=true，一眼就能确认字号计算对不对（ont-size === font-height × scale）。
+- 验证手段（重要）：给 PDF 渲染加探针 writePdfProbe() → .vns/pdf-probe.json，每条记录 scale / dpr / spans / fontHeight / fontSize / textLayerCss。真实 Obsidian 里跑出来 spans=20, fontHeight=14.05px, fontSize=10.3375px, textLayerCss=true，一眼就能确认字号计算对不对（font-size === font-height × scale）。
 
 ### 10.2 Ctrl+R 不会重载插件代码
 
-Obsidian 的 Ctrl+R（Reload app without saving）只重载界面，插件 JS 仍是旧的。要换插件必须**结束 Obsidian 进程再启动**（或设置里把插件关掉再打开）。判断是否真的换了代码：看 .vns/pdf-probe.json 里的 ersion 字段。
+Obsidian 的 Ctrl+R（Reload app without saving）只重载界面，插件 JS 仍是旧的。要换插件必须**结束 Obsidian 进程再启动**（或设置里把插件关掉再打开）。判断是否真的换了代码：看 .vns/pdf-probe.json 里的 version 字段。
 
 ### 10.3 本机没有 git：用 GitHub API 发版
 
 - token 在 ~/.dsh/.dsh-github-connect/auth.json（ghp_ 40 位），只在 PowerShell 进程内使用，不要打印/落盘。
-- 流程：GET git/ref/heads/main → POST git/blobs（每个文件 base64）→ POST git/trees（ase_tree + 新 entries）→ POST git/commits → PATCH git/refs/heads/main → POST /releases → POST uploads.github.com/.../assets。
+- 流程：GET git/ref/heads/main → POST git/blobs（每个文件 base64）→ POST git/trees（base_tree + 新 entries）→ POST git/commits → PATCH git/refs/heads/main → POST /releases → POST uploads.github.com/.../assets。
 - PowerShell 5.1 的坑：**无 BOM 的 UTF-8 .ps1 里的中文会被当 ANSI 解析**，导致「Unexpected token」把脚本拆坏 → 发布脚本一律纯英文；Invoke-WebRequest ... -InFile 必须加 -UseBasicParsing，否则抛 NullReferenceException（老 IE 引擎）。
 
 ## 10. 抖音直链「占位片」与 cublas 缺失（2026-12-08）

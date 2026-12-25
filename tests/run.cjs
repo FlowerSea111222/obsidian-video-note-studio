@@ -20,30 +20,12 @@ const http = require("http");
 const ROOT = path.resolve(__dirname, "..");
 const SRC_PATH = path.join(ROOT, "src", "main.js");
 const ART_PATH = path.join(ROOT, "main.js");
-// 1.5.2：函数抽取也要覆盖 src/modules/*.js（模板常量与迁移函数已移出 main.js）
-const src = (() => {
-  const root = "src/main.js";
-  let mods = [];
-  try { mods = fs.readdirSync("src/modules").filter((f) => f.endsWith(".js")).sort().map((f) => "src/modules/" + f); } catch (e) { mods = []; }
-  // 抽到 src/*.js 的 mixin（播放器/媒体代理/抖音页面）也要算进「源码」，否则内容断言会因为搬家误报
-  const extras = ["src/douyin-page.js"].filter((f) => fs.existsSync(f));
-  return fs.readFileSync(root, "utf8").replace(/\r\n/g, "\n") + "\n" +
-    mods.map((f) => fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n")).join("\n") +
-    "\n" + extras.map((f) => fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n")).join("\n");
-})();
+// 源码读取统一走 logical-src.cjs：按构建同样的顺序读 modules → main → mixin / lib
+const { readContractSource, readAllSource } = require("./logical-src.cjs");
+const src = readContractSource();
 const artifact = fs.readFileSync(ART_PATH, "utf8"); // 产物：做分发检查
 const pySrc = fs.readFileSync(path.join(ROOT, "asr_bridge.py"), "utf8").replace(/\r\n/g, "\n"); // 桥接层源码
-// 全部源码拼一起：方法被抽到 src/asr.js 之类的文件后，「内容断言」不该因为搬家而失败
-// 1.5.2：源码拆到 src/modules/*.js 后，契约测试要按同样的顺序把它们一起读进来
-const MOD_FILES = (() => {
-  try { return require("node:fs").readdirSync("src/modules").filter((f) => f.endsWith(".js")).sort().map((f) => "src/modules/" + f); }
-  catch (e) { return []; }
-})();
-const SRC_FILES = MOD_FILES.concat(["src/main.js", "src/douyin-page.js", "src/asr.js", "src/visual.js", "src/log.js", "src/lib/text.js"]);
-const srcAll = SRC_FILES
-  .filter((f) => fs.existsSync(path.join(ROOT, f)))
-  .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"))
-  .join("\n");
+const srcAll = readAllSource();
 // 队列纯函数库：队列间隔常量实际定义在这里，不在 main.js 里
 const libQueue = (() => {
   try { return fs.readFileSync(path.join(ROOT, "src/lib/queue.js"), "utf8").replace(/\r\n/g, "\n"); } catch (e) { return ""; }
@@ -80,10 +62,15 @@ function ok(name, cond, extra) {
   ok("[契约·结构] A2 产物只依赖 obsidian/electron 与内置模块", badArt.length === 0, badArt.join(","));
   ok("[契约·结构] A2b 源码的外部依赖同样在白名单内", badSrc.length === 0, badSrc.join(","));
 
-  const b64 = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/);
-  const py = b64 ? Buffer.from(b64[1], "base64").toString("utf8") : "";
-  ok("[契约·桥接] A3 内嵌 asr_bridge.py 可解码且是 python 脚本", /^#!.*python3/.test(py) && py.length > 8000, `len=${py.length}`);
-  ok("[契约·产物] A3b 产物里保留了内嵌脚本内容", !!(b64 && artifact.includes(b64[1].slice(0, 60))));
+  ok("[契约·桥接] A3 内嵌 asr_bridge.py 可解码且是 python 脚本", (() => {
+    const b64m = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/);
+    const py = b64m ? Buffer.from(b64m[1], "base64").toString("utf8") : "";
+    return /^#!.*python3/.test(py) && py.length > 8000;
+  })(), `len=${(() => { const b = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/); return b ? Buffer.from(b[1], "base64").toString("utf8").length : 0; })()}`);
+  ok("[契约·产物] A3b 产物里保留了内嵌脚本内容", (() => {
+    const b64m = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/);
+    return !!(b64m && artifact.includes(b64m[1].slice(0, 60)));
+  })());
 
   const b64Art = artifact.match(/="?([A-Za-z0-9+/=]{60})/);
   ok("[契约·产物] A4 内联二维码库仍在产物中", artifact.indexOf("xMinYMin meet") >= 0 || !!b64Art);
@@ -358,7 +345,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   }
 
   /* ---------------- F. 目录与分段 ---------------- */
-  const favDir = new Function(`class Q { ${sliceMethod("favCategoryDir")} }\nreturn new Q();`)();
   // F1/F2（favCategoryDir 的非法字符与空名回退）已由 tests/behavior.cjs 真调用覆盖
   // splitSections 已移到 src/lib/text.js：直接 require 真模块，不再从源码里切函数
   // F3（splitSections 分节）已由 tests/behavior.cjs 真调用覆盖，此处不再重复
@@ -393,7 +379,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   const biliEmbedBody = sliceMethod("switchToBiliEmbed");
   ok("[契约·结构] H4 切回 B站内嵌会保留进度", biliEmbedBody.indexOf("currentTime()") >= 0 && biliEmbedBody.indexOf("mountIframe(embedFor(") >= 0);
   ok("[契约·结构] H5 抖音详情接口返回文案与作者", /desc: desc, author: author/.test(srcAll) && /const author = String\(\(\(d\.author \|\| \{\}\)\.nickname\)/.test(srcAll));
-  const titleFn = new Function(`${sliceFn("douyinTitleFromDesc")}\nreturn douyinTitleFromDesc;`)();
   // H6/H7（douyinTitleFromDesc 的挑标题与空返回）已由 tests/behavior.cjs 真调用覆盖
   ok("[契约·结构] H8 标题兜底不再用 URL", /抖音视频 \$\{link\.id\}/.test(srcAll));
 
@@ -623,10 +608,12 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     && /\(this\.plugin\.settings\.readerMode \|\| "body"\) === "body"/.test(srcAll)
     && /this\.settings\.readerMode = "body";/.test(srcAll)
     && !/"网页阅读视图"/.test(srcAll));
-  ok("[契约·结构] S10 正文 HTML 注入前会消毒", /function extractMainHtml\(html, baseUrl\)/.test(srcAll)
-    && /name\.startsWith\("on"\)/.test(srcAll)
-    && src.includes("(javascript|data)")
+  ok("[契约·结构] S10 正文 HTML 注入前会消毒（白名单标签/属性 + 图片懒加载）", /function extractMainHtml\(html, baseUrl\)/.test(srcAll)
+    && /const KEEP_TAGS = new Set\(\[/.test(srcAll)
+    && /const ATTR_ALLOW = \{/.test(srcAll)
+    && /javascript\|data\):\/i\.test\(href\)/.test(srcAll)
     && /absUrl\(src, baseUrl\)/.test(srcAll)
+    && /el\.setAttribute\("loading", "lazy"\)/.test(srcAll)
     && /script,style,noscript,iframe,object,embed,link,meta,base,form/.test(srcAll));
   ok("[契约·结构] S11 抽不到正文时回退原网页而不是留白", /没能只提取正文，已回退到原网页/.test(srcAll)
     && /this\.mountWebview\(link, 0\)/.test(srcAll));
@@ -858,15 +845,15 @@ ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /promptDeepAr
   ok("[契约·结构] R16 同一作品的并发解析合并成一个请求",
     /_playInflight\.has\(key\)\) return this\._playInflight\.get\(key\)/.test(srcAll)
     && /_playInflight\.set\(key, task\)/.test(srcAll));
-  ok("[契约·结构] R16 启动时预热取直链的隐藏 webview",
-    src.includes("// 预热「取直链」用的隐藏 webview")
-    && /ensureHiddenWv\(\)\.catch\(\(\) => \{\}\); \}, 4000\);/.test(srcAll));
   ok("[契约·结构] R16 正文播放器命中缓存立刻出画面，不等网络",
     /hot = idm \? this\.playCached\(idm\) : null/.test(srcAll)
     && /video\.src = hot\.urls\[0\]/.test(srcAll)
     && /缓存直链，秒开/.test(srcAll));
-  ok("[契约·结构] R16 file-open 防抖 400ms，先渲染笔记再开播放器",
-    /_autoOpenTimer = setTimeout\(\(\) => \{\n\s+if \(this\.app\.workspace\.getActiveFile\(\) !== file\) return;/.test(srcAll));
+  ok("[契约·结构] R16 file-open 防抖 400ms；预热改为按需（启动不再无条件挂隐藏 webview）",
+    /_autoOpenTimer = this\.later\(\(\) => \{\n\s+if \(this\.app\.workspace\.getActiveFile\(\) !== file\) return;/.test(srcAll)
+    && /warmFavWebviews\(\)/.test(srcAll) && /ensureHiddenWv\(\)/.test(srcAll)
+    && !/later\(\(\) => \{ this\.ensureHiddenWv\(\)/.test(srcAll)
+    && (/this\.later\(\(\) => \{ try \{ this\.warmFavWebviews\(\)/.test(srcAll) || /openFavGallery[\s\S]{0,120}this\.warmFavWebviews\(\)/.test(srcAll)));
 
   /* ---------------- R17 播放器控制条自动隐藏 ---------------- */
   ok("[契约·结构] R17 原生播放器：光标静止 1.5s 收起控制条",
@@ -971,7 +958,7 @@ ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /promptDeepAr
     ok("[契约·结构] N7d 注释和空行原样保留", lines[0] === "#EXTM3U" && lines[6] === "" && lines[7] === "#EXT-X-ENDLIST");
     ok("[契约·结构] N7e 播放列表走本机 /hls，且 hls.js 是懒加载的外部资源",
       /const hlsTarget = u\.pathname === "\/hls" \? u\.searchParams\.get\("u"\)/.test(srcAll)
-      && /rewriteHlsPlaylist\(body\.toString\("utf8"\), hlsTarget/.test(srcAll)
+      && /rewriteHlsPlaylist\(Buffer\.concat\(parts\)\.toString\("utf8"\), hlsTarget/.test(srcAll)
       && /async ensureHlsJs\(\)/.test(srcAll)
       && /hls\.light\.min\.js/.test(srcAll));
     // 网盘「在线播放」地址的路径在 hash 里，必须原样保留（N1~N3 那套「切 hash」会把路径切掉）
@@ -1235,7 +1222,7 @@ src.includes("async sanitizeProtocolUrl(raw)")
       !/selectSetting\("note", "生成方式", "noteMode"/.test(srcAll)
       && /if \(mode === "visual" && isVideo\)/.test(srcAll));
     ok("[契约·结构] N16c 抖音收藏单条生成固定兜底到画面笔记（批量不动）",
-      /favSmartRoute: true/.test(srcAll)
+      !/favSmartRoute: true/.test(srcAll)
       && /!transcript\.length && opts\.smart === true/.test(srcAll)
       && /smart: true,   \/\/ 单条生成/.test(srcAll)
       && !/"转录不到人声时读画面文字"/.test(srcAll));
@@ -1651,7 +1638,7 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /if \(opts && opts\.titleOverride\) meta\.title = String\(opts\.titleOverride\);/.test(src)
       && /toggle\("note", "目录监听：启动时自动开始", "watchEnabled"/.test(syncSrc)
       && /"目录监听：文件夹（本机绝对路径）"/.test(syncSrc)
-      && /setTimeout\(\(\) => \{ try \{ this\.restartWatch\(\); \} catch \(e\) \{ \/\* ignore \*\/ \} \}, 3000\);/.test(src)
+      && /this\.later\(\(\) => \{ try \{ this\.restartWatch\(\); \} catch \(e\) \{ \/\* ignore \*\/ \} \}, 3000\);/.test(src)
       && /restartWatch\(\) \{/.test(src) && /this\._watchTimer = setInterval\(tick, 15000\);/.test(src)
       && /cmd\("build-concepts", "高级 · 生成概念词条（知识图谱）"/.test(src)
       && /cmd: "build-concepts"/.test(more49)
@@ -1749,8 +1736,9 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /2 \* 1024 \* 1024 \* 1024/.test(src) && /文件超过 \$\{Math\.round\(maxBytes \/ 1048576\)\} MB 上限/.test(src)
       && /watchRetryPlan\(fails, now\)/.test(src)
       && /watchPruneState\(st\.files, 2000\)/.test(src)
-      && /const addEntries = \(folder, depth\) => \{/.test(src)
-      && /if \(recursive && depth < 3\) addEntries\(abs, depth \+ 1\)/.test(src)
+      && /const addEntries = async \(folder, depth\) => \{/.test(src)
+      && /if \(recursive && depth < 3\) await addEntries\(abs, depth \+ 1\)/.test(src)
+      && /await fsp\.readdir\(folder\)/.test(src) && /await fsp\.stat\(abs\)/.test(src)
       && /const extsRaw = String\(\(this\.settings && this\.settings\.watchExts\) \|\| ""\)/.test(src)
       && /watchRecursive: false/.test(constsR51) && /watchExts: "",/.test(constsR51)
       && /"目录监听：递归子目录（最多 3 层）"/.test(syncR51) && /"目录监听：扩展名（逗号分隔/.test(syncR51));
@@ -1807,7 +1795,7 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
   }
   /* ---------------- R54 我的收藏：YouTube / TikTok 入口（1.11.6） ---------------- */
   {
-    const favSrc = readFileSync("src/modules/70-player-favs.js", "utf8");
+    const favSrc = readFileSync("src/modules/70-player-favs.js", "utf8") + "\n" + readFileSync("src/modules/71-fav-modals.js", "utf8");
     ok("[契约·结构] R54 我的收藏弹窗有抖音 / B站 / YouTube / TikTok 四个平台入口",
       /mkTab\("douyin", "抖音收藏"/.test(favSrc)
       && /mkTab\("bili", "B站收藏"/.test(favSrc)

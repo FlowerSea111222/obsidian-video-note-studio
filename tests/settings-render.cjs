@@ -1,23 +1,11 @@
 // 设置页渲染验证（不启动 Obsidian）：抽出 VnsSettingTab 类，用 stub 的 DOM/Setting 跑一遍 display()
-const fs = require("fs");
 
-const { readLogicalSource } = require("./logical-src.cjs");
+const { readLogicalSource, sliceClass: sliceClassOf } = require("./logical-src.cjs");
 const src = readLogicalSource().src;
 const shortcutHelpers = require("./harness.cjs").loadPlugin().internals;
 const renderDocStub = { addEventListener() {}, removeEventListener() {} };
 
-function sliceClass(name) {
-  const re = new RegExp(`^class ${name} extends [^{]+\\{`, "m");
-  const m = re.exec(src);
-  if (!m) return "";
-  const open = src.indexOf("{", m.index);
-  let d = 0;
-  for (let j = open; j < src.length; j += 1) {
-    if (src[j] === "{") d += 1;
-    else if (src[j] === "}") { d -= 1; if (!d) return src.slice(m.index, j + 1); }
-  }
-  return "";
-}
+function sliceClass(name) { return sliceClassOf(src, name); }
 
 const clsSrc = sliceClass("VnsSettingTab");
 if (!clsSrc) { console.error("VnsSettingTab 未找到"); process.exit(1); }
@@ -260,8 +248,6 @@ for (const magpie of [true, false]) {
 
     // ── UI 评审回归（2026-12-08） ──
     // P0-⑤：设置说明不得再被 stripDescs 整块删掉——有 desc 的设置项必须原样留在容器树里
-    const walk = (el, out) => { for (const c of el.children) { out.push(c); walk(c, out); } return out; };
-    const allNodes = walk(tab.containerEl, []);
     const descsKept = settingsSeen.filter((s) => s.desc).length;
     const regChecks = [
       ["P0-⑤ 设置说明保留（没有 stripDescs 函数）", !/const stripDescs|setTimeout\(stripDescs/.test(clsSrc)],

@@ -1,6 +1,6 @@
 {
   "name": "video-note-studio",
-  "version": "1.12.6",
+  "version": "1.12.7",
   "private": true,
   "description": "Obsidian 插件 Video Note Studio 的构建脚本（源码 src/main.js → 产物 main.js）",
   "type": "commonjs",
@@ -9,13 +9,21 @@
     "facts": "node tools/gen-readme-facts.mjs --write",
     "versions": "node tools/sync-versions.mjs",
     "release": "npm run build && npm test && npm run versions && node tools/push-github.mjs --apply && node tools/release-github.mjs",
-    "test": "node tests/run.cjs && node scripts/check-subsys.cjs --self-test && node scripts/check-subsys.cjs && node tests/smoke.cjs && node tests/behavior.cjs && node tests/network.cjs && node tests/frames.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/settings-behavior.cjs && node tests/buildnote.cjs && node tests/extension-bridge.cjs && node scripts/lint-ui.cjs && node tools/gen-readme-facts.mjs --check",
+    "test": "node tests/run.cjs && node scripts/check-subsys.cjs --self-test && node scripts/check-subsys.cjs && node tests/smoke.cjs && node tests/behavior.cjs && node tests/network.cjs && node tests/frames.cjs && node tests/proxy.cjs && node tests/dist-load.cjs && node tests/settings-render.cjs && node tests/settings-behavior.cjs && node tests/buildnote.cjs && node tests/extension-bridge.cjs && node tests/confirm-modal.cjs && node scripts/lint-ui.cjs && node tools/gen-readme-facts.mjs --check && node scripts/gen-asr.mjs --check",
     "check": "node --check main.js",
     "lint:ui": "node scripts/lint-ui.cjs",
+    "lint:js": "eslint src tests scripts tools build.mjs deploy.mjs",
+    "check:mixin": "node tools/check-mixin.cjs asr.js && node tools/check-mixin.cjs visual.js && node tools/check-mixin.cjs douyin-page.js",
+    "docs:settings": "node tools/gen-settings-doc.mjs",
+    "docs:changelog": "node tools/sync-changelog.cjs",
+    "pdfjs:pack": "node tools/build-pdfjs-bundle.mjs",
+    "test:ext": "node vns-browser-extension/scripts/run-tests.mjs",
     "smoke:real": "node tools/smoke-cdp.cjs"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "esbuild": "^0.25.0",
+    "eslint": "^10.0.0",
     "pdfjs-dist": "^6.5.438"
   }
 }

@@ -10,7 +10,7 @@
  *   node tools/gen-readme-facts.mjs --write   # 重写事实块
  *   node tools/gen-readme-facts.mjs --check   # 只校验，过期退出码 1
  */
-import { readFileSync, existsSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 

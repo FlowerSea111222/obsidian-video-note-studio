@@ -6,7 +6,6 @@ const norm = (s) => String(s).replace(/\r\n/g, "\n");
 const cl = norm(fs.readFileSync("CHANGELOG.md", "utf8"));
 const rd = norm(fs.readFileSync("README.md", "utf8"));
 
-const semver = (s) => /^\d+\.\d+\.\d+$/.test(s);
 const cmp = (a, b) => {
   const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
   for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pb[i] - pa[i];

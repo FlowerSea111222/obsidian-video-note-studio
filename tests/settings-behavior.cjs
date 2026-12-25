@@ -7,7 +7,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const { readLogicalSource } = require("./logical-src.cjs");
+const { readLogicalSource, sliceClass: sliceClassOf } = require("./logical-src.cjs");
 
 const src = readLogicalSource().src;
 // 快捷键设置代码用到的纯函数来自产物（behavior.cjs 已同源验证）；document 桩用来模拟「按下某个键」
@@ -20,18 +20,7 @@ const keyCaptureDoc = {
 };
 
 /* ---------------- 和 settings-render.cjs 同款的桩（这里多记几样：toggle 的 class、details 的 open） ---------------- */
-function sliceClass(name) {
-  const re = new RegExp(`^class ${name} extends [^{]+\\{`, "m");
-  const m = re.exec(src);
-  if (!m) return "";
-  const open = src.indexOf("{", m.index);
-  let d = 0;
-  for (let j = open; j < src.length; j += 1) {
-    if (src[j] === "{") d += 1;
-    else if (src[j] === "}") { d -= 1; if (!d) return src.slice(m.index, j + 1); }
-  }
-  return "";
-}
+function sliceClass(name) { return sliceClassOf(src, name); }
 const clsSrc = sliceClass("VnsSettingTab");
 if (!clsSrc) { console.error("VnsSettingTab 未找到"); process.exit(1); }
 
@@ -62,7 +51,6 @@ function makeEl(tag) {
     createSpan(o) { return el.createEl("span", o); },
     appendChild(c) { el.children.push(c); c.parentElement = el; return c; },
     insertAdjacentElement(pos, node) {
-      const i = el.children.indexOf(el._anchorForInsert || el.children.find((k) => k === node._afterEl));
       el.children.push(node); node.parentElement = el; return node;
     },
     // 源码里密钥行的「保存 / 清除」是原生 <button> 用 addEventListener 绑的；桩里把回调记下来供测试触发
@@ -209,7 +197,6 @@ function freshTab() {
   return tab;
 }
 const byName = (n) => settingsSeen.filter((s) => s.name === n)[0];
-const names = () => settingsSeen.map((s) => s.name);
 
 let pass = 0; const fails = [];
 function it(name, fn) {
@@ -359,7 +346,7 @@ function freshDirectTab() {
   return tab;
 }
 it("API Key 行是密码框 + 保存/清除两个按钮，不显示明文", () => {
-  const tab = freshDirectTab();
+  freshDirectTab();
   const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
   assert.ok(keyRow, "要有 API Key 行");
   assert.strictEqual(keyRow.texts.length, 0, "不能用普通文本框（会回显明文）");
@@ -402,7 +389,7 @@ itAsync("钥匙串不可用时：直接拒绝保存并说明原因，Key 不进 
   safeAvailable = false;
   try {
     settings.llmApiKey = "";
-    const tab = freshDirectTab();
+    freshDirectTab();
     const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
     const row = keyRow.controlEl.children.find((c) => c._cls.has("vns-secret-row"));
     const input = row.children.find((c) => c.tagName === "input");
@@ -419,7 +406,7 @@ itAsync("钥匙串不可用时：直接拒绝保存并说明原因，Key 不进 
 
 itAsync("点「清除」会删掉已存的 Key", async () => {
   settings.llmApiKey = "enc:something";
-  const tab = freshDirectTab();
+  freshDirectTab();
   const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
   const row = keyRow.controlEl.children.find((c) => c._cls.has("vns-secret-row"));
   const clearBtn = row.children.filter((c) => c.tagName === "button")[1];

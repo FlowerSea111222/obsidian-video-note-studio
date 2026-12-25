@@ -140,7 +140,7 @@ class DouyinFavGalleryModal extends Modal {
         this.plugin.settings.favFolder = this.folderSel.value || "";
         this.plugin.settings.favFolderChosen = true;
         this.plugin.saveSettings();
-      } catch (e) { /* ignore */ }
+      } catch (e) { swallow("保存设置", e); }
       this.switchSource(this.folderSel.value);
     };
     const helpBtn = tools.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "使用帮助" } });

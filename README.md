@@ -12,10 +12,10 @@
 
 ## 体积与安全说明
 
-- **分发包约 4.0 MB，按需取**：`main.js` 约 612 KB（含转录脚本与二维码库）、`styles.css` 约 79 KB（压缩后）、`manifest.json` 不到 1 KB、`pdfjs.pack` 约 3.3 MB（PDF 引擎，社区安装时一起放插件目录，只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`）。HLS 退路是可选文件 `hls.light.min.js`（约 290 KB，新版 Obsidian 内核自带 HLS，删掉它也能放网盘视频，老内核才需要）。不用 `npm install`。
+- **分发包约 4.0 MB，按需取**：`main.js` 约 612 KB（含转录脚本与二维码库）、`styles.css` 约 79 KB（压缩后）、`manifest.json` 不到 1 KB、`pdfjs.pack` 约 3.3 MB（PDF 引擎，社区安装时一起放插件目录，只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`）。HLS 退路是可选文件 `hls.light.min.js`（约 290 KB，新版 Obsidian 内核自带 HLS，删掉它也能放网盘视频，老内核才需要；插件目录缺这个文件时会自动从 Release 下载并做 SHA-256 校验）。不用 `npm install`。
 - **PDF 引擎按需落地并校验**：首次打开 PDF 时才把内嵌的 pdf.js 解到插件目录（`<插件目录>/pdfjs/`），解出后逐个做 **SHA-256 校验**，不匹配不加载；`pdfjs/` 随时可删，下次使用会重新解。
 - **本机媒体服务只监听 `127.0.0.1`**：B站 CDN 不给 `Referer` 就 403、而 `<video>` 带不了请求头，所以插件起一个仅绑定回环地址的媒体服务；**每次会话生成随机令牌**，播放地址必须带令牌才能取流，并**拒绝来自网页的跨域请求**；不对外网开放，卸载即关闭。
-- **浏览器扩展桥接只监听 `127.0.0.1`**：配套扩展用插件设置里的配对码换取 Bearer 令牌，只允许 `chrome-extension://` / `moz-extension://` 来源；Cookie 先由扩展展示清单、用户确认后才发送；令牌、配对码与扩展 Cookie 和 API Key 一样经 `safeStorage` 加密落盘，卸载即关闭。
+- **浏览器扩展桥接只监听 `127.0.0.1`，且默认关闭**：用到浏览器扩展时到 设置 → 平台登录情况 里开启，开启后配套扩展用插件设置里的配对码换取 Bearer 令牌，只允许 `chrome-extension://` / `moz-extension://` 来源；Cookie 先由扩展展示清单、用户确认后才发送；令牌、配对码与扩展 Cookie 和 API Key 一样经 `safeStorage` 加密落盘，卸载即关闭。
 
 ## 三类入口，一个播放器
 
@@ -55,7 +55,7 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 | magpie 本地网关 | 设置里开「使用 magpie 路由」，走本机网关，无需 API Key |
 | 简繁统一 | 转录/摘要/翻译/拆书统一输出简体（Whisper 经 OpenCC） |
 | Web Clipper 兼容 | 沿用 `source/created` 属性约定（不再自动写 `tags: clippings` 标签）；另有命令补全旧剪藏 |
-| 浏览器扩展（Chrome / Edge / Firefox） | 配套扩展在 `vns-browser-extension/`：抓取 YouTube / B站 / 抖音 / TikTok / 知乎 / 百度网盘 / 公众号 / 微博 / 小红书 / X 及任意网站的登录 Cookie（先展示清单再确认发送）；按 Obsidian Web Clipper 的模板 / 属性 / 正文变量方式剪藏网页；数据只经 `127.0.0.1` 本机桥接流转。安装：设置 → 平台登录情况 → 浏览器扩展，复制配对码 |
+| 浏览器扩展（Chrome / Edge / Firefox） | 配套扩展在 `vns-browser-extension/`：抓取 YouTube / B站 / 抖音 / TikTok / 知乎 / 百度网盘 / 公众号 / 微博 / 小红书 / X 及任意网站的登录 Cookie（先展示清单再确认发送）；按 Obsidian Web Clipper 的模板 / 属性 / 正文变量方式剪藏网页；数据只经 `127.0.0.1` 本机桥接流转。安装：设置 → 平台登录情况 → 浏览器扩展，先打开「浏览器扩展桥接」开关，再复制配对码 |
 | 使用习惯 | 自动统计命令频次，一条命令导出成笔记 |
 | 分享短链解析 | `v.douyin.com`、`b23.tv` 自动展开；整段分享文案也能抠出链接 |
 
@@ -202,14 +202,14 @@ yt-dlp 下音频 → ffmpeg 解成 16 kHz PCM → faster-whisper 逐段识别 �
 ```bash
 npm install          # 只需一次（devDependency: esbuild）
 npm run build        # src/main.js + src/styles.css → main.js + styles.css（压缩 + 产物自检）
-npm test             # 344 项契约 + 146 条行为 + 联网 / 冒烟 / 抽帧 / 代理 / 加载 / 渲染 / 设置页
+npm test             # 358 项契约 + 213 条行为 + 联网 / 冒烟 / 抽帧 / 代理 / 加载 / 渲染 / 设置页
 node deploy.mjs      # 同步到本机 Obsidian vault（用 OBSIDIAN_VAULT 覆盖路径）
 npm run release      # build → test → 版本清单 → 推 main → 等 CI 绿 → 打 tag 发 Release
 ```
 
 `npm run release` 是一条**带门禁**的链路：推完 main 会轮询这次提交的 GitHub Actions，只有全绿才创建 tag 与 Release（红灯时打印失败的 run 链接并退出，提交已经上去了但不会发版）。确实要绕过用 `node tools/release-github.mjs --skip-ci`，想给指定的历史提交补发版用 `--sha <提交>`。
 
-社区分发需要 `main.js` / `manifest.json` / `styles.css`，外加 PDF 引擎包 `pdfjs.pack`（可选 `hls.light.min.js`）：二维码库与转录脚本（`asr_bridge.py`）内嵌在 `main.js` 里，运行时不需要额外的包外文件（`tests/dist-load.cjs` 每次都会验一遍引擎包能解开且校验通过）。
+社区分发需要 `main.js` / `manifest.json` / `styles.css`，外加 PDF 引擎包 `pdfjs.pack`（可选 `hls.light.min.js`，缺少时按需从 Release 下载并校验）：二维码库与转录脚本（`asr_bridge.py`）内嵌在 `main.js` 里，运行时不需要额外的包外文件（`tests/dist-load.cjs` 每次都会验一遍引擎包能解开且校验通过）。
 
 ## UI 设计规范（改界面前必读）
 
@@ -248,22 +248,30 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.12.6` |
-| 必需分发文件 | 4243 KB（`main.js` 805 KB + `styles.css` 93 KB + `pdfjs.pack` 3.27 MB） |
+| 版本 | `1.12.7` |
+| 必需分发文件 | 4247 KB（`main.js` 809 KB + `styles.css` 93 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.43 MB（另含 `hls.light.min.js`） |
-| 设置项 | 106 个 |
+| 设置项 | 104 个 |
 | 命令面板条目 | 39 条 |
-| 测试套件 | 11 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
+| 测试套件 | 12 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
 <!-- vns:facts:end -->
 
 ## 更新日志
 
+### 1.12.7（2026-12-24）设置页瘦身：批量队列间隔 / 字幕生成 / 本地 OCR 不再提供开关
+
+- **批量队列间隔固定为默认值**：普通条目 2 秒、B站条目 3 秒（仍带 0.7–1.3 倍随机抖动），删掉设置页两条「批量队列：间隔」数值输入；旧配置里的 `queueDelaySec` / `queueBiliDelaySec` 在加载设置时清掉。
+- **字幕生成固定开启**：去掉设置页「字幕生成」开关，平台字幕缓存、笔记旁 .vtt 与转录始终生成；旧配置里的 `subtitleEnabled` 残留键会被清掉。
+- **知识库 / 目录监听组说明精简**：合并折叠组里各行啰嗦的长说明，把「只包含这些目录」「排除这些目录」等并入简短描述。
+- **折叠组箭头**：恢复为向下的 V 形折线箭头，展开时旋转 180°，颜色跟随文字（hover 变强调色），并去掉设置页里多余的 mask 相关告警。
+- 文档：README 功能表与事实块（设置项 106 个）同步更新，SETTINGS.md 重新生成。
+
 ### 1.12.6（2026-12-24）处理 Obsidian 社区审核警告
 
 - **Manifest**：description 改为英文句点结尾（审核要求描述以 . / , / ! / ? 结尾），README 事实块重新生成。
-- **CSS Lint**：移除全部 !important（改用加倍选择器特异性；减少动效块、阅读模式配色、进度条等）；mask / -webkit-mask（收藏卡对勾、折叠箭头）改为 ackground-image / 边框绘制；:has()（卡片 hover 播放提示、收藏弹窗焦点环、视图 header 行距、设置页行标记）改为 JS 标记类（has-img、ns-fav-hub-modal、ns-view-host、is-last-vis / is-textarea / is-prompt-row）；webview 类型选择器改为 .vns-webview 类（所有 webview 创建处都打上类）；去掉 	ext-indent、ll: unset。
+- **CSS Lint**：移除全部 !important（改用加倍选择器特异性；减少动效块、阅读模式配色、进度条等）；mask / -webkit-mask（收藏卡对勾、折叠箭头）改为 background-image / 边框绘制；:has()（卡片 hover 播放提示、收藏弹窗焦点环、视图 header 行距、设置页行标记）改为 JS 标记类（has-img、vns-fav-hub-modal、vns-view-host、is-last-vis / is-textarea / is-prompt-row）；webview 类型选择器改为 .vns-webview 类（所有 webview 创建处都打上类）；去掉 text-indent、all: unset。
 - **Behavior**：不再读取 process.env（HF 缓存目录、HOME、LOCALAPPDATA 改为 os.homedir() 推导；子进程环境改为继承 + 裸命令名解析已知绝对目录），消除「读取系统身份信息」警告。
-- 说明：s 直接读文件与 child_process 启动外部进程（yt-dlp / Whisper / ffmpeg）为本插件核心功能，属于审核的告知性警告，已按开发者政策在 README 披露。
+- 说明：fs 直接读文件与 child_process 启动外部进程（yt-dlp / Whisper / ffmpeg）为本插件核心功能，属于审核的告知性警告，已按开发者政策在 README 披露。
 - 扩展 CSS 中的 !important 也一并移除（插件仓库扫描覆盖整个仓库）。
 
 ### 1.12.5（2026-12-24）重新发版（社区插件目录恢复收录）

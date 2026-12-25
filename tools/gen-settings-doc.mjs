@@ -40,7 +40,6 @@ for (let i = classAt + 1; i < lines.length; i += 1) {
 }
 
 const items = [];
-let curSection = "";
 let curSub = "";
 let pending = null; // 正在解析的 new Setting(...) 块
 
@@ -54,14 +53,13 @@ for (let i = classAt; i < endAt; i += 1) {
 
   // 子标题：sub("id", "标题", "描述")
   const subM = line.match(/^sub\(\s*"([^"]+)",\s*"([^"]*)"/);
-  if (subM) { flush(); curSection = subM[1]; curSub = subM[2]; continue; }
+  if (subM) { flush(); curSub = subM[2]; continue; }
 
   // text / toggle / modelSetting / secretSetting / selectSetting
   const helper = line.match(/^(text|toggle|modelSetting|secretSetting|selectSetting)\(\s*"([^"]+)",\s*"([^"]*)",\s*"([^"]+)"(?:,\s*"([^"]*)")?/);
   if (helper) {
     flush();
     const [, fn, secId, name, key, desc] = helper;
-    curSection = secId;
     items.push({ sec: secId, sub: curSub, name, key, kind: fn, line: i + 1, desc: desc || "", options: [] });
     continue;
   }

@@ -5,10 +5,6 @@ const assert = require("assert");
 const { loadPlugin } = require("./harness.cjs");
 
 let pass = 0; const fails = [];
-function it(name, fn) {
-  try { fn(); pass += 1; console.log(`PASS ${name}`); }
-  catch (e) { fails.push(`${name} | ${e.message}`); console.log(`FAIL ${name} | ${e.message}`); }
-}
 const asyncJobs = [];
 function itAsync(name, fn) { asyncJobs.push({ name, fn }); }
 

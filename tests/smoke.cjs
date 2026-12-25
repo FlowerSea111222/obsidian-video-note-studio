@@ -15,7 +15,7 @@ const ok = (name, cond, extra) => {
   else { fails.push(name + (extra ? " | " + extra : "")); console.log("FAIL " + name + (extra ? " | " + extra : "")); }
 };
 
-const { Plugin, internals, makeInstance } = loadPlugin();
+const { Plugin, internals } = loadPlugin();
 
 /* ---------- 1. 产物能加载，关键 API 在原型上 ---------- */
 ok("插件类可加载（module.exports 是构造函数）", typeof Plugin === "function");

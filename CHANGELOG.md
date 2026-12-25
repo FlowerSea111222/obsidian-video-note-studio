@@ -14,9 +14,9 @@
 ### 1.12.6（2026-12-24）处理 Obsidian 社区审核警告
 
 - **Manifest**：description 改为英文句点结尾（审核要求描述以 . / , / ! / ? 结尾），README 事实块重新生成。
-- **CSS Lint**：移除全部 !important（改用加倍选择器特异性；减少动效块、阅读模式配色、进度条等）；mask / -webkit-mask（收藏卡对勾、折叠箭头）改为 ackground-image / 边框绘制；:has()（卡片 hover 播放提示、收藏弹窗焦点环、视图 header 行距、设置页行标记）改为 JS 标记类（has-img、ns-fav-hub-modal、ns-view-host、is-last-vis / is-textarea / is-prompt-row）；webview 类型选择器改为 .vns-webview 类（所有 webview 创建处都打上类）；去掉 	ext-indent、ll: unset。
+- **CSS Lint**：移除全部 !important（改用加倍选择器特异性；减少动效块、阅读模式配色、进度条等）；mask / -webkit-mask（收藏卡对勾、折叠箭头）改为 background-image / 边框绘制；:has()（卡片 hover 播放提示、收藏弹窗焦点环、视图 header 行距、设置页行标记）改为 JS 标记类（has-img、vns-fav-hub-modal、vns-view-host、is-last-vis / is-textarea / is-prompt-row）；webview 类型选择器改为 .vns-webview 类（所有 webview 创建处都打上类）；去掉 text-indent、all: unset。
 - **Behavior**：不再读取 process.env（HF 缓存目录、HOME、LOCALAPPDATA 改为 os.homedir() 推导；子进程环境改为继承 + 裸命令名解析已知绝对目录），消除「读取系统身份信息」警告。
-- 说明：s 直接读文件与 child_process 启动外部进程（yt-dlp / Whisper / ffmpeg）为本插件核心功能，属于审核的告知性警告，已按开发者政策在 README 披露。
+- 说明：fs 直接读文件与 child_process 启动外部进程（yt-dlp / Whisper / ffmpeg）为本插件核心功能，属于审核的告知性警告，已按开发者政策在 README 披露。
 - 扩展 CSS 中的 !important 也一并移除（插件仓库扫描覆盖整个仓库）。
 
 ### 1.12.5（2026-12-24）重新发版（社区插件目录恢复收录）
@@ -49,6 +49,7 @@
 - YouTube / TikTok 登录窗口新增「浏览器扩展安装」按钮，直接打开 Edge 商店详情页。
 - 配套扩展 1.0.1：抓取 Cookie 后默认只显示并勾选每个平台的核心登录 Cookie（YouTube 12 个），不再把分析 / 实验 / 广告等非必要 Cookie 混入默认清单；取消勾选「只选登录相关」仍可查看全部并手动勾选。
 - 修复扩展配对时可能命中本机旧桥接端口的问题；笔记本 / 多实例运行时优先使用已发现的端口。
+
 ### 1.12.0（2026-12-22）浏览器扩展：抓登录 Cookie + 网页剪藏
 
 - **新增配套浏览器扩展**（Chrome / Edge / Firefox 内核，位于 `vns-browser-extension/`）：
@@ -293,7 +294,6 @@
 - **功能行为与入口不变**：贴链接后 Enter 播放、Shift+Enter 生成笔记（支持本地路径与分享文案里抠链接，中文输入法组字中的 Enter 不触发）；四行入口对应 我的收藏 / 知识库 / 批量队列 / 概念词条；底部四个次要入口 播放器 / 任务控制台 / 失败清单 / 全部功能；打开即聚焦输入框
 - **面板加入按钮统一与减少动效两处白名单**（`.vns-wb button.vns-btn`、`.vns-wb button.is-accent`、`.vns-wb *`），暗/亮两套主题实测无溢出，窄到 400px 仍可操作
 - 测试：契约 **350**，行为 **167**（新增工作台面板行为测试：入口点击路由 / Enter 与 Shift+Enter / 空输入与组字态），`lint:ui` 0 违规
-
 
 ### 1.9.22（2026-12-17）工作台统一入口 + 知识库二期 / 批量队列 / 目录监听 / 概念词条
 
@@ -888,7 +888,7 @@
 
 > 设置页文案精简。
 
-- **删掉说明文案**：1.1.19 只是运行时隐藏，这次用 	ools/strip-setting-descs.cjs 把 82 条不再显示的说明从源码里清空，只留「需要下载 / 安装资源」的 9 条（PDF 引擎包、Python / faster-whisper、语音模型文件、模型目录、附件目录、同步模式、测试转录）。
+- **删掉说明文案**：1.1.19 只是运行时隐藏，这次用 tools/strip-setting-descs.cjs 把 82 条不再显示的说明从源码里清空，只留「需要下载 / 安装资源」的 9 条（PDF 引擎包、Python / faster-whisper、语音模型文件、模型目录、附件目录、同步模式、测试转录）。
 - **SETTINGS.md 去掉「说明」列**：设置清单现在只有 名称 / 类型 / 设置键 / 默认值 / 代码 五列。
 
 ### 1.1.19
@@ -964,7 +964,7 @@
 
 > 收藏界面排布修复与两平台按键彻底统一。
 
-- **修复：收藏夹下拉顶部被裁切的真正根源**——弹窗 contentEl 同时带 ns-fav-view 类，同优先级下简写 padding: 0 把 padding-top 覆盖成 0，第一行贴住弹窗圆角被裁掉上半；改为在 ns-fav-view 规则内直接写上下留白（10/12px），抖音 / B站 两处同步，不再被简写覆盖。
+- **修复：收藏夹下拉顶部被裁切的真正根源**——弹窗 contentEl 同时带 vns-fav-view 类，同优先级下简写 padding: 0 把 padding-top 覆盖成 0，第一行贴住弹窗圆角被裁掉上半；改为在 vns-fav-view 规则内直接写上下留白（10/12px），抖音 / B站 两处同步，不再被简写覆盖。
 - **头部排布**：改垂直居中对齐；收藏夹下拉强制与按钮同规格（26px / 12px 字）并限宽 240px；「生成所选笔记」文案统一为「生成笔记（N）」。
 - **两平台按键统一**：收藏界面全部下拉（筛选 / 排序）强制同规格 + 自绘箭头；抖音登录按钮图标从齿轮改为 log-in，与 B站 一致。
 
@@ -974,7 +974,7 @@
 
 - **全部按钮统一描边风格**：主按钮（打时间戳 / 生成笔记等 accent/mod-cta）此前是 accent 填充 + 透明边框，与普通按钮不一致——现在背景、边框、字色、字重与普通按钮完全一致（约 14 处规则归一）。
 - **按钮规格统一 26px**：收藏界面 tools/foot 按钮 30px、播放器操作条按钮 24px → 统一 26px（--vns-control-h-s），图标按钮同步。
-- **收藏夹下拉遮挡修复**：下拉只设了固定高度，主题给 select 的上下 padding 使文字在框内溢出、上半被裁——改 ppearance:none + 自绘箭头 + 完整盒模型，与设置页模型下拉同款。
+- **收藏夹下拉遮挡修复**：下拉只设了固定高度，主题给 select 的上下 padding 使文字在框内溢出、上半被裁——改 appearance:none + 自绘箭头 + 完整盒模型，与设置页模型下拉同款。
 - **图标 lucide 化收尾**：⇄ 平台（×2）、平台选择 tab 的 🎵📺、卡片 👍💬 全部改为 setIcon 原生 SVG（arrow-right-left / music / tv / thumbs-up / message-circle），图标+文字间距统一；「打时间戳」删除 ⏱ emoji 前缀。
 - **过渡动效 / 圆角 / 主题色收敛**：散落的 120ms/180ms/裸 ease 统一到 --vns-speed var(--vns-ease)，游离 6/7px 圆角归入 --vns-radius-s，硬编码蓝改跟随主题 accent 的 color-mix。
 
@@ -1283,5 +1283,3 @@
 - **播放器控制条增强**：暂停/播放、进度拖拽、音量滑块（记忆并双向同步）、倍速、全屏，以及 空格/K、←/→、↑/↓、M 键位。
 - **抖音收藏笔记格式重做**：正文不再保存原视频截图、不再内嵌播放器，只留「在抖音观看」链接；链接下方按 B 站笔记的样子给出 `## 概要` + 带可点时间戳的 `## 要点`（时间取自真实转录），正文比原来充实，不看视频也能读懂讲了什么。
 - 修复换直链/换画质时上一个播放器 DOM 叠层、音量滑块与音量不同步的问题。
-
-

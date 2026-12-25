@@ -5,6 +5,8 @@ const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
 const MOD_DIR = path.join(ROOT, "src", "modules");
+// 抽到 src/*.js 的 mixin / 库在构建时会被打包进产物，做内容断言的测试也要读到
+const EXTRA_FILES = ["src/douyin-page.js", "src/asr.js", "src/visual.js", "src/log.js", "src/lib/text.js"];
 
 function moduleFiles() {
   if (!fs.existsSync(MOD_DIR)) return [];
@@ -13,11 +15,43 @@ function moduleFiles() {
   return all.filter((f) => f === FIRST).concat(all.filter((f) => f !== FIRST));
 }
 
-/** 返回 { src, srcPath }：src 为按构建顺序拼接的逻辑源码 */
+/** 返回 { src, srcPath }：src 为按构建顺序拼接的逻辑源码（modules → main） */
 function readLogicalSource() {
   const parts = moduleFiles().map((f) => fs.readFileSync(path.join(MOD_DIR, f), "utf8"));
   parts.push(fs.readFileSync(path.join(ROOT, "src", "main.js"), "utf8"));
   return { src: parts.join("\n").replace(/\r\n/g, "\n"), srcPath: path.join(ROOT, "src", "main.js") };
 }
 
-module.exports = { readLogicalSource, moduleFiles, ROOT };
+/** 全部源码（modules → main → mixin / lib），内容断言用一种口径，避免搬家误报 */
+function readAllSource() {
+  const { src } = readLogicalSource();
+  const extras = EXTRA_FILES
+    .filter((f) => fs.existsSync(path.join(ROOT, f)))
+    .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"));
+  return [src].concat(extras).join("\n");
+}
+
+/** 契约测试用：modules + main + douyin-page（抖音页面方法搬走后内容断言仍要能命中） */
+function readContractSource() {
+  const { src } = readLogicalSource();
+  const extra = ["src/douyin-page.js"]
+    .filter((f) => fs.existsSync(path.join(ROOT, f)))
+    .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"));
+  return [src].concat(extra).join("\n");
+}
+
+/** 按类名切出一段 class 源码（测试共用：settings-render / settings-behavior） */
+function sliceClass(src, name) {
+  const re = new RegExp(`^class ${name} extends [^{]+\\{`, "m");
+  const m = re.exec(src);
+  if (!m) return "";
+  const open = src.indexOf("{", m.index);
+  let d = 0;
+  for (let j = open; j < src.length; j += 1) {
+    if (src[j] === "{") d += 1;
+    else if (src[j] === "}") { d -= 1; if (!d) return src.slice(m.index, j + 1); }
+  }
+  return "";
+}
+
+module.exports = { readLogicalSource, readAllSource, readContractSource, sliceClass, moduleFiles, ROOT };

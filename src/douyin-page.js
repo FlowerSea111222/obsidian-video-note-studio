@@ -9,7 +9,8 @@ module.exports = function build(h) {
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
     ensureFolder, uniquePath, normalizePath, Notice, mimeForPath, PLAY_CACHE_SOFT, setCtlIcon, PICK_PLAY_SRC,
     playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
-    playerMouseAction, createMouseClickRecognizer
+    playerMouseAction, createMouseClickRecognizer,
+    writeTmpJson, rewriteHlsPlaylist
   } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
@@ -377,12 +378,7 @@ module.exports = function build(h) {
     } catch (e) {
       out.error = String((e && e.message) || e);
     }
-    try {
-      const fs = require("fs");
-      const os = require("os");
-      const path = require("path");
-      fs.writeFileSync(path.join(os.tmpdir(), "vns-ctlwatch.json"), JSON.stringify(out, null, 2));
-    } catch (e) {}
+    if (typeof writeTmpJson === "function") writeTmpJson("vns-ctlwatch.json", out);
     return out;
   },
 
@@ -787,7 +783,7 @@ module.exports = function build(h) {
           if (!payload || typeof payload.text !== "string" || payload.text.indexOf("#EXTM3U") !== 0) { deny(res, 400, "bad playlist"); return; }
           const key = require("crypto").randomBytes(9).toString("hex");
           this._hlsStore = this._hlsStore || new Map();
-          while (this._hlsStore.size > 24) { this._hlsStore.delete(this._hlsStore.keys().next().value); }
+          while (this._hlsStore.size >= 24) { this._hlsStore.delete(this._hlsStore.keys().next().value); }
           this._hlsStore.set(key, { base: String(payload.base || ""), text: payload.text });
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors });
           res.end(JSON.stringify({ key }));
@@ -815,31 +811,68 @@ module.exports = function build(h) {
           if (!allowed.test(th.hostname)) { deny(res, 403, "host not allowed"); return; }
           const cookie = /baidu/i.test(th.hostname) ? await this.baiduCookieHeader() : "";
           const upRes = await upstream(hlsTarget, req.headers.range, cookie);
-          const chunks = [];
-          let got = 0;
-          for await (const c of upRes) {
-            got += c.length;
-            if (got > 64 * 1024 * 1024) { upRes.destroy(); deny(res, 502, "upstream too large"); return; }
-            chunks.push(c);
-          }
-          const body = Buffer.concat(chunks);
           const out = { "Cache-Control": "no-store", ...cors };
-          if (body.slice(0, 7).toString("utf8") === "#EXTM3U") {
-            const owner = `/hls?t=${TOKEN}&u=`;
-            const text = rewriteHlsPlaylist(body.toString("utf8"), hlsTarget, (u) => owner + encodeURIComponent(u));
+          // 只读第一块判断是不是播放列表，剩下的直接流式转发：分片可能有几十 MB，整段缓冲太吃内存
+          const it = upRes[Symbol.asyncIterator]();
+          const first = await it.next();
+          const head = first.done ? Buffer.alloc(0) : Buffer.from(first.value);
+          if (head.slice(0, 7).toString("utf8") === "#EXTM3U") {
+            const parts = [head];
+            let got = head.length;
+            while (true) {
+              const n = await it.next();
+              if (n.done) break;
+              const c = Buffer.from(n.value);
+              got += c.length;
+              if (got > 1024 * 1024) {
+                try { await it.return(); } catch (e) { /* ignore */ }
+                try { upRes.destroy(); } catch (e) { /* ignore */ }
+                deny(res, 502, "playlist too large");
+                return;
+              }
+              parts.push(c);
+            }
+            const text = rewriteHlsPlaylist(Buffer.concat(parts).toString("utf8"), hlsTarget, (u) => `/hls?t=${TOKEN}&u=${encodeURIComponent(u)}`);
             res.writeHead(200, { ...out, "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8" });
             res.end(req.method === "HEAD" ? undefined : text);
             return;
           }
-          if (upRes.statusCode >= 400) { deny(res, upRes.statusCode, body.toString("utf8").slice(0, 200) || "upstream error"); return; }
+          if (upRes.statusCode >= 400) {
+            try { await it.return(); } catch (e) { /* ignore */ }
+            deny(res, upRes.statusCode, head.toString("utf8").slice(0, 200) || "upstream error");
+            return;
+          }
           if (upRes.headers["content-range"]) out["Content-Range"] = upRes.headers["content-range"];
-          res.writeHead(upRes.statusCode || 200, {
+          const hdr = {
             ...out,
             "Content-Type": upRes.headers["content-type"] || "application/octet-stream",
-            "Content-Length": String(body.length),
             "Accept-Ranges": "bytes",
+          };
+          if (upRes.headers["content-length"]) hdr["Content-Length"] = upRes.headers["content-length"];
+          res.writeHead(upRes.statusCode || 200, hdr);
+          if (req.method === "HEAD") {
+            try { await it.return(); } catch (e) { /* ignore */ }
+            res.end();
+            return;
+          }
+          res.on("close", () => { try { upRes.destroy(); } catch (e) { /* ignore */ } });
+          const waitDrain = () => new Promise((r) => {
+            const done = () => { res.removeListener("drain", done); res.removeListener("close", done); res.removeListener("error", done); r(); };
+            res.once("drain", done); res.once("close", done); res.once("error", done);
           });
-          res.end(req.method === "HEAD" ? undefined : body);
+          try {
+            if (head.length && !res.write(head)) await waitDrain();
+            while (!res.destroyed && !res.writableEnded) {
+              const n = await it.next();
+              if (n.done) break;
+              if (!res.write(Buffer.from(n.value))) await waitDrain();
+            }
+            if (!res.writableEnded) res.end();
+          } catch (e) {
+            try { res.destroy(); } catch (e2) { /* ignore */ }
+            try { await it.return(); } catch (e3) { /* ignore */ }
+            try { upRes.destroy(); } catch (e4) { /* ignore */ }
+          }
           return;
         }
 

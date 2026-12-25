@@ -9,7 +9,7 @@ module.exports = function build(h) {
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
     ensureFolder, uniquePath, normalizePath, Notice, vnsNotice, splitSummary, douyinTitleFromDesc, VideoPlayerView,
-    Modal
+    isRealPlayUrl
   } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;

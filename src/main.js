@@ -1,2312 +1,3 @@
-const qrGenerator = (() => {
-  const module = { exports: {} };
-  const exports = module.exports;
-
-//---------------------------------------------------------------------
-//
-// QR Code Generator for JavaScript
-//
-// Copyright (c) 2009 Kazuhiko Arase
-//
-// URL: http://www.d-project.com/
-//
-// Licensed under the MIT license:
-//  http://www.opensource.org/licenses/mit-license.php
-//
-// The word 'QR Code' is registered trademark of
-// DENSO WAVE INCORPORATED
-//  http://www.denso-wave.com/qrcode/faqpatent-e.html
-//
-//---------------------------------------------------------------------
-
-var qrcode = function() {
-
-  //---------------------------------------------------------------------
-  // qrcode
-  //---------------------------------------------------------------------
-
-  /**
-   * qrcode
-   * @param typeNumber 1 to 40
-   * @param errorCorrectionLevel 'L','M','Q','H'
-   */
-  var qrcode = function(typeNumber, errorCorrectionLevel) {
-
-    var PAD0 = 0xEC;
-    var PAD1 = 0x11;
-
-    var _typeNumber = typeNumber;
-    var _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
-    var _modules = null;
-    var _moduleCount = 0;
-    var _dataCache = null;
-    var _dataList = [];
-
-    var _this = {};
-
-    var makeImpl = function(test, maskPattern) {
-
-      _moduleCount = _typeNumber * 4 + 17;
-      _modules = function(moduleCount) {
-        var modules = new Array(moduleCount);
-        for (var row = 0; row < moduleCount; row += 1) {
-          modules[row] = new Array(moduleCount);
-          for (var col = 0; col < moduleCount; col += 1) {
-            modules[row][col] = null;
-          }
-        }
-        return modules;
-      }(_moduleCount);
-
-      setupPositionProbePattern(0, 0);
-      setupPositionProbePattern(_moduleCount - 7, 0);
-      setupPositionProbePattern(0, _moduleCount - 7);
-      setupPositionAdjustPattern();
-      setupTimingPattern();
-      setupTypeInfo(test, maskPattern);
-
-      if (_typeNumber >= 7) {
-        setupTypeNumber(test);
-      }
-
-      if (_dataCache == null) {
-        _dataCache = createData(_typeNumber, _errorCorrectionLevel, _dataList);
-      }
-
-      mapData(_dataCache, maskPattern);
-    };
-
-    var setupPositionProbePattern = function(row, col) {
-
-      for (var r = -1; r <= 7; r += 1) {
-
-        if (row + r <= -1 || _moduleCount <= row + r) continue;
-
-        for (var c = -1; c <= 7; c += 1) {
-
-          if (col + c <= -1 || _moduleCount <= col + c) continue;
-
-          if ( (0 <= r && r <= 6 && (c == 0 || c == 6) )
-              || (0 <= c && c <= 6 && (r == 0 || r == 6) )
-              || (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
-            _modules[row + r][col + c] = true;
-          } else {
-            _modules[row + r][col + c] = false;
-          }
-        }
-      }
-    };
-
-    var getBestMaskPattern = function() {
-
-      var minLostPoint = 0;
-      var pattern = 0;
-
-      for (var i = 0; i < 8; i += 1) {
-
-        makeImpl(true, i);
-
-        var lostPoint = QRUtil.getLostPoint(_this);
-
-        if (i == 0 || minLostPoint > lostPoint) {
-          minLostPoint = lostPoint;
-          pattern = i;
-        }
-      }
-
-      return pattern;
-    };
-
-    var setupTimingPattern = function() {
-
-      for (var r = 8; r < _moduleCount - 8; r += 1) {
-        if (_modules[r][6] != null) {
-          continue;
-        }
-        _modules[r][6] = (r % 2 == 0);
-      }
-
-      for (var c = 8; c < _moduleCount - 8; c += 1) {
-        if (_modules[6][c] != null) {
-          continue;
-        }
-        _modules[6][c] = (c % 2 == 0);
-      }
-    };
-
-    var setupPositionAdjustPattern = function() {
-
-      var pos = QRUtil.getPatternPosition(_typeNumber);
-
-      for (var i = 0; i < pos.length; i += 1) {
-
-        for (var j = 0; j < pos.length; j += 1) {
-
-          var row = pos[i];
-          var col = pos[j];
-
-          if (_modules[row][col] != null) {
-            continue;
-          }
-
-          for (var r = -2; r <= 2; r += 1) {
-
-            for (var c = -2; c <= 2; c += 1) {
-
-              if (r == -2 || r == 2 || c == -2 || c == 2
-                  || (r == 0 && c == 0) ) {
-                _modules[row + r][col + c] = true;
-              } else {
-                _modules[row + r][col + c] = false;
-              }
-            }
-          }
-        }
-      }
-    };
-
-    var setupTypeNumber = function(test) {
-
-      var bits = QRUtil.getBCHTypeNumber(_typeNumber);
-
-      for (var i = 0; i < 18; i += 1) {
-        var mod = (!test && ( (bits >> i) & 1) == 1);
-        _modules[Math.floor(i / 3)][i % 3 + _moduleCount - 8 - 3] = mod;
-      }
-
-      for (var i = 0; i < 18; i += 1) {
-        var mod = (!test && ( (bits >> i) & 1) == 1);
-        _modules[i % 3 + _moduleCount - 8 - 3][Math.floor(i / 3)] = mod;
-      }
-    };
-
-    var setupTypeInfo = function(test, maskPattern) {
-
-      var data = (_errorCorrectionLevel << 3) | maskPattern;
-      var bits = QRUtil.getBCHTypeInfo(data);
-
-      // vertical
-      for (var i = 0; i < 15; i += 1) {
-
-        var mod = (!test && ( (bits >> i) & 1) == 1);
-
-        if (i < 6) {
-          _modules[i][8] = mod;
-        } else if (i < 8) {
-          _modules[i + 1][8] = mod;
-        } else {
-          _modules[_moduleCount - 15 + i][8] = mod;
-        }
-      }
-
-      // horizontal
-      for (var i = 0; i < 15; i += 1) {
-
-        var mod = (!test && ( (bits >> i) & 1) == 1);
-
-        if (i < 8) {
-          _modules[8][_moduleCount - i - 1] = mod;
-        } else if (i < 9) {
-          _modules[8][15 - i - 1 + 1] = mod;
-        } else {
-          _modules[8][15 - i - 1] = mod;
-        }
-      }
-
-      // fixed module
-      _modules[_moduleCount - 8][8] = (!test);
-    };
-
-    var mapData = function(data, maskPattern) {
-
-      var inc = -1;
-      var row = _moduleCount - 1;
-      var bitIndex = 7;
-      var byteIndex = 0;
-      var maskFunc = QRUtil.getMaskFunction(maskPattern);
-
-      for (var col = _moduleCount - 1; col > 0; col -= 2) {
-
-        if (col == 6) col -= 1;
-
-        while (true) {
-
-          for (var c = 0; c < 2; c += 1) {
-
-            if (_modules[row][col - c] == null) {
-
-              var dark = false;
-
-              if (byteIndex < data.length) {
-                dark = ( ( (data[byteIndex] >>> bitIndex) & 1) == 1);
-              }
-
-              var mask = maskFunc(row, col - c);
-
-              if (mask) {
-                dark = !dark;
-              }
-
-              _modules[row][col - c] = dark;
-              bitIndex -= 1;
-
-              if (bitIndex == -1) {
-                byteIndex += 1;
-                bitIndex = 7;
-              }
-            }
-          }
-
-          row += inc;
-
-          if (row < 0 || _moduleCount <= row) {
-            row -= inc;
-            inc = -inc;
-            break;
-          }
-        }
-      }
-    };
-
-    var createBytes = function(buffer, rsBlocks) {
-
-      var offset = 0;
-
-      var maxDcCount = 0;
-      var maxEcCount = 0;
-
-      var dcdata = new Array(rsBlocks.length);
-      var ecdata = new Array(rsBlocks.length);
-
-      for (var r = 0; r < rsBlocks.length; r += 1) {
-
-        var dcCount = rsBlocks[r].dataCount;
-        var ecCount = rsBlocks[r].totalCount - dcCount;
-
-        maxDcCount = Math.max(maxDcCount, dcCount);
-        maxEcCount = Math.max(maxEcCount, ecCount);
-
-        dcdata[r] = new Array(dcCount);
-
-        for (var i = 0; i < dcdata[r].length; i += 1) {
-          dcdata[r][i] = 0xff & buffer.getBuffer()[i + offset];
-        }
-        offset += dcCount;
-
-        var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
-        var rawPoly = qrPolynomial(dcdata[r], rsPoly.getLength() - 1);
-
-        var modPoly = rawPoly.mod(rsPoly);
-        ecdata[r] = new Array(rsPoly.getLength() - 1);
-        for (var i = 0; i < ecdata[r].length; i += 1) {
-          var modIndex = i + modPoly.getLength() - ecdata[r].length;
-          ecdata[r][i] = (modIndex >= 0)? modPoly.getAt(modIndex) : 0;
-        }
-      }
-
-      var totalCodeCount = 0;
-      for (var i = 0; i < rsBlocks.length; i += 1) {
-        totalCodeCount += rsBlocks[i].totalCount;
-      }
-
-      var data = new Array(totalCodeCount);
-      var index = 0;
-
-      for (var i = 0; i < maxDcCount; i += 1) {
-        for (var r = 0; r < rsBlocks.length; r += 1) {
-          if (i < dcdata[r].length) {
-            data[index] = dcdata[r][i];
-            index += 1;
-          }
-        }
-      }
-
-      for (var i = 0; i < maxEcCount; i += 1) {
-        for (var r = 0; r < rsBlocks.length; r += 1) {
-          if (i < ecdata[r].length) {
-            data[index] = ecdata[r][i];
-            index += 1;
-          }
-        }
-      }
-
-      return data;
-    };
-
-    var createData = function(typeNumber, errorCorrectionLevel, dataList) {
-
-      var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectionLevel);
-
-      var buffer = qrBitBuffer();
-
-      for (var i = 0; i < dataList.length; i += 1) {
-        var data = dataList[i];
-        buffer.put(data.getMode(), 4);
-        buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
-        data.write(buffer);
-      }
-
-      // calc num max data.
-      var totalDataCount = 0;
-      for (var i = 0; i < rsBlocks.length; i += 1) {
-        totalDataCount += rsBlocks[i].dataCount;
-      }
-
-      if (buffer.getLengthInBits() > totalDataCount * 8) {
-        throw 'code length overflow. ('
-          + buffer.getLengthInBits()
-          + '>'
-          + totalDataCount * 8
-          + ')';
-      }
-
-      // end code
-      if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
-        buffer.put(0, 4);
-      }
-
-      // padding
-      while (buffer.getLengthInBits() % 8 != 0) {
-        buffer.putBit(false);
-      }
-
-      // padding
-      while (true) {
-
-        if (buffer.getLengthInBits() >= totalDataCount * 8) {
-          break;
-        }
-        buffer.put(PAD0, 8);
-
-        if (buffer.getLengthInBits() >= totalDataCount * 8) {
-          break;
-        }
-        buffer.put(PAD1, 8);
-      }
-
-      return createBytes(buffer, rsBlocks);
-    };
-
-    _this.addData = function(data, mode) {
-
-      mode = mode || 'Byte';
-
-      var newData = null;
-
-      switch(mode) {
-      case 'Numeric' :
-        newData = qrNumber(data);
-        break;
-      case 'Alphanumeric' :
-        newData = qrAlphaNum(data);
-        break;
-      case 'Byte' :
-        newData = qr8BitByte(data);
-        break;
-      case 'Kanji' :
-        newData = qrKanji(data);
-        break;
-      default :
-        throw 'mode:' + mode;
-      }
-
-      _dataList.push(newData);
-      _dataCache = null;
-    };
-
-    _this.isDark = function(row, col) {
-      if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
-        throw row + ',' + col;
-      }
-      return _modules[row][col];
-    };
-
-    _this.getModuleCount = function() {
-      return _moduleCount;
-    };
-
-    _this.make = function() {
-      if (_typeNumber < 1) {
-        var typeNumber = 1;
-
-        for (; typeNumber < 40; typeNumber++) {
-          var rsBlocks = QRRSBlock.getRSBlocks(typeNumber, _errorCorrectionLevel);
-          var buffer = qrBitBuffer();
-
-          for (var i = 0; i < _dataList.length; i++) {
-            var data = _dataList[i];
-            buffer.put(data.getMode(), 4);
-            buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
-            data.write(buffer);
-          }
-
-          var totalDataCount = 0;
-          for (var i = 0; i < rsBlocks.length; i++) {
-            totalDataCount += rsBlocks[i].dataCount;
-          }
-
-          if (buffer.getLengthInBits() <= totalDataCount * 8) {
-            break;
-          }
-        }
-
-        _typeNumber = typeNumber;
-      }
-
-      makeImpl(false, getBestMaskPattern() );
-    };
-
-    _this.createTableTag = function(cellSize, margin) {
-
-      cellSize = cellSize || 2;
-      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
-
-      var qrHtml = '';
-
-      qrHtml += '<table style="';
-      qrHtml += ' border-width: 0px; border-style: none;';
-      qrHtml += ' border-collapse: collapse;';
-      qrHtml += ' padding: 0px; margin: ' + margin + 'px;';
-      qrHtml += '">';
-      qrHtml += '<tbody>';
-
-      for (var r = 0; r < _this.getModuleCount(); r += 1) {
-
-        qrHtml += '<tr>';
-
-        for (var c = 0; c < _this.getModuleCount(); c += 1) {
-          qrHtml += '<td style="';
-          qrHtml += ' border-width: 0px; border-style: none;';
-          qrHtml += ' border-collapse: collapse;';
-          qrHtml += ' padding: 0px; margin: 0px;';
-          qrHtml += ' width: ' + cellSize + 'px;';
-          qrHtml += ' height: ' + cellSize + 'px;';
-          qrHtml += ' background-color: ';
-          qrHtml += _this.isDark(r, c)? '#000000' : '#ffffff';
-          qrHtml += ';';
-          qrHtml += '"/>';
-        }
-
-        qrHtml += '</tr>';
-      }
-
-      qrHtml += '</tbody>';
-      qrHtml += '</table>';
-
-      return qrHtml;
-    };
-
-    _this.createSvgTag = function(cellSize, margin, alt, title) {
-
-      var opts = {};
-      if (typeof arguments[0] == 'object') {
-        // Called by options.
-        opts = arguments[0];
-        // overwrite cellSize and margin.
-        cellSize = opts.cellSize;
-        margin = opts.margin;
-        alt = opts.alt;
-        title = opts.title;
-      }
-
-      cellSize = cellSize || 2;
-      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
-
-      // Compose alt property surrogate
-      alt = (typeof alt === 'string') ? {text: alt} : alt || {};
-      alt.text = alt.text || null;
-      alt.id = (alt.text) ? alt.id || 'qrcode-description' : null;
-
-      // Compose title property surrogate
-      title = (typeof title === 'string') ? {text: title} : title || {};
-      title.text = title.text || null;
-      title.id = (title.text) ? title.id || 'qrcode-title' : null;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-      var c, mc, r, mr, qrSvg='', rect;
-
-      rect = 'l' + cellSize + ',0 0,' + cellSize +
-        ' -' + cellSize + ',0 0,-' + cellSize + 'z ';
-
-      qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
-      qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : '';
-      qrSvg += ' viewBox="0 0 ' + size + ' ' + size + '" ';
-      qrSvg += ' preserveAspectRatio="xMinYMin meet"';
-      qrSvg += (title.text || alt.text) ? ' role="img" aria-labelledby="' +
-          escapeXml([title.id, alt.id].join(' ').trim() ) + '"' : '';
-      qrSvg += '>';
-      qrSvg += (title.text) ? '<title id="' + escapeXml(title.id) + '">' +
-          escapeXml(title.text) + '</title>' : '';
-      qrSvg += (alt.text) ? '<description id="' + escapeXml(alt.id) + '">' +
-          escapeXml(alt.text) + '</description>' : '';
-      qrSvg += '<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>';
-      qrSvg += '<path d="';
-
-      for (r = 0; r < _this.getModuleCount(); r += 1) {
-        mr = r * cellSize + margin;
-        for (c = 0; c < _this.getModuleCount(); c += 1) {
-          if (_this.isDark(r, c) ) {
-            mc = c*cellSize+margin;
-            qrSvg += 'M' + mc + ',' + mr + rect;
-          }
-        }
-      }
-
-      qrSvg += '" stroke="transparent" fill="black"/>';
-      qrSvg += '</svg>';
-
-      return qrSvg;
-    };
-
-    _this.createDataURL = function(cellSize, margin) {
-
-      cellSize = cellSize || 2;
-      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-      var min = margin;
-      var max = size - margin;
-
-      return createDataURL(size, size, function(x, y) {
-        if (min <= x && x < max && min <= y && y < max) {
-          var c = Math.floor( (x - min) / cellSize);
-          var r = Math.floor( (y - min) / cellSize);
-          return _this.isDark(r, c)? 0 : 1;
-        } else {
-          return 1;
-        }
-      } );
-    };
-
-    _this.createImgTag = function(cellSize, margin, alt) {
-
-      cellSize = cellSize || 2;
-      margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-
-      var img = '';
-      img += '<img';
-      img += '\u0020src="';
-      img += _this.createDataURL(cellSize, margin);
-      img += '"';
-      img += '\u0020width="';
-      img += size;
-      img += '"';
-      img += '\u0020height="';
-      img += size;
-      img += '"';
-      if (alt) {
-        img += '\u0020alt="';
-        img += escapeXml(alt);
-        img += '"';
-      }
-      img += '/>';
-
-      return img;
-    };
-
-    var escapeXml = function(s) {
-      var escaped = '';
-      for (var i = 0; i < s.length; i += 1) {
-        var c = s.charAt(i);
-        switch(c) {
-        case '<': escaped += '&lt;'; break;
-        case '>': escaped += '&gt;'; break;
-        case '&': escaped += '&amp;'; break;
-        case '"': escaped += '&quot;'; break;
-        default : escaped += c; break;
-        }
-      }
-      return escaped;
-    };
-
-    var _createHalfASCII = function(margin) {
-      var cellSize = 1;
-      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-      var min = margin;
-      var max = size - margin;
-
-      var y, x, r1, r2, p;
-
-      var blocks = {
-        '██': '█',
-        '█ ': '▀',
-        ' █': '▄',
-        '  ': ' '
-      };
-
-      var blocksLastLineNoMargin = {
-        '██': '▀',
-        '█ ': '▀',
-        ' █': ' ',
-        '  ': ' '
-      };
-
-      var ascii = '';
-      for (y = 0; y < size; y += 2) {
-        r1 = Math.floor((y - min) / cellSize);
-        r2 = Math.floor((y + 1 - min) / cellSize);
-        for (x = 0; x < size; x += 1) {
-          p = '█';
-
-          if (min <= x && x < max && min <= y && y < max && _this.isDark(r1, Math.floor((x - min) / cellSize))) {
-            p = ' ';
-          }
-
-          if (min <= x && x < max && min <= y+1 && y+1 < max && _this.isDark(r2, Math.floor((x - min) / cellSize))) {
-            p += ' ';
-          }
-          else {
-            p += '█';
-          }
-
-          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
-          ascii += (margin < 1 && y+1 >= max) ? blocksLastLineNoMargin[p] : blocks[p];
-        }
-
-        ascii += '\n';
-      }
-
-      if (size % 2 && margin > 0) {
-        return ascii.substring(0, ascii.length - size - 1) + Array(size+1).join('▀');
-      }
-
-      return ascii.substring(0, ascii.length-1);
-    };
-
-    _this.createASCII = function(cellSize, margin) {
-      cellSize = cellSize || 1;
-
-      if (cellSize < 2) {
-        return _createHalfASCII(margin);
-      }
-
-      cellSize -= 1;
-      margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
-
-      var size = _this.getModuleCount() * cellSize + margin * 2;
-      var min = margin;
-      var max = size - margin;
-
-      var y, x, r, p;
-
-      var white = Array(cellSize+1).join('██');
-      var black = Array(cellSize+1).join('  ');
-
-      var ascii = '';
-      var line = '';
-      for (y = 0; y < size; y += 1) {
-        r = Math.floor( (y - min) / cellSize);
-        line = '';
-        for (x = 0; x < size; x += 1) {
-          p = 1;
-
-          if (min <= x && x < max && min <= y && y < max && _this.isDark(r, Math.floor((x - min) / cellSize))) {
-            p = 0;
-          }
-
-          // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
-          line += p ? white : black;
-        }
-
-        for (r = 0; r < cellSize; r += 1) {
-          ascii += line + '\n';
-        }
-      }
-
-      return ascii.substring(0, ascii.length-1);
-    };
-
-    _this.renderTo2dContext = function(context, cellSize) {
-      cellSize = cellSize || 2;
-      var length = _this.getModuleCount();
-      for (var row = 0; row < length; row++) {
-        for (var col = 0; col < length; col++) {
-          context.fillStyle = _this.isDark(row, col) ? 'black' : 'white';
-          context.fillRect(row * cellSize, col * cellSize, cellSize, cellSize);
-        }
-      }
-    }
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qrcode.stringToBytes
-  //---------------------------------------------------------------------
-
-  qrcode.stringToBytesFuncs = {
-    'default' : function(s) {
-      var bytes = [];
-      for (var i = 0; i < s.length; i += 1) {
-        var c = s.charCodeAt(i);
-        bytes.push(c & 0xff);
-      }
-      return bytes;
-    }
-  };
-
-  qrcode.stringToBytes = qrcode.stringToBytesFuncs['default'];
-
-  //---------------------------------------------------------------------
-  // qrcode.createStringToBytes
-  //---------------------------------------------------------------------
-
-  /**
-   * @param unicodeData base64 string of byte array.
-   * [16bit Unicode],[16bit Bytes], ...
-   * @param numChars
-   */
-  qrcode.createStringToBytes = function(unicodeData, numChars) {
-
-    // create conversion map.
-
-    var unicodeMap = function() {
-
-      var bin = base64DecodeInputStream(unicodeData);
-      var read = function() {
-        var b = bin.read();
-        if (b == -1) throw 'eof';
-        return b;
-      };
-
-      var count = 0;
-      var unicodeMap = {};
-      while (true) {
-        var b0 = bin.read();
-        if (b0 == -1) break;
-        var b1 = read();
-        var b2 = read();
-        var b3 = read();
-        var k = String.fromCharCode( (b0 << 8) | b1);
-        var v = (b2 << 8) | b3;
-        unicodeMap[k] = v;
-        count += 1;
-      }
-      if (count != numChars) {
-        throw count + ' != ' + numChars;
-      }
-
-      return unicodeMap;
-    }();
-
-    var unknownChar = '?'.charCodeAt(0);
-
-    return function(s) {
-      var bytes = [];
-      for (var i = 0; i < s.length; i += 1) {
-        var c = s.charCodeAt(i);
-        if (c < 128) {
-          bytes.push(c);
-        } else {
-          var b = unicodeMap[s.charAt(i)];
-          if (typeof b == 'number') {
-            if ( (b & 0xff) == b) {
-              // 1byte
-              bytes.push(b);
-            } else {
-              // 2bytes
-              bytes.push(b >>> 8);
-              bytes.push(b & 0xff);
-            }
-          } else {
-            bytes.push(unknownChar);
-          }
-        }
-      }
-      return bytes;
-    };
-  };
-
-  //---------------------------------------------------------------------
-  // QRMode
-  //---------------------------------------------------------------------
-
-  var QRMode = {
-    MODE_NUMBER :    1 << 0,
-    MODE_ALPHA_NUM : 1 << 1,
-    MODE_8BIT_BYTE : 1 << 2,
-    MODE_KANJI :     1 << 3
-  };
-
-  //---------------------------------------------------------------------
-  // QRErrorCorrectionLevel
-  //---------------------------------------------------------------------
-
-  var QRErrorCorrectionLevel = {
-    L : 1,
-    M : 0,
-    Q : 3,
-    H : 2
-  };
-
-  //---------------------------------------------------------------------
-  // QRMaskPattern
-  //---------------------------------------------------------------------
-
-  var QRMaskPattern = {
-    PATTERN000 : 0,
-    PATTERN001 : 1,
-    PATTERN010 : 2,
-    PATTERN011 : 3,
-    PATTERN100 : 4,
-    PATTERN101 : 5,
-    PATTERN110 : 6,
-    PATTERN111 : 7
-  };
-
-  //---------------------------------------------------------------------
-  // QRUtil
-  //---------------------------------------------------------------------
-
-  var QRUtil = function() {
-
-    var PATTERN_POSITION_TABLE = [
-      [],
-      [6, 18],
-      [6, 22],
-      [6, 26],
-      [6, 30],
-      [6, 34],
-      [6, 22, 38],
-      [6, 24, 42],
-      [6, 26, 46],
-      [6, 28, 50],
-      [6, 30, 54],
-      [6, 32, 58],
-      [6, 34, 62],
-      [6, 26, 46, 66],
-      [6, 26, 48, 70],
-      [6, 26, 50, 74],
-      [6, 30, 54, 78],
-      [6, 30, 56, 82],
-      [6, 30, 58, 86],
-      [6, 34, 62, 90],
-      [6, 28, 50, 72, 94],
-      [6, 26, 50, 74, 98],
-      [6, 30, 54, 78, 102],
-      [6, 28, 54, 80, 106],
-      [6, 32, 58, 84, 110],
-      [6, 30, 58, 86, 114],
-      [6, 34, 62, 90, 118],
-      [6, 26, 50, 74, 98, 122],
-      [6, 30, 54, 78, 102, 126],
-      [6, 26, 52, 78, 104, 130],
-      [6, 30, 56, 82, 108, 134],
-      [6, 34, 60, 86, 112, 138],
-      [6, 30, 58, 86, 114, 142],
-      [6, 34, 62, 90, 118, 146],
-      [6, 30, 54, 78, 102, 126, 150],
-      [6, 24, 50, 76, 102, 128, 154],
-      [6, 28, 54, 80, 106, 132, 158],
-      [6, 32, 58, 84, 110, 136, 162],
-      [6, 26, 54, 82, 110, 138, 166],
-      [6, 30, 58, 86, 114, 142, 170]
-    ];
-    var G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
-    var G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0);
-    var G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
-
-    var _this = {};
-
-    var getBCHDigit = function(data) {
-      var digit = 0;
-      while (data != 0) {
-        digit += 1;
-        data >>>= 1;
-      }
-      return digit;
-    };
-
-    _this.getBCHTypeInfo = function(data) {
-      var d = data << 10;
-      while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
-        d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15) ) );
-      }
-      return ( (data << 10) | d) ^ G15_MASK;
-    };
-
-    _this.getBCHTypeNumber = function(data) {
-      var d = data << 12;
-      while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
-        d ^= (G18 << (getBCHDigit(d) - getBCHDigit(G18) ) );
-      }
-      return (data << 12) | d;
-    };
-
-    _this.getPatternPosition = function(typeNumber) {
-      return PATTERN_POSITION_TABLE[typeNumber - 1];
-    };
-
-    _this.getMaskFunction = function(maskPattern) {
-
-      switch (maskPattern) {
-
-      case QRMaskPattern.PATTERN000 :
-        return function(i, j) { return (i + j) % 2 == 0; };
-      case QRMaskPattern.PATTERN001 :
-        return function(i, j) { return i % 2 == 0; };
-      case QRMaskPattern.PATTERN010 :
-        return function(i, j) { return j % 3 == 0; };
-      case QRMaskPattern.PATTERN011 :
-        return function(i, j) { return (i + j) % 3 == 0; };
-      case QRMaskPattern.PATTERN100 :
-        return function(i, j) { return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 == 0; };
-      case QRMaskPattern.PATTERN101 :
-        return function(i, j) { return (i * j) % 2 + (i * j) % 3 == 0; };
-      case QRMaskPattern.PATTERN110 :
-        return function(i, j) { return ( (i * j) % 2 + (i * j) % 3) % 2 == 0; };
-      case QRMaskPattern.PATTERN111 :
-        return function(i, j) { return ( (i * j) % 3 + (i + j) % 2) % 2 == 0; };
-
-      default :
-        throw 'bad maskPattern:' + maskPattern;
-      }
-    };
-
-    _this.getErrorCorrectPolynomial = function(errorCorrectLength) {
-      var a = qrPolynomial([1], 0);
-      for (var i = 0; i < errorCorrectLength; i += 1) {
-        a = a.multiply(qrPolynomial([1, QRMath.gexp(i)], 0) );
-      }
-      return a;
-    };
-
-    _this.getLengthInBits = function(mode, type) {
-
-      if (1 <= type && type < 10) {
-
-        // 1 - 9
-
-        switch(mode) {
-        case QRMode.MODE_NUMBER    : return 10;
-        case QRMode.MODE_ALPHA_NUM : return 9;
-        case QRMode.MODE_8BIT_BYTE : return 8;
-        case QRMode.MODE_KANJI     : return 8;
-        default :
-          throw 'mode:' + mode;
-        }
-
-      } else if (type < 27) {
-
-        // 10 - 26
-
-        switch(mode) {
-        case QRMode.MODE_NUMBER    : return 12;
-        case QRMode.MODE_ALPHA_NUM : return 11;
-        case QRMode.MODE_8BIT_BYTE : return 16;
-        case QRMode.MODE_KANJI     : return 10;
-        default :
-          throw 'mode:' + mode;
-        }
-
-      } else if (type < 41) {
-
-        // 27 - 40
-
-        switch(mode) {
-        case QRMode.MODE_NUMBER    : return 14;
-        case QRMode.MODE_ALPHA_NUM : return 13;
-        case QRMode.MODE_8BIT_BYTE : return 16;
-        case QRMode.MODE_KANJI     : return 12;
-        default :
-          throw 'mode:' + mode;
-        }
-
-      } else {
-        throw 'type:' + type;
-      }
-    };
-
-    _this.getLostPoint = function(qrcode) {
-
-      var moduleCount = qrcode.getModuleCount();
-
-      var lostPoint = 0;
-
-      // LEVEL1
-
-      for (var row = 0; row < moduleCount; row += 1) {
-        for (var col = 0; col < moduleCount; col += 1) {
-
-          var sameCount = 0;
-          var dark = qrcode.isDark(row, col);
-
-          for (var r = -1; r <= 1; r += 1) {
-
-            if (row + r < 0 || moduleCount <= row + r) {
-              continue;
-            }
-
-            for (var c = -1; c <= 1; c += 1) {
-
-              if (col + c < 0 || moduleCount <= col + c) {
-                continue;
-              }
-
-              if (r == 0 && c == 0) {
-                continue;
-              }
-
-              if (dark == qrcode.isDark(row + r, col + c) ) {
-                sameCount += 1;
-              }
-            }
-          }
-
-          if (sameCount > 5) {
-            lostPoint += (3 + sameCount - 5);
-          }
-        }
-      };
-
-      // LEVEL2
-
-      for (var row = 0; row < moduleCount - 1; row += 1) {
-        for (var col = 0; col < moduleCount - 1; col += 1) {
-          var count = 0;
-          if (qrcode.isDark(row, col) ) count += 1;
-          if (qrcode.isDark(row + 1, col) ) count += 1;
-          if (qrcode.isDark(row, col + 1) ) count += 1;
-          if (qrcode.isDark(row + 1, col + 1) ) count += 1;
-          if (count == 0 || count == 4) {
-            lostPoint += 3;
-          }
-        }
-      }
-
-      // LEVEL3
-
-      for (var row = 0; row < moduleCount; row += 1) {
-        for (var col = 0; col < moduleCount - 6; col += 1) {
-          if (qrcode.isDark(row, col)
-              && !qrcode.isDark(row, col + 1)
-              &&  qrcode.isDark(row, col + 2)
-              &&  qrcode.isDark(row, col + 3)
-              &&  qrcode.isDark(row, col + 4)
-              && !qrcode.isDark(row, col + 5)
-              &&  qrcode.isDark(row, col + 6) ) {
-            lostPoint += 40;
-          }
-        }
-      }
-
-      for (var col = 0; col < moduleCount; col += 1) {
-        for (var row = 0; row < moduleCount - 6; row += 1) {
-          if (qrcode.isDark(row, col)
-              && !qrcode.isDark(row + 1, col)
-              &&  qrcode.isDark(row + 2, col)
-              &&  qrcode.isDark(row + 3, col)
-              &&  qrcode.isDark(row + 4, col)
-              && !qrcode.isDark(row + 5, col)
-              &&  qrcode.isDark(row + 6, col) ) {
-            lostPoint += 40;
-          }
-        }
-      }
-
-      // LEVEL4
-
-      var darkCount = 0;
-
-      for (var col = 0; col < moduleCount; col += 1) {
-        for (var row = 0; row < moduleCount; row += 1) {
-          if (qrcode.isDark(row, col) ) {
-            darkCount += 1;
-          }
-        }
-      }
-
-      var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
-      lostPoint += ratio * 10;
-
-      return lostPoint;
-    };
-
-    return _this;
-  }();
-
-  //---------------------------------------------------------------------
-  // QRMath
-  //---------------------------------------------------------------------
-
-  var QRMath = function() {
-
-    var EXP_TABLE = new Array(256);
-    var LOG_TABLE = new Array(256);
-
-    // initialize tables
-    for (var i = 0; i < 8; i += 1) {
-      EXP_TABLE[i] = 1 << i;
-    }
-    for (var i = 8; i < 256; i += 1) {
-      EXP_TABLE[i] = EXP_TABLE[i - 4]
-        ^ EXP_TABLE[i - 5]
-        ^ EXP_TABLE[i - 6]
-        ^ EXP_TABLE[i - 8];
-    }
-    for (var i = 0; i < 255; i += 1) {
-      LOG_TABLE[EXP_TABLE[i] ] = i;
-    }
-
-    var _this = {};
-
-    _this.glog = function(n) {
-
-      if (n < 1) {
-        throw 'glog(' + n + ')';
-      }
-
-      return LOG_TABLE[n];
-    };
-
-    _this.gexp = function(n) {
-
-      while (n < 0) {
-        n += 255;
-      }
-
-      while (n >= 256) {
-        n -= 255;
-      }
-
-      return EXP_TABLE[n];
-    };
-
-    return _this;
-  }();
-
-  //---------------------------------------------------------------------
-  // qrPolynomial
-  //---------------------------------------------------------------------
-
-  function qrPolynomial(num, shift) {
-
-    if (typeof num.length == 'undefined') {
-      throw num.length + '/' + shift;
-    }
-
-    var _num = function() {
-      var offset = 0;
-      while (offset < num.length && num[offset] == 0) {
-        offset += 1;
-      }
-      var _num = new Array(num.length - offset + shift);
-      for (var i = 0; i < num.length - offset; i += 1) {
-        _num[i] = num[i + offset];
-      }
-      return _num;
-    }();
-
-    var _this = {};
-
-    _this.getAt = function(index) {
-      return _num[index];
-    };
-
-    _this.getLength = function() {
-      return _num.length;
-    };
-
-    _this.multiply = function(e) {
-
-      var num = new Array(_this.getLength() + e.getLength() - 1);
-
-      for (var i = 0; i < _this.getLength(); i += 1) {
-        for (var j = 0; j < e.getLength(); j += 1) {
-          num[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i) ) + QRMath.glog(e.getAt(j) ) );
-        }
-      }
-
-      return qrPolynomial(num, 0);
-    };
-
-    _this.mod = function(e) {
-
-      if (_this.getLength() - e.getLength() < 0) {
-        return _this;
-      }
-
-      var ratio = QRMath.glog(_this.getAt(0) ) - QRMath.glog(e.getAt(0) );
-
-      var num = new Array(_this.getLength() );
-      for (var i = 0; i < _this.getLength(); i += 1) {
-        num[i] = _this.getAt(i);
-      }
-
-      for (var i = 0; i < e.getLength(); i += 1) {
-        num[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i) ) + ratio);
-      }
-
-      // recursive call
-      return qrPolynomial(num, 0).mod(e);
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // QRRSBlock
-  //---------------------------------------------------------------------
-
-  var QRRSBlock = function() {
-
-    var RS_BLOCK_TABLE = [
-
-      // L
-      // M
-      // Q
-      // H
-
-      // 1
-      [1, 26, 19],
-      [1, 26, 16],
-      [1, 26, 13],
-      [1, 26, 9],
-
-      // 2
-      [1, 44, 34],
-      [1, 44, 28],
-      [1, 44, 22],
-      [1, 44, 16],
-
-      // 3
-      [1, 70, 55],
-      [1, 70, 44],
-      [2, 35, 17],
-      [2, 35, 13],
-
-      // 4
-      [1, 100, 80],
-      [2, 50, 32],
-      [2, 50, 24],
-      [4, 25, 9],
-
-      // 5
-      [1, 134, 108],
-      [2, 67, 43],
-      [2, 33, 15, 2, 34, 16],
-      [2, 33, 11, 2, 34, 12],
-
-      // 6
-      [2, 86, 68],
-      [4, 43, 27],
-      [4, 43, 19],
-      [4, 43, 15],
-
-      // 7
-      [2, 98, 78],
-      [4, 49, 31],
-      [2, 32, 14, 4, 33, 15],
-      [4, 39, 13, 1, 40, 14],
-
-      // 8
-      [2, 121, 97],
-      [2, 60, 38, 2, 61, 39],
-      [4, 40, 18, 2, 41, 19],
-      [4, 40, 14, 2, 41, 15],
-
-      // 9
-      [2, 146, 116],
-      [3, 58, 36, 2, 59, 37],
-      [4, 36, 16, 4, 37, 17],
-      [4, 36, 12, 4, 37, 13],
-
-      // 10
-      [2, 86, 68, 2, 87, 69],
-      [4, 69, 43, 1, 70, 44],
-      [6, 43, 19, 2, 44, 20],
-      [6, 43, 15, 2, 44, 16],
-
-      // 11
-      [4, 101, 81],
-      [1, 80, 50, 4, 81, 51],
-      [4, 50, 22, 4, 51, 23],
-      [3, 36, 12, 8, 37, 13],
-
-      // 12
-      [2, 116, 92, 2, 117, 93],
-      [6, 58, 36, 2, 59, 37],
-      [4, 46, 20, 6, 47, 21],
-      [7, 42, 14, 4, 43, 15],
-
-      // 13
-      [4, 133, 107],
-      [8, 59, 37, 1, 60, 38],
-      [8, 44, 20, 4, 45, 21],
-      [12, 33, 11, 4, 34, 12],
-
-      // 14
-      [3, 145, 115, 1, 146, 116],
-      [4, 64, 40, 5, 65, 41],
-      [11, 36, 16, 5, 37, 17],
-      [11, 36, 12, 5, 37, 13],
-
-      // 15
-      [5, 109, 87, 1, 110, 88],
-      [5, 65, 41, 5, 66, 42],
-      [5, 54, 24, 7, 55, 25],
-      [11, 36, 12, 7, 37, 13],
-
-      // 16
-      [5, 122, 98, 1, 123, 99],
-      [7, 73, 45, 3, 74, 46],
-      [15, 43, 19, 2, 44, 20],
-      [3, 45, 15, 13, 46, 16],
-
-      // 17
-      [1, 135, 107, 5, 136, 108],
-      [10, 74, 46, 1, 75, 47],
-      [1, 50, 22, 15, 51, 23],
-      [2, 42, 14, 17, 43, 15],
-
-      // 18
-      [5, 150, 120, 1, 151, 121],
-      [9, 69, 43, 4, 70, 44],
-      [17, 50, 22, 1, 51, 23],
-      [2, 42, 14, 19, 43, 15],
-
-      // 19
-      [3, 141, 113, 4, 142, 114],
-      [3, 70, 44, 11, 71, 45],
-      [17, 47, 21, 4, 48, 22],
-      [9, 39, 13, 16, 40, 14],
-
-      // 20
-      [3, 135, 107, 5, 136, 108],
-      [3, 67, 41, 13, 68, 42],
-      [15, 54, 24, 5, 55, 25],
-      [15, 43, 15, 10, 44, 16],
-
-      // 21
-      [4, 144, 116, 4, 145, 117],
-      [17, 68, 42],
-      [17, 50, 22, 6, 51, 23],
-      [19, 46, 16, 6, 47, 17],
-
-      // 22
-      [2, 139, 111, 7, 140, 112],
-      [17, 74, 46],
-      [7, 54, 24, 16, 55, 25],
-      [34, 37, 13],
-
-      // 23
-      [4, 151, 121, 5, 152, 122],
-      [4, 75, 47, 14, 76, 48],
-      [11, 54, 24, 14, 55, 25],
-      [16, 45, 15, 14, 46, 16],
-
-      // 24
-      [6, 147, 117, 4, 148, 118],
-      [6, 73, 45, 14, 74, 46],
-      [11, 54, 24, 16, 55, 25],
-      [30, 46, 16, 2, 47, 17],
-
-      // 25
-      [8, 132, 106, 4, 133, 107],
-      [8, 75, 47, 13, 76, 48],
-      [7, 54, 24, 22, 55, 25],
-      [22, 45, 15, 13, 46, 16],
-
-      // 26
-      [10, 142, 114, 2, 143, 115],
-      [19, 74, 46, 4, 75, 47],
-      [28, 50, 22, 6, 51, 23],
-      [33, 46, 16, 4, 47, 17],
-
-      // 27
-      [8, 152, 122, 4, 153, 123],
-      [22, 73, 45, 3, 74, 46],
-      [8, 53, 23, 26, 54, 24],
-      [12, 45, 15, 28, 46, 16],
-
-      // 28
-      [3, 147, 117, 10, 148, 118],
-      [3, 73, 45, 23, 74, 46],
-      [4, 54, 24, 31, 55, 25],
-      [11, 45, 15, 31, 46, 16],
-
-      // 29
-      [7, 146, 116, 7, 147, 117],
-      [21, 73, 45, 7, 74, 46],
-      [1, 53, 23, 37, 54, 24],
-      [19, 45, 15, 26, 46, 16],
-
-      // 30
-      [5, 145, 115, 10, 146, 116],
-      [19, 75, 47, 10, 76, 48],
-      [15, 54, 24, 25, 55, 25],
-      [23, 45, 15, 25, 46, 16],
-
-      // 31
-      [13, 145, 115, 3, 146, 116],
-      [2, 74, 46, 29, 75, 47],
-      [42, 54, 24, 1, 55, 25],
-      [23, 45, 15, 28, 46, 16],
-
-      // 32
-      [17, 145, 115],
-      [10, 74, 46, 23, 75, 47],
-      [10, 54, 24, 35, 55, 25],
-      [19, 45, 15, 35, 46, 16],
-
-      // 33
-      [17, 145, 115, 1, 146, 116],
-      [14, 74, 46, 21, 75, 47],
-      [29, 54, 24, 19, 55, 25],
-      [11, 45, 15, 46, 46, 16],
-
-      // 34
-      [13, 145, 115, 6, 146, 116],
-      [14, 74, 46, 23, 75, 47],
-      [44, 54, 24, 7, 55, 25],
-      [59, 46, 16, 1, 47, 17],
-
-      // 35
-      [12, 151, 121, 7, 152, 122],
-      [12, 75, 47, 26, 76, 48],
-      [39, 54, 24, 14, 55, 25],
-      [22, 45, 15, 41, 46, 16],
-
-      // 36
-      [6, 151, 121, 14, 152, 122],
-      [6, 75, 47, 34, 76, 48],
-      [46, 54, 24, 10, 55, 25],
-      [2, 45, 15, 64, 46, 16],
-
-      // 37
-      [17, 152, 122, 4, 153, 123],
-      [29, 74, 46, 14, 75, 47],
-      [49, 54, 24, 10, 55, 25],
-      [24, 45, 15, 46, 46, 16],
-
-      // 38
-      [4, 152, 122, 18, 153, 123],
-      [13, 74, 46, 32, 75, 47],
-      [48, 54, 24, 14, 55, 25],
-      [42, 45, 15, 32, 46, 16],
-
-      // 39
-      [20, 147, 117, 4, 148, 118],
-      [40, 75, 47, 7, 76, 48],
-      [43, 54, 24, 22, 55, 25],
-      [10, 45, 15, 67, 46, 16],
-
-      // 40
-      [19, 148, 118, 6, 149, 119],
-      [18, 75, 47, 31, 76, 48],
-      [34, 54, 24, 34, 55, 25],
-      [20, 45, 15, 61, 46, 16]
-    ];
-
-    var qrRSBlock = function(totalCount, dataCount) {
-      var _this = {};
-      _this.totalCount = totalCount;
-      _this.dataCount = dataCount;
-      return _this;
-    };
-
-    var _this = {};
-
-    var getRsBlockTable = function(typeNumber, errorCorrectionLevel) {
-
-      switch(errorCorrectionLevel) {
-      case QRErrorCorrectionLevel.L :
-        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
-      case QRErrorCorrectionLevel.M :
-        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
-      case QRErrorCorrectionLevel.Q :
-        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
-      case QRErrorCorrectionLevel.H :
-        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
-      default :
-        return undefined;
-      }
-    };
-
-    _this.getRSBlocks = function(typeNumber, errorCorrectionLevel) {
-
-      var rsBlock = getRsBlockTable(typeNumber, errorCorrectionLevel);
-
-      if (typeof rsBlock == 'undefined') {
-        throw 'bad rs block @ typeNumber:' + typeNumber +
-            '/errorCorrectionLevel:' + errorCorrectionLevel;
-      }
-
-      var length = rsBlock.length / 3;
-
-      var list = [];
-
-      for (var i = 0; i < length; i += 1) {
-
-        var count = rsBlock[i * 3 + 0];
-        var totalCount = rsBlock[i * 3 + 1];
-        var dataCount = rsBlock[i * 3 + 2];
-
-        for (var j = 0; j < count; j += 1) {
-          list.push(qrRSBlock(totalCount, dataCount) );
-        }
-      }
-
-      return list;
-    };
-
-    return _this;
-  }();
-
-  //---------------------------------------------------------------------
-  // qrBitBuffer
-  //---------------------------------------------------------------------
-
-  var qrBitBuffer = function() {
-
-    var _buffer = [];
-    var _length = 0;
-
-    var _this = {};
-
-    _this.getBuffer = function() {
-      return _buffer;
-    };
-
-    _this.getAt = function(index) {
-      var bufIndex = Math.floor(index / 8);
-      return ( (_buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
-    };
-
-    _this.put = function(num, length) {
-      for (var i = 0; i < length; i += 1) {
-        _this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
-      }
-    };
-
-    _this.getLengthInBits = function() {
-      return _length;
-    };
-
-    _this.putBit = function(bit) {
-
-      var bufIndex = Math.floor(_length / 8);
-      if (_buffer.length <= bufIndex) {
-        _buffer.push(0);
-      }
-
-      if (bit) {
-        _buffer[bufIndex] |= (0x80 >>> (_length % 8) );
-      }
-
-      _length += 1;
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qrNumber
-  //---------------------------------------------------------------------
-
-  var qrNumber = function(data) {
-
-    var _mode = QRMode.MODE_NUMBER;
-    var _data = data;
-
-    var _this = {};
-
-    _this.getMode = function() {
-      return _mode;
-    };
-
-    _this.getLength = function(buffer) {
-      return _data.length;
-    };
-
-    _this.write = function(buffer) {
-
-      var data = _data;
-
-      var i = 0;
-
-      while (i + 2 < data.length) {
-        buffer.put(strToNum(data.substring(i, i + 3) ), 10);
-        i += 3;
-      }
-
-      if (i < data.length) {
-        if (data.length - i == 1) {
-          buffer.put(strToNum(data.substring(i, i + 1) ), 4);
-        } else if (data.length - i == 2) {
-          buffer.put(strToNum(data.substring(i, i + 2) ), 7);
-        }
-      }
-    };
-
-    var strToNum = function(s) {
-      var num = 0;
-      for (var i = 0; i < s.length; i += 1) {
-        num = num * 10 + chatToNum(s.charAt(i) );
-      }
-      return num;
-    };
-
-    var chatToNum = function(c) {
-      if ('0' <= c && c <= '9') {
-        return c.charCodeAt(0) - '0'.charCodeAt(0);
-      }
-      throw 'illegal char :' + c;
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qrAlphaNum
-  //---------------------------------------------------------------------
-
-  var qrAlphaNum = function(data) {
-
-    var _mode = QRMode.MODE_ALPHA_NUM;
-    var _data = data;
-
-    var _this = {};
-
-    _this.getMode = function() {
-      return _mode;
-    };
-
-    _this.getLength = function(buffer) {
-      return _data.length;
-    };
-
-    _this.write = function(buffer) {
-
-      var s = _data;
-
-      var i = 0;
-
-      while (i + 1 < s.length) {
-        buffer.put(
-          getCode(s.charAt(i) ) * 45 +
-          getCode(s.charAt(i + 1) ), 11);
-        i += 2;
-      }
-
-      if (i < s.length) {
-        buffer.put(getCode(s.charAt(i) ), 6);
-      }
-    };
-
-    var getCode = function(c) {
-
-      if ('0' <= c && c <= '9') {
-        return c.charCodeAt(0) - '0'.charCodeAt(0);
-      } else if ('A' <= c && c <= 'Z') {
-        return c.charCodeAt(0) - 'A'.charCodeAt(0) + 10;
-      } else {
-        switch (c) {
-        case ' ' : return 36;
-        case '$' : return 37;
-        case '%' : return 38;
-        case '*' : return 39;
-        case '+' : return 40;
-        case '-' : return 41;
-        case '.' : return 42;
-        case '/' : return 43;
-        case ':' : return 44;
-        default :
-          throw 'illegal char :' + c;
-        }
-      }
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qr8BitByte
-  //---------------------------------------------------------------------
-
-  var qr8BitByte = function(data) {
-
-    var _mode = QRMode.MODE_8BIT_BYTE;
-    var _data = data;
-    var _bytes = qrcode.stringToBytes(data);
-
-    var _this = {};
-
-    _this.getMode = function() {
-      return _mode;
-    };
-
-    _this.getLength = function(buffer) {
-      return _bytes.length;
-    };
-
-    _this.write = function(buffer) {
-      for (var i = 0; i < _bytes.length; i += 1) {
-        buffer.put(_bytes[i], 8);
-      }
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // qrKanji
-  //---------------------------------------------------------------------
-
-  var qrKanji = function(data) {
-
-    var _mode = QRMode.MODE_KANJI;
-    var _data = data;
-
-    var stringToBytes = qrcode.stringToBytesFuncs['SJIS'];
-    if (!stringToBytes) {
-      throw 'sjis not supported.';
-    }
-    !function(c, code) {
-      // self test for sjis support.
-      var test = stringToBytes(c);
-      if (test.length != 2 || ( (test[0] << 8) | test[1]) != code) {
-        throw 'sjis not supported.';
-      }
-    }('\u53cb', 0x9746);
-
-    var _bytes = stringToBytes(data);
-
-    var _this = {};
-
-    _this.getMode = function() {
-      return _mode;
-    };
-
-    _this.getLength = function(buffer) {
-      return ~~(_bytes.length / 2);
-    };
-
-    _this.write = function(buffer) {
-
-      var data = _bytes;
-
-      var i = 0;
-
-      while (i + 1 < data.length) {
-
-        var c = ( (0xff & data[i]) << 8) | (0xff & data[i + 1]);
-
-        if (0x8140 <= c && c <= 0x9FFC) {
-          c -= 0x8140;
-        } else if (0xE040 <= c && c <= 0xEBBF) {
-          c -= 0xC140;
-        } else {
-          throw 'illegal char at ' + (i + 1) + '/' + c;
-        }
-
-        c = ( (c >>> 8) & 0xff) * 0xC0 + (c & 0xff);
-
-        buffer.put(c, 13);
-
-        i += 2;
-      }
-
-      if (i < data.length) {
-        throw 'illegal char at ' + (i + 1);
-      }
-    };
-
-    return _this;
-  };
-
-  //=====================================================================
-  // GIF Support etc.
-  //
-
-  //---------------------------------------------------------------------
-  // byteArrayOutputStream
-  //---------------------------------------------------------------------
-
-  var byteArrayOutputStream = function() {
-
-    var _bytes = [];
-
-    var _this = {};
-
-    _this.writeByte = function(b) {
-      _bytes.push(b & 0xff);
-    };
-
-    _this.writeShort = function(i) {
-      _this.writeByte(i);
-      _this.writeByte(i >>> 8);
-    };
-
-    _this.writeBytes = function(b, off, len) {
-      off = off || 0;
-      len = len || b.length;
-      for (var i = 0; i < len; i += 1) {
-        _this.writeByte(b[i + off]);
-      }
-    };
-
-    _this.writeString = function(s) {
-      for (var i = 0; i < s.length; i += 1) {
-        _this.writeByte(s.charCodeAt(i) );
-      }
-    };
-
-    _this.toByteArray = function() {
-      return _bytes;
-    };
-
-    _this.toString = function() {
-      var s = '';
-      s += '[';
-      for (var i = 0; i < _bytes.length; i += 1) {
-        if (i > 0) {
-          s += ',';
-        }
-        s += _bytes[i];
-      }
-      s += ']';
-      return s;
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // base64EncodeOutputStream
-  //---------------------------------------------------------------------
-
-  var base64EncodeOutputStream = function() {
-
-    var _buffer = 0;
-    var _buflen = 0;
-    var _length = 0;
-    var _base64 = '';
-
-    var _this = {};
-
-    var writeEncoded = function(b) {
-      _base64 += String.fromCharCode(encode(b & 0x3f) );
-    };
-
-    var encode = function(n) {
-      if (n < 0) {
-        // error.
-      } else if (n < 26) {
-        return 0x41 + n;
-      } else if (n < 52) {
-        return 0x61 + (n - 26);
-      } else if (n < 62) {
-        return 0x30 + (n - 52);
-      } else if (n == 62) {
-        return 0x2b;
-      } else if (n == 63) {
-        return 0x2f;
-      }
-      throw 'n:' + n;
-    };
-
-    _this.writeByte = function(n) {
-
-      _buffer = (_buffer << 8) | (n & 0xff);
-      _buflen += 8;
-      _length += 1;
-
-      while (_buflen >= 6) {
-        writeEncoded(_buffer >>> (_buflen - 6) );
-        _buflen -= 6;
-      }
-    };
-
-    _this.flush = function() {
-
-      if (_buflen > 0) {
-        writeEncoded(_buffer << (6 - _buflen) );
-        _buffer = 0;
-        _buflen = 0;
-      }
-
-      if (_length % 3 != 0) {
-        // padding
-        var padlen = 3 - _length % 3;
-        for (var i = 0; i < padlen; i += 1) {
-          _base64 += '=';
-        }
-      }
-    };
-
-    _this.toString = function() {
-      return _base64;
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // base64DecodeInputStream
-  //---------------------------------------------------------------------
-
-  var base64DecodeInputStream = function(str) {
-
-    var _str = str;
-    var _pos = 0;
-    var _buffer = 0;
-    var _buflen = 0;
-
-    var _this = {};
-
-    _this.read = function() {
-
-      while (_buflen < 8) {
-
-        if (_pos >= _str.length) {
-          if (_buflen == 0) {
-            return -1;
-          }
-          throw 'unexpected end of file./' + _buflen;
-        }
-
-        var c = _str.charAt(_pos);
-        _pos += 1;
-
-        if (c == '=') {
-          _buflen = 0;
-          return -1;
-        } else if (c.match(/^\s$/) ) {
-          // ignore if whitespace.
-          continue;
-        }
-
-        _buffer = (_buffer << 6) | decode(c.charCodeAt(0) );
-        _buflen += 6;
-      }
-
-      var n = (_buffer >>> (_buflen - 8) ) & 0xff;
-      _buflen -= 8;
-      return n;
-    };
-
-    var decode = function(c) {
-      if (0x41 <= c && c <= 0x5a) {
-        return c - 0x41;
-      } else if (0x61 <= c && c <= 0x7a) {
-        return c - 0x61 + 26;
-      } else if (0x30 <= c && c <= 0x39) {
-        return c - 0x30 + 52;
-      } else if (c == 0x2b) {
-        return 62;
-      } else if (c == 0x2f) {
-        return 63;
-      } else {
-        throw 'c:' + c;
-      }
-    };
-
-    return _this;
-  };
-
-  //---------------------------------------------------------------------
-  // gifImage (B/W)
-  //---------------------------------------------------------------------
-
-  var gifImage = function(width, height) {
-
-    var _width = width;
-    var _height = height;
-    var _data = new Array(width * height);
-
-    var _this = {};
-
-    _this.setPixel = function(x, y, pixel) {
-      _data[y * _width + x] = pixel;
-    };
-
-    _this.write = function(out) {
-
-      //---------------------------------
-      // GIF Signature
-
-      out.writeString('GIF87a');
-
-      //---------------------------------
-      // Screen Descriptor
-
-      out.writeShort(_width);
-      out.writeShort(_height);
-
-      out.writeByte(0x80); // 2bit
-      out.writeByte(0);
-      out.writeByte(0);
-
-      //---------------------------------
-      // Global Color Map
-
-      // black
-      out.writeByte(0x00);
-      out.writeByte(0x00);
-      out.writeByte(0x00);
-
-      // white
-      out.writeByte(0xff);
-      out.writeByte(0xff);
-      out.writeByte(0xff);
-
-      //---------------------------------
-      // Image Descriptor
-
-      out.writeString(',');
-      out.writeShort(0);
-      out.writeShort(0);
-      out.writeShort(_width);
-      out.writeShort(_height);
-      out.writeByte(0);
-
-      //---------------------------------
-      // Local Color Map
-
-      //---------------------------------
-      // Raster Data
-
-      var lzwMinCodeSize = 2;
-      var raster = getLZWRaster(lzwMinCodeSize);
-
-      out.writeByte(lzwMinCodeSize);
-
-      var offset = 0;
-
-      while (raster.length - offset > 255) {
-        out.writeByte(255);
-        out.writeBytes(raster, offset, 255);
-        offset += 255;
-      }
-
-      out.writeByte(raster.length - offset);
-      out.writeBytes(raster, offset, raster.length - offset);
-      out.writeByte(0x00);
-
-      //---------------------------------
-      // GIF Terminator
-      out.writeString(';');
-    };
-
-    var bitOutputStream = function(out) {
-
-      var _out = out;
-      var _bitLength = 0;
-      var _bitBuffer = 0;
-
-      var _this = {};
-
-      _this.write = function(data, length) {
-
-        if ( (data >>> length) != 0) {
-          throw 'length over';
-        }
-
-        while (_bitLength + length >= 8) {
-          _out.writeByte(0xff & ( (data << _bitLength) | _bitBuffer) );
-          length -= (8 - _bitLength);
-          data >>>= (8 - _bitLength);
-          _bitBuffer = 0;
-          _bitLength = 0;
-        }
-
-        _bitBuffer = (data << _bitLength) | _bitBuffer;
-        _bitLength = _bitLength + length;
-      };
-
-      _this.flush = function() {
-        if (_bitLength > 0) {
-          _out.writeByte(_bitBuffer);
-        }
-      };
-
-      return _this;
-    };
-
-    var getLZWRaster = function(lzwMinCodeSize) {
-
-      var clearCode = 1 << lzwMinCodeSize;
-      var endCode = (1 << lzwMinCodeSize) + 1;
-      var bitLength = lzwMinCodeSize + 1;
-
-      // Setup LZWTable
-      var table = lzwTable();
-
-      for (var i = 0; i < clearCode; i += 1) {
-        table.add(String.fromCharCode(i) );
-      }
-      table.add(String.fromCharCode(clearCode) );
-      table.add(String.fromCharCode(endCode) );
-
-      var byteOut = byteArrayOutputStream();
-      var bitOut = bitOutputStream(byteOut);
-
-      // clear code
-      bitOut.write(clearCode, bitLength);
-
-      var dataIndex = 0;
-
-      var s = String.fromCharCode(_data[dataIndex]);
-      dataIndex += 1;
-
-      while (dataIndex < _data.length) {
-
-        var c = String.fromCharCode(_data[dataIndex]);
-        dataIndex += 1;
-
-        if (table.contains(s + c) ) {
-
-          s = s + c;
-
-        } else {
-
-          bitOut.write(table.indexOf(s), bitLength);
-
-          if (table.size() < 0xfff) {
-
-            if (table.size() == (1 << bitLength) ) {
-              bitLength += 1;
-            }
-
-            table.add(s + c);
-          }
-
-          s = c;
-        }
-      }
-
-      bitOut.write(table.indexOf(s), bitLength);
-
-      // end code
-      bitOut.write(endCode, bitLength);
-
-      bitOut.flush();
-
-      return byteOut.toByteArray();
-    };
-
-    var lzwTable = function() {
-
-      var _map = {};
-      var _size = 0;
-
-      var _this = {};
-
-      _this.add = function(key) {
-        if (_this.contains(key) ) {
-          throw 'dup key:' + key;
-        }
-        _map[key] = _size;
-        _size += 1;
-      };
-
-      _this.size = function() {
-        return _size;
-      };
-
-      _this.indexOf = function(key) {
-        return _map[key];
-      };
-
-      _this.contains = function(key) {
-        return typeof _map[key] != 'undefined';
-      };
-
-      return _this;
-    };
-
-    return _this;
-  };
-
-  var createDataURL = function(width, height, getPixel) {
-    var gif = gifImage(width, height);
-    for (var y = 0; y < height; y += 1) {
-      for (var x = 0; x < width; x += 1) {
-        gif.setPixel(x, y, getPixel(x, y) );
-      }
-    }
-
-    var b = byteArrayOutputStream();
-    gif.write(b);
-
-    var base64 = base64EncodeOutputStream();
-    var bytes = b.toByteArray();
-    for (var i = 0; i < bytes.length; i += 1) {
-      base64.writeByte(bytes[i]);
-    }
-    base64.flush();
-
-    return 'data:image/gif;base64,' + base64;
-  };
-
-  //---------------------------------------------------------------------
-  // returns qrcode function.
-
-  return qrcode;
-}();
-
-// multibyte support
-!function() {
-
-  qrcode.stringToBytesFuncs['UTF-8'] = function(s) {
-    // http://stackoverflow.com/questions/18729405/how-to-convert-utf8-string-to-byte-array
-    function toUTF8Array(str) {
-      var utf8 = [];
-      for (var i=0; i < str.length; i++) {
-        var charcode = str.charCodeAt(i);
-        if (charcode < 0x80) utf8.push(charcode);
-        else if (charcode < 0x800) {
-          utf8.push(0xc0 | (charcode >> 6),
-              0x80 | (charcode & 0x3f));
-        }
-        else if (charcode < 0xd800 || charcode >= 0xe000) {
-          utf8.push(0xe0 | (charcode >> 12),
-              0x80 | ((charcode>>6) & 0x3f),
-              0x80 | (charcode & 0x3f));
-        }
-        // surrogate pair
-        else {
-          i++;
-          // UTF-16 encodes 0x10000-0x10FFFF by
-          // subtracting 0x10000 and splitting the
-          // 20 bits of 0x0-0xFFFFF into two halves
-          charcode = 0x10000 + (((charcode & 0x3ff)<<10)
-            | (str.charCodeAt(i) & 0x3ff));
-          utf8.push(0xf0 | (charcode >>18),
-              0x80 | ((charcode>>12) & 0x3f),
-              0x80 | ((charcode>>6) & 0x3f),
-              0x80 | (charcode & 0x3f));
-        }
-      }
-      return utf8;
-    }
-    return toUTF8Array(s);
-  };
-
-}();
-
-(function (factory) {
-  if (typeof define === 'function' && define.amd) {
-      define([], factory);
-  } else if (typeof exports === 'object') {
-      module.exports = factory();
-  }
-}(function () {
-    return qrcode;
-}));
-
-
-  return module.exports;
-})();
-
-/* EMBEDDED_ASR_BRIDGE_START */
-/* EMBEDDED_ASR_BRIDGE_END */
-
 // 抖音直链挑选：优先 h264 → play_addr → download_addr → 高码率，并过滤 CDN 占位视频
 // （占位片 uuu_265.mp4 只有画面没音轨，喂给 ffmpeg 会报 Output file does not contain any stream）
 
@@ -2325,9 +16,11 @@ const WEB_PARTITION = "persist:vns-web";
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const LOGIN_WALL_RE = /(登录后(查看|阅读|可见|继续)|扫码登录|请先登录|继续阅读全文|关注后(可见|阅读)|完成安全验证|环境异常|verify you are human|sign in to continue|log in to continue|subscribe to (continue|read))/i;
 
-/** 把可能永不 settle 的 Promise 包一层限时（返回 fallback 而不是抛错） */
+/** 唯一的延时助手（原先 wait/sleep 在文件里各定义了 4 次） */
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const wait = sleepMs;
+const sleep = sleepMs;
 
-/** 判断抓到的 HTML 是不是登录墙/空壳（正文太短，或出现登录相关字样） */
 /** 分享短链只有手机 UA 才会停在 iesdouyin 落地页，那里才有 canonical / itemId */
 const VNS_UA_MOBILE = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
 const VIDEO_EXT = ["mp4", "webm", "mkv", "mov", "m4v", "ogv", "avi", "flv", "ts", "mp3", "m4a", "wav", "flac", "ogg"];
@@ -2340,30 +33,10 @@ const PDFJS_FILES_SHA = JSON.parse("__PDFJS_FILES_SHA__");
 const PDFJS_PACK_VERSION = 6;
 const PDFJS_NPM_TARBALL = "pdfjs-dist/-/pdfjs-dist-6.5.438.tgz";
 
-/** npm 的 pdfjs-dist tgz 里路径是 package/...，映射到我们插件目录的扁平布局 */
 /** 本地文件选择器允许的类型：音视频 + 文档 */
 const DOC_EXT = ["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"];
 const LOCAL_OPEN_EXT = VIDEO_EXT.concat(DOC_EXT);
 const DOC_TEXT_EXT = ["md", "markdown", "txt"];
-
-/* ============================ utils ============================ */
-
-/** 把模型返回的 Markdown 拆成「概要 / 要点」两段 / 按 ## 切小节 —— 已移到 lib/text.js */
-
-/** 屏幕阅读用的时间格式（1:05 / 1:02:05）—— 已移到 lib/text.js */
-
-
-/** B站 qn → 中文画质名 */
-
-/** 习惯统计里那些命令 id 的中文名（AI 分析时给模型读得懂的标签） */
-
-/** 用 Obsidian 自带（lucide）图标画播放器控件——▶/⏸/🔊 这类字形和整体风格不统一 */
-
-/** 图标 + 文字按钮：图标走 lucide，文字包在 .vns-btn-label 里便于后续 setText */
-
-/** 复制到剪贴板（Electron 剪贴板 → execCommand 兜底），返回是否成功 */
-
-
 
 /* 常见站点的正文容器：命中就用它，避免把导航/推荐/评论一起抄进笔记 */
 const MAIN_SELECTORS = [
@@ -2381,17 +54,7 @@ const MAIN_SELECTORS = [
   ".RichText",
   "main",
 ];
-/* 这些块一律不参与正文：导航、推荐、评论、广告、赞赏、分页… */
 
-/**
- * 只取正文：先按站点选择器命中，再退回「段落密度 - 链接密度」打分。
- * 返回纯文本；环境里没有 DOMParser 时返回空串，由调用方回退到 htmlToText。
- */
-
-/**
- * 阅读视图里第三方 HTML 的样式表：放进 Shadow DOM，双向隔离。
- * 只依赖继承进来的主题变量，所以深/浅主题都能对。
- */
 // 提示词模板的唯一来源是 prompts/*.md（构建时内联成 src/modules/05-prompts-data.js）：
 //   deep-video.md / deep-article.md / system-note.md / system-note-light.md / system-ask.md / system-book.md
 // 旧版内置模板常量（OLD_PROMPT_*）已挪到 src/modules/20-prompts.js，只用于识别老设置。
@@ -2423,21 +86,6 @@ const WHISPER_LANGS = [
 ["ru", "俄语"],
     ];
 
-
-/**
- * 从整页 HTML 里取标题 / 作者 / 发布时间。
- * 正文容器里通常没有这三样（标题在容器外，作者在导航区），所以要单独抽。
- */
-
-/** 相对地址补全成绝对地址（阅读视图按正文渲染时要能加载图片） */
-
-/**
- * 只取正文，但保留结构（段落/标题/图片/代码）。
- * 交给阅读视图用；注入前会剔掉脚本、事件属性与 javascript: 链接。
- */
-
-/** 归一化后的平台名，写进 frontmatter 供 Dataview / Bases 分组 */
-
 /** 视频地址的归一化键：去掉时间戳/追踪参数、统一小写域名、去尾斜杠。
  * 索引写入与重建都走这里，否则同一视频带 ?t= 或尾斜杠会被当成两条，重复生成笔记。
  */
@@ -2446,48 +94,6 @@ const VTT_TS = /(\d+):(\d+):(\d+)[.,](\d+)/;
 const VTT_META = /^(WEBVTT|NOTE|Kind:|Language:)/;
 const VTT_IDX = /^\d+$/;
 const VTT_TAG = /<[^>]+>/g;
-
-
-
-/**
- * 从「分享文案」里挖出链接：
- *   "7.43 复制打开抖音，看看【xxx的作品】… https://v.douyin.com/iRNBho6u/ 复制此链接…"
- *   "v.douyin.com/iRNBho6u/"（没写 http）
- * 同时去掉链接尾巴上粘住的中文标点。
- */
-
-/**
- * 转录结果质量闸门：几十秒以上的视频只识别出一两段、总共几个字，基本是拿到了占位片或广告音轨
- * （实测出现过整段只有 "ooo" 的情况，时间戳和笔记会因此全空）。
- */
-
-/**
- * 把 m3u8 里的每个地址改写成走本机代理的地址。
- * hls.js 只需要连本机，跨域和 Cookie 都由 Node 侧代劳；相对地址按 baseUrl 解析。
- */
-
-/** 网盘站点名（用于卡片标题，没必要为它单独去抓页面） */
-
-/**
- * 网盘分享链接：把「提取码」统一挂到 ?pwd= 上。
- * 百度分享页是 JS 列表页，正文抓不到；但 URL 上带 pwd 时它自己会解锁，
- * 所以在链接里带上提取码就等于替用户点了一次「提交」。
- * 提取码常见于：?pwd=abcd / #pwd=abcd / 分享文案里的「提取码：abcd」。
- */
-
-/** 从抖音文案里挑一句像标题的（跳过纯链接行、去掉话题/艾特标签） */
-
-/** 从各种抖音链接形态里取视频 id：/video/、/note/、/slides/、/share/video/、?modal_id=、?vid= */
-
-/** 本地文件按扩展名给 Content-Type，<video>/<audio> 才肯解 */
-
-
-
-/** B站 内嵌播放器地址（隐藏弹幕、隐藏相关推荐、可按需隐藏自带控制条） */
-/** 生成能在 Obsidian 内部跳转播放的时间戳链接（走插件注册的 obsidian://vns 协议） */
-
-
-
 
 // ---------------------------------------------------------------------------
 // 本机密钥加密（Electron safeStorage → Windows DPAPI / macOS 钥匙串 / libsecret）
@@ -2503,46 +109,10 @@ const SECRET_OBJECT_FIELDS = new Set(["biliCookies"]);
 // 1.12.0：浏览器扩展桥接的令牌 / 配对码 / 扩展 Cookie 也按凭据加密落盘
 SECRET_FIELDS.push("extensionBridgeToken", "extensionPairingCode", "extensionCookies");
 SECRET_OBJECT_FIELDS.add("extensionCookies");
-// 解密后的值还原成原来的类型（对象字段解析 JSON，解析不了就当空对象）
-function secretFromPlain(field, plain) {
-  if (!SECRET_OBJECT_FIELDS.has(field)) return plain;
-  try { const v = JSON.parse(plain); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; }
-}
-// 加密前的值转成字符串（对象字段序列化成 JSON；空对象当「没有值」）
-function secretToPlain(field, value) {
-  if (!SECRET_OBJECT_FIELDS.has(field)) return value;
-  if (!value || typeof value !== "object" || !Object.keys(value).length) return "";
-  return JSON.stringify(value);
-}
+// secretFromPlain / secretToPlain 在 src/modules/10-utils.js（与加解密函数放在一起）
 // 只有 API Key 在「拿不到系统钥匙串」时宁可不落盘；Cookie 丢了登录态更烦，退化成明文
 const SECRET_DROP_IF_UNSAFE = new Set(["llmApiKey"]);
 
-
-
-/** 明文 → 密文；拿不到系统钥匙串时返回 ""（调用方必须拒绝落盘） */
-
-/** 密文 → 明文；解不开返回 null（区别于空字符串） */
-
-
-/* ============================ 播放器视图 ============================ */
-
-
-
-/* ============================ 设置页 ============================ */
-
-/* ============================ 抖音收藏同步面板 ============================ */
-
-
-
-/* ============================ 抖音收藏浏览（卡片墙选片） ============================ */
-
-/* 1.5.0：第一次用的人只需要三步——模型、登录、试一条。列表式向导，做完一步打个勾 */
-
-
-/* 提示词模板：把「设置里那两个大文本框」搬到专门的面板里，带恢复内置 */
-
-
-/* 使用帮助：说人话的四个问题 + 「更多功能」抽屉 */
 class VnsHelpModal extends Modal {
   constructor(app, plugin) {
     super(app);
@@ -2600,38 +170,8 @@ class VnsHelpModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
-/* 收藏卡片预览：看一眼封面和标题，再决定「播放」还是「生成笔记」 */
-
-
-
-
-/* ============================ 我的收藏：统一入口（抖音 / B站 平台切换） ============================ */
-
-
-
-/* ------------------------------------------------------------------ */
-/* B站收藏夹：卡片墙选片 → 统一播放器播放 / 一条命令生成笔记            */
-/* ------------------------------------------------------------------ */
-
-
-/* ------------------------------------------------------------------ */
-/* 首次使用引导：新电脑从插件市场装好后，第一眼知道能直接干什么、缺什么怎么补 */
-/* ------------------------------------------------------------------ */
 /* 环境体检 / 下载状态的共用渲染：设置页和「额外文件下载」窗口共用一份，
    host 是承载卡片的容器。原来这段逻辑内联在设置页里，两个窗口都要用就提出来了。 */
-
-/* 模型一条龙：没配过的人在这里选一家、粘一个 Key，测试通了就存 —— 不用翻设置页 */
-
-
-
-
-
-
-/* ============================ 模型 & yt-dlp ============================ */
-
-/** 拉取直连服务商的模型列表（OpenAI 兼容 /models），供设置页下拉选择 */
-
-/** magpie 网关当前可用的模型：优先 deepseek-v4.1-flash，其次任意 deepseek，最后第一个 */
 
 /**
  * token 账本：按功能记 input / cached / output，存在 settings.tokenUsage（随设置落盘，不用另开文件）。
@@ -2640,96 +180,22 @@ class VnsHelpModal extends Modal {
 
 let ACTIVE_PLUGIN = null;
 
-/** 稳定的短哈希（摘要缓存键用；不引入 crypto，避免移动端 / 测试桩没有该模块） */
-
-/**
- * 视频提问的上下文挑选：长逐字稿不再盲截前 26000 字，而是按问题里的词给每行打分，
- * 取高分行并带上前后各一行上下文，按时间顺序拼回去。
- * ponytail: 纯词频打分，不懂同义词；挑不出来就退回「截前 26000 字」的老办法
- */
-
-/** 摘要缓存键：转录内容 + 标题 + 模板 + 模型 + 深度笔记开关，任一变化都算不同的一次生成 */
-
-/** 便宜模型：设置里配了就用它（只对 magpie 路由生效），没配就退回调用方给的默认模型 */
-
-
 /* 插件启动过的外部进程；插件卸载时要全部杀掉，否则转录会一直跑下去 */
 const LIVE_PROCS = new Set();
 
-
-/** 同 runProcess，但要二进制 stdout（抽帧指纹用） */
-
-/**
- * 画面指纹（平均哈希）：ffmpeg 输出的 8×8 灰度像素 → 64 位 0/1。
- * 相邻两帧距离很小说明画面没变（幻灯片没翻页），不必反复问视觉模型。
- */
-
-
-/**
- * 字幕条「亮字掩码」：只留很亮的像素（字幕多为白字），返回与上一帧的差异比例 0–1。
- * 8×8 平均哈希对字幕条太粗（同一句能差 23 位、换字幕反而差 0 位），逐像素比整帧又会被
- * 运动背景淹没；只比亮像素时，同一句字幕 ≈ 0–18%，换字幕 ≥ 57%（实测三种背景）。
- * ponytail: 假设字幕是浅色字，深色字幕会被当成「没变化」而多送几帧，不影响正确性
- */
-
-/** 卸载插件时调用：杀掉所有还活着的子进程 */
-
-/**
- * 并发池：同时最多 limit 个 worker 在跑，结果按原顺序返回。
- * 批量生成几十条时串行太慢，但也不能无限并发（平台会风控），所以固定小并发。
- */
-
-/** 按主机限速：同一域名两次请求至少间隔 minGapMs，避免批量时被平台当成刷接口 */
-
 /** 平台接口节流器：B站 / 抖音各 350ms 最小间隔 */
 const hostThrottle = makeHostThrottle(350);
-
-/**
- * 原子写文本：先写 .tmp 再改名。
- * 直接覆盖写在崩溃或同步冲突时会留下被截断的空文件，索引丢了就等于重复生成笔记。
- */
 
 /* ---------- 语音模型下载 ---------- */
 
 const VOICE_MODELS = ["tiny", "base", "small", "medium", "large-v3"];
 const VOICE_MODEL_HINT = { tiny: 76, base: 145, small: 484, medium: 1530, "large-v3": 3090 }; // MB 估算，仅用于进度提示
 
-
-
-/* ============================ 拆书 ============================ */
-
-
-
-/* ============================ 选择器 / 弹窗 ============================ */
-
-/** 「打开本地音视频」先问来源：库内文件 or 磁盘文件 */
-
-
-
-
-
-
-
-
-
-
-/* ============================ B站 扫码登录 ============================ */
-
-
-
-/* ============================ 抖音抓取小窗 ============================ */
-
-/**
- * 打开抖音播放页，等 <video> 真正拿到播放地址后关窗返回。
- * 顺带把 Cookie 写回设置，供 yt-dlp / 转录使用。
- */
-
-
-/* ============================ 主插件 ============================ */
-
 class VideoNoteStudio extends Plugin {
   async onload() {
     ACTIVE_PLUGIN = this;
+    this._unloaded = false;
+    this._lifeTimers = new Set();
     vnsLog.install();
     await this.loadSettings();
     // 播放位置单独存文件（每 5 秒更新一次，不该反复重写整个 data.json）
@@ -2760,7 +226,7 @@ class VideoNoteStudio extends Plugin {
     // 先把笔记渲染出来，再开右侧播放器（400ms 防抖）：两件事不再抢主线程
     this.registerEvent(this.app.workspace.on("file-open", (file) => {
       clearTimeout(this._autoOpenTimer);
-      this._autoOpenTimer = setTimeout(() => {
+      this._autoOpenTimer = this.later(() => {
         if (this.app.workspace.getActiveFile() !== file) return;
         this.maybeAutoOpenPlayer(file).catch((e) => console.debug("[vns] 自动打开播放器失败", e));
       }, 400);
@@ -2785,7 +251,7 @@ class VideoNoteStudio extends Plugin {
     this.failBadgeEl.style.display = "none";
     this.failBadgeEl.setAttribute("aria-label", "Video Note Studio 失败任务");
     this.failBadgeEl.addEventListener("click", () => { try { this.openFailures(); } catch (e) { /* ignore */ } });
-    setTimeout(() => { this.refreshFailureBadge().catch(() => {}); }, 2500);
+    this.later(() => { this.refreshFailureBadge().catch(() => {}); }, 2500);
 
     const cmd = (id, name, fn) => this.addCommand({ id, name, callback: () => { this.recordHabit(id); Promise.resolve(fn()).catch((e) => this.fail(e)); } });
 
@@ -2862,18 +328,16 @@ class VideoNoteStudio extends Plugin {
       this._maybeSelfCheckDeps();
       // 全新安装：第一次打开弹一次欢迎页（老用户 loadSettings 已把 onboarded 置真）
         if (this.settings.onboarded === false) {
-          setTimeout(() => {
+          this.later(() => {
             try { new VnsWelcomeModal(this.app, this).open(); } catch (e) { console.debug("[vns] 欢迎页失败", e); }
           }, 1800);
         }
-      // 稍等启动稳定后预热收藏页：等用户真去点选片时，页面已经登录好了
-      setTimeout(() => { try { this.warmFavWebviews(); } catch (e) { /* ignore */ } }, 8000);
-      // 预热「取直链」用的隐藏 webview：之后打开笔记只花一次 fetch 的时间
-      setTimeout(() => { this.ensureHiddenWv().catch(() => {}); }, 4000);
+      // 收藏页 / 隐藏 webview 的预热只在真的用到时触发（见 warmFavWebviews / ensureHiddenWv 的调用点），
+      // 不再在每次启动时无条件创建两个隐藏 webview：对不用收藏 / 抖音直链的用户是多余的内存与网络开销
       // 目录监听：watchEnabled 且填了文件夹时，每 15 秒扫一次（启动 3 秒后再开始）
-      setTimeout(() => { try { this.restartWatch(); } catch (e) { /* ignore */ } }, 3000);
+      this.later(() => { try { this.restartWatch(); } catch (e) { /* ignore */ } }, 3000);
       // 统一队列：上次有未完成条目就在启动后提醒一次
-      setTimeout(() => { this.maybePromptResumeQueue().catch(() => {}); }, 9000);
+      this.later(() => { this.maybePromptResumeQueue().catch(() => {}); }, 9000);
     });
     this.registerInterval(window.setInterval(() => this.maybeTimerSync(), 60 * 1000));
     this.registerEvent(this.app.vault.on("rename", (f, old) => this.reindexFile(f, old)));
@@ -2890,6 +354,11 @@ class VideoNoteStudio extends Plugin {
 
   onunload() {
     // 官方指南：不要在 onunload 里 detachLeavesOfType——用户更新插件时 leaf 会被原地重建
+    // 还没触发的延时任务（启动预热、欢迎页、续跑提醒等）随插件一起取消，避免卸载后又把 webview 挂回去
+    try { this.teardownBiliReferer(); } catch (e) { /* ignore */ }
+    this._unloaded = true;
+    for (const t of this._lifeTimers || []) { try { clearTimeout(t); } catch (e) { /* ignore */ } }
+    this._lifeTimers = null;
     try { vnsLog.uninstall(); } catch (e) { /* ignore */ }
     try { this.closeConsole(); } catch (e) { /* ignore */ }
     try { if (this._extensionBridge) this._extensionBridge.stop(); } catch (e) { /* ignore */ }
@@ -3208,8 +677,6 @@ class VideoNoteStudio extends Plugin {
     return { dir, bytes: finished };
   }
 
-
-
   /** yt-dlp 可执行文件：自定义路径 → PATH 默认名 → Python 的 Scripts 目录（pip 装的那份） */  ytDlpCmd() {
     const fs = nodeFs;
     const custom = String(this.settings.ytDlpPath || "").trim();
@@ -3232,9 +699,9 @@ class VideoNoteStudio extends Plugin {
     return custom || "yt-dlp";
   }
 
-
   async loadSettings() {
     const raw = await this.loadData();
+    let needSave = false;   // 迁移改过配置就合并到最后写一次，避免启动时连写多遍 data.json
     this.settings = Object.assign({}, DEFAULT_SETTINGS, raw);
     // 老配置可能只有 inboxFolder（旧「收件箱目录」）或 contentRoot 仍是默认 Clippings 而 inboxFolder 已自定义：
     // 以前 contentRoot 优先会把用户指定过的目录吞回 Clippings，这里优先保留非默认值
@@ -3257,7 +724,7 @@ class VideoNoteStudio extends Plugin {
     // 1.12.7：字幕生成固定开启，不再在设置页提供开关；老配置里残留的关闭值也清掉（否则关过的人会一直不生成）
     if (this.settings.subtitleEnabled !== undefined) {
       delete this.settings.subtitleEnabled;
-      this.saveSettings().catch(() => {});
+      needSave = true;
     }
     // 1.5.1：字段层面的迁移先跑，后面的逻辑才能假定类型正确（返回变更数，便于诊断）
     this.schemaMigrated = migrateSettingsSchema(this.settings);
@@ -3274,9 +741,9 @@ class VideoNoteStudio extends Plugin {
         this.secretStatus.migrated = true;   // 明文：内存留着用，落盘时加密
       }
     }
-    if (this.secretStatus.migrated) this.saveSettings().catch(() => {});
+    if (this.secretStatus.migrated) needSave = true;
     // 1.2.2：旧内置笔记模板（带章节 + 行动清单）一次性换成新模板
-    if (migratePromptTemplates(this.settings)) this.saveSettings().catch(() => {});
+    if (migratePromptTemplates(this.settings)) needSave = true;
     // 0.9.42：只有「全新安装」才弹欢迎页；老用户升级上来不打扰（把 onboarded 直接置真）
     if (this.settings.onboarded === undefined) {
       const isFresh = !raw || Object.keys(raw || {}).length <= 3;
@@ -3290,13 +757,13 @@ class VideoNoteStudio extends Plugin {
       const legacyBiliFavFolder = String(this.settings.biliFavFolder || "").trim();
       if (legacyBiliFavFolder && !String(this.settings.favFolder || "").trim()) this.settings.favFolder = legacyBiliFavFolder;
       delete this.settings.biliFavFolder;
-      this.saveSettings().catch(() => {});
+      needSave = true;
     }
     // 0.9.35：内置 PDF 阅读器改成在插件里直接渲染，0.9.34 默认关掉的配置一次性打开
     if (this.settings.pdfEmbeddedMigrated !== true) {
       this.settings.pdfEmbedded = true;
       this.settings.pdfEmbeddedMigrated = true;
-      this.saveSettings().catch(() => {});
+      needSave = true;
     }
     // B站原生播放器已固定开启（不再有设置开关）：老配置里残留的 biliNative / biliNativeMigrated 键清掉
     delete this.settings.biliNative;
@@ -3306,14 +773,14 @@ class VideoNoteStudio extends Plugin {
       this.settings.favAutoSync = false;
       this.settings.favEveryMin = 0;
       this.settings.favAutoSyncMigrated = true;
-      this.saveSettings().catch(() => {});
+      needSave = true;
     }
     // 1.11.12：登录方式还原为内嵌浏览器，清掉 1.11.10/1.11.11 残留的浏览器 Cookie 来源设置
     if ("cookieSources" in this.settings || "ytCookieBrowser" in this.settings || "ytCookieFile" in this.settings) {
       delete this.settings.cookieSources;
       delete this.settings.ytCookieBrowser;
       delete this.settings.ytCookieFile;
-      this.saveSettings().catch(() => {});
+      needSave = true;
     }
     // 1.2.3：这五个开关从设置页撤下、行为固定为「开」（老配置里存过 false 的一并纠正）
     for (const k of ["autoSummarize", "deepNotes", "autoTags", "asrProofread"]) this.settings[k] = true;
@@ -3330,6 +797,7 @@ class VideoNoteStudio extends Plugin {
     this.loadCoverIndex().catch(() => {});
     await this.applyBiliCookies();
     await this.syncDouyinCookiesFromSession();
+    if (needSave) await this.saveSettings().catch((e) => swallow("保存设置", e));
   }
   async saveSettings() {
     this._kbEmbedDown = null;   // 设置改过（可能刚填好向量模型）：允许语义检索重新尝试
@@ -3365,6 +833,52 @@ class VideoNoteStudio extends Plugin {
       console.debug("[vns] 设置写入失败", (e && e.message) || e);
       throw e;
     }
+  }
+
+  /** 可随时取消的「启动后延时任务」：卸载时统一清掉，不让回调在禁用后还执行 */
+  later(fn, ms) {
+    if (this._unloaded) return 0;
+    const t = setTimeout(() => {
+      try { if (this._lifeTimers) this._lifeTimers.delete(t); } catch (e) { /* ignore */ }
+      if (this._unloaded) return;
+      try { fn(); } catch (e) { console.debug("[vns] 延时任务失败", e && e.message); }
+    }, ms);
+    try { if (this._lifeTimers) this._lifeTimers.add(t); } catch (e) { /* ignore */ }
+    return t;
+  }
+
+  /**
+   * 外部协议链接（obsidian://vns?cmd=...）触发有副作用的动作前先弹确认：
+   * 任意 Markdown 链接或外部页面可以拼出这类地址，不能让它们静默消耗 token / 打开登录窗口。
+   */
+  confirmExternalAction(kind, detail) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+      try {
+        const modal = new VnsConfirmModal(this.app, {
+          title: kind === "favsync" ? "通过外部链接打开收藏同步？" : "通过外部链接生成笔记？",
+          detail: (kind === "favsync"
+            ? "这个链接来自外部协议（obsidian://vns）。继续会打开抖音收藏登录/同步窗口。"
+            : "这个链接来自外部协议（obsidian://vns）。继续会抓取该地址并调用大模型生成笔记，可能消耗 token。")
+            + (detail ? `\n${detail}` : ""),
+          okText: "继续",
+          cancelText: "取消",
+        }, () => done(true));
+        const origClose = modal.onClose.bind(modal);
+        modal.onClose = () => {
+          try { origClose(); } catch (e) { /* ignore */ }
+          // 点「继续」时 onOk 已先把 Promise 置为 true；取消 / 关闭走这里（settled 防重复）
+          done(modal.chosen === true);
+        };
+        modal.open();
+      } catch (e) {
+        done(false);
+      }
+      // 极端情况（弹窗被外部强制关闭且没回调 onClose）：按取消处理
+      const t = setTimeout(() => done(false), 5 * 60 * 1000);
+      if (t && typeof t.unref === "function") t.unref();
+    });
   }
 
   fail(e) {
@@ -3599,7 +1113,7 @@ class VideoNoteStudio extends Plugin {
         try {
           const res = await this.checkDependencies({ silent: true });
           this.settings.depCheckedAt = Date.now();
-          this.saveSettings().catch(() => {});
+          this.saveSettings().catch((e) => swallow("保存设置", e));
           const required = res.missingRequired || [];
           const need = required.concat((res.missingOptional || []).filter((r) => ["localocr", "faster-whisper", "ytdlp", "python"].includes(r.id)));
           if (need.length) {
@@ -3956,7 +1470,7 @@ class VideoNoteStudio extends Plugin {
       vnsNotice("这是开发诊断命令，请先在 设置 → 支持与反馈 → 开发者诊断 里打开「开发诊断模式」", 6000);
       return;
     }
-    if (params && params.cmd === "upgrade") { const r = await this.upgradeDouyinNotes(); try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-upgrade.json"), JSON.stringify(r)); } catch (e) {} return; }
+    if (params && params.cmd === "upgrade") { const r = await this.upgradeDouyinNotes(); writeTmpJson("vns-upgrade.json", r); return; }
     if (params && params.cmd === "playerdom") { await this.runPlayerDomProbe(); return; }
     if (params && params.cmd === "playerprobe") { await this.runPlayerProbe(params.id); return; }
     if (params && params.cmd === "perfprobe") { await this.runPlayPerfProbe(params.id); return; }
@@ -3999,12 +1513,17 @@ class VideoNoteStudio extends Plugin {
       vnsNotice(out.diskEncrypted ? "密钥已加密落盘" : (out.setValue ? "密钥未落盘，见 vns-secret.json" : "密钥已清空"), 6000);
       return;
     }
-    if (params && params.cmd === "favsync") { this.openFavSync({ limit: parseInt(params.l || "0", 10) || undefined, mode: params.mode || undefined }); return; }
+    if (params && params.cmd === "favsync") {
+      if (!(await this.confirmExternalAction("favsync", ""))) return;
+      this.openFavSync({ limit: parseInt(params.l || "0", 10) || undefined, mode: params.mode || undefined });
+      return;
+    }
     if (params && params.cmd === "fav") { await this.runDouyinFavDiag(params); return; }
     if (params && params.cmd === "diag") { await this.runDouyinDiag(); return; }
     if (params && params.cmd === "import" && params.u) {
       const safe = await this.sanitizeProtocolUrl(params.u);
       if (!safe) { vnsNotice("已拒绝：只能导入 http(s) 地址或库内文件", 6000); return; }
+      if (!(await this.confirmExternalAction("import", safe))) return;
       await this.importLinkAuto(safe); return;
     }
     const u = await this.sanitizeProtocolUrl((params && params.u) || "");
@@ -4186,11 +1705,7 @@ class VideoNoteStudio extends Plugin {
       } catch (e) {
         out.error = String((e && e.message) || e);
       }
-      try {
-        const fsx = nodeFs;
-        fsx.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-douyin-diag.json"),
-          JSON.stringify(out, null, 2));
-      } catch (e) { console.debug("[vns] 诊断写入失败", e.message); }
+      writeTmpJson("vns-douyin-diag.json", out);
     };
     setTimeout(() => { dump(); }, 9000);
     setTimeout(() => { try { modal.close(); } catch (e) { /* ignore */ } }, 40000);
@@ -4237,8 +1752,6 @@ class VideoNoteStudio extends Plugin {
       try { modal.close(); } catch (e) { /* ignore */ }
     }, 14000);
   }
-
-
 
   /** 给历史笔记补上正文播放器（只处理有 douyin_id 的笔记，幂等） */
   async upgradeDouyinNotes() {
@@ -4289,7 +1802,6 @@ class VideoNoteStudio extends Plugin {
     return this._hwv;
   }
 
-  /** 现取某个抖音作品的播放直链（新鲜，带签名），失败返回 {err} */
   /** 直链缓存文件（内存 + 磁盘）：同一作品 20 分钟内复用，打开笔记秒出画面 */
   playCachePath() { return ".vns/douyin-play-cache.json"; }
 
@@ -4401,11 +1913,9 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /** 自检：量一次「冷解析」和一次「缓存命中」，证明打开笔记不再等网络 */
   /** 控制条自动隐藏自检：mousemove 后 ~1.5s 收起、mouseleave 立刻收起、悬停控制条保持展开 */
   async runCtlAutoProbe(url) {
     const out = { codeVersion: "ctlauto-r2", at: new Date().toISOString(), url: url || "" };
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const seen = [];
     try {
       let view = null;
@@ -4471,11 +1981,10 @@ class VideoNoteStudio extends Plugin {
     } catch (e) {
       out.error = String((e && e.message) || e);
     }
-    try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-ctlauto.json"), JSON.stringify(out, null, 2)); } catch (e) { /* ignore */ }
+    writeTmpJson("vns-ctlauto.json", out);
     return out;
   }
 
-  /** 正文播放器自检：确认原生控件已去掉、自绘控制条能自动隐藏 */
   /** 找到当前活动笔记里已渲染的正文播放器 stage */
   findNoteStage() {
     const leaves = this.app.workspace.getLeavesOfType("markdown");
@@ -4519,10 +2028,8 @@ class VideoNoteStudio extends Plugin {
     return out;
   }
 
-
   async runNoteCtlProbe() {
     const out = { codeVersion: "notectl-r1", at: new Date().toISOString() };
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     try {
       // 库里可能已经被清空，所以临时造一篇带 ```vns-player 的笔记来测，测完删掉
       const tmpPath = "_meta/vns-notectl-test.md";
@@ -4583,7 +2090,7 @@ class VideoNoteStudio extends Plugin {
     } catch (e) {
       out.error = String((e && e.message) || e);
     }
-    try { nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-notectl.json"), JSON.stringify(out, null, 2)); } catch (e) { /* ignore */ }
+    writeTmpJson("vns-notectl.json", out);
     return out;
   }
 
@@ -4593,7 +2100,7 @@ class VideoNoteStudio extends Plugin {
     await this.ensureHiddenWv();
     out.prewarmMs = Date.now() - t0;
     out.signer = !!this._hwvOk;
-    if (!out.id) { out.err = "no-id"; nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-perf.json"), JSON.stringify(out, null, 2)); return out; }
+    if (!out.id) { out.err = "no-id"; writeTmpJson("vns-perf.json", out); return out; }
     try {
       const t1 = Date.now();
       const a = await this.resolveDouyinPlay(out.id, { force: true });
@@ -4608,7 +2115,7 @@ class VideoNoteStudio extends Plugin {
     } catch (e) {
       out.err = String((e && e.message) || e);
     }
-    nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-perf.json"), JSON.stringify(out, null, 2));
+    writeTmpJson("vns-perf.json", out);
     console.debug("[vns] perf", JSON.stringify(out));
     return out;
   }
@@ -4618,7 +2125,6 @@ class VideoNoteStudio extends Plugin {
     return "https://www.douyin.com/user/self?showTab=favorite_collection&showSubTab=favorite_folder";
   }
 
-  /** ===== 收藏夹：读收藏夹列表（tab 点击 + React props 深度扫描）===== */
   /**
    * 抖音的「收藏夹」不是独立 URL，showSubTab 参数经常失效，必须点 tab。
    * 因此这里做三件事：
@@ -4643,7 +2149,6 @@ class VideoNoteStudio extends Plugin {
     } catch (e) { console.debug("[vns] 接口读收藏夹失败，回退点页面", e.message); }
     // 兜底：老办法，点页面 + 扫 React fiber
     const js = `(async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const diag = { href: location.href, tabs: [], tabClicked: 0, li: 0, fiber: 0, globals: [], res: [], sample: '', note: '' };
       try {
 
@@ -4869,7 +2374,6 @@ class VideoNoteStudio extends Plugin {
     const sel = isId ? `id` : `idx`;
     const arg = isId ? `'${target}'` : String(Number(target) || 0);
     const js = `(async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const seen = () => {
         const s = new Set();
         for (const a of Array.from(document.querySelectorAll('a[href*="/video/"]'))) {
@@ -4965,7 +2469,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-
   /**
    * 读某个收藏夹（分类）里的视频。
    * 不再猜接口：点开分类卡片 → 探针自动吸收页面真实请求 → 需要更多就滚动触发下一页。
@@ -4979,7 +2482,6 @@ class VideoNoteStudio extends Plugin {
     const totalHint = Math.max(0, parseInt((opts && opts.totalHint), 10) || 0);
     await this.installDouyinTap(wv);
     const js = `(async () => {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const fid = ${JSON.stringify(fid)};
       const cur = ${cur};
       const cnt = ${cnt};
@@ -5285,7 +2787,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-
   /** 自测：收藏夹列表 -> 点进去 -> 抓 id -> 取详情（结果写临时文件） */
   async runFavFolderSelftest(idx) {
     const out = { at: new Date().toISOString(), codeVersion: "favfolder-test-1" };
@@ -5323,7 +2824,6 @@ class VideoNoteStudio extends Plugin {
     } catch (e) { /* ignore */ }
     try { modal.close(); } catch (e) { /* ignore */ }
   }
-
 
   /** 自测：从收藏夹取第一条，按新模板生成笔记（验证属性精简 + 无附件） */
   async runFavGenSelftest(idx, k) {
@@ -5383,11 +2883,9 @@ class VideoNoteStudio extends Plugin {
     try { modal.close(); } catch (e) { /* ignore */ }
   }
 
-
   /** 自测：选片界面切到某个收藏夹 -> 列表刷新 -> 点开第一条（笔记 + 播放器） */
   async runFavSwitchSelftest(idx) {
     const out = { at: new Date().toISOString(), codeVersion: "favswitch-test-1" };
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const modal = await this.openFavGallery();
     for (let i = 0; i < 30; i += 1) { await wait(1000); if (modal.items && modal.items.length) break; }
     out.itemsAll = modal.items.length;
@@ -5422,7 +2920,6 @@ class VideoNoteStudio extends Plugin {
       writeTmpJson("vns-favswitch-test.json", out);
     } catch (e) { /* ignore */ }
   }
-
 
   /** 探测：进入收藏夹后页面自己调了哪些接口（用于找可分页的列表 API） */
   async runFolderApiProbe() {
@@ -5465,7 +2962,6 @@ class VideoNoteStudio extends Plugin {
     try { modal.close(); } catch (e) { /* ignore */ }
   }
 
-
   /** 探测：收藏夹分页接口（collects/video/list）能否翻页 */
   async runFolderPageProbe() {
     const out = { at: new Date().toISOString(), codeVersion: "folderpage-1" };
@@ -5507,7 +3003,6 @@ class VideoNoteStudio extends Plugin {
     try { modal.close(); } catch (e) { /* ignore */ }
   }
 
-
   /** 自测：笔记播放器取直链 */
   async runPlayerProbe(id) {
     const out = { at: new Date().toISOString(), codeVersion: "player-1", id: id || "7694208815356979121" };
@@ -5532,7 +3027,6 @@ class VideoNoteStudio extends Plugin {
       writeTmpJson("vns-player-probe.json", out);
     } catch (e) { /* ignore */ }
   }
-
 
   /** 自检：读笔记里播放器的 DOM 状态 */
   async runPlayerDomProbe() {
@@ -5644,7 +3138,7 @@ class VideoNoteStudio extends Plugin {
           const secret = String((this.settings && this.settings.llmApiKey) || "");
           if (secret.length >= 8) safeHtml = safeHtml.split(secret).join("***");
           safeHtml = safeHtml.replace(/(<input[^>]*type="password"[^>]*value=")[^"]*(")/gi, "$1***$2");
-          fsx.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-settings.html"), safeHtml);
+          writeTmpJson("vns-settings.html", safeHtml);
           writeTmpJson("vns-selftest.json", out);
         } catch (e2) { /* ignore */ }
       }, 900);
@@ -5853,7 +3347,6 @@ class VideoNoteStudio extends Plugin {
       return { ok: true, skipped: "api-down" };   // 直连刚失败过，别让预取白白占着签名器等 30 秒
     }
     this._favPrefetchBusy = true;
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const out = { tried: 0, done: 0, failed: 0, blocked: false };
     let apiFails = 0;
     try {
@@ -5910,7 +3403,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /* ---------- 收藏卡片封面：本地缓存 ---------- */
   /** 缓存目录（库内相对路径）；绝对路径/../ 一律退回 .vns（<img> 打不开库外文件） */
   cacheDirPath() {
     let d = String(this.settings.favCacheDir == null ? ".vns" : this.settings.favCacheDir).trim();
@@ -6204,9 +3696,8 @@ class VideoNoteStudio extends Plugin {
     this.waitDouyinPage(fwv, 60000).then((ok) => { if (ok) this._favFwvOk = true; }).catch(() => {});
   }
 
-  openFavSync(opts) { new DouyinFavSyncModal(this.app, this, opts || {}).open(); }
+  openFavSync(opts) { this.warmFavWebviews(); new DouyinFavSyncModal(this.app, this, opts || {}).open(); }
 
-  /** 打开插件设置并定位到某个分区（设置页「反馈」里的邮箱/登录跳转都用它） */
   /** P0：从告警点一下就到能修的地方 */
   repairHealth(where) {
     const w = String(where || "");
@@ -6383,7 +3874,6 @@ class VideoNoteStudio extends Plugin {
     return file;
   }
 
-  /** 打开 B站收藏夹窗口（选片 / 播放 / 生成笔记） */
   /** 统一「我的收藏」入口：弹窗顶部切换 抖音/B站 平台，复用两套选片界面 */
   openFavHub(platform) {
     this.recordHabit("open-fav-hub");
@@ -6428,10 +3918,6 @@ class VideoNoteStudio extends Plugin {
     modal.open();
     return modal;
   }
-
-
-  /** 打开「抖音收藏」卡片墙：自己挑片生成笔记 */
-  /* ---------------- 任务控制台：队列/进度/失败/日志 ---------------- */
 
   /** 当前任务状态；没有任务时返回 { idle: true } */
   jobState() {
@@ -6676,7 +4162,6 @@ class VideoNoteStudio extends Plugin {
   async runFavOpenSelftest(idx) {
     const out = { at: new Date().toISOString(), codeVersion: "favopen-test-1" };
     const modal = await this.openFavGallery();
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     for (let i = 0; i < 30; i += 1) {
       await wait(1000);
       if (modal.items && modal.items.length) break;
@@ -6798,7 +4283,6 @@ class VideoNoteStudio extends Plugin {
     return st;
   }
 
-  /** 追加写诊断（保留最近 6 次，方便一次性回传） */
   /** PDF 渲染探针：每次翻页记一条，出问题时可以直接看数据而不是猜 */
   async writePdfProbe(entry) {
     const path = ".vns/pdf-probe.json";
@@ -6913,8 +4397,6 @@ class VideoNoteStudio extends Plugin {
     try { raw = await wv.executeJavaScript(script, true); } catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
     try { return JSON.parse(raw); } catch (e) { return { ok: false, err: `返回无法解析：${String(raw).slice(0, 120)}` }; }
   }
-
-
 
   /** 调 __vnsApi：先试不带签名的精简参数，不行再退回签名路径；成败都记 probe，便于判断风控口味 */
   async callDouyinApi(wv, path, extra) {
@@ -7123,17 +4605,6 @@ class VideoNoteStudio extends Plugin {
     return `${item.author || "抖音"}${day ? ` ${day}` : ""}`.trim();
   }
 
-  favTags(item) {
-    const found = String(item.desc || "").match(/#[^\s#]+/g) || [];
-    const out = [];
-    for (const raw of found) {
-      const t = raw.slice(1).replace(/[^\p{L}\p{N}_-]/gu, "").slice(0, 20);
-      if (t.length >= 2 && !out.includes(t)) out.push(t);
-      if (out.length >= 8) break;
-    }
-    return out;
-  }
-
   favNum(n) {
     const v = Number(n) || 0;
     if (v >= 100000000) return `${(v / 100000000).toFixed(1)}亿`;
@@ -7141,7 +4612,6 @@ class VideoNoteStudio extends Plugin {
     return String(v);
   }
 
-  /** 下载远程二进制到 vault（已存在则跳过） */
   /**
    * 老版本生成的抖音笔记正文第一行是「# 标题」（与文件名重复，阅读视图点它会折叠整篇）。
    * 这里把「正文开头那行 H1 恰好等于 frontmatter title 或文件名」的删掉，别的一概不动。
@@ -7370,7 +4840,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /** 从收藏夹详情退回「收藏夹」列表（先试 history.back，不行再重载页面） */
   /** 单条收藏 → 一篇笔记 */
   async importFavItem(item, mode, opts) {
     opts = opts || {};
@@ -7556,7 +5025,6 @@ class VideoNoteStudio extends Plugin {
       await this.app.vault.modify(file, add(cur));
     }
   }
-
 
   /**
    * 视频笔记索引页（MOC）：把所有带 source 的视频笔记按平台分组列出来。
@@ -8164,7 +5632,12 @@ class VideoNoteStudio extends Plugin {
     if (!dir) { out.error = "还没设置监听文件夹（设置 → 笔记 → 知识库、批量队列与目录监听）"; return out; }
     if (!nodeFs || !nodePath) { out.error = "当前环境读不了本机目录"; return out; }
     let isDir = false;
-    try { isDir = nodeFs.existsSync(dir) && nodeFs.statSync(dir).isDirectory(); } catch (e) { isDir = false; }
+    try {
+      if (nodeFs.existsSync(dir)) {
+        const st = nodeFs.promises ? await nodeFs.promises.stat(dir) : nodeFs.statSync(dir);
+        isDir = st.isDirectory();
+      }
+    } catch (e) { isDir = false; }
     if (!isDir) { out.error = "监听文件夹不存在：" + dir; return out; }
     if (this._watchBusy) return out;
     this._watchBusy = true;
@@ -8174,19 +5647,23 @@ class VideoNoteStudio extends Plugin {
       const extsRaw = String((this.settings && this.settings.watchExts) || "");
       const recursive = !!(this.settings && this.settings.watchRecursive);
       const entries = [];
-      const addEntries = (folder, depth) => {
+      const fsp = nodeFs.promises || null;
+      // 异步扫描：目录监听每 15 秒跑一次，同步 readdir/stat 会卡住主线程（大目录更明显）
+      const addEntries = async (folder, depth) => {
         let names = [];
-        try { names = nodeFs.readdirSync(folder); } catch (e) { if (depth === 0) throw e; return; }
+        try {
+          names = fsp ? await fsp.readdir(folder) : nodeFs.readdirSync(folder);
+        } catch (e) { if (depth === 0) throw e; return; }
         for (const name of names) {
           if (String(name).startsWith(".")) continue;
           const abs = nodePath.join(folder, name);
           let st = null;
-          try { st = nodeFs.statSync(abs); } catch (e) { continue; }
-          if (st.isDirectory()) { if (recursive && depth < 3) addEntries(abs, depth + 1); continue; }
+          try { st = fsp ? await fsp.stat(abs) : nodeFs.statSync(abs); } catch (e) { continue; }
+          if (st.isDirectory()) { if (recursive && depth < 3) await addEntries(abs, depth + 1); continue; }
           if (st.isFile()) entries.push({ path: abs, name, mtimeMs: st.mtimeMs, size: st.size });
         }
       };
-      try { addEntries(dir, 0); } catch (e) { out.error = "读目录失败：" + ((e && e.message) || e); return out; }
+      try { await addEntries(dir, 0); } catch (e) { out.error = "读目录失败：" + ((e && e.message) || e); return out; }
       out.found = entries.length;
       const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now();
       const maxBytes = Number.isFinite(Number(opts.maxBytes)) ? Number(opts.maxBytes) : 2 * 1024 * 1024 * 1024;
@@ -8257,7 +5734,7 @@ class VideoNoteStudio extends Plugin {
   toggleWatch() {
     if (!this.settings.watchFolder) { vnsNotice("先到 设置 → 笔记 → 知识库、批量队列与目录监听 填监听文件夹", 8000); return; }
     this.settings.watchEnabled = !this.settings.watchEnabled;
-    this.saveSettings().catch(() => {});
+    this.saveSettings().catch((e) => swallow("保存设置", e));
     this.restartWatch();
     vnsNotice(this.settings.watchEnabled ? "目录监听已开启：每 15 秒扫一次" : "目录监听已停止", 5000);
   }
@@ -8909,7 +6386,6 @@ class VideoNoteStudio extends Plugin {
     } catch (e) { console.debug("[vns] 写成本行失败", e && e.message); }
   }
 
-
   /** 统一进度回调：没人接就静默，回调自己出错也不影响主流程 */
   progressReporter(opts) {
     const fn = opts && opts.onProgress;
@@ -8964,14 +6440,14 @@ class VideoNoteStudio extends Plugin {
           h["Origin"] = "https://www.bilibili.com";
           if (this._biliHits.length < 6) {
             this._biliHits.push({ host, hadRef: !!(details.requestHeaders || {}).Referer });
-            try {
-              nodeFs.writeFileSync(nodePath.join(nodeOs.tmpdir(), "vns-bili-hits.json"),
-                JSON.stringify({ where, hits: this._biliHits }, null, 2));
-            } catch (e3) { /* ignore */ }
+            writeTmpJson("vns-bili-hits.json", { where, hits: this._biliHits });
           }
           callback({ requestHeaders: h });
         } catch (e) { callback({}); }
       });
+      this._biliSession = session;
+      // 只挂在本插件自己的会话上：卸载时必须摘掉，否则禁用插件后这个全局钩子还留着
+      try { this.register(() => this.teardownBiliReferer()); } catch (e) { /* ignore */ }
       this._biliRefererOk = true;
       this._biliRefererWhere = where;
       console.debug("[vns] B站 Referer 注入已安装 ->", where);
@@ -8981,19 +6457,20 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
+  /** 摘掉 onBeforeSendHeaders 钩子（Electron 传 null 即取消监听） */
+  teardownBiliReferer() {
+    const session = this._biliSession;
+    this._biliSession = null;
+    this._biliRefererOk = false;
+    try { if (session && session.webRequest) session.webRequest.onBeforeSendHeaders(null); } catch (e) { /* ignore */ }
+  }
+
   hasBiliLogin() { return !!(this.settings.biliCookies && this.settings.biliCookies.SESSDATA); }
 
   biliCookieHeader() {
     return Object.entries(this.settings.biliCookies || {}).map(([k, v]) => `${k}=${v}`).join("; ");
   }
 
-  /**
-   * 本地媒体服务：两种用途
-   *  1) /media?u=<CDN 地址> —— 补 Referer/Origin（<video> 带不了请求头，B站 CDN 会 403）；
-   *  2) /local?p=<绝对路径> —— 把磁盘上的音视频通过 http 传给 <video>（file:// 与 app://local/ 都会被拦）。
-   * 只监听 127.0.0.1；CDN 只放行已知域名，本地文件只放行本次会话里确实打开过的路径；
-   * 上游一律用 Node 的 http/https/fs（浏览器的 fetch 不允许设置 Referer）。
-   */
   /**
    * 百度网盘的「在线播放」页：pan.baidu.com/play/video#/video?path=<文件绝对路径>
    * 这种地址里只有路径、没有任何 token，所以可以永久存进笔记；
@@ -9284,15 +6761,27 @@ class VideoNoteStudio extends Plugin {
       this._hlsLoading = (async () => {
         const dir = this.manifest && this.manifest.dir;
         if (!dir) throw new Error("拿不到插件目录，找不到 hls.js");
+        // 这个文件接下来会被 new Function 直接执行，先校验 SHA-256：被替换就拒绝加载
+        const HLS_LIGHT_SHA = "4a582e5e99d6a424c5f50b5e716d70dc256cd9b6c264cdba95c5ea2a4df9328a";
+        const HLS_LIGHT_URL = "https://github.com/FlowerSea111222/obsidian-video-note-studio/releases/latest/download/hls.light.min.js";
+        const shaOf = (text) => require("crypto").createHash("sha256").update(text, "utf8").digest("hex");
         let code = "";
         try {
           code = await this.app.vault.adapter.read(`${dir}/hls.light.min.js`);
         } catch (e) {
-          throw new Error("缺少 hls.light.min.js（插件目录里没这个文件）");
+          // 社区市场安装不带这个文件：像 pdfjs.pack 一样从 Release 自动取一份并校验，再落盘到插件目录
+          let buf = null;
+          try { buf = await this.fetchBinary(HLS_LIGHT_URL, 120000); } catch (e2) { buf = null; }
+          if (buf && buf.length) {
+            const text = buf.toString("utf8");
+            if (shaOf(text) === HLS_LIGHT_SHA) {
+              try { await this.app.vault.adapter.write(`${dir}/hls.light.min.js`, text); } catch (e3) { /* 只读目录也能继续用本次内存里的 */ }
+              code = text;
+            }
+          }
+          if (!code) throw new Error("缺少 hls.light.min.js（插件目录里没这个文件，自动下载也没成功）；请检查网络后重开，或到 Release 手动放一份");
         }
-        // 这个文件接下来会被 new Function 直接执行，先校验 SHA-256：被替换就拒绝加载
-        const HLS_LIGHT_SHA = "4a582e5e99d6a424c5f50b5e716d70dc256cd9b6c264cdba95c5ea2a4df9328a";
-        const hlsSha = require("crypto").createHash("sha256").update(code, "utf8").digest("hex");
+        const hlsSha = shaOf(code);
         if (hlsSha !== HLS_LIGHT_SHA) {
           throw new Error("hls.light.min.js 校验不通过（文件可能被替换），已拒绝加载。请重装插件。");
         }
@@ -9315,7 +6804,6 @@ class VideoNoteStudio extends Plugin {
     }
     return this._hlsLoading;
   }
-
 
   /** 把 CDN 地址换成走本机代理的地址 */
   async mediaProxyUrl(raw, backups) {
@@ -9643,7 +7131,6 @@ class VideoNoteStudio extends Plugin {
     return resolved;
   }
 
-  /** 统一入口：任意链接 → 识别结果（短链会自动展开） */
   /** yt-dlp 取元数据（抖音需要新鲜 Cookie） */
   async ytDlpJson(url, extraArgs = []) {
     const ytDlp = this.ytDlpCmd();
@@ -10472,8 +7959,6 @@ class VideoNoteStudio extends Plugin {
     return meta;
   }
 
-  /* ---------- B站 直链播放 ---------- */
-
   /**
    * B 站分集列表（分 P / 合集）：一集 = 一个 cid。
    * 30 分钟内复用内存结果：切集、切回上一集都不必重新请求。
@@ -11069,14 +8554,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /* ---------- 常驻转录 worker：模型只加载一次，省掉每次 10–35 秒 ---------- */
-
-
-
-
-
-
-
   /* ---------- 模型能力 ---------- */
   async summarize(meta, text, opts) {
     opts = opts || {};
@@ -11116,7 +8593,7 @@ class VideoNoteStudio extends Plugin {
     const keys = Object.keys(cache);
     if (keys.length > 200) for (const k of keys.slice(0, keys.length - 200)) delete cache[k];
     clearTimeout(this._summaryCacheTimer);
-    this._summaryCacheTimer = setTimeout(() => { this.saveSettings().catch(() => {}); }, 2000);
+    this._summaryCacheTimer = setTimeout(() => { this.saveSettings().catch((e) => swallow("保存设置", e)); }, 2000);
   }
 
   /** 深度笔记：四节结构（概要/要点/概念/金句），长转录分段提炼后再汇总 */
@@ -11202,7 +8679,6 @@ class VideoNoteStudio extends Plugin {
     if (!String(out || "").trim()) throw new Error("深度笔记返回为空（模型额度可能被推理占满）");
     return out;
   }
-
 
   /** 生成笔记后按设置自动翻译：追加「## 中文翻译」一节（失败只记日志，不影响笔记） */
   async maybeAutoTranslateNote(file) {
@@ -11604,8 +9080,6 @@ class VideoNoteStudio extends Plugin {
     return file;
   }
 
-  /* ---------- 一个按钮：自动挑生成方式 ---------- */
-
   /**
    * 用户只点「生成笔记」，由这里决定走哪条路：
    *   ① 网页 / 文章 → 直接抓正文做笔记
@@ -11704,23 +9178,6 @@ class VideoNoteStudio extends Plugin {
     report({ stage: "改读画面" });
     return this.generateVisualNote(link, Object.assign({ player, onProgress: report }, extra || {}));
   }
-
-
-
-  /* ---------- 画面笔记（无音轨视频：内容都在画面里） ---------- */
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   /** 从模型输出里取出「## 标签」小节（没有就返回空串） */
   _tagSection(summary) {
@@ -11994,7 +9451,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-
   async ocrImage(file, opts = {}) {
     const buf = await this.app.vault.readBinary(file);
     const b64 = Buffer.from(buf).toString("base64");
@@ -12013,7 +9469,6 @@ class VideoNoteStudio extends Plugin {
     return path;
   }
 
-  /* ---------- Web Clipper 兼容 ---------- */
   /** 播放进度的键：优先用归一化后的视频地址，本地文件用路径 */
   progressKey(link) {
     if (!link) return "";
@@ -12041,7 +9496,7 @@ class VideoNoteStudio extends Plugin {
     if (legacy && Object.keys(legacy).length) {
       for (const k of Object.keys(legacy)) if (!this._progress[k]) this._progress[k] = legacy[k];
       this.settings.playProgress = {};
-      this.saveSettings().catch(() => {});
+      this.saveSettings().catch((e) => swallow("保存设置", e));
     }
     return this._progress;
   }
@@ -12168,7 +9623,7 @@ class VideoNoteStudio extends Plugin {
     h.events = [{ t: new Date().toISOString(), kind }].concat(h.events || []).slice(0, 200);
     this.settings.habits = h;
     clearTimeout(this._habitTimer);
-    this._habitTimer = setTimeout(() => this.saveSettings().catch(() => {}), 2000);
+    this._habitTimer = setTimeout(() => this.saveSettings().catch((e) => swallow("保存设置", e)), 2000);
   }
 
   /** 生成使用习惯分析文本（统计 + 可选的模型分析），不落盘；writeHabitNote 与反馈邮件共用 */
@@ -12324,6 +9779,7 @@ const SUBSYS_TOOLS = {
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
   // vnsNotice 必须在注入清单里：visual/asr 是独立模块，拿不到入口作用域的函数
   vnsNotice, asrErrorText, mimeForPath, setCtlIcon, PLAY_CACHE_SOFT, swallow, PICK_PLAY_SRC,
+  writeTmpJson, rewriteHlsPlaylist,
   playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
   playerMouseAction, createMouseClickRecognizer, PLAYER_MOUSE_DBL_MS,
 };

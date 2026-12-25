@@ -1,7 +1,6 @@
 // 离线测试沙箱：把产物 main.js 真的加载起来，供 behavior.cjs 调用真实函数。
 // 和 buildnote.cjs 用的是同一套思路（vm + obsidian stub），这里泛化出来复用。
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const vm = require("vm");
 
@@ -89,7 +88,7 @@ function loadPlugin(opts = {}) {
       asrEnabled: true, asrProofread: true, localOcr: true, asrWorker: true,
       magpieEnabled: false, llmModel: "deepseek-chat", noteModel: "", cheapModel: "",
       promptDeep: "", promptDeepArticle: "", summaryCache: {}, visualModel: "",
-      noteMode: "auto", favSmartRoute: true,
+      noteMode: "auto",
     }, overrides);
     return inst;
   };

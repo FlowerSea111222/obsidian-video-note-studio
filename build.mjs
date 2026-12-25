@@ -20,6 +20,13 @@ try {
   console.error("生成提示词数据失败：", e && e.message);
   process.exit(1);
 }
+// asr_bridge.py → src/modules/05-asr-bridge-data.js（转录脚本唯一来源是 py 文件）
+try {
+  execFileSync(process.execPath, ["scripts/gen-asr.mjs"], { stdio: "inherit" });
+} catch (e) {
+  console.error("生成内嵌转录脚本失败：", e && e.message);
+  process.exit(1);
+}
 
 const SRC = "src/main.js";
 const MOD_DIR = "src/modules";

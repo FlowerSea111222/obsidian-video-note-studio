@@ -1578,6 +1578,7 @@ select.vns-fav-filter {
   line-height: 1.6;
 }
 .vns-set-body { margin-top: 0; }
+.vns-confirm-row { display: flex; justify-content: flex-end; gap: var(--vns-space-2); margin-top: var(--vns-space-4); }
 /* 分区之间用间距分隔；分区标题= lucide 图标 + h3 + 数量徽标，底部一条极淡分隔线 */
 .vns-set-section + .vns-set-section { margin-top: var(--vns-space-6); }
 .vns-set-section-head {

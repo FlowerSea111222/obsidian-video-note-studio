@@ -95,7 +95,7 @@ class VoiceModelSetupModal extends Modal {
         onProgress: (p) => { if (p && !p.done) this.update(p); },
       });
       this.plugin.settings.asrModel = this.model;
-      try { await this.plugin.saveSettings(); } catch (e) { /* ignore */ }
+      try { await this.plugin.saveSettings(); } catch (e) { swallow("保存设置", e); }
       if (this.fillEl) this.fillEl.style.width = "100%";
       this.setStat(`完成：${this.model}（${this.fmtMB(r.bytes)}）`);
       vnsNotice(`语音模型 ${this.model} 已就绪，可以直接转录了`, 9000);

@@ -179,7 +179,7 @@ class VnsWelcomeModal extends Modal {
     try {
       this.plugin.settings.onboarded = true;
       this.plugin.saveSettings();
-    } catch (e) { /* ignore */ }
+    } catch (e) { swallow("保存设置", e); }
     // 只有点「开始用」才接着弹三步向导；点「配置模型 / 环境体检 / 设置」或直接关窗都不叠弹窗
     if (this._openOnboardingNext) {
       this._openOnboardingNext = false;
