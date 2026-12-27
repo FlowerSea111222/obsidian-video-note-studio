@@ -8,6 +8,40 @@ let _loaded = null;
 const _fails = [];
 let _pass = 0;
 let _total = 0;
+
+/**
+ * 纯 JS 按 WAV 的 data 块切出 [start,end] 秒，落盘成独立 WAV。
+ * 豆包用例注入 kits.cut：CI 的 ubuntu/macos 没装 ffmpeg，靠它才能让切块走通（不走外部进程）。
+ */
+function cutWavSync(srcWav, start, end, outPath) {
+  const buf = fs.readFileSync(srcWav);
+  if (buf.slice(0, 4).toString("ascii") !== "RIFF" || buf.slice(8, 12).toString("ascii") !== "WAVE") throw new Error("not a wav: " + srcWav);
+  let pos = 12; let dataAt = -1; let dataLen = 0; let fmtAt = -1; let fmtLen = 0;
+  while (pos + 8 <= buf.length) {
+    const id = buf.slice(pos, pos + 4).toString("ascii");
+    const size = buf.readUInt32LE(pos + 4);
+    if (id === "fmt ") { fmtAt = pos + 8; fmtLen = Math.min(size, 40); }
+    if (id === "data") { dataAt = pos + 8; dataLen = Math.min(size, buf.length - dataAt); break; }
+    pos += 8 + size + (size % 2);
+  }
+  if (dataAt < 0 || fmtAt < 0) throw new Error("wav missing fmt/data: " + srcWav);
+  const blockAlign = buf.readUInt16LE(fmtAt + 12);
+  const s0 = Math.max(0, Math.round(start * 16000)) * blockAlign;
+  let s1 = Math.max(0, Math.round(end * 16000)) * blockAlign;
+  s1 = Math.min(s1, dataLen);
+  const pcm = buf.slice(dataAt + s0, dataAt + s1);
+  const fmt = Buffer.from(buf.slice(fmtAt, fmtAt + fmtLen));
+  const out = Buffer.alloc(12 + 8 + fmt.length + 8 + pcm.length);
+  out.write("RIFF", 0, "ascii"); out.writeUInt32LE(4 + 8 + fmt.length + 8 + pcm.length, 4); out.write("WAVE", 8, "ascii");
+  out.write("fmt ", 12, "ascii"); out.writeUInt32LE(fmt.length, 16); fmt.copy(out, 20);
+  let o = 20 + fmt.length; out.write("data", o, "ascii"); out.writeUInt32LE(pcm.length, o + 4); pcm.copy(out, o + 8);
+  fs.writeFileSync(outPath, out);
+  return outPath;
+}
+
+/** 所有适配器 mock 用例共用的 kit.cut：不依赖本机 ffmpeg */
+const cutKit = () => cutWavSync;
+
 const cloudCases = [];
 const it = (name, fn) => cloudCases.push({ name, fn, async: false });
 const itAsync = (name, fn) => cloudCases.push({ name, fn, async: true });
@@ -267,6 +301,7 @@ itAsync("适配器 mock：硅基流动成功 → 带 Bearer 请求 /audio/transc
   const seen = [];
   inst._cloudAsrKit = {
     dir: tmp,
+    cut: cutKit(),
     normalize: async () => ({ wav, duration: 30, ext: "wav" }),
     request: async (opts) => {
       seen.push(opts);
@@ -308,6 +343,7 @@ itAsync("适配器 mock：豆包 → 端点/头/JSON体；utterances 毫秒时�
   const seen = [];
   inst._cloudAsrKit = {
     dir: tmp,
+    cut: cutKit(),
     normalize: async () => ({ wav, duration: 10, ext: "wav" }),
     request: async (opts) => {
       seen.push(opts);
@@ -424,7 +460,7 @@ itAsync("适配器 mock：402 额度不足 / 415 格式不支持 不重试，给
   for (const [status, body, re] of [[402, '{"error":{"message":"insufficient balance"}}', /余额|额度/], [415, '{"error":{"message":"unsupported media type"}}', /格式/]]) {
     const inst = makeCloudInst({ cloudAsrEngine: "cloud", cloudSiliconflowKey: "sk-test" });
     let req = 0;
-    inst._cloudAsrKit = { dir: tmp, sleep: async () => {}, cut: async (src, start, end, out) => { fs.writeFileSync(out, Buffer.from("RIFF")); return out; }, request: async () => { req++; return { status, text: body }; } };
+    inst._cloudAsrKit = { dir: tmp, sleep: async () => {}, cut: cutKit(), request: async () => { req++; return { status, text: body }; } };
     const rows = await inst.cloudTranscript({ kind: "file", url: wav, localPath: wav }, null, { quiet: true }, L.cloudAsrConfig(inst.settings));
     eq(rows, []);
     eq(req, 1);

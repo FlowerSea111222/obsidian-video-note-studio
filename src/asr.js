@@ -637,9 +637,42 @@ module.exports = function build(h) {
     try {
       out = await runProcess("ffmpeg", ["-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", String(Number(start).toFixed(3)), "-t", String(Math.max(0.05, Number(end) - Number(start)).toFixed(3)), "-i", srcWav, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath], nodePath.dirname(outPath), 10 * 60 * 1000);
     } catch (e) {
-      throw cloudAsrError("unsupported", `切分音频失败：${(e && e.message) || e}`);
+      const msg = String((e && e.message) || e);
+      // ffmpeg 不存在（如 CI）或这份音频本来就是 ffmpeg 归一化过的 WAV：走内置 WAV 切块
+      if (/ENOENT|not found|不是内部或外部命令/i.test(msg) || /cloud-source\.wav$/.test(String(srcWav))) {
+        return this.cloudAsrCutWavFallback(srcWav, start, end, outPath);
+      }
+      throw cloudAsrError("unsupported", `切分音频失败：${msg}`);
     }
     if (out === false) throw cloudAsrError("unsupported", "切分音频失败：ffmpeg 没有正常退出");
+    return outPath;
+  },
+
+  /** 纯 JS 按 WAV data 块切 [start,end] 秒：不了依赖外部 ffmpeg 的兜底（CI 没有 ffmpeg 时也能切 16k 单声道 WAV） */
+  cloudAsrCutWavFallback(srcWav, start, end, outPath) {
+    const buf = nodeFs.readFileSync(srcWav);
+    const isWav = buf.length >= 44 && buf.slice(0, 4).toString("ascii") === "RIFF" && buf.slice(8, 12).toString("ascii") === "WAVE";
+    if (!isWav) throw cloudAsrError("unsupported", "切分音频失败：不是 WAV 文件");
+    let pos = 12; let dataAt = -1; let dataLen = 0; let fmtAt = -1; let fmtLen = 0;
+    while (pos + 8 <= buf.length) {
+      const id = buf.slice(pos, pos + 4).toString("ascii");
+      const size = buf.readUInt32LE(pos + 4);
+      if (id === "fmt ") { fmtAt = pos + 8; fmtLen = Math.min(size, 40); }
+      if (id === "data") { dataAt = pos + 8; dataLen = Math.min(size, buf.length - dataAt); break; }
+      pos += 8 + size + (size % 2);
+    }
+    if (dataAt < 0 || fmtAt < 0) throw cloudAsrError("unsupported", "切分音频失败：WAV 缺少 fmt/data 块");
+    const blockAlign = buf.readUInt16LE(fmtAt + 12) || 1;
+    const byteRate = Math.max(1, buf.readUInt32LE(fmtAt + 8) || blockAlign * 16000);
+    const s0 = Math.round(Math.max(0, Number(start) || 0) * byteRate);
+    const s1 = Math.min(dataLen, Math.round(Math.max(0, Number(end) || 0) * byteRate));
+    const pcm = buf.slice(dataAt + Math.min(s0, dataLen), dataAt + Math.max(s0, s1));
+    const fmt = Buffer.from(buf.slice(fmtAt, fmtAt + fmtLen));
+    const out = Buffer.alloc(12 + 8 + fmt.length + 8 + pcm.length);
+    out.write("RIFF", 0, "ascii"); out.writeUInt32LE(4 + 8 + fmt.length + 8 + pcm.length, 4); out.write("WAVE", 8, "ascii");
+    out.write("fmt ", 12, "ascii"); out.writeUInt32LE(fmt.length, 16); fmt.copy(out, 20);
+    const o = 20 + fmt.length; out.write("data", o, "ascii"); out.writeUInt32LE(pcm.length, o + 4); pcm.copy(out, o + 8);
+    nodeFs.writeFileSync(outPath, out);
     return outPath;
   },
 
