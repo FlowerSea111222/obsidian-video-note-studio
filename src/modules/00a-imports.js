@@ -4,7 +4,7 @@ const { createDiv } = obsidian;
 const {
   Plugin, ItemView, WorkspaceLeaf, Notice, PluginSettingTab, Setting, Modal,
   getFrontMatterInfo, parseYaml,
-  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer, setIcon, Platform,
+  FuzzySuggestModal, TFile, TFolder, TAbstractFile, normalizePath, requestUrl, MarkdownRenderer, setIcon, setTooltip, Menu, Platform,
 } = obsidian;
 
 let cp = null;

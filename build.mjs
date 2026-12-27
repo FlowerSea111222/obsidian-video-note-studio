@@ -71,10 +71,11 @@ function smokeLoad(bundle, outFile) {
   const obsidian = {
     Plugin: Dummy, ItemView: Dummy, Modal: Dummy, PluginSettingTab: Dummy, Setting: SettingStub,
     Notice: class { constructor() {} hide() {} },
+    Menu: class { addItem() { return this; } addSeparator() { return this; } showAtMouseEvent() {} showAtPosition() {} },
     FuzzySuggestModal: Dummy, SuggestModal: Dummy, TFile: class {}, TFolder: class {},
     TAbstractFile: class {}, MarkdownView: class {}, MarkdownRenderer: { render: async () => {} },
     normalizePath: (x) => x, requestUrl: async () => ({ status: 200, text: "", json: {} }),
-    setIcon: () => {}, Platform: { isDesktop: true, isMobile: false },
+    setIcon: () => {}, setTooltip: () => {}, Platform: { isDesktop: true, isMobile: false },
     createDiv: () => ({ createEl: () => ({ createEl: () => ({}) }), style: {}, classList: { add() {} } }),
   };
   const sandbox = {

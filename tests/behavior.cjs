@@ -1,4 +1,4 @@
-// 真行为测试：全部是对函数的实际调用与断言，不再用正则去匹配源码。
+﻿// 真行为测试：全部是对函数的实际调用与断言，不再用正则去匹配源码。
 // 运行：node tests/behavior.cjs
 const assert = require("assert");
 const { loadPlugin } = require("./harness.cjs");
@@ -1366,8 +1366,8 @@ itAsync("同步抖音收藏窗口：在里面登录后也能检测并保存登�
   let calls = 0;
   const btn = {
     text: "", title: "", attrs: {}, children: [],
-    empty() { this.text = ""; this.children = []; },
     setAttribute(k, v) { this.attrs[k] = v; },
+    empty() { this.text = ""; this.children = []; },
     createSpan(o) { this.children.push((o && o.text) || ""); },
   };
   const logged = { on: true };
@@ -1400,7 +1400,7 @@ itAsync("同步抖音收藏窗口：在里面登录后也能检测并保存登�
   paint.call(fake);
   assert.strictEqual(btn.attrs["aria-label"], "重新登录抖音");
   assert.ok(!btn.children.includes("登录抖音"));
-  assert.ok(/已登录/.test(btn.title));
+  assert.ok(/已登录/.test(btn.attrs.title));
 });
 
 it("filterFavItems：搜索/筛选/排序与视图原逻辑一致", () => {

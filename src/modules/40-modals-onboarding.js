@@ -10,6 +10,7 @@ class VnsOnboardingModal extends Modal {
 
   onOpen() {
     try { this.modalEl.addClass("vns-onb-modal"); } catch (e) { /* ignore */ }
+    try { this.titleEl.setText("三步开始用"); } catch (e) { /* ignore */ }
     this.render();
     // 用户去配模型/登录后回到这页，状态自动跟着更新
     this._syncTimer = setInterval(() => {
@@ -30,7 +31,6 @@ class VnsOnboardingModal extends Modal {
     this._shownModel = hasModel;
     this._shownLogin = hasLogin;
     const modelLabel = s.magpieEnabled ? "magpie 路由" : String(s.llmModel || s.noteModel || "API").trim();
-    c.createEl("h2", { cls: "vns-help-title", text: "三步开始用" });
     c.createDiv({ cls: "vns-mset-lead", text: "只用做一次。做完这页就可以关掉——以后从左侧工作台图标或命令「常用 · 打开工作台（贴链接 / 收藏 / 知识库）」进入。" });
     const list = c.createDiv({ cls: "vns-onb-list" });
     const row = (done, title, desc, btn, fn) => {
@@ -73,9 +73,9 @@ class VnsTemplateModal extends Modal {
 
   onOpen() {
     try { this.modalEl.addClass("vns-tpl-modal"); } catch (e) { /* ignore */ }
+    try { this.titleEl.setText("笔记模板（提示词）"); } catch (e) { /* ignore */ }
     const s = this.plugin.settings;
     const c = this.contentEl;
-    c.createEl("h2", { cls: "vns-help-title", text: "笔记模板（提示词）" });
     c.createDiv({ cls: "vns-mset-lead", text: "决定笔记长什么样：要哪几节、每节什么格式。留空就用内置模板；改坏了点「恢复内置」。" });
     const box = c.createDiv({ cls: "vns-tpl-box" });
     const mk = (key, label, def, ph) => {

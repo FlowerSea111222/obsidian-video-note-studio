@@ -27,10 +27,10 @@ class VnsKnowledgeModal extends Modal {
     c.empty();
     c.addClass("vns-kb");
 
+    // 标题交给原生 Modal.titleEl（.modal-title）；副标题留在内容区（原生标题是单行）
+    try { this.titleEl.setText("知识库"); } catch (e) { /* ignore */ }
+    c.createDiv({ cls: "vns-kb-sub", text: "跨视频笔记与逐字稿检索 · 可让模型综合回答并定位到视频时间点" });
     const head = c.createDiv({ cls: "vns-kb-head" });
-    const titles = head.createDiv({ cls: "vns-kb-titles" });
-    titles.createEl("h3", { text: "知识库" });
-    titles.createDiv({ cls: "vns-kb-sub", text: "跨视频笔记与逐字稿检索 · 可让模型综合回答并定位到视频时间点" });
     const tools = head.createDiv({ cls: "vns-kb-tools" });
     this.scopeEl = tools.createSpan({ cls: "vns-kb-scope" });
     this.rebuildBtn = tools.createEl("button", { cls: "vns-btn is-ghost", text: "重建索引", attr: { type: "button", "aria-label": "重建知识库索引" } });
@@ -120,7 +120,7 @@ class VnsKnowledgeModal extends Modal {
       select.createEl("option", { text: all, value: "" });
       if (previous && !items.has(previous)) items.set(previous, previous + "（已移除）");
       for (const [value, text] of [...items].sort((a, b) => a[1].localeCompare(b[1], "zh"))) {
-        select.createEl("option", { text, value, attr: { title: value } });
+        select.createEl("option", { text, value });
       }
       select.value = previous;
     };
@@ -320,7 +320,8 @@ class VnsKnowledgeModal extends Modal {
     const meta = [hit.platform, hit.author ? "@" + hit.author : "", hit.heading].filter(Boolean).join(" · ");
     if (meta) main.createSpan({ cls: "vns-kb-src-meta", text: meta });
     if (hit.ts != null && hit.url) {
-      const play = row.createEl("button", { cls: "vns-kb-play", text: "▶ " + fmtTime(hit.ts), attr: { type: "button", title: "在播放器里跳到这个时间" } });
+      const play = row.createEl("button", { cls: "vns-kb-play", text: "▶ " + fmtTime(hit.ts), attr: { type: "button" } });
+      setVnsTooltip(play, "在播放器里跳到这个时间");
       play.onclick = () => this.plugin.kbOpenHit(hit, { jump: true });
     }
   }

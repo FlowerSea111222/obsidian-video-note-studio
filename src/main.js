@@ -121,8 +121,8 @@ class VnsHelpModal extends Modal {
 
   onOpen() {
     try { this.modalEl.addClass("vns-help-modal"); } catch (e) { /* ignore */ }
+    try { this.titleEl.setText("怎么用（1 分钟看完）"); } catch (e) { /* ignore */ }
     const c = this.contentEl;
-    c.createEl("h2", { cls: "vns-help-title", text: "怎么用（1 分钟看完）" });
     const sec = (title, lines) => {
       const wrap = c.createDiv({ cls: "vns-help-sec" });
       wrap.createDiv({ cls: "vns-help-sec-title", text: title });
@@ -154,7 +154,7 @@ class VnsHelpModal extends Modal {
       const grid = box.createDiv({ cls: "vns-help-actions" });
       for (const it of group.items) {
         const b = grid.createEl("button", { cls: it.primary ? "mod-cta" : "", text: it.label });
-        if (it.hint) b.setAttribute("title", it.hint);
+        if (it.hint) setVnsTooltip(b, it.hint);
         b.onclick = () => {
           this.close();
           setTimeout(() => {
@@ -3186,7 +3186,7 @@ class VideoNoteStudio extends Plugin {
       if (!n) { this.failBadgeEl.style.display = "none"; return; }
       this.failBadgeEl.style.display = "";
       this.failBadgeEl.setText(`⚠ ${n} 个失败`);
-      this.failBadgeEl.title = `${n} 条没生成成功：点击查看，可单条或全部重试`;
+      setVnsTooltip(this.failBadgeEl, `${n} 条没生成成功：点击查看，可单条或全部重试`);
     } catch (e) { /* 状态栏可选 */ }
   }
 

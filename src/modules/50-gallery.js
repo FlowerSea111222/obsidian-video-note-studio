@@ -30,7 +30,8 @@ class DouyinFavGalleryModal extends Modal {
   async onOpen() {
     this.picked = false;
     try { this.modalEl.addClass("vns-fav-modal"); } catch (e) { /* ignore */ }
-    // 弹窗标题栏不设文字（与 B站 界面一致；内容区已有 h3 标题，避免重复）
+    // 标题交给原生 Modal.titleEl（.modal-title），不再自建标题
+    try { this.titleEl.setText("抖音收藏"); } catch (e) { /* ignore */ }
     try { this.index = await this.plugin.loadFavIndex(); } catch (e) { this.index = {}; }
     // 清理失效索引：对应笔记文件已被删除的条目不再算"已生成"
     try { this.pruneIndex(); } catch (e) { /* ignore */ }
@@ -105,15 +106,13 @@ class DouyinFavGalleryModal extends Modal {
     c.empty();
     c.addClass("vns-fav-view");
 
+    // 标题交给原生 Modal.titleEl（.modal-title）；这里只保留计数与平台切换
     const head = c.createDiv({ cls: "vns-fav-head" });
-    const t = head.createDiv({ cls: "vns-fav-head-title" });
-    t.createEl("h3", { text: "抖音收藏" });
-    this.countEl = t.createSpan({ cls: "vns-fav-count", text: "0 条" });
-    // 平台切换放在标题旁（次要导航），不跟右侧的「收藏夹 / 生成笔记」抢位置
-    const biliBtn = t.createEl("button", { cls: "clickable-icon vns-fav-switch" });
+    this.countEl = head.createSpan({ cls: "vns-fav-count", text: "0 条" });
+    const biliBtn = head.createEl("button", { cls: "clickable-icon vns-fav-switch", attr: { "aria-label": "切换到 B站 收藏夹" } });
     setIcon(biliBtn, "arrow-right-left");
     biliBtn.createSpan({ text: "B站收藏" });
-    biliBtn.title = "切换到 B站 收藏夹";
+    setVnsTooltip(biliBtn, "切换到 B站 收藏夹");
     biliBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("bili"); };
 
     // 头部右侧：收藏夹选择 + 生成笔记（主按钮）
@@ -145,7 +144,7 @@ class DouyinFavGalleryModal extends Modal {
     };
     const helpBtn = tools.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "使用帮助" } });
     setIcon(helpBtn, "help-circle");
-    helpBtn.title = "使用帮助 / 更多功能";
+    setVnsTooltip(helpBtn, "使用帮助 / 更多功能");
     helpBtn.onclick = () => this.plugin.openHelp();
     this.genBtn = tools.createEl("button", { cls: "mod-cta", text: "生成笔记" });
     this.genBtn.onclick = () => {
@@ -184,7 +183,7 @@ class DouyinFavGalleryModal extends Modal {
 
     const refreshBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新列表" } });
     setIcon(refreshBtn, "refresh-cw");
-    refreshBtn.title = "刷新列表";
+    setVnsTooltip(refreshBtn, "刷新列表");
     refreshBtn.onclick = () => {
       this.items = [];
       this.byId.clear();
@@ -236,7 +235,7 @@ class DouyinFavGalleryModal extends Modal {
     try { if (typeof btn.empty === "function") btn.empty(); } catch (e) { /* ignore */ }
     try { setIcon(btn, "log-in"); } catch (e) { /* ignore */ }
     btn.setAttribute("aria-label", logged ? "重新登录抖音" : "登录抖音");
-    btn.title = logged ? "抖音已登录 · 点这里重新登录" : "点这里扫码登录抖音（一次就行）";
+    setVnsTooltip(btn, logged ? "抖音已登录 · 点这里重新登录" : "点这里扫码登录抖音（一次就行）");
     if (!logged) { try { btn.createSpan({ text: "登录抖音" }); } catch (e) { /* ignore */ } }
   }
 
@@ -711,14 +710,18 @@ class DouyinFavGalleryModal extends Modal {
       if (item.type === "image") card.addClass("is-image");
 
       const thumb = card.createDiv({ cls: "vns-fav-thumb" });
-      const check = thumb.createEl("input", { cls: "vns-fav-check", type: "checkbox" });
+      const checkWrap = thumb.createEl("label", { cls: "vns-fav-check" });
+      const check = checkWrap.createEl("input", { type: "checkbox" });
       check.checked = this.selected.has(item.id);
+      checkWrap.toggleClass("is-enabled", check.checked);
       check.onchange = () => {
         if (check.checked) this.selected.add(item.id); else this.selected.delete(item.id);
+        checkWrap.toggleClass("is-enabled", check.checked);
         card.toggleClass("is-selected", check.checked);
         this.updateSelInfo();
       };
       check.onclick = (ev) => ev.stopPropagation();
+      checkWrap.onclick = (ev) => ev.stopPropagation();
       const preview = () => new VnsFavPreviewModal(this.app, this.plugin, item, {
         done: this.index[item.id],
         onGenerate: async () => { this.generateOne(item, null); },
@@ -746,7 +749,7 @@ class DouyinFavGalleryModal extends Modal {
       const body = card.createDiv({ cls: "vns-fav-body" });
       const titleText = this.plugin.favTitle(item) || item.id;
       const titleEl = body.createDiv({ cls: "vns-fav-title", text: titleText });
-      titleEl.setAttribute("title", titleText);
+      setVnsTooltip(titleEl, titleText);
       titleEl.tabIndex = 0;
       titleEl.setAttribute("role", "button");
       titleEl.setAttribute("aria-label", `播放：${titleText}`);

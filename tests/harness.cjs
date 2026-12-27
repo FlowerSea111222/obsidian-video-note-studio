@@ -32,10 +32,10 @@ function makeObsidianStub() {
     Plugin: Dummy, ItemView: Dummy, Modal: Dummy, PluginSettingTab: Dummy, Setting: SettingStub,
     Notice: class { constructor() {} hide() {} },
     FuzzySuggestModal: Dummy, TFile: class {}, TFolder: class {}, TAbstractFile: class {},
-    Menu: class { addItem() { return this; } showAtMouseEvent() {} },
+    Menu: class { addItem(cb) { const item = { setTitle() { return item; }, setIcon() { return item; }, setChecked() { return item; }, setDisabled() { return item; }, onClick(fn) { item.click = fn; return item; }, setSection() { return item; } }; if (cb) cb(item); return this; } addSeparator() { return this; } showAtMouseEvent() {} showAtPosition() {} },
     normalizePath: (x) => String(x || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""),
     requestUrl: async () => ({ status: 200, text: "", json: {} }),
-    createDiv: el, setIcon() {}, MarkdownRenderer: { render: async () => {} },
+    createDiv: el, setIcon() {}, setTooltip(el, text) { if (el && el.attrs) el.attrs.title = String(text); }, MarkdownRenderer: { render: async () => {} },
     Platform: { isDesktopApp: true, isMobile: false, isWin: true, isMacOS: false, isLinux: false },
     debounce: (fn) => fn, moment: () => ({ format: () => "" }),
   };

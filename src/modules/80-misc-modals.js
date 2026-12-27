@@ -13,7 +13,7 @@ class VoiceModelSetupModal extends Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h2", { text: "下载语音模型" });
+    try { this.titleEl.setText("下载语音模型"); } catch (e) { /* ignore */ }
     contentEl.createEl("p", {
       text: "从 hf-mirror.com 下载 faster-whisper 模型到本地，下完直接用于转录，之后不用再联网拉权重。模型越大越准、也越慢。",
     });
@@ -238,7 +238,7 @@ class BiliLoginModal extends Modal {
   showAccount() {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h3", { text: "B站账号" });
+    try { this.titleEl.setText("B站账号"); } catch (e) { /* ignore */ }
     const user = this.plugin.settings.biliUser || {};
     contentEl.createDiv({ cls: "vns-login-account", text: user.uname ? `已登录：${user.uname}` : "已保存登录状态" });
     contentEl.createDiv({ cls: "vns-setting-note", text: "重新加载视频后，将使用你的账号可用清晰度。大会员专属画质仍需对应账号权限。" });
@@ -263,7 +263,7 @@ class BiliLoginModal extends Modal {
 
   showError(error) {
     this.contentEl.empty();
-    this.contentEl.createEl("h3", { text: "B站登录失败" });
+    try { this.titleEl.setText("B站登录失败"); } catch (e) { /* ignore */ }
     this.contentEl.createDiv({ cls: "vns-login-error", text: error && error.message ? error.message : String(error) });
     this.contentEl.createEl("button", { text: "重试", cls: "mod-cta" }).addEventListener("click", () => this.startLogin().catch((e) => this.showError(e)));
   }
@@ -273,7 +273,7 @@ class BiliLoginModal extends Modal {
     if (this.pollTimer) clearTimeout(this.pollTimer);
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h3", { text: "扫码登录 B站" });
+    try { this.titleEl.setText("扫码登录 B站"); } catch (e) { /* ignore */ }
     const status = contentEl.createDiv({ cls: "vns-login-status", text: "正在获取二维码…" });
     const qrBox = contentEl.createDiv({ cls: "vns-login-qr" });
     contentEl.createDiv({ cls: "vns-setting-note", text: "使用哔哩哔哩手机 App 扫码并确认。Cookie 仅保存在本机插件 data.json。" });
@@ -415,7 +415,7 @@ class DouyinCaptureModal extends Modal {
     contentEl.addClass("vns-douyin-modal");
     const isLogin = !!this.opts.cookieOnly;
     const isRelogin = isLogin && !!this.opts.relogin;
-    contentEl.createEl("h3", { text: isLogin ? "抖音：登录账号" : "抖音：抓取播放地址" });
+    try { this.titleEl.setText(isLogin ? "抖音：登录账号" : "抖音：抓取播放地址"); } catch (e) { /* ignore */ }
     this.statusEl = contentEl.createDiv({
       cls: "vns-setting-note",
       text: isLogin
@@ -663,7 +663,7 @@ class WebSiteLoginModal extends Modal {
     contentEl.addClass("vns-douyin-modal");
     const platform = String(this.opts.platform || "");
     const label = platform === "youtube" ? "YouTube" : (platform === "tiktok" ? "TikTok" : platform || "网页");
-    contentEl.createEl("h3", { text: `${label} 登录` });
+    try { this.titleEl.setText(`${label} 登录`); } catch (e) { /* ignore */ }
     this.statusEl = contentEl.createDiv({
       cls: "vns-setting-note",
       text: `正在打开 ${label} 登录页…请在这个窗口里登录；登录成功后会自动完成并关窗。`,

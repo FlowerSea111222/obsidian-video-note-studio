@@ -67,7 +67,7 @@ class UrlModal extends Modal {
     ok.addEventListener("click", submit);
     const clearBtn = btns.createEl("button", { cls: "clickable-icon" });
     clearBtn.setAttribute("aria-label", "清除");
-    clearBtn.title = "清空输入";
+    setVnsTooltip(clearBtn, "清空输入");
     setCtlIcon(clearBtn, "x");
     clearBtn.addEventListener("click", () => { input.value = ""; input.focus(); });
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });

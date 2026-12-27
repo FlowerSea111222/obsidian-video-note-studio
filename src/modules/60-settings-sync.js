@@ -104,6 +104,13 @@ class VnsSettingTab extends PluginSettingTab {
     setTimeout(apply, 0);   // 布局稳定后再补一次，避免内容高度变化把位置冲掉
   }
 
+  /** 折叠行右侧箭头：用 lucide 的 chevron-down（原生 setIcon），展开时由 CSS 在 [open] 上旋转 180°，不再内嵌 SVG data-URI / mask */
+  makeFoldChevron(sum) {
+    const ic = sum.createSpan({ cls: "vns-set-fold-chev" });
+    try { setIcon(ic, "chevron-down"); } catch (e) { /* 图标缺失不影响折叠 */ }
+    ic.setAttribute("aria-hidden", "true");
+    return ic;
+  }
   /**
    * 平台条目的展开区：和「其他选项」一样用 <details><summary> 折叠（点击整行标题就能展开，默认收起）。
    * summary 是「平台登录情况」这一行本身，行下沿用原来的设置行（没有箭头按钮）。
@@ -114,6 +121,7 @@ class VnsSettingTab extends PluginSettingTab {
     detailsEl.open = false;
     const sum = detailsEl.createEl("summary", { cls: "vns-set-fold-toggle" });
     sum.createSpan({ text: title });   // 和 sub() 的 details 标题同一个写法
+    this.makeFoldChevron(sum);
     const body = detailsEl.createDiv({ cls: "vns-set-fold-body" });
     body.dataset.sec = secId;
     const setOpen = (open) => { detailsEl.open = !!open; try { if (onToggle) onToggle(!!open); } catch (e) { /* ignore */ } };
@@ -242,6 +250,7 @@ display() {
         const sum = foldEl.createEl("summary", { cls: "vns-set-fold-toggle" });
         // 箭头只留右侧一枚（CSS ::after），不在标题前再画一个
         sum.createSpan({ text: title || "更多" });
+        this.makeFoldChevron(sum);
         host = foldEl.createDiv({ cls: "vns-set-fold-body" });
         host.dataset.sec = id;   // sec(id) 按 mount.dataset.sec 认容器，折叠体里的行要挂进折叠体
         host.foldEl = foldEl;    // 外部跳转（如「环境体检与安装」）可直接展开这一块
@@ -410,6 +419,7 @@ display() {
     inboxDetails.open = false;
     const inboxSum = inboxDetails.createEl("summary", { cls: "vns-set-fold-toggle" });
     inboxSum.createSpan({ text: "收件箱目录" });
+    this.makeFoldChevron(inboxSum);
     const inboxFold = inboxDetails.createDiv({ cls: "vns-set-fold-body" });
     inboxFold.dataset.sec = "note";   // 让 sec(id) 把后续目录项挂进这个折叠区
     mount = inboxFold;   // 后续目录项挂进折叠区
@@ -669,7 +679,7 @@ display() {
           const el = b && b.buttonEl;
           if (!el) return;
           try {
-            el.setAttribute("title", "左键改键；右键清除");
+            setVnsTooltip(el, "左键改键；右键清除");
             el.setAttribute("aria-label", "左键改键；右键清除");
           } catch (e) { /* ignore */ }
           if (typeof el.addEventListener === "function") {

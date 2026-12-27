@@ -41,6 +41,12 @@ function biliQualityLabel(qn) {
   return map[qn] || `画质 ${qn}`;
 }
 
+/* 原生提示气泡：设置后由 Obsidian 统一渲染（取代散落的 .title = / setAttribute("title", …)） */
+function setVnsTooltip(el, text) {
+  if (!el) return;
+  try { setTooltip(el, String(text == null ? "" : text)); } catch (e) { try { el.setAttribute("title", String(text || "")); } catch (e2) { /* ignore */ } }
+}
+
 function setCtlIcon(el, name) {
   if (!el) return;
   const fallback = name === "pause" ? "⏸" : name === "play" ? "▶"
@@ -790,7 +796,7 @@ function renderEnvPanel(plugin, host, foldContent) {
         cls: failed ? "vns-env-chip is-bad" : (row.ok ? "vns-env-chip is-ok" : "vns-env-chip"),
         text: failed ? "下载失败" : (row.ok ? okText : noText),
       });
-      if (row.detail) chip.setAttribute("title", row.detail);
+      if (row.detail) setVnsTooltip(chip, row.detail);
       const mkAct = (label, cta, fn) => {
         const b = acts.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
         b.onclick = async () => {

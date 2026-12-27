@@ -10,9 +10,10 @@ class VnsModelSetupModal extends Modal {
 
   onOpen() {
     this.modalEl.addClass("vns-mset-modal");
+    try { this.titleEl.setText("配好模型，30 秒"); } catch (e) { /* ignore */ }
     const s = this.plugin.settings;
     const c = this.contentEl;
-    c.createEl("h2", { cls: "vns-mset-title", text: "配好模型，30 秒" });
+
     c.createDiv({
       cls: "vns-mset-lead",
       text: "笔记里的摘要、要点、校对都要一个模型。选一家、粘一个 Key，点「测试并保存」——其它都不用动。",
@@ -116,7 +117,7 @@ class VnsWelcomeModal extends Modal {
     this.modalEl.addClass("vns-welcome-modal");
     const c = this.contentEl;
     c.addClass("vns-welcome");
-    c.createEl("h2", { cls: "vns-welcome-title", text: "Video Note Studio 装好了" });
+    try { this.titleEl.setText("Video Note Studio 装好了"); } catch (e) { /* ignore */ }
     c.createDiv({
       cls: "vns-welcome-lead",
       text: "下面这些不用装任何东西就能用；需要额外下载的（转录、抓字幕）是可选的，缺了也不影响主流程。",

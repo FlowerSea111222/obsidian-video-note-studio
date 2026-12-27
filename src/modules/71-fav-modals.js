@@ -19,7 +19,7 @@ class FavHubModal extends Modal {
       const btn = tabs.createEl("button", { cls: "vns-fav-hub-tab" });
       setIcon(btn, iconName || (id === "bili" ? "tv" : "music"));
       btn.createSpan({ text: label });
-      btn.title = desc;
+      setVnsTooltip(btn, desc);
       btn.onclick = () => this.switchTo(id);
     };
     mkTab("douyin", "抖音收藏", "抖音收藏夹：选片播放 / 生成笔记", "music");
@@ -189,9 +189,11 @@ class WebFavModal extends Modal {
     box.empty();
     for (const it of this.items) {
       const row = box.createDiv({ cls: "vns-webfav-row" + (it.bad ? " is-bad" : "") });
-      const cb = row.createEl("input", { cls: "vns-webfav-check", attr: { type: "checkbox" } });
+      const cbWrap = row.createEl("label", { cls: "vns-fav-check" });
+      const cb = cbWrap.createEl("input", { cls: "vns-webfav-check", attr: { type: "checkbox" } });
       cb.checked = this.selected.has(it.key);
-      cb.onchange = () => { if (cb.checked) this.selected.add(it.key); else this.selected.delete(it.key); this.updateButtons(); };
+      cbWrap.toggleClass("is-enabled", cb.checked);
+      cb.onchange = () => { if (cb.checked) this.selected.add(it.key); else this.selected.delete(it.key); cbWrap.toggleClass("is-enabled", cb.checked); this.updateButtons(); };
       const main = row.createDiv({ cls: "vns-webfav-main" });
       main.createDiv({ cls: "vns-webfav-title", text: it.title || it.url });
       const sub = main.createDiv({ cls: "vns-webfav-sub" });
@@ -298,15 +300,15 @@ class YouTubeFavModal extends Modal {
     this.modalEl.addClass("vns-bili-modal");
     this.contentEl.addClass("vns-fav-view");
     this.contentEl.addClass("vns-bili-content");
+    // 标题交给原生 Modal.titleEl（.modal-title），不再自建 h3
+    try { this.titleEl.setText("YouTube 收藏"); } catch (e) { /* ignore */ }
 
     const head = this.contentEl.createDiv({ cls: "vns-fav-head" });
-    const headTitle = head.createDiv({ cls: "vns-fav-head-title" });
-    headTitle.createEl("h3", { text: "YouTube 收藏" });
-    this.countEl = headTitle.createSpan({ cls: "vns-fav-count", text: "载入中…" });
-    const hubBtn = headTitle.createEl("button", { cls: "clickable-icon vns-fav-switch" });
+    this.countEl = head.createSpan({ cls: "vns-fav-count", text: "载入中…" });
+    const hubBtn = head.createEl("button", { cls: "clickable-icon vns-fav-switch", attr: { "aria-label": "切换平台" } });
     setIcon(hubBtn, "arrow-right-left");
     hubBtn.createSpan({ text: "我的收藏" });
-    hubBtn.title = "切换平台";
+    setVnsTooltip(hubBtn, "切换平台");
     hubBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("youtube"); };
 
     const tools = head.createDiv({ cls: "vns-fav-tools" });
@@ -352,15 +354,15 @@ class YouTubeFavModal extends Modal {
     this.sortSel.onchange = () => { this.sortBy = String(this.sortSel.value || "default"); this.renderGrid(); };
     this.reloadBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新列表" } });
     setIcon(this.reloadBtn, "refresh-cw");
-    this.reloadBtn.title = "刷新列表";
+    setVnsTooltip(this.reloadBtn, "刷新列表");
     this.reloadBtn.onclick = () => { this.loadSource(true); };
     this.loginBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "YouTube 登录" } });
     setIcon(this.loginBtn, "log-in");
-    this.loginBtn.title = "YouTube 登录（Cookie 只存在插件自己的分区）";
+    setVnsTooltip(this.loginBtn, "YouTube 登录（Cookie 只存在插件自己的分区）");
     this.loginBtn.onclick = () => this.openLogin();
     this.linkBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "粘贴视频链接" } });
     setIcon(this.linkBtn, "link");
-    this.linkBtn.title = "粘贴 YouTube 视频链接选片";
+    setVnsTooltip(this.linkBtn, "粘贴 YouTube 视频链接选片");
     this.linkBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openWebFav("youtube"); };
 
     this.gridEl = this.contentEl.createDiv({ cls: "vns-fav-grid vns-bili-grid" });
@@ -533,18 +535,22 @@ class YouTubeFavModal extends Modal {
       }
       if (item.dur) thumb.createDiv({ cls: "vns-fav-dur", text: fmtTime(item.dur) });
       if (doneRec) thumb.createDiv({ cls: "vns-fav-donetag", text: "已生成" });
-      const check = thumb.createEl("input", { cls: "vns-fav-check", attr: { type: "checkbox" } });
+      const checkWrap = thumb.createEl("label", { cls: "vns-fav-check" });
+      const check = checkWrap.createEl("input", { attr: { type: "checkbox" } });
       check.checked = this.selected.has(item.id);
+      checkWrap.toggleClass("is-enabled", check.checked);
       check.onchange = () => {
         if (check.checked) this.selected.add(item.id); else this.selected.delete(item.id);
+        checkWrap.toggleClass("is-enabled", check.checked);
         card.toggleClass("is-selected", check.checked);
         this.updateSelInfo();
       };
       check.onclick = (ev) => ev.stopPropagation();
-      thumb.onclick = (ev) => { if (ev.target === check) return; this.playItem(item); };
+      checkWrap.onclick = (ev) => ev.stopPropagation();
+      thumb.onclick = (ev) => { if (ev.target === check || ev.target === checkWrap || checkWrap.contains(ev.target)) return; this.playItem(item); };
       const body = card.createDiv({ cls: "vns-fav-body" });
       const titleEl = body.createDiv({ cls: "vns-fav-title", text: item.title });
-      titleEl.title = item.title;
+      setVnsTooltip(titleEl, item.title);
       titleEl.tabIndex = 0;
       titleEl.setAttribute("role", "button");
       titleEl.setAttribute("aria-label", `播放：${item.title}`);
@@ -672,16 +678,16 @@ class BiliFavModal extends Modal {
     this.modalEl.addClass("vns-bili-modal");
     this.contentEl.addClass("vns-fav-view");
     this.contentEl.addClass("vns-bili-content");
+    // 标题交给原生 Modal.titleEl（.modal-title），不再自建 h3
+    try { this.titleEl.setText("B站收藏"); } catch (e) { /* ignore */ }
 
     const head = this.contentEl.createDiv({ cls: "vns-fav-head" });
-    const headTitle = head.createDiv({ cls: "vns-fav-head-title" });
-    headTitle.createEl("h3", { text: "B站收藏" });
-    this.countEl = headTitle.createSpan({ cls: "vns-fav-count", text: "载入中…" });
-    // 平台切换放在标题旁（次要导航），不跟右侧的「收藏夹 / 生成笔记」抢位置
-    const hubBtn = headTitle.createEl("button", { cls: "clickable-icon vns-fav-switch" });
+    this.countEl = head.createSpan({ cls: "vns-fav-count", text: "载入中…" });
+    // 平台切换放在计数旁（次要导航），不跟右侧的「收藏夹 / 生成笔记」抢位置
+    const hubBtn = head.createEl("button", { cls: "clickable-icon vns-fav-switch", attr: { "aria-label": "切换平台" } });
     setIcon(hubBtn, "arrow-right-left");
     hubBtn.createSpan({ text: "抖音收藏" });
-    hubBtn.title = "切换到抖音收藏";
+    setVnsTooltip(hubBtn, "切换到抖音收藏");
     hubBtn.onclick = () => { try { this.close(); } catch (e) { /* ignore */ } this.plugin.openFavHub("douyin"); };
     const tools = head.createDiv({ cls: "vns-fav-tools" });
     this.folderSel = tools.createEl("select", { cls: "dropdown vns-fav-folder" });
@@ -716,11 +722,11 @@ class BiliFavModal extends Modal {
 
     this.reloadBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "刷新收藏夹列表" } });
     setIcon(this.reloadBtn, "refresh-cw");
-    this.reloadBtn.title = "刷新收藏夹列表";
+    setVnsTooltip(this.reloadBtn, "刷新收藏夹列表");
     this.reloadBtn.onclick = () => { this.loadFolders(true); };
     this.loginBtn = bar.createEl("button", { cls: "clickable-icon vns-fav-icon-btn", attr: { "aria-label": "B站登录" } });
     setIcon(this.loginBtn, "log-in");
-    this.loginBtn.title = "B站登录（设置 → 播放与阅读）";
+    setVnsTooltip(this.loginBtn, "B站登录（设置 → 播放与阅读）");
     this.loginBtn.onclick = () => {
       try { this.close(); } catch (e) { /* ignore */ }
       this.plugin.openSettingsTo("play");
@@ -879,24 +885,29 @@ class BiliFavModal extends Modal {
       else if (item.audio) thumb.createDiv({ cls: "vns-fav-tagtype", text: "音频" });
       else if (item.page > 1) thumb.createDiv({ cls: "vns-fav-tagtype", text: `${item.page}P` });
       if (doneRec) thumb.createDiv({ cls: "vns-fav-donetag", text: "已生成" });
-      const check = thumb.createEl("input", { cls: "vns-fav-check", attr: { type: "checkbox" } });
+      const checkWrap = thumb.createEl("label", { cls: "vns-fav-check" });
+      const check = checkWrap.createEl("input", { attr: { type: "checkbox" } });
       check.checked = this.selected.has(key);
-      check.title = "选中这条（可批量生成笔记）";
-      check.onclick = (ev) => {
+      checkWrap.toggleClass("is-enabled", check.checked);
+      setVnsTooltip(checkWrap, "选中这条（可批量生成笔记）");
+      const onCheckClick = (ev) => {
         ev.stopPropagation();
         if (check.checked) this.selected.add(key); else this.selected.delete(key);
+        checkWrap.toggleClass("is-enabled", check.checked);
         card.toggleClass("is-selected", check.checked);
         this.updateSelInfo();
       };
+      check.onclick = onCheckClick;
+
       thumb.onclick = (ev) => {
-        if (ev.target === check) return;
+        if (ev.target === check || ev.target === checkWrap || checkWrap.contains(ev.target)) return;
         if (item.invalid) { vnsNotice("这条收藏在 B站 已经失效了", 4000); return; }
         this.playItem(item);
       };
 
       const body = card.createDiv({ cls: "vns-fav-body" });
       const titleEl = body.createDiv({ cls: "vns-fav-title", text: item.title });
-      titleEl.title = item.title;
+      setVnsTooltip(titleEl, item.title);
       titleEl.tabIndex = 0;
       titleEl.setAttribute("role", "button");
       titleEl.setAttribute("aria-label", `播放：${item.title}`);

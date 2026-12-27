@@ -80,7 +80,7 @@ class VideoPlayerView extends ItemView {
     // 清除：纯图标按钮，用原生 .clickable-icon（透明底 + 悬停高亮）
     const clearBtn = sourceBtns.createEl("button", { cls: "clickable-icon" });
     clearBtn.setAttribute("aria-label", "清除");
-    clearBtn.title = "清除当前视频";
+    setVnsTooltip(clearBtn, "清除当前视频");
     setCtlIcon(clearBtn, "x");
     clearBtn.addEventListener("click", () => this.clearAll());
 
@@ -108,7 +108,7 @@ class VideoPlayerView extends ItemView {
     // B站登录按钮仅在未登录时提示；已登录不显示。
     // 放在操作条最右侧（原来绝对定位浮在概要面板右下角，会压住内容）
     this.biliLoginBtn = vnsButton(this.actionBar, "B站登录", "", "log-in");
-    this.biliLoginBtn.title = "扫码登录后，播放器使用你的账号清晰度（具体画质取决于视频与账号权限）";
+    setVnsTooltip(this.biliLoginBtn, "扫码登录后，播放器使用你的账号清晰度（具体画质取决于视频与账号权限）");
     this.biliLoginBtn.addEventListener("click", () => this.openBiliLogin());
     this._syncBiliLoginBtn();
     this.episodeSelect = this.actionBar.createEl("select", { cls: "dropdown vns-ctl-parts", attr: { "aria-label": "选择分集" } });
@@ -144,9 +144,9 @@ class VideoPlayerView extends ItemView {
     const label = this.noteBtn.querySelector && this.noteBtn.querySelector(".vns-btn-label");
     const text = has ? "重新生成笔记" : "生成笔记";
     if (label && label.textContent !== text) label.setText(text);
-    this.noteBtn.title = has
+    setVnsTooltip(this.noteBtn, has
       ? "已有笔记：只更新自动区段，手写内容保留（覆盖前会备份）"
-      : "转录 / 字幕 → AI 笔记";
+      : "转录 / 字幕 → AI 笔记");
   }
 
   bindGeneratedNote(link, path) {
@@ -669,7 +669,7 @@ class VideoPlayerView extends ItemView {
     }
     const bar = wrap.createDiv({ cls: "vns-pdf-bar" });    const mkBtn = (label, fn, tip, extraCls) => {
       const b = bar.createEl("button", { cls: `vns-pdf-btn ${extraCls || ""}`.trim(), text: label });
-      if (tip) b.title = tip;
+      if (tip) setVnsTooltip(b, tip);
       b.onclick = (ev) => { ev.preventDefault(); fn(); };
       return b;
     };
@@ -942,7 +942,7 @@ class VideoPlayerView extends ItemView {
     const mkSelBtn = (label, title, fn) => {
       const b = selDoc.createElement("button");
       b.textContent = label;
-      b.title = title;
+      if (title) setVnsTooltip(b, title);
       b.onmousedown = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
       b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(); };
       selBar.appendChild(b);
@@ -2095,7 +2095,7 @@ class VideoPlayerView extends ItemView {
     this.wireWebviewCtlAutoHide(bar);
     const mk = (label, title, fn) => {
       const b = bar.createEl("button", { cls: "vns-ctl-btn", text: label });
-      if (title) b.title = title;
+      if (title) setVnsTooltip(b, title);
       b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); fn(); });
       return b;
     };
@@ -2386,7 +2386,7 @@ class VideoPlayerView extends ItemView {
     // Obsidian 的 CSP 是 img-src app: data:，远程封面会被拦掉并刷一条报错——只挂本地缓存过的封面
     if (opts.poster && !/^https?:/i.test(String(opts.poster))) this.videoEl.setAttribute("poster", opts.poster);
     this._nativeOpts = opts;
-    if (opts.title) this.videoEl.title = opts.title;
+    if (opts.title) setVnsTooltip(this.videoEl, opts.title);
 
     // DASH 音轨单独播放，与视频同步
     if (opts.audioSrc) {
@@ -2410,7 +2410,7 @@ class VideoPlayerView extends ItemView {
     const row = bar.createDiv({ cls: "vns-ctl-row" });
     const mkBtn = (parent, cls, label, title, fn) => {
       const b = parent.createEl("button", { cls: `vns-ctl-btn ${cls || ""}`, text: label });
-      if (title) b.title = title;
+      if (title) setVnsTooltip(b, title);
       b.addEventListener("click", (ev) => { ev.preventDefault(); fn(); });
       return b;
     };
@@ -2853,32 +2853,37 @@ class VideoPlayerView extends ItemView {
     else target.requestFullscreen && target.requestFullscreen();
   }
 
+  /* 画质菜单：Obsidian 原生 Menu（外观 / 定位 / 键盘操作 / 焦点回收全交给核心，
+     不再自己建 div.menu 并手算 left/top） */
   showQualityMenu(qualities, currentQn) {
     this.hideQualityMenu();
-    const menu = createDiv({ cls: "vns-quality-menu menu" });
+    if (!qualities || !qualities.length) return;
+    const menu = new Menu();
     for (const q of qualities) {
-      const item = menu.createDiv({
-        cls: `vns-quality-item menu-item ${q.qn === currentQn ? "is-current" : ""} ${q.available === false ? "is-locked" : ""}`,
-        text: qualityItemText(q),
+      const cur = q.qn === currentQn;
+      menu.addItem((item) => {
+        item.setTitle(qualityItemText(q));
+        if (cur) item.setChecked(true);
+        if (q.available === false) item.setDisabled(true);
+        item.onClick(() => {
+          if (q.available === false) { vnsNotice(`「${q.label}」需要登录对应账号或更高权限`, 5000); return; }
+          this.switchBiliQuality(q.qn);
+        });
       });
-      item.addEventListener("click", () => {
-        if (q.available === false) { vnsNotice(`「${q.label}」需要登录对应账号或更高权限`, 5000); return; }
-        this.switchBiliQuality(q.qn);
-      });
-      menu.appendChild(item);
     }
     this.qualityMenu = menu;
-    document.body.appendChild(menu);
-    const rect = this.qualityBtn.getBoundingClientRect();
-    const mw = menu.offsetWidth;
-    const vw = document.documentElement.clientWidth || window.innerWidth;
-    const left = Math.max(8, Math.min(rect.left, vw - mw - 8));
-    menu.style.left = `${left}px`;
-    menu.style.top = `${Math.max(8, rect.top - menu.offsetHeight - 8)}px`;
+    // 菜单定位：优先用触发按钮的真实位置；拿不到时退回鼠标事件
+    let domRect = null;
+    if (this.qualityBtn && this.qualityBtn.getBoundingClientRect) domRect = this.qualityBtn.getBoundingClientRect();
+    if (domRect && Number.isFinite(domRect.left) && Number.isFinite(domRect.top)) {
+      menu.showAtPosition({ x: domRect.left, y: domRect.top });
+    } else {
+      menu.showAtMouseEvent({ preventDefault() {}, stopPropagation() {} });
+    }
   }
 
   hideQualityMenu() {
-    if (this.qualityMenu) { this.qualityMenu.remove(); this.qualityMenu = null; }
+    if (this.qualityMenu) { try { this.qualityMenu.hide && this.qualityMenu.hide(); } catch (e) { /* ignore */ } this.qualityMenu = null; }
   }
 
   /* ---------- 生成进度：状态行里显示「阶段 + 进度条 + 已用时」 ---------- */

@@ -248,8 +248,8 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.12.7` |
-| 必需分发文件 | 4247 KB（`main.js` 809 KB + `styles.css` 93 KB + `pdfjs.pack` 3.27 MB） |
+| 版本 | `1.12.8` |
+| 必需分发文件 | 4246 KB（`main.js` 810 KB + `styles.css` 90 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.43 MB（另含 `hls.light.min.js`） |
 | 设置项 | 104 个 |
 | 命令面板条目 | 39 条 |
@@ -258,6 +258,16 @@ MIT
 
 ## 更新日志
 
+### 1.12.8（2026-12-27）主题适配：原生菜单、设置卡片、标题与动效 token
+
+- **画质菜单改用 Obsidian 原生 `Menu`**：去掉手写菜单 DOM、样式与弹出动画，外观交给主题。
+- **提示气泡改用原生 `setTooltip`**：按钮、徽标的 `title` 属性统一经 `setVnsTooltip` 设置，提示外观跟随主题。
+- **设置页卡片交给原生渲染**：删除自建 `.vns-set-group` 卡片层；设置项控件高度改用 `--input-height`；折叠组标题行与箭头尺寸改用 `--size-4-*` / `--icon-size`。
+- **折叠箭头改用 `setIcon("chevron-down")`**：去掉内嵌 SVG mask，展开时旋转 180°，颜色随文字。
+- **弹窗标题统一用原生 `Modal.titleEl`**：收藏、知识库、模型配置、登录等弹窗不再手写标题节点，改用 `.modal-title`。
+- **色板与动效 token**：拆分 `--vns-stage-bg` / `--vns-doc-bg`；缓动与时长默认取 `--animation-timing-function` / `--animation-duration`。
+- **视图导航行不再覆盖 `.view-header` 间距**：交回 Obsidian 原生布局。
+- **修复收藏卡片选择框不显示**：改用原生 `<input type="checkbox">` 配合 `accent-color`，不再误用切换开关的 `.checkbox-container`。
 ### 1.12.7（2026-12-24）设置页瘦身：批量队列间隔 / 字幕生成 / 本地 OCR 不再提供开关
 
 - **批量队列间隔固定为默认值**：普通条目 2 秒、B站条目 3 秒（仍带 0.7–1.3 倍随机抖动），删掉设置页两条「批量队列：间隔」数值输入；旧配置里的 `queueDelaySec` / `queueBiliDelaySec` 在加载设置时清掉。
