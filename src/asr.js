@@ -616,6 +616,23 @@ module.exports = function build(h) {
     const kit = this.cloudAsrKit() || {};
     if (typeof kit.normalize === "function") return kit.normalize(srcPath, dir);
     const outPath = nodePath.join(dir, "cloud-source.wav");
+    // 没有 ffmpeg（比如 CI、精简系统）时，如果源文件本身就是 16k 单声道 16bit PCM WAV，就直接用并读 RIFF 时长，避免硬依赖外部转码
+    const isPlainWav = (p) => {
+      try {
+        const b = nodeFs.readFileSync(p);
+        if (b.length < 44 || b.toString("ascii", 0, 4) !== "RIFF" || b.toString("ascii", 8, 12) !== "WAVE") return 0;
+        let off = 12; let fmtOk = false; let dataLen = 0;
+        while (off + 8 <= b.length) {
+          const id = b.toString("ascii", off, off + 4); const size = b.readUInt32LE(off + 4);
+          if (id === "fmt ") { const tag = b.readUInt16LE(off + 8); const ch = b.readUInt16LE(off + 10); const rate = b.readUInt32LE(off + 12); const bits = b.readUInt16LE(off + 22); fmtOk = tag === 1 && ch === 1 && rate === 16000 && bits === 16; }
+          if (id === "data") { dataLen = Math.min(size, b.length - off - 8); break; }
+          off += 8 + size + (size % 2);
+        }
+        return fmtOk && dataLen > 0 ? dataLen / 32000 : 0;
+      } catch (e) { return 0; }
+    };
+    const plainDur = isPlainWav(srcPath);
+    if (plainDur > 0) { try { nodeFs.copyFileSync(srcPath, outPath); } catch (e) { /* 同目录时不必复制 */ } return { wav: outPath, duration: plainDur, ext: "wav" }; }
     await runProcess("ffmpeg", ["-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", srcPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath], dir, 20 * 60 * 1000).catch((e) => { throw cloudAsrError("unsupported", `云端识别需要 FFmpeg 转码音频：${(e && e.message) || e}`); });
     if (!nodeFs.existsSync(outPath) || nodeFs.statSync(outPath).size <= 44) throw cloudAsrError("unsupported", "FFmpeg 没有产出有效音频");
     let duration = NaN;
