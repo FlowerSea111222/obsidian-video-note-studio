@@ -60,6 +60,17 @@ const DEFAULT_SETTINGS = {
   asrGlossary: "",
   termFix: true,   // 转录后按术语表做本地纠错（只改差一两个字的写法，不花 token）
   asrWorker: true,  // 常驻转录进程：模型只加载一次（占 2–3 GB 显存，空闲 10 分钟自动退出）
+  // 云端语音识别（issue #14）：默认仍走本地 Whisper；选云端后音频会上传第三方
+  cloudAsrEngine: "local",       // local = 本地 Whisper；cloud = 云端识别
+  cloudAsrConsent: false,        // 首次切到云端时确认过「音频将上传到第三方」才置真
+  cloudAsrProvider: "siliconflow", // siliconflow = 硅基流动；doubao = 豆包语音（录音文件识别极速版）；openai 仅预留入口
+  cloudSiliconflowBaseUrl: "https://api.siliconflow.cn/v1",
+  cloudSiliconflowModel: "Qwen/Qwen3-ASR-1.7B",
+  cloudSiliconflowKey: "",       // 独立密钥：走 SECRET_FIELDS 加密落盘，不覆盖 llmApiKey
+  cloudDoubaoBaseUrl: "https://openspeech.bytedance.com/api/v3",
+  cloudDoubaoModel: "bigmodel",  // 录音文件识别极速版固定模型名
+  cloudDoubaoKey: "",            // 豆包 API Key（控制台账单 UUID，不是 AK/SK），独立加密
+  cloudOpenaiBaseUrl: "",        // OpenAI 兼容（自定义地址）仅预留：暂未实现，不发起请求
   localOcr: true,   // 字幕转写优先用本地 OCR（0 token）；装不上自动退回视觉模型
   asrProofreadAll: false,   // true = 所有段都送模型校对；默认只校对 Whisper 标记为「拿不准」的段，省 token
   asrProofreadModel: "",

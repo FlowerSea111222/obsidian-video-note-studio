@@ -41,8 +41,8 @@ def run_bytes(cmd, timeout=1800):
     return subprocess.run(cmd, capture_output=True, timeout=timeout)
 
 
-def download_audio(url, ytdlp, tmp, cookie="", cookie_args=None):
-    out = str(tmp / "audio.%(ext)s")
+def download_audio(url, ytdlp, tmp, cookie="", cookie_args=None, outfile=None):
+    out = str(outfile) if outfile else str(tmp / "audio.%(ext)s")
     cmd = [ytdlp, "-f", "bestaudio[ext=m4a]/bestaudio/best",
            "--no-warnings", "--no-playlist"]
     if cookie:
@@ -638,6 +638,54 @@ def transcribe_job(o, cache=None):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+DIRECT_VIDEO_RE = re.compile(r"\.(mp4|m4v|mov|flv|mkv|webm)(\?|$)", re.I)
+AUDIO_EXTS = (".m4a", ".mp3", ".aac", ".flac", ".ogg", ".opus", ".wav", ".amr", ".aiff", ".aif")
+
+
+def fetch_media(o):
+    """只下载录音（给云端语音识别上传用）：返回 {local_path, ext, bytes}。
+
+    走和本地转录完全一样的下载策略（直链 urllib / yt-dlp），但绝不加载 Whisper 模型、不做转写。
+    o: url / media_url / referer / cookie / ytdlp / out_dir（可选，不传则新开一个 vns-dl- 临时目录）
+    """
+    from pathlib import Path
+
+    url = o.get("url") or ""
+    media_url = o.get("media_url") or ""
+    referer = o.get("referer") or ""
+    cookie = o.get("cookie") or ""
+    ytdlp = o.get("ytdlp") or "yt-dlp"
+    cookie_args = []
+    if o.get("cookies"):
+        cookie_args = ["--cookies", str(o.get("cookies"))]
+    elif o.get("cookies_from_browser"):
+        cookie_args = ["--cookies-from-browser", str(o.get("cookies_from_browser"))]
+    out_dir = o.get("out_dir") or ""
+    tmp_path = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="vns-dl-"))
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    audio = None
+    if o.get("local_path"):
+        audio = Path(o["local_path"])
+        if not audio.is_absolute() or not audio.is_file():
+            raise ValueError("本地媒体文件不可读")
+    elif media_url and (DIRECT_MEDIA_RE.search(media_url) or "douyinvod" in media_url
+                      or "bytecdn" in media_url):
+        try:
+            audio = download_direct(media_url, tmp_path, referer, cookie)
+        except Exception as exc:
+            log(f"[dl] 直链下载失败，回退 yt-dlp：{exc}")
+            audio = download_audio(url, ytdlp, tmp_path, cookie, cookie_args)
+    else:
+        audio = download_audio(url, ytdlp, tmp_path, cookie, cookie_args)
+    if not audio or not Path(audio).is_file():
+        raise RuntimeError("音频下载失败：没有拿到文件")
+    ext = Path(audio).suffix.lower()
+    # 抖音占位片：只有画面没有音轨 → 换个能抽音的容器，交给 ffmpeg 转码提取
+    if ext not in AUDIO_EXTS and not has_audio_stream(audio):
+        raise RuntimeError("下载回来的文件只有画面没有音轨：这条抖音直链是站点的占位视频（如 uuu_265.mp4），请换一条直链（重新解析播放地址）再试")
+    return {"local_path": str(Path(audio).resolve()), "ext": ext, "bytes": Path(audio).stat().st_size}
+
+
 def serve():
     """常驻模式：一次加载模型，之后用 JSON 行收发（插件生成笔记时复用，省掉每次加载的 10-35 秒）。
 
@@ -671,6 +719,8 @@ def serve():
                 ocr, gen = get_ocr()
                 items = ocr_dir(req.get("images") or [], engine=ocr, generation=gen)
                 out = {"segments": items, "engine": "rapidocr" if gen == 1 else "rapidocr2", "count": len(items)}
+            elif cmd == "download":
+                out = fetch_media(req)
             elif cmd == "transcribe":
                 out = transcribe_job(req, model_cache)
             else:
@@ -704,11 +754,26 @@ def main():
     ap.add_argument("--prompt", default="", help="热词/术语表（initial_prompt，降低专有名词错字）")
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--local-path", default="")
+    ap.add_argument("--download", action="store_true", help="只下载录音给云端识别上传（不加载模型、不转写）")
+    ap.add_argument("--out-dir", default="", help="--download 时录音落盘目录（不传则用临时目录）")
     ap.add_argument("--beam", type=int, default=5)
     args = ap.parse_args()
 
     if args.serve:
         return serve()
+
+    if args.download:
+        try:
+            res = fetch_media({
+                "url": args.url, "media_url": args.media_url, "referer": args.referer,
+                "cookie": args.cookie, "ytdlp": args.ytdlp, "out_dir": args.out_dir,
+            })
+            print(json.dumps(res, ensure_ascii=False))
+            return 0
+        except Exception as exc:
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+            log(f"[download][error] {exc}")
+            return 1
 
     # OCR 模式：不需要下载、不需要模型，直接读插件裁好的图
     if args.ocr:

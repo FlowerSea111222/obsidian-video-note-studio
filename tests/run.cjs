@@ -1052,7 +1052,7 @@ ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /promptDeepAr
       /report\(\{ stage: "解析链接" \}\)/.test(srcAll)
       && /report\(\{ stage: "读取页面信息" \}\)/.test(srcAll)
       && /report\(\{ stage: "找平台字幕" \}\)/.test(srcAll)
-      && /report\(\{ stage: "本地转录（Whisper）" \}\)/.test(srcAll)
+      && /report\(\{ stage: (?:cloudAsrConfig\(this\.settings\)\.engine === "cloud" \? )?"(?:云端识别|本地转录（Whisper）)"/.test(srcAll)
       && /report\(\{ stage: "写入笔记" \}\)/.test(srcAll)
       && /onProgress: report \}/.test(srcAll));
     ok("[契约·结构] N12m 有真实百分比的两处：分段提炼与逐字稿校对",

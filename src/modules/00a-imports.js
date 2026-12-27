@@ -61,4 +61,17 @@ const { conceptNormKey, conceptSafeName, conceptCleanTerm, parseConceptLine, ext
 // 跨收藏夹统一队列 / 目录监听纯函数（1.9.22），见 lib/queue.js、lib/watch.js
 const { QUEUE_DELAY_SEC, QUEUE_BILI_DELAY_SEC, SUBTITLE_GEN_ENABLED, queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable, queueJitterDelay } = require("./lib/queue.js");
 const { WATCH_DEFAULT_EXTS, WATCH_MEDIA_RE, WATCH_RETRY_BACKOFF_MS, WATCH_MAX_FAILS, watchExtRe, watchMediaName, watchFileSig, watchRetryPlan, watchPickNew, watchPruneState } = require("./lib/watch.js");
+// 云端语音识别（issue #14）：硅基流动 / 豆包极速版的协议、错误分类与静音切块纯函数，见 lib/cloud-asr.js
+const cloudAsrLib = require("./lib/cloud-asr.js");
+const {
+  CLOUD_ASR_ENGINES, CLOUD_ASR_PROVIDERS, CLOUD_ASR_DEFAULTS, CLOUD_ASR_SECRET_FIELDS,
+  CLOUD_ASR_SILICONFLOW_MODELS, CLOUD_DOUBAO_FLASH_MODEL, CLOUD_DOUBAO_RESOURCE_ID, CLOUD_DOUBAO_OK, CLOUD_DOUBAO_SILENT,
+  CLOUD_ASR_MAX_BODY_BYTES, CLOUD_ASR_DOUBAO_MAX_SEC, CLOUD_ASR_DOUBAO_CHUNK_SEC,
+  CLOUD_ASR_SILICONFLOW_CHUNK_SEC, CLOUD_ASR_SILICONFLOW_MAX_SEC, CLOUD_ASR_CONCURRENCY, CLOUD_ASR_RETRIES,
+  cloudAsrError, cloudAsrErrorText, cloudAsrTrimBase, cloudAsrConfig, cloudAsrProviderLabel, cloudAsrShouldUse, cloudAsrUnavailableMessage, cloudAsrReady,
+  cloudAsrGuide, cloudAsrMessageOf, cloudAsrClassifyHttp, cloudAsrErrorLabel, cloudAsrHttpError, cloudAsrNetworkError,
+  cloudAsrSiliconflowBody, cloudAsrDoubaoBody, cloudAsrDoubaoUrl, cloudAsrDoubaoHeaders, cloudAsrParseJson, cloudAsrHeader,
+  cloudAsrTidyText, cloudAsrNormalizeSegments, cloudAsrParseSiliconflow, cloudAsrParseDoubao, cloudAsrClassifyDoubaoCode,
+  cloudAsrPlanChunks, cloudAsrParseSilences, cloudAsrSplitSentences, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit,
+} = cloudAsrLib;
 /** 往系统临时目录写诊断 JSON（原实现里这段模板重复了 20 多次） */

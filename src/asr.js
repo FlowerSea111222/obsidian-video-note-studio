@@ -27,9 +27,20 @@ module.exports = function build(h) {
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
     ASR_BRIDGE_B64, LIVE_PROCS, cp, nodeFs, nodePath, nodeOs,
     ensureFolder, uniquePath, normalizePath, Notice, vnsNotice, asrErrorText, splitSummary, douyinTitleFromDesc, VideoPlayerView,
-    isRealPlayUrl
+    isRealPlayUrl,
+    requestUrlTimeout,
+    cloudAsrHeader,
+    CLOUD_DOUBAO_FLASH_MODEL,
+    CLOUD_DOUBAO_OK, CLOUD_DOUBAO_SILENT, CLOUD_ASR_MAX_BODY_BYTES,
+    CLOUD_ASR_DOUBAO_MAX_SEC, CLOUD_ASR_DOUBAO_CHUNK_SEC, CLOUD_ASR_SILICONFLOW_CHUNK_SEC, CLOUD_ASR_SILICONFLOW_MAX_SEC,
+    CLOUD_ASR_CONCURRENCY, CLOUD_ASR_RETRIES,
+    cloudAsrConfig, cloudAsrUnavailableMessage, cloudAsrProviderLabel,
+    cloudAsrError, cloudAsrErrorText, cloudAsrHttpError, cloudAsrNetworkError,
+    cloudAsrMessageOf, cloudAsrSiliconflowBody, cloudAsrDoubaoBody, cloudAsrDoubaoUrl, cloudAsrDoubaoHeaders,
+    cloudAsrTidyText, cloudAsrParseSiliconflow, cloudAsrParseDoubao,
+    cloudAsrPlanChunks, cloudAsrParseSilences, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit
   } = h;
-  const { swallow } = h;
+  const { requestUrl, swallow } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
   void brightMaskXor; void fmtTime; void slug; void ASR_BRIDGE_B64; void LIVE_PROCS; void cp;
@@ -340,6 +351,34 @@ module.exports = function build(h) {
 
   async localTranscript(link, onProgress, opts) {
     const quiet = !!(opts && opts.quiet);
+    // 云端识别（issue #14）：放在本地之前判断。选了云端但 Key 没填 → 只给指引，不发请求、也不改跑本地；
+    // 云端失败 → 明确报错后直接返回 []，绝不悄悄回退到本地 Whisper。
+    {
+      const cfg = cloudAsrConfig(this.settings);
+      if (cfg.engine === "cloud") {
+        const unavailable = cloudAsrUnavailableMessage(this.settings);
+        if (unavailable) {
+          this.settings.lastAsrError = unavailable;
+          await this.saveSettings();
+          if (!quiet) vnsNotice(unavailable, 14000);
+          return [];
+        }
+        if (link && link.kind === "file" && link.localPath && nodeFs.existsSync(link.localPath)) {
+          return await this.cloudTranscript(link, onProgress, opts, cfg);
+        }
+        try { if (typeof onProgress === "function") onProgress({ stage: "正在准备音频（下载，不加载本地模型）…" }); } catch (e) { /* ignore */ }
+        const down = await this.cloudAsrFetchSource(link);
+        if (!down || !down.path) {
+          const why = (down && down.error) || String(this.settings.lastAsrError || "") || "没有拿到音频";
+          const text = `下载音频失败：${why}`;
+          this.settings.lastAsrError = text;
+          await this.saveSettings().catch(() => {});
+          if (!quiet) vnsNotice(`${cloudAsrProviderLabel(cfg.provider)}识别失败：${text}`, 12000);
+          return [];
+        }
+        return await this.cloudTranscript(Object.assign({}, link, { _vnsSourcePath: String(down.path) }), onProgress, opts, cfg);
+      }
+    }
     if (!cp || !this.settings.asrEnabled) {
       this.settings.lastAsrError = "本地转录开关没打开";
       return [];
@@ -458,6 +497,502 @@ module.exports = function build(h) {
     return [];
   },
 
+  /* ==================== 云端语音识别（issue #14）==================== */
+
+  /** 云端网络/命令调用的小工具：测试时可整套替换 this._cloudAsrKit */
+  cloudAsrKit() {
+    return this._cloudAsrKit || null;
+  },
+
+  /** 读取云端设置对应的本地临时目录：每次现取（测试里可换目录） */
+  cloudAsrResolveDir() {
+    const kit = this.cloudAsrKit();
+    if (kit && kit.dir) return String(kit.dir);
+    if (this._cloudAsrDirOverride) return nodePath.resolve(String(this._cloudAsrDirOverride));
+    const root = nodePath.join(nodeOs.homedir(), ".vns", "cloud-asr-tmp");
+    try { nodeFs.mkdirSync(root, { recursive: true }); } catch (e) { /* ignore */ }
+    return root;
+  },
+
+  /** 发一个云端 POST：统一超时、429/5xx/网络重试（指标记了 Auth/额度/格式错误不重试） */
+  async cloudAsrRequest(opts, cfg) {
+    const kit = this.cloudAsrKit();
+    const report = (stage) => { try { if (typeof opts.onProgress === "function") opts.onProgress({ stage }); } catch (e) { /* ignore */ } };
+    let lastErr = null;
+    const retries = typeof opts.retries === "number" ? opts.retries : CLOUD_ASR_RETRIES;
+    const provider = (cfg && cfg.provider) || "siliconflow";
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        let res;
+        if (kit && typeof kit.request === "function") {
+          // 测试 / 扩展注入：请求函数替换后仍走同一套 429 / 5xx 归类与重试逻辑（与真实 requestUrl 完全同路）
+          try {
+            res = await kit.request({ url: opts.url, method: "POST", headers: opts.headers || {}, body: opts.body, throw: false }, attempt);
+          } catch (e) {
+            if (e && typeof e.kind === "string") throw e;
+            throw cloudAsrNetworkError(e, provider);
+          }
+        } else {
+          if (typeof requestUrl !== "function") throw cloudAsrError("network", "当前环境没有可用的网络请求接口");
+          try {
+            res = await requestUrlTimeout({ url: opts.url, method: "POST", headers: opts.headers || {}, body: opts.body, throw: false }, opts.timeoutMs || 180000);
+          } catch (e) {
+            throw cloudAsrNetworkError(e, provider);
+          }
+        }
+        if (res && res.status === 429) throw cloudAsrHttpError(429, cloudAsrMessageOf(res.text || res.json || ""), provider);
+        if (res && res.status >= 500) throw cloudAsrHttpError(res.status, cloudAsrMessageOf(res.text || res.json || ""), provider);
+        return res;
+      } catch (e) {
+        lastErr = e;
+        const retryable = e && (e.kind === "network" || e.kind === "rate" || e.kind === "server");
+        if (!retryable || attempt >= retries) throw e;
+        const wait = Math.min(8000, 500 * Math.pow(2, attempt));
+        const kit = this.cloudAsrKit();
+        report(`云端识别遇到临时问题，${(wait / 1000).toFixed(1)} 秒后重试（第 ${attempt + 2} 次）…`);
+        if (kit && typeof kit.sleep === "function") await kit.sleep(wait, attempt + 1);
+        else await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+    throw lastErr || cloudAsrError("network", "云端识别请求失败");
+  },
+
+  /** 响应体文本（requestUrl.post throws; throw:false → text；测试桩可能给 json 对象） */
+  cloudAsrResponseText(res) {
+    if (res == null) return "";
+    if (typeof res === "string") return res;
+    if (typeof res.text === "string" && res.text.trim()) return res.text;
+    if (typeof res.body === "string" && res.body.trim()) return res.body;
+    if (res.json && typeof res.json === "object") { try { return JSON.stringify(res.json); } catch (e) { /* ignore */ } }
+    return "";
+  },
+
+  /** 硅基流动：上传一段音频（Buffer）→ {ok,text,segments,needsTiming,error} */
+  async cloudAsrCallSiliconflow(audioBuf, filename, mime, cfg, onProgress) {
+    const url = cfg.baseUrl + "/audio/transcriptions";
+    const built = cloudAsrSiliconflowBody(cfg.model, audioBuf, {
+      filename: filename || "audio.wav",
+      mime: mime || "audio/wav",
+      language: String(this.settings.asrLanguage || ""),
+      prompt: String(this.settings.asrGlossary || "").trim(),
+    });
+    const headers = { Authorization: `Bearer ${cfg.key}`, "Content-Type": built.contentType, Accept: "application/json" };
+    const res = await this.cloudAsrRequest({ url, headers, body: built.body, timeoutMs: 180000, onProgress }, cfg);
+    const raw = this.cloudAsrResponseText(res);
+    const status = Number((res && res.status) || 0);
+    if (status < 200 || status >= 300) throw cloudAsrHttpError(status || 0, cloudAsrMessageOf(raw), cfg.provider);
+    const parsed = cloudAsrParseSiliconflow(raw);
+    if (!parsed.ok) throw parsed.error || cloudAsrError("format", "硅基流动返回的内容无法解析");
+    return parsed;
+  },
+
+  /** 豆包极速版：上传一段音频（Buffer → base64 JSON）→ {ok,text,segments,needsTiming,silent} */
+  async cloudAsrCallDoubao(audioBuf, cfg, onProgress) {
+    const url = cloudAsrDoubaoUrl(cfg.baseUrl);
+    const cr = globalThis.crypto;
+    const reqId = (cr && typeof cr.randomUUID === "function") ? cr.randomUUID() : `vns-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const body = cloudAsrDoubaoBody(audioBuf.toString("base64"), { model: cfg.model || CLOUD_DOUBAO_FLASH_MODEL, prompt: String(this.settings.asrGlossary || "").trim() });
+    const headers = cloudAsrDoubaoHeaders(cfg.key, reqId, "-1");
+    const res = await this.cloudAsrRequest({ url, headers, body, timeoutMs: 180000, onProgress }, cfg);
+    const status = Number((res && res.status) || 0);
+    const code = cloudAsrHeader(res && res.headers, "x-api-status-code");
+    const apiMsg = cloudAsrHeader(res && res.headers, "x-api-message");
+    if (status < 200 || status >= 300) {
+      // 豆包的业务错误码有时也带 200，优先看 X-Api-Status-Code
+      if (code && code !== CLOUD_DOUBAO_OK && code !== CLOUD_DOUBAO_SILENT) {
+        const parsedErr = cloudAsrParseDoubao(this.cloudAsrResponseText(res), code, apiMsg);
+        if (parsedErr && parsedErr.error) throw parsedErr.error;
+      }
+      throw cloudAsrHttpError(status, apiMsg || cloudAsrMessageOf(this.cloudAsrResponseText(res)), cfg.provider);
+    }
+    const parsed = cloudAsrParseDoubao(this.cloudAsrResponseText(res), code, apiMsg);
+    if (!parsed.ok) throw parsed.error || cloudAsrError("server", `豆包语音识别失败（${code || status}）：${apiMsg || "未返回状态"}`);
+    if (parsed.silent) return { ok: true, text: "", segments: [], needsTiming: false, silent: true };
+    return { ok: true, text: parsed.text || "", segments: parsed.segments || [], needsTiming: false, silent: false };
+  },
+
+  /** 云转录拿到音频后统一转 16k 单声道 wav（供 ffmpeg 切块用）并取时长 */
+  async cloudAsrNormalizeAudio(srcPath, dir) {
+    const kit = this.cloudAsrKit() || {};
+    if (typeof kit.normalize === "function") return kit.normalize(srcPath, dir);
+    const outPath = nodePath.join(dir, "cloud-source.wav");
+    await runProcess("ffmpeg", ["-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", srcPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath], dir, 20 * 60 * 1000).catch((e) => { throw cloudAsrError("unsupported", `云端识别需要 FFmpeg 转码音频：${(e && e.message) || e}`); });
+    if (!nodeFs.existsSync(outPath) || nodeFs.statSync(outPath).size <= 44) throw cloudAsrError("unsupported", "FFmpeg 没有产出有效音频");
+    let duration = NaN;
+    const probe = await runProcess("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", outPath], dir, 30000).catch(() => null);
+    // runProcess 成功时 resolve 的是 stdout（Buffer）；兼容旧对象形态。
+    const probeText = Buffer.isBuffer(probe) ? probe.toString("utf8") : String((probe && probe.stdout) || "");
+    if (probeText.trim()) duration = Number(probeText.trim());
+    if (!Number.isFinite(duration) || duration <= 0) duration = Math.max(0, ((nodeFs.statSync(outPath).size - 44) / 2) / 16000);
+    const kit2 = this.cloudAsrKit() || {};
+    if (typeof kit2.detectSilences === "function") return { wav: outPath, duration };
+    return { wav: outPath, duration };
+  },
+
+  /** 截取 [start, end] 秒为 16k 单声道 wav */
+  async cloudAsrCutWav(srcWav, start, end, outPath) {
+    const kit = this.cloudAsrKit() || {};
+    if (typeof kit.cut === "function") return kit.cut(srcWav, start, end, outPath);
+    let out;
+    try {
+      out = await runProcess("ffmpeg", ["-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", String(Number(start).toFixed(3)), "-t", String(Math.max(0.05, Number(end) - Number(start)).toFixed(3)), "-i", srcWav, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", outPath], nodePath.dirname(outPath), 10 * 60 * 1000);
+    } catch (e) {
+      throw cloudAsrError("unsupported", `切分音频失败：${(e && e.message) || e}`);
+    }
+    if (out === false) throw cloudAsrError("unsupported", "切分音频失败：ffmpeg 没有正常退出");
+    return outPath;
+  },
+
+  /** ffmpeg silencedetect：静音区间 [{start,end}]，用来在停顿处切块 */
+  async cloudAsrDetectSilences(srcWav, duration) {
+    const kit = this.cloudAsrKit() || {};
+    if (typeof kit.detectSilences === "function") return kit.detectSilences(srcWav, duration);
+    // silencedetect 把报告写在 stderr；runProcess 成功时只 resolve stdout / 失败时 reject 只带 stderr 尾巴，
+    // 所以这里自己 spawn，完整收集 stderr，再交给纯函数解析出静音区间。失败就当没有静音，按最长时长硬切。
+    const log = await new Promise((resolve) => {
+      let se = "";
+      try {
+        const child = cp.spawn(resolveExecutableBin("ffmpeg"), ["-nostdin", "-hide_banner", "-i", srcWav, "-af", "silencedetect=noise=-35dB:d=0.35", "-f", "null", "-"], { cwd: nodePath.dirname(srcWav), windowsHide: true, env: externalProcessEnv() });
+        child.stderr && child.stderr.on("data", (d) => { se += String(d); if (se.length > 200000) se = se.slice(-200000); });
+        child.on && child.on("error", () => resolve(""));
+        child.on && child.on("close", () => resolve(se));
+      } catch (e) { resolve(""); }
+    });
+    return cloudAsrParseSilences(log, duration || 0);
+  },
+
+  async cloudAsrEncodeMp3(wavPath, outPath) {
+    const kit = this.cloudAsrKit() || {};
+    if (typeof kit.encodeMp3 === "function") return kit.encodeMp3(wavPath, outPath);
+    await runProcess("ffmpeg", ["-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", wavPath, "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k", outPath], nodePath.dirname(outPath), 10 * 60 * 1000).catch((e) => { throw cloudAsrError("unsupported", `压缩音频失败：${(e && e.message) || e}`); });
+    return outPath;
+  },
+
+  /** 统一把链接/本地文件变成可上传音频：本地文件直接返回；直链交给 kit.download 或 asr_bridge --download */
+  async cloudAsrPrepareAudio(link, dir, onProgress) {
+    const kit = this.cloudAsrKit() || {};
+    if (link && link._vnsSourcePath && nodeFs.existsSync(link._vnsSourcePath)) return String(link._vnsSourcePath);
+    if (kit && typeof kit.download === "function") {
+      const p = await kit.download(link, dir, onProgress);
+      if (p) return String(p);
+    }
+    if (link && link.kind === "file" && link.localPath) {
+      if (!nodeFs.existsSync(link.localPath)) throw cloudAsrError("unsupported", `找不到本地文件：${link.localPath}`);
+      return String(link.localPath);
+    }
+    if (link && link.kind === "direct" && /^https?:\/\//i.test(String(link.url || ""))) {
+      // 直接 http(s) 音频链接：走 asr_bridge.py --download
+    }
+    const script = this.ensureBridgeFile() || this.bridgePath;
+    if (!script) throw cloudAsrError("network", "找不到音频下载组件 asr_bridge.py：请确认插件文件完整");
+    const bridgeArgs = ["--download", "--out-dir", dir, "--url", String((link && link.url) || "")];
+    if (link && link.kind === "file" && link.localPath) bridgeArgs.push("--local-path", link.localPath);
+    if (link && link.mediaUrl) bridgeArgs.push("--media-url", link.mediaUrl, "--referer", link.kind === "douyin" ? "https://www.douyin.com/" : "");
+    const out = await runProcess(this.cloudAsrPython(), bridgeArgs, dir, 30 * 60 * 1000).catch((e) => { throw cloudAsrError("network", `下载音频失败：${(e && e.message) || e}`); });
+    // runProcess 成功时 resolve 的是 stdout（Buffer），失败才 reject；这里只解析 stdout。
+    const lines = (Buffer.isBuffer(out) ? out.toString("utf8") : String(out || "")).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const j = JSON.parse(lines[i]);
+        if (j && j.error) throw cloudAsrError("network", `下载音频失败：${j.error}`);
+        if (j && j.path) return String(j.path);
+      } catch (e) { if (e && e.kind) throw e; }
+    }
+    throw cloudAsrError("network", "下载音频失败：没有拿到音频文件");
+  },
+
+  cloudAsrPython() {
+    try {
+      const cands = this.asrPythonCandidates();
+      if (Array.isArray(cands) && cands.length) return cands[0];
+    } catch (e) { /* ignore */ }
+    return "python";
+  },
+
+  /**
+   * 云端识别入口：选云端且 Key 已填后由 localTranscript 调用。
+   * - 硅基流动：先整段上传；响应带 segments 直接用服务端时间；仅整段文字时按静音约 20 秒切块、并发 3、最多 40 秒/块，再按字数摊时间（推算）。
+   * - 豆包：录音文件识别极速版，约 300 秒/块（上限 540 秒），保留服务端 utterances 毫秒时间。
+   * 任何失败都写 lastAsrError 并返回 []，绝不回退本地。
+   */
+  async cloudTranscript(link, onProgress, opts, cfgIn) {
+    const quiet = !!(opts && opts.quiet);
+    const cfg = cfgIn || cloudAsrConfig(this.settings);
+    const provider = cfg.provider;
+    const label = cloudAsrProviderLabel(provider);
+    const report = (a, b) => {
+      const keep = (x) => { if (x == null) return; try { if (typeof onProgress === "function") onProgress(typeof x === "string" ? { stage: x } : x); } catch (e) { /* ignore */ } };
+      if (a && typeof a === "object") { if (b) { keep(Object.assign({}, a, { stage: b })); } else keep(a); return; }
+      if (b) { const ev = { stage: String(b) }; if (a) ev.detail = String(a); keep(ev); return; }
+      keep(a);
+    };
+    if (!cfg.key) {
+      const msg = cloudAsrUnavailableMessage(Object.assign({}, this.settings, { cloudAsrEngine: "cloud", cloudAsrProvider: provider }));
+      this.settings.lastAsrError = msg || `${label}识别失败：未填写 API Key（音频不会上传）`;
+      await this.saveSettings().catch(() => {});
+      if (!quiet) vnsNotice(this.settings.lastAsrError, 14000);
+      return [];
+    }
+    this.settings.lastAsrError = "";
+    await this.saveSettings().catch(() => {});
+    if (provider !== "siliconflow" && provider !== "doubao") {
+      const msg = provider === "openai"
+        ? "OpenAI 兼容（自定义地址）只预留了入口，暂未实现，不会向该地址发出请求。请改用本地 Whisper、硅基流动或豆包语音。"
+        : "云端识别厂商设置无效，请改用本地 Whisper、硅基流动或豆包语音。";
+      this.settings.lastAsrError = msg;
+      await this.saveSettings().catch(() => {});
+      if (!quiet) vnsNotice(msg, 10000);
+      return [];
+    }
+    const fail = async (err) => {
+      const text = cloudAsrErrorText(err) || "云端识别失败";
+      this.settings.lastAsrError = `${label}识别失败：${text}`;
+      await this.saveSettings().catch(() => {});
+      console.debug("[vns] 云端识别失败", text);
+      if (!quiet) vnsNotice(this.settings.lastAsrError, 12000);
+      return [];
+    };
+    let dir = "";
+    try { dir = this.cloudAsrResolveDir(); } catch (e) { return await fail(cloudAsrError("unsupported", `无法准备云端识别临时目录：${(e && e.message) || e}`)); }
+    try {
+      report(`正在准备音频（${label}）…`);
+      const src = await this.cloudAsrPrepareAudio(link, dir, report);
+      if (!src) throw cloudAsrError("network", "没有拿到音频文件");
+      const norm = await this.cloudAsrNormalizeAudio(src, dir);
+      const wav = String(norm.wav || "");
+      const duration = Number(norm.duration) || 0;
+      if (!wav || !nodeFs.existsSync(wav)) throw cloudAsrError("unsupported", "云端识别没有拿到有效音频");
+      const all = [];
+      const seen = new Set();
+      const pushSeg = (s, e, text) => {
+        const a = Math.round(Number(s) * 1000) / 1000; const b = Math.round(Number(e) * 1000) / 1000;
+        const tx = cloudAsrTidyText(text);
+        if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a || !tx) return;
+        const k = `${a.toFixed(3)}|${b.toFixed(3)}|${tx}`;
+        if (seen.has(k)) return; seen.add(k);
+        all.push([Math.max(0, a), b, tx]);
+      };
+
+      if (provider === "siliconflow") {
+        const maxBytes = CLOUD_ASR_MAX_BODY_BYTES;
+        // 音频字节超过单请求上限（约 12MB，对应约 6 分钟 16k wav）：先按 300 秒一段上传
+        const direct = nodeFs.statSync(wav).size <= maxBytes;
+        if (direct) {
+          report(`正在上传音频到 ${label}…`);
+          const first = await this.cloudAsrCallSiliconflow(nodeFs.readFileSync(wav), "audio.wav", "audio/wav", cfg, report);
+          if (first.segments && first.segments.length && !first.needsTiming) {
+            for (const s of first.segments) pushSeg(s[0], s[1], s[2]);
+          } else if (first.needsTiming && (first.text || first.segments.length)) {
+            // 服务只给整段文字：按静音切块（约 20 秒、最多 40 秒）并发 3，再按字数摊时间
+            report(`服务只返回整段文字：按静音切块上传 ${label}（时间按字数推算）…`);
+            const silences = await this.cloudAsrDetectSilences(wav, duration).catch(() => []);
+            const chunks = cloudAsrPlanChunks(duration, silences, CLOUD_ASR_SILICONFLOW_CHUNK_SEC, CLOUD_ASR_SILICONFLOW_MAX_SEC);
+            if (chunks.length <= 1) {
+              for (const s of cloudAsrDistributeText(first.text, 0, Math.max(duration, 1))) pushSeg(s[0], s[1], s[2]);
+            } else {
+              const results = await cloudAsrMapLimit(chunks, CLOUD_ASR_CONCURRENCY, async (ch, i) => {
+                const partPath = nodePath.join(dir, `sf_chunk_${i}.wav`);
+                await this.cloudAsrCutWav(wav, ch.start, ch.end, partPath);
+                return await this.cloudAsrCallSiliconflow(nodeFs.readFileSync(partPath), `chunk_${i}.wav`, "audio/wav", cfg);
+              });
+              for (let i = 0; i < results.length; i++) {
+                const r = results[i]; const ch = chunks[i];
+                if (!r) continue;
+                const segs = cloudAsrShiftSegments(r.segments || [], ch.start);
+                if (segs.length && !r.needsTiming) { for (const s of segs) pushSeg(s[0], s[1], s[2]); }
+                else if (r.text) for (const s of cloudAsrDistributeText(r.text, ch.start, ch.end)) pushSeg(s[0], s[1], s[2]);
+              }
+            }
+          }
+        } else {
+          // 超长（wav > 12MB）：按 300 秒切块（单块 300s wav ≈ 9.6MB，不超限）
+          report(`音频较长（约 ${Math.round(duration)} 秒），按块上传 ${label}…`);
+          const chunks = [];
+          for (let s = 0; s < duration - 0.05; s += 300) chunks.push({ start: s, end: Math.min(duration, s + 300) });
+          const results = await cloudAsrMapLimit(chunks, CLOUD_ASR_CONCURRENCY, async (ch, i) => {
+            let partPath = nodePath.join(dir, `sf_big_${i}.wav`);
+            await this.cloudAsrCutWav(wav, ch.start, ch.end, partPath);
+            let r = await this.cloudAsrCallSiliconflow(nodeFs.readFileSync(partPath), `big_${i}.wav`, "audio/wav", cfg);
+            let relSegs = r.segments || [];
+            if (r.needsTiming && r.text) {
+              // 这一块只有整段文字 → 在块内再按静音切细块
+              const sil = await this.cloudAsrDetectSilences(partPath, ch.end - ch.start).catch(() => []);
+              const subs = cloudAsrPlanChunks(ch.end - ch.start, sil, CLOUD_ASR_SILICONFLOW_CHUNK_SEC, CLOUD_ASR_SILICONFLOW_MAX_SEC);
+              const out = [];
+              if (subs.length <= 1) {
+                out.push(...cloudAsrDistributeText(r.text, 0, ch.end - ch.start));
+              } else {
+                const rr = await cloudAsrMapLimit(subs, CLOUD_ASR_CONCURRENCY, async (sub, k) => {
+                  const pp = nodePath.join(dir, `sf_big_${i}_${k}.wav`);
+                  await this.cloudAsrCutWav(partPath, sub.start, sub.end, pp);
+                  return await this.cloudAsrCallSiliconflow(nodeFs.readFileSync(pp), `big_${i}_${k}.wav`, "audio/wav", cfg);
+                });
+                for (let k = 0; k < rr.length; k++) {
+                  const x = rr[k]; const sub = subs[k];
+                  if (x && x.segments && x.segments.length && !x.needsTiming) out.push(...cloudAsrShiftSegments(x.segments, sub.start));
+                  else if (x && x.text) out.push(...cloudAsrDistributeText(x.text, sub.start, sub.end));
+                }
+              }
+              return { segs: out, fromText: true };
+            }
+            return { segs: relSegs, fromText: false };
+          });
+          for (let i = 0; i < results.length; i++) {
+            const r = results[i]; const ch = chunks[i];
+            if (!r) continue;
+            const shifted = cloudAsrShiftSegments(r.segs || [], ch.start);
+            for (const s of shifted) pushSeg(s[0], s[1], s[2]);
+          }
+        }
+      } else {
+        // 豆包：约 300 秒 / 最多 540 秒一块，保留服务端 utterances 毫秒时间
+        const chunkSec = Math.min(CLOUD_ASR_DOUBAO_MAX_SEC, Math.max(60, CLOUD_ASR_DOUBAO_CHUNK_SEC));
+        const chunks = [];
+        for (let s = 0; s < Math.max(1, duration) - 0.05; s += chunkSec) chunks.push({ start: s, end: Math.min(Math.max(1, duration), s + chunkSec) });
+        report(`正在上传音频到 ${label}（约 ${Math.round(duration)} 秒，共 ${chunks.length} 块）…`);
+        for (let i = 0; i < chunks.length; i++) {
+          const ch = chunks[i];
+          const wavPart = nodePath.join(dir, `doubao_${i}.wav`);
+          await this.cloudAsrCutWav(wav, ch.start, ch.end, wavPart);
+          // wav 小于 12MB 时原样上传（无损）；否则转 mp3 上传
+          let r;
+          if (nodeFs.statSync(wavPart).size <= CLOUD_ASR_MAX_BODY_BYTES) {
+            r = await this.cloudAsrCallDoubao(nodeFs.readFileSync(wavPart), cfg, report);
+          } else {
+            const mp3 = await this.cloudAsrEncodeMp3(wavPart, nodePath.join(dir, `doubao_${i}.mp3`));
+            if (nodeFs.statSync(mp3).size > CLOUD_ASR_MAX_BODY_BYTES) throw cloudAsrError("unsupported", `音频块太大（${(nodeFs.statSync(mp3).size / 1024 / 1024).toFixed(1)} MB），无法上传豆包`);
+            r = await this.cloudAsrCallDoubao(nodeFs.readFileSync(mp3), cfg, report);
+          }
+          await new Promise((resolve) => { try { nodeFs.unlinkSync(wavPart); } catch (e) { /* ignore */ } resolve(); });
+          if (r.silent) continue;
+          if (r.segments && r.segments.length) {
+            const abs = cloudAsrShiftSegments(r.segments, ch.start);
+            for (const s of abs) pushSeg(s[0], s[1], s[2]);
+          } else if (r.text) {
+            for (const s of cloudAsrDistributeText(r.text, ch.start, ch.end)) pushSeg(s[0], s[1], s[2]);
+          }
+        }
+      }
+      if (!all.length) {
+        this.settings.lastAsrError = `识别到 0 段语音（${label}），这个视频大概率没人声/只有配乐`;
+        await this.saveSettings().catch(() => {});
+        report("云端识别完成，但没有识别到语音");
+        if (!quiet) vnsNotice(this.settings.lastAsrError, 8000);
+        return [];
+      }
+      all.sort((a, b) => a[0] - b[0]);
+      return await this.cloudAsrFinish(all, link, onProgress, quiet, { provider, model: cfg.model, duration });
+    } catch (e) {
+      return await fail(e);
+    }
+  },
+
+  /**
+   * 取音频源给云端识别上传：不加载 Whisper 模型、不转写；有自己的本地录音文件就直接返回它。
+   * 否则用与本地转录同一套 asr_bridge 下载（常驻 worker 的 cmd=download；回退到一次性的 --serve 单次进程）。
+   */
+  async cloudAsrFetchSource(link) {
+    const safeLink = link || {};
+    const fs = nodeFs;
+    if (safeLink.kind === "file" && safeLink.localPath && fs.existsSync(safeLink.localPath)) return { path: String(safeLink.localPath) };
+    const script = typeof this.ensureBridgeFile === "function" ? (this.ensureBridgeFile() || this.bridgePath) : this.bridgePath;
+    const hasFile = !!(script && fs.existsSync(script));
+    let workDir = "";
+    try {
+      workDir = nodePath.join(this.cloudAsrResolveDir(), "dl_" + Date.now().toString(36) + "_" + Math.random().toString(16).slice(2, 6));
+      fs.mkdirSync(workDir, { recursive: true });
+    } catch (e) { return { error: `无法创建临时目录：${(e && e.message) || e}` }; }
+    let lastErr = "";
+    let webCookie = "";
+    if (safeLink.kind === "youtube" || safeLink.kind === "tiktok") { try { webCookie = await this.webPlatformCookieHeader(safeLink.kind); } catch (e) { webCookie = ""; } }
+    const req = { cmd: "download", url: String(safeLink.url || ""), ytdlp: this.ytDlpCmd(), out_dir: workDir };
+    if (safeLink.mediaUrl) {
+      req.media_url = safeLink.mediaUrl;
+      req.referer = safeLink.kind === "douyin" ? "https://www.douyin.com/" : safeLink.url;
+    } else if (safeLink.kind === "bilibili" && this.biliCookieHeader && this.biliCookieHeader()) {
+      req.cookie = this.biliCookieHeader();
+    } else if (safeLink.kind === "douyin" && this.douyinCookieHeader && this.douyinCookieHeader()) {
+      req.cookie = this.douyinCookieHeader();
+    } else if (webCookie) {
+      req.cookie = webCookie;
+    }
+    // ① 常驻 worker（设置里关掉常驻 / 没有常驻时直接走一次性）
+    if (this.settings.asrWorker !== false) {
+      try {
+        const w = await this.asrWorkerCall(req, 15 * 60 * 1000, null);
+        if (w && !w.error && (w.local_path || w.path) && fs.existsSync(String(w.local_path || w.path))) {
+          this.touchAsrWorkerIdle();
+          return { path: String(w.local_path || w.path) };
+        }
+        if (w && w.error) lastErr = String(w.error);
+      } catch (e) { lastErr = String((e && e.message) || e); }
+    }
+    // ② 一次性：spawn 单个 --serve 进程，写一行 JSON 请求，读回带 id 的响应
+    if (this._cloudAsrKit && typeof this._cloudAsrKit.fetchSource === "function") {
+      const got = await this._cloudAsrKit.fetchSource(safeLink, workDir);
+      if (got && (got.path || got.local_path)) return { path: String(got.path || got.local_path), dir: workDir };
+      if (got && got.error) lastErr = String(got.error);
+    }
+    let bridgeForEmbed = "";
+    if (!hasFile) { try { bridgeForEmbed = nodePath.join(workDir, "asr_bridge.py"); fs.writeFileSync(bridgeForEmbed, Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8"), "utf8"); } catch (e) { bridgeForEmbed = ""; } }
+    const cands = [];
+    try { const list = this.asrPythonCandidates(); if (Array.isArray(list)) for (const c of list) if (c && !cands.includes(c)) cands.push(c); } catch (e) { /* ignore */ }
+    for (const bin of cands) {
+      const bridge = hasFile ? script : bridgeForEmbed;
+      if (!bridge || !cp) continue;
+      let args = [bridge, "--serve"];
+      if (!hasFile) args = ["-c", Buffer.from(ASR_BRIDGE_B64, "base64").toString("utf8"), "--serve"];
+      try {
+        const one = await new Promise((resolve) => {
+          let child;
+          try { child = cp.spawn(resolveExecutableBin ? resolveExecutableBin(bin) : bin, args, { cwd: hasFile ? nodePath.dirname(script) : workDir, windowsHide: true, env: externalProcessEnv() }); } catch (e) { resolve({ error: String((e && e.message) || e) }); return; }
+          let so = ""; let se = ""; let done = false;
+          const fin = (o) => { if (done) return; done = true; try { child.kill && child.kill(); } catch (e) { /* ignore */ } resolve(o); };
+          const timer = setTimeout(() => fin({ error: "下载超时" }), 15 * 60 * 1000);
+          try { if (child.stdout && child.stdout.setEncoding) child.stdout.setEncoding("utf8"); if (child.stderr && child.stderr.setEncoding) child.stderr.setEncoding("utf8"); } catch (e) { /* ignore */ }
+          child.stdout && child.stdout.on("data", (d) => {
+            so += String(d);
+            let i = so.indexOf("\n");
+            while (i >= 0) {
+              const s = so.slice(0, i).trim();
+              so = so.slice(i + 1);
+              i = so.indexOf("\n");
+              if (!s) continue;
+              try {
+                const j = JSON.parse(s);
+                if (j && j.id === 1) { clearTimeout(timer); fin(j); return; }
+              } catch (e) { /* ignore */ }
+            }
+          });
+          child.stderr && child.stderr.on("data", (d) => { se += String(d); if (se.length > 8000) se = se.slice(-8000); });
+          child.on && child.on("error", (e) => { clearTimeout(timer); fin({ error: String((e && e.message) || e) }); });
+          child.on && child.on("close", (code) => { clearTimeout(timer); fin({ error: code ? ("退出码 " + code + "：" + se.slice(-300)) : (se.slice(-300) || "下载进程结束但没有返回文件") }); });
+          try { child.stdin.write(JSON.stringify(Object.assign({ id: 1 }, req)) + "\n"); child.stdin.end(); } catch (e) { clearTimeout(timer); fin({ error: String((e && e.message) || e) }); }
+        });
+        if (one && (one.local_path || one.path) && fs.existsSync(String(one.local_path || one.path))) return { path: String(one.local_path || one.path) };
+        if (one && one.error) {
+          lastErr = String(one.error);
+          // 换下一个 Python 候选的条件：找不到解释器/模块，或该 Python 没装下载所需组件
+          if (!/ENOENT|not found|不是内部或外部命令|No module named|ModuleNotFoundError/i.test(lastErr)) break;
+        }
+      } catch (e) { lastErr = String((e && e.message) || e); }
+    }
+    return { error: lastErr || "没有拿到音频文件" };
+  },
+
+  /** 云转录收尾：转成通用段落格式交给 finishAsrPayload（清错误、质量闸门、LLM 校对） */
+  async cloudAsrFinish(all, link, onProgress, quiet, meta) {
+    const segs = all.map((s) => [Number(s[0]), String(s[2]), 1]);
+    const parsed = { segments: segs, text: all.map((s) => s[2]).join(""), duration: Number(meta && meta.duration) || 0, device: "cloud", model: `${(meta && meta.provider) || ""}:${(meta && meta.model) || ""}`, lowconf: 0, no_speech: false, source: "cloud" };
+    try {
+      return await this.finishAsrPayload(parsed, link, onProgress, quiet);
+    } catch (e) {
+      this.settings.lastAsrError = String((e && e.message) || e || "云端识别结果不可用");
+      await this.saveSettings().catch(() => {});
+      if (!quiet) vnsNotice(this.settings.lastAsrError, 10000);
+      return [];
+    }
+  },
   /** 逐字稿校对：只修同音错字与专有名词；行号对不上就整批保留原文 */
   async proofreadTranscript(segs, onProgress) {
     const model = String(this.settings.asrProofreadModel || "").trim() || undefined;

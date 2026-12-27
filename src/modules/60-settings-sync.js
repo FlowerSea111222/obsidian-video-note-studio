@@ -970,8 +970,8 @@ display() {
       },
       // faster-whisper 行：转录开关 + 转录语言 + 设备 + 热词
       "faster-whisper": (fold) => {
-        new Setting(fold).setName("没有字幕时用本地 Whisper 转录")
-          .setDesc("需本机 Python + faster-whisper")
+        new Setting(fold).setName("没有字幕时自动转录")
+          .setDesc("需本机 Python + faster-whisper；选云端识别时只检查下方云端 Key，本地模型不用装")
           .addToggle((t) => t.setValue(s.asrEnabled !== false)
             .onChange(async (v) => { s.asrEnabled = v; await this.plugin.saveSettings(); }));
         new Setting(fold).setName("转录语言")
@@ -1031,6 +1031,56 @@ display() {
       },
     };
     renderEnvPanel(this.plugin, asrGroup, foldContent);
+    // ---------- 云端语音识别（issue #14）：默认走本地 Whisper；选云端后才上传音频到第三方 ----------
+    sub("asr", "云端语音识别", "选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。");
+    const cloudEngine = new Setting(sec("asr")).setName("语音识别引擎")
+      .setDesc("本地 Whisper 完全在本机转写；云端识别更快但需要自备 API Key")
+      .addDropdown((d) => {
+        for (const [value, label] of [["local", "本地 Whisper（默认）"], ["cloud", "云端识别（上传音频到第三方）"]]) d.addOption(value, label);
+        d.setValue(s.cloudAsrEngine === "cloud" ? "cloud" : "local").onChange(async (v) => {
+          if (v === "cloud" && s.cloudAsrConsent !== true) {
+            const ok = await this.plugin.confirmCloudAsrUpload();
+            if (!ok) { try { d.setValue("local"); } catch (e) { /* ignore */ } paintCloud(); return; }
+          }
+          s.cloudAsrEngine = v === "cloud" ? "cloud" : "local";
+          await this.plugin.saveSettings();
+          paintCloud();
+        });
+      });
+    const cloudProvider = selectSetting("asr", "云端识别厂商", "cloudAsrProvider",
+      "硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间",
+      [["siliconflow", "硅基流动"], ["doubao", "豆包语音（录音文件识别极速版）"], ["openai", "OpenAI 兼容（自定义地址）· 暂未实现"]]);
+    const cloudSiliconflowUrl = text("asr", "硅基流动 Base URL", "cloudSiliconflowBaseUrl",
+      "默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里", "https://api.siliconflow.cn/v1");
+    const cloudSiliconflowModel = selectSetting("asr", "硅基流动识别模型", "cloudSiliconflowModel",
+      "推荐 Qwen/Qwen3-ASR-1.7B（整段返回，没有服务端时间时按静音切块并推算时间，不如 Whisper 准）；FunAudioLLM/SenseVoiceSmall 等可选",
+      CLOUD_ASR_SILICONFLOW_MODELS.map((m) => [m, m === CLOUD_ASR_DEFAULTS.siliconflowModel ? m + "（推荐）" : m]));
+    secretSetting("asr", "硅基流动 API Key", "cloudSiliconflowKey",
+      "到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key");
+    const cloudDoubaoUrl = text("asr", "豆包语音 Base URL", "cloudDoubaoBaseUrl",
+      "默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash", "https://openspeech.bytedance.com/api/v3");
+    secretSetting("asr", "豆包语音 API Key", "cloudDoubaoKey",
+      "火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存");
+    const cloudOpenaiUrl = text("asr", "OpenAI 兼容 Base URL（暂未实现）", "cloudOpenaiBaseUrl",
+      "仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音", "");
+    const cloudHint = new Setting(sec("asr")).setName("云端识别说明")
+      .setDesc("云端识别失败会直接报出原因，不会悄悄改跑本地 Whisper；切回「本地 Whisper」即恢复本机转录。");
+    const cloudRows = [cloudEngine, cloudProvider, cloudSiliconflowUrl, cloudSiliconflowModel, cloudDoubaoUrl, cloudOpenaiUrl, cloudHint];
+    const paintCloud = () => {
+      const cloud = s.cloudAsrEngine === "cloud";
+      const p = s.cloudAsrProvider || "siliconflow";
+      for (const st of cloudRows) { try { rowEl(st).toggleClass("is-off", !cloud); } catch (e) { /* ignore */ } }
+      for (const st of [cloudSiliconflowUrl, cloudSiliconflowModel]) { try { rowEl(st).toggleClass("is-off", !(cloud && p === "siliconflow")); } catch (e) { /* ignore */ } }
+      try { rowEl(cloudDoubaoUrl).toggleClass("is-off", !(cloud && p === "doubao")); } catch (e) { /* ignore */ }
+      try { rowEl(cloudOpenaiUrl).toggleClass("is-off", !(cloud && p === "openai")); } catch (e) { /* ignore */ }
+      try {
+        if (!cloud) cloudHint.setDesc("云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。");
+        else if (p === "openai") cloudHint.setDesc("OpenAI 兼容（自定义地址）只预留了入口，暂未实现，不会向该地址发出请求。请选本地 Whisper、硅基流动或豆包语音。");
+        else cloudHint.setDesc(cloudAsrGuide(p) + "。首次启用需确认「音频将上传到第三方」。");
+      } catch (e) { /* ignore */ }
+      markSettingRows();
+    };
+    paintCloud();
     sub("asr", "转录后校对", "");
     sub("asr", "校对细节", "", { fold: true });
     toggle("asr", "校对全部段落", "asrProofreadAll",

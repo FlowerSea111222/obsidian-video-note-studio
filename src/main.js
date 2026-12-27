@@ -112,6 +112,10 @@ SECRET_OBJECT_FIELDS.add("extensionCookies");
 // secretFromPlain / secretToPlain 在 src/modules/10-utils.js（与加解密函数放在一起）
 // 只有 API Key 在「拿不到系统钥匙串」时宁可不落盘；Cookie 丢了登录态更烦，退化成明文
 const SECRET_DROP_IF_UNSAFE = new Set(["llmApiKey"]);
+// 云端语音识别的两家 Key 各自独立加密（issue #14）：绝不覆盖 LLM 的 llmApiKey；拿不到钥匙串时不落明文
+SECRET_FIELDS.push("cloudSiliconflowKey", "cloudDoubaoKey");
+SECRET_DROP_IF_UNSAFE.add("cloudSiliconflowKey");
+SECRET_DROP_IF_UNSAFE.add("cloudDoubaoKey");
 
 class VnsHelpModal extends Modal {
   constructor(app, plugin) {
@@ -785,6 +789,13 @@ class VideoNoteStudio extends Plugin {
     // 1.2.3：这五个开关从设置页撤下、行为固定为「开」（老配置里存过 false 的一并纠正）
     for (const k of ["autoSummarize", "deepNotes", "autoTags", "asrProofread"]) this.settings[k] = true;
     this.settings.noteMode = "auto";
+    // 云端语音识别（issue #14）：引擎/厂商只认合法值，默认本地 Whisper；网址留空回退官方地址
+    if (this.settings.cloudAsrEngine !== "cloud") this.settings.cloudAsrEngine = "local";
+    if (!CLOUD_ASR_PROVIDERS.includes(this.settings.cloudAsrProvider)) this.settings.cloudAsrProvider = "siliconflow";
+    if (!String(this.settings.cloudSiliconflowBaseUrl || "").trim()) this.settings.cloudSiliconflowBaseUrl = CLOUD_ASR_DEFAULTS.siliconflowBaseUrl;
+    if (!String(this.settings.cloudSiliconflowModel || "").trim()) this.settings.cloudSiliconflowModel = CLOUD_ASR_DEFAULTS.siliconflowModel;
+    if (!String(this.settings.cloudDoubaoBaseUrl || "").trim()) this.settings.cloudDoubaoBaseUrl = CLOUD_ASR_DEFAULTS.doubaoBaseUrl;
+    if (!String(this.settings.cloudDoubaoModel || "").trim()) this.settings.cloudDoubaoModel = CLOUD_DOUBAO_FLASH_MODEL;
     // 1.10.3：以下四项固定开启（设置页不再提供开关），老配置里存过的 false 一并纠正
     for (const k of ["clipperCompat", "favCoverCache", "favPrefetch", "favGuessFolder", "localOcr"]) this.settings[k] = true;
     // 1.10.3：PDF 打开方式 / PDF 色彩 / 网页阅读视图改为固定默认行为（设置页不再显示这三项，老配置也纠正）
@@ -876,6 +887,48 @@ class VideoNoteStudio extends Plugin {
         done(false);
       }
       // 极端情况（弹窗被外部强制关闭且没回调 onClose）：按取消处理
+      const t = setTimeout(() => done(false), 5 * 60 * 1000);
+      if (t && typeof t.unref === "function") t.unref();
+    });
+  }
+
+  /**
+   * 首次把语音识别引擎切到「云端识别」时的确认：音频会上传到第三方语音服务。
+   * 用户点「允许上传」才把 cloudAsrConsent 置真；取消则保持本地 Whisper。
+   * 离线测试接口：plugin._cloudAsrConfirmImpl 可替换确认逻辑。
+   */
+  confirmCloudAsrUpload() {
+    return new Promise((resolve) => {
+      if (typeof this._cloudAsrConfirmImpl === "function") {
+        Promise.resolve().then(() => this._cloudAsrConfirmImpl()).then((v) => resolve(v === true), () => resolve(false));
+        return;
+      }
+      let settled = false;
+      const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+      try {
+        const cfg = cloudAsrConfig(this.settings);
+        const modal = new VnsConfirmModal(this.app, {
+          title: "开启云端语音识别？",
+          detail: "音频将上传到第三方语音服务：" + cloudAsrProviderLabel(cfg.provider) + "（" + cfg.baseUrl + "）。\n"
+            + "本地 Whisper 不会上传音频；云端识别需要自备 API Key，产生的费用由你与语音服务商结算。\n"
+            + "识别失败时会直接报出原因，不会悄悄改跑本地 Whisper。",
+          okText: "允许上传并开启",
+          cancelText: "仍用本地 Whisper",
+        }, () => {
+          this.settings.cloudAsrConsent = true;
+          this.saveSettings().catch(() => {});
+          vnsNotice("已开启云端识别：音频将上传到 " + cloudAsrProviderLabel(cfg.provider), 5000);
+          done(true);
+        });
+        const origClose = modal.onClose.bind(modal);
+        modal.onClose = () => {
+          try { origClose(); } catch (e) { /* ignore */ }
+          done(modal.chosen === true);
+        };
+        modal.open();
+      } catch (e) {
+        done(false);
+      }
       const t = setTimeout(() => done(false), 5 * 60 * 1000);
       if (t && typeof t.unref === "function") t.unref();
     });
@@ -4859,12 +4912,13 @@ class VideoNoteStudio extends Plugin {
     // 超过 30 分钟的视频不自动转录（Whisper 太慢），可改用重模式手动触发
     const maxMin = Number(this.settings.favAsrMaxMin) > 0 ? Number(this.settings.favAsrMaxMin) : 30;
     const durOk = !item.dur || Number(item.dur) <= maxMin * 60;
+    const cloudAsrOn = cloudAsrConfig(this.settings).engine === "cloud";
     const wantAsr =
       item.type === "video" &&
       durOk &&
-      this.settings.asrEnabled &&
+      (cloudAsrOn || this.settings.asrEnabled) &&
       (mode === "heavy" ? opts.transcribe !== false : true);
-    if (wantAsr && mode !== "heavy") vnsNotice("正在本地转录音频，用于生成带时间戳的要点…");
+    if (wantAsr && mode !== "heavy") vnsNotice(cloudAsrOn ? "正在用云端识别转录音频，用于生成带时间戳的要点…" : "正在本地转录音频，用于生成带时间戳的要点…");
     if (wantAsr) {
       // 不落盘：把直链交给 asr_bridge，由它自己下载到临时目录再转录
       const tryAsr = (mediaUrl) => this.localTranscript({ kind: "douyin", id: item.id, url, mediaUrl: mediaUrl || "", duration: item.dur });
@@ -8782,7 +8836,7 @@ class VideoNoteStudio extends Plugin {
     if (!source) throw new Error("请先打开视频笔记");
     const link = detectLink(source);
     let rows = await this.fetchTranscript(link).catch(() => []);
-    if (!rows.length && this.settings.asrEnabled) rows = await this.localTranscript(link);
+    if (!rows.length && (cloudAsrConfig(this.settings).engine === "cloud" || this.settings.asrEnabled)) rows = await this.localTranscript(link);
     if (!rows.length) throw new Error("未取得新字幕");
     await this.saveNoteTranscript(file, link, rows);
     const panel = await this.loadPanelData(link);
@@ -8964,11 +9018,11 @@ class VideoNoteStudio extends Plugin {
     if (Array.isArray(opts.transcript) && opts.transcript.length) {
       // 调用方（generateNoteAuto）已经把字幕 / 转录拿到了，别再跑一遍
       transcript = opts.transcript;
-    } else if (link.kind === "file" && this.settings.asrEnabled && opts.player?.link?.url === rawUrl) {
+    } else if (link.kind === "file" && (cloudAsrConfig(this.settings).engine === "cloud" || this.settings.asrEnabled) && opts.player?.link?.url === rawUrl) {
       const local = opts.player.link;
       const localPath = await this.visualMediaSource({ ...local, playSrc: "" });
       if (localPath && nodePath.isAbsolute(localPath)) {
-        report({ stage: "本地转录（Whisper）" });
+        report({ stage: cloudAsrConfig(this.settings).engine === "cloud" ? "云端识别" : "本地转录（Whisper）" });
         transcript = await this.localTranscript({ ...local, localPath }, report);
         if (transcript.length) opts.noteSource = "本地转录";
       }
@@ -8985,9 +9039,10 @@ class VideoNoteStudio extends Plugin {
           vnsNotice("复用上次的转录缓存", 3000);
         }
       }
-      if (!transcript.length && this.settings.asrEnabled) {
-        vnsNotice("没有平台字幕，改用本地 Whisper 转录（可能要 1-3 分钟）…", 6000);
-        report({ stage: "本地转录（Whisper）" });
+      if (!transcript.length && (cloudAsrConfig(this.settings).engine === "cloud" || this.settings.asrEnabled)) {
+        const cloudOn = cloudAsrConfig(this.settings).engine === "cloud";
+        vnsNotice(cloudOn ? "没有平台字幕，改用云端语音识别（音频会上传到已配置的语音服务）…" : "没有平台字幕，改用本地 Whisper 转录（可能要 1-3 分钟）…", 6000);
+        report({ stage: cloudOn ? "云端识别（上传音频到第三方）" : "本地转录（Whisper）" });
         transcript = await this.localTranscript(link, report);
       }
     }
@@ -9149,7 +9204,7 @@ class VideoNoteStudio extends Plugin {
       // 播放器里加载着的文件已有音频上下文，沿用原来的转录分支；工作台 / 命令贴路径时没有播放器，这里直接本地转录
       if (!(player && player.link && player.link.url === url)) {
         if (!absPath) throw new Error("找不到这个本地文件：" + url);
-        report({ stage: "本地转录（Whisper）" });
+        report({ stage: cloudAsrConfig(this.settings).engine === "cloud" ? "云端识别（上传音频到第三方）" : "本地转录（Whisper）" });
         const localLink = { kind: "file", id: absPath, url, title: titleOverride || absPath, localPath: absPath };
         const tr = await this.localTranscript(localLink, report, { quiet: true }).catch(() => []);
         if (!tr || !tr.length) throw new Error("本地文件没有转出内容：检查本地转录环境（设置 → 转录与环境）或文件是否有人声");
@@ -9162,7 +9217,7 @@ class VideoNoteStudio extends Plugin {
     const subs = await this.fetchTranscript(link).catch(() => []);
     if (subs.length) return this.importLink(url, Object.assign({}, base, { transcript: subs, noteSource: "平台字幕" }));
 
-    report({ stage: "本地转录（Whisper）" });
+    report({ stage: cloudAsrConfig(this.settings).engine === "cloud" ? "云端识别（上传音频到第三方）" : "本地转录（Whisper）" });
     const tr = await this.localTranscript(link, report, { quiet: true }).catch(() => []);
     const dur = Number(link.duration) || 0;
     if (tr.length && !transcriptLooksBad(tr, dur)) {
@@ -9770,6 +9825,10 @@ class VideoNoteStudio extends Plugin {
 // 用工厂 + mixin 挂回原型：那 200 多个方法互相调 this.xxx，这样调用点一行都不用改。
 // toolbox 是它们用到的模块级工具；tools/check-mixin.cjs 会校验没有漏传。
 const SUBSYS_TOOLS = {
+  // 云端识别（issue #14）：asr.js 适配器用到的纯函数（补齐遗漏的名字）
+  // 云端识别（issue #14）常量：asr.js 适配器也会用到（漏了会 ReferenceError）
+  CLOUD_ASR_RETRIES, CLOUD_ASR_CONCURRENCY, CLOUD_ASR_SILICONFLOW_CHUNK_SEC, CLOUD_ASR_SILICONFLOW_MAX_SEC, CLOUD_ASR_DOUBAO_MAX_SEC, CLOUD_ASR_DOUBAO_CHUNK_SEC, CLOUD_ASR_MAX_BODY_BYTES, CLOUD_DOUBAO_RESOURCE_ID, CLOUD_DOUBAO_OK, CLOUD_DOUBAO_SILENT, CLOUD_DOUBAO_FLASH_MODEL, CLOUD_ASR_PROVIDERS, CLOUD_ASR_DEFAULTS, CLOUD_ASR_SILICONFLOW_MODELS,
+  cloudAsrError, cloudAsrErrorText, cloudAsrHttpError, cloudAsrMessageOf, cloudAsrTidyText, cloudAsrParseSilences, cloudAsrSiliconflowBody, cloudAsrParseSiliconflow, cloudAsrDoubaoBody, cloudAsrDoubaoUrl, cloudAsrDoubaoHeaders, cloudAsrParseDoubao, cloudAsrNetworkError, cloudAsrClassifyHttp, cloudAsrPlanChunks, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit, cloudAsrShouldUse, cloudAsrReady, cloudAsrGuide,
   externalProcessEnv,
   resolveExecutableBin,
   runProcess, runProcessBinary, mapLimit, chat,
@@ -9779,6 +9838,8 @@ const SUBSYS_TOOLS = {
   nodeFs, nodePath, nodeOs, ensureFolder, uniquePath, normalizePath, Notice, VideoPlayerView, Modal,
   // vnsNotice 必须在注入清单里：visual/asr 是独立模块，拿不到入口作用域的函数
   vnsNotice, asrErrorText, mimeForPath, setCtlIcon, PLAY_CACHE_SOFT, swallow, PICK_PLAY_SRC,
+  // 云端识别（issue #14）：asr.js 的云端适配器要用 obsidian 的 requestUrl + 纯函数库
+  requestUrl, requestUrlTimeout, cloudAsrLib, cloudAsrConfig, cloudAsrProviderLabel, cloudAsrHeader, cloudAsrUnavailableMessage,
   writeTmpJson, rewriteHlsPlaylist,
   playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
   playerMouseAction, createMouseClickRecognizer, PLAYER_MOUSE_DBL_MS,
@@ -9851,6 +9912,8 @@ module.exports.__internals = {
   QUEUE_DELAY_SEC, QUEUE_BILI_DELAY_SEC, SUBTITLE_GEN_ENABLED,
   WATCH_DEFAULT_EXTS, WATCH_MEDIA_RE, WATCH_RETRY_BACKOFF_MS, WATCH_MAX_FAILS, watchExtRe, watchMediaName, watchFileSig, watchRetryPlan, watchPickNew, watchPruneState,
   kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge, kbPruneVectorItems,
+  // 云端语音识别（issue #14）：纯函数库 + 前缀判断（行为测试直接调）
+  cloudAsrLib,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

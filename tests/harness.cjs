@@ -55,7 +55,9 @@ function loadPlugin(opts = {}) {
   const sandbox = {
     require: (id) => {
       if (id === "obsidian") return obsidianStub;
-      if (id === "electron") return { shell: {}, ipcRenderer: {}, remote: undefined };
+      if (id === "electron") {
+        return { shell: {}, ipcRenderer: {}, remote: undefined, safeStorage: opts.safeStorage || undefined };
+      }
       return require(id);
     },
     module: { exports: {} },

@@ -3,16 +3,22 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
-### 1.12.8（2026-12-27）主题适配：原生菜单、设置卡片、标题与动效 token
+### 1.13.1（2026-12-27）云端语音识别：硅基流动 / 豆包语音（issue #14）
 
-- **画质菜单改用 Obsidian 原生 `Menu`**：去掉手写菜单 DOM、样式与弹出动画，外观交给主题。
-- **提示气泡改用原生 `setTooltip`**：按钮、徽标的 `title` 属性统一经 `setVnsTooltip` 设置，提示外观跟随主题。
-- **设置页卡片交给原生渲染**：删除自建 `.vns-set-group` 卡片层；设置项控件高度改用 `--input-height`；折叠组标题行与箭头尺寸改用 `--size-4-*` / `--icon-size`。
-- **折叠箭头改用 `setIcon("chevron-down")`**：去掉内嵌 SVG mask，展开时旋转 180°，颜色随文字。
-- **弹窗标题统一用原生 `Modal.titleEl`**：收藏、知识库、模型配置、登录等弹窗不再手写标题节点，改用 `.modal-title`。
-- **色板与动效 token**：拆分 `--vns-stage-bg` / `--vns-doc-bg`；缓动与时长默认取 `--animation-timing-function` / `--animation-duration`。
-- **视图导航行不再覆盖 `.view-header` 间距**：交回 Obsidian 原生布局。
-- **修复收藏卡片选择框不显示**：改用原生 `<input type="checkbox">` 配合 `accent-color`，不再误用切换开关的 `.checkbox-container`。
+- **新增云端语音识别**：设置 → 转录与环境 → 云端语音识别，引擎可选「本地 Whisper（默认）」或「云端识别」。云端先接**硅基流动**（OpenAI 兼容 `/audio/transcriptions`，默认 `Qwen/Qwen3-ASR-1.7B`，也可选 `FunAudioLLM/SenseVoiceSmall` 等）和**豆包语音·录音文件识别极速版**（`X-Api-Key` 为控制台账单 UUID，资源 `volc.bigasr.auc_turbo`，端点 `/api/v3/auc/bigmodel/recognize/flash`）；OpenAI 兼容自定义地址仅预留入口，暂未实现、不会发请求。
+- **密钥各自独立**：`cloudSiliconflowKey` / `cloudDoubaoKey` 与 `llmApiKey` 分开，加入 `SECRET_FIELDS` 走系统钥匙串（`safeStorage`）加密落盘；拿不到钥匙串时宁可不落盘，不会覆盖 LLM 的 Key。
+- **默认不改行为**：默认仍用本地 Whisper，云端默认关闭；首次把引擎切到「云端识别」会弹窗确认「音频将上传到第三方语音服务」，同意后才生效。
+- **失败不悄悄回退**：选云端但没填 Key、填了未实现的 OpenAI 兼容或服务端报错时，给出明确提示并把原因写进 `lastAsrError`，**绝不会改用本地 Whisper**。
+- **时长与时间戳**：硅基流动若只返回整段文字，按静音处切块（约 20 秒，最长 40 秒，并发 3），按字数摊到时间段（推算时间不如 Whisper 准）；豆包按约 300 秒一块（最长 540 秒）上传，`result.utterances` 的毫秒时间原样换算，`20000003` 静音视为空结果；两家都带超时/重试与错误分类（Key 无效、额度不足、限流、格式不支持）。
+
+### 1.12.8（2026-12-27）补充：云端语音识别（硅基流动 / 豆包语音）
+
+- **新增云端语音识别（issue #14）**：设置 → 转录与环境 → 云端语音识别，引擎可选「本地 Whisper（默认）」或「云端识别」。云端先接**硅基流动**（OpenAI 兼容 `/audio/transcriptions`，默认 `Qwen/Qwen3-ASR-1.7B`，也可选 `FunAudioLLM/SenseVoiceSmall` 等）和**豆包语音·录音文件识别极速版**（`X-Api-Key` 为控制台账单 UUID，资源 `volc.bigasr.auc_turbo`，端点 `/api/v3/auc/bigmodel/recognize/flash`）；OpenAI 兼容自定义地址仅预留入口，暂未实现、不会发请求。
+- **密钥各自独立**：`cloudSiliconflowKey` / `cloudDoubaoKey` 与 `llmApiKey` 分开，加入 `SECRET_FIELDS` 走系统钥匙串（`safeStorage`）加密落盘；拿不到钥匙串时宁可不落盘，不会覆盖 LLM 的 Key。
+- **默认不改行为**：默认仍用本地 Whisper，云端默认关闭；首次把引擎切到「云端识别」会弹窗确认「音频将上传到第三方语音服务」，同意后才生效。
+- **失败不悄悄回退**：选云端但没填 Key、填了未实现的 OpenAI 兼容或服务端报错时，给出明确提示并把原因写进 `lastAsrError`，**绝不会改用本地 Whisper**。
+- **时长与时间戳**：硅基流动若只返回整段文字，按静音处切块（约 20 秒，最长 40 秒，并发 3），按字数摊到时间段（推算时间不如 Whisper 准）；豆包按约 300 秒一块（最长 540 秒）上传，`result.utterances` 的毫秒时间原样换算，`20000003` 静音视为空结果；两家都带超时/重试与错误分类（Key 无效、额度不足、限流、格式不支持）。
+
 ### 1.12.7（2026-12-24）设置页瘦身：批量队列间隔 / 字幕生成 / 本地 OCR 不再提供开关
 
 - **批量队列间隔固定为默认值**：普通条目 2 秒、B站条目 3 秒（仍带 0.7–1.3 倍随机抖动），删掉设置页两条「批量队列：间隔」数值输入；旧配置里的 `queueDelaySec` / `queueBiliDelaySec` 在加载设置时清掉。

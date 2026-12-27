@@ -178,16 +178,42 @@ const getSafeStorage = () => (safeAvailable ? {
 } : null);
 
 const factory = new Function(
-  "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "vnsNotice", "document", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS", "setVnsTooltip",
+"PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "vnsNotice", "document", "setVnsTooltip", "CLOUD_ASR_SILICONFLOW_MODELS", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
   `${clsSrc}
 ;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
 var renderEnvPanel = renderEnvPanel; var vnsNotice = vnsNotice; var PDFJS_NPM_TARBALL = "pdfjs-dist/-/pdfjs-dist-6.5.438.tgz";
 return VnsSettingTab;`,
 );
-const Tab = factory(PluginSettingTab, Setting, Notice, chat, class {}, makeEl, () => {}, getSafeStorage, WHISPER_MODELS, WHISPER_DEVICES, WHISPER_LANGS,
+const Tab = factory(
+  PluginSettingTab,
+  Setting,
+  Notice,
+  chat,
+  class {},
+  makeEl,
+  () => {},
+  getSafeStorage,
+  WHISPER_MODELS,
+  WHISPER_DEVICES,
+  WHISPER_LANGS,
   (plugin, host, foldContent) => { host.createDiv({ cls: "vns-env" }); if (foldContent) for (const b of Object.values(foldContent)) b(host); },
-  { dump: () => "", clear() {} }, vnsNotice, keyCaptureDoc, shortcutHelpers.PLAYER_SHORTCUT_ACTIONS, shortcutHelpers.playerShortcutText, shortcutHelpers.playerShortcutLabel, shortcutHelpers.playerShortcutWithCode, shortcutHelpers.playerShortcutClear, shortcutHelpers.playerMouseText, shortcutHelpers.playerMouseWithGesture, shortcutHelpers.playerMouseClear, shortcutHelpers.createMouseClickRecognizer, shortcutHelpers.PLAYER_MOUSE_DBL_MS, (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text)); });
+  { dump: () => "", clear() {} },
+  vnsNotice,
+  keyCaptureDoc,
+  (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); },
+  require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText,
+  shortcutHelpers.PLAYER_SHORTCUT_ACTIONS,
+  shortcutHelpers.playerShortcutText,
+  shortcutHelpers.playerShortcutLabel,
+  shortcutHelpers.playerShortcutWithCode,
+  shortcutHelpers.playerShortcutClear,
+  shortcutHelpers.playerMouseText,
+  shortcutHelpers.playerMouseWithGesture,
+  shortcutHelpers.playerMouseClear,
+  shortcutHelpers.createMouseClickRecognizer,
+  shortcutHelpers.PLAYER_MOUSE_DBL_MS
+);;
 
 function freshTab() {
   settingsSeen.length = 0;
@@ -363,7 +389,7 @@ it("API Key 行是密码框 + 保存/清除两个按钮，不显示明文", () =
 
 itAsync("粘贴 Key 点保存 → 加密落盘 → 输入框清空 → 状态变成「已保存」", async () => {
   const tab = freshDirectTab();
-  const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
+  const keyRow = settingsSeen.find((s) => s.name === "API Key");
   const row = keyRow.controlEl.children.find((c) => c._cls.has("vns-secret-row"));
   const input = row.children.find((c) => c.tagName === "input");
   const saveBtn = row.children.filter((c) => c.tagName === "button")[0];
@@ -380,7 +406,7 @@ itAsync("粘贴 Key 点保存 → 加密落盘 → 输入框清空 → 状态变
   // 重画后状态行要反映「已保存」
   settings.magpieEnabled = false;
   try { tab.display(); } finally { settings.magpieEnabled = true; }
-  const keyRow2 = settingsSeen.filter((s) => /API Key/.test(s.name)).slice(-1)[0];
+  const keyRow2 = settingsSeen.find((s) => s.name === "API Key");
   const state = keyRow2.descEl.children.find((c) => c._cls.has("vns-secret-state"));
   assert.ok(/已保存/.test(state.text), "状态应变成已保存，实际：" + state.text);
 });
@@ -407,7 +433,7 @@ itAsync("钥匙串不可用时：直接拒绝保存并说明原因，Key 不进 
 itAsync("点「清除」会删掉已存的 Key", async () => {
   settings.llmApiKey = "enc:something";
   freshDirectTab();
-  const keyRow = settingsSeen.find((s) => /API Key/.test(s.name));
+  const keyRow = settingsSeen.find((s) => s.name === "API Key");
   const row = keyRow.controlEl.children.find((c) => c._cls.has("vns-secret-row"));
   const clearBtn = row.children.filter((c) => c.tagName === "button")[1];
   await clearBtn.listeners.click();
