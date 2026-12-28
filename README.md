@@ -1,10 +1,10 @@
 # Video Note Studio
 
-把视频和网页变成能检索的笔记：B站（含**分 P / 合集选集**）/ 抖音 / 公众号 / 网页链接 / **百度网盘** 与本地视频**共用同一个原生播放器**，配时间戳、平台字幕（可直接挂成字幕轨）或转录（本地 Whisper，可选云端硅基流动 / 豆包语音）、本地 OCR 读画面、AI 深度笔记、Canvas 拆解与拆书；抖音与 B站收藏可以按收藏夹选片批量生成；内置 PDF 阅读器可选中复制，扫描件可 OCR。**同一链接只保留一篇笔记**，重新生成只更新插件自动区段、手写内容不动。
+把视频和网页变成能检索的笔记：B站（含**分 P / 合集选集**）/ 抖音 / 公众号 / 网页链接 / **百度网盘** 与本地视频**共用同一个原生播放器**，配时间戳、平台字幕（可直接挂成字幕轨）或转录（本地 Whisper，或云端硅基流动 / 豆包语音）、本地 OCR 读画面、AI 深度笔记、Canvas 拆解与拆书；抖音与 B站收藏可以按收藏夹选片批量生成；内置 PDF 阅读器可选中复制，扫描件可 OCR。**同一链接只保留一篇笔记**，重新生成只更新插件自动区段、手写内容不动。
 
 > 桌面版专用。播放器不嵌在笔记正文里，而是占用一个可拖动的独立窗格，方便和笔记并排查看。播放器、收藏夹选片、B站长视频，**用的是同一个组件**。
 
-**English** · [English README](README.en.md) — turns video and web links into searchable Obsidian notes: one native player (Bilibili / Douyin / WeChat / web / Baidu Netdisk / local files), platform subtitles, local Whisper transcription, local OCR, AI notes, Canvas, and a built-in PDF reader.
+**English** · [English README](README.en.md) — turns video and web links into searchable Obsidian notes: one native player (Bilibili / Douyin / WeChat / web / Baidu Netdisk / local files), platform subtitles, local Whisper or cloud transcription (SiliconFlow / Doubao Voice), local OCR, AI notes, Canvas, and a built-in PDF reader.
 
 ![Video Note Studio：左侧笔记与要点，右侧原生播放器与概要 / 时间戳面板](docs/screenshots/main.png)
 
@@ -47,6 +47,7 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 | B站收藏夹 → 笔记 | 工作台「我的收藏」→ B站 或命令 `B站收藏夹：打开选片界面`：读账号的收藏夹列表与分页内容，封面墙选片、搜索排序、多选批量生成；**播放用同一个原生播放器**；笔记只有单层目录：有具体收藏夹名 → 库根目录同名文件夹，默认收藏夹 / 未分类 → `Clippings`（不再套「B站收藏 / 账号 / 收藏笔记目录」） |
 | PDF 阅读（可选中复制） | 播放器里填磁盘 PDF 路径（或「本地文件」选中 PDF）：内置 pdf.js 渲染，拖选文字即浮出「复制」气泡，也可 `Ctrl+C`、`复制本页`、`复制全文` |
 | 本地转录 | 无字幕时用本机 Whisper（可选 GPU + large-v3），设置里可一键装 Python 依赖、下载模型；支持热词表与转录后校对 |
+| 云端转录（可选） | 设置 → 转录与环境 → 云端语音识别 可选**硅基流动**（OpenAI 兼容 `/audio/transcriptions`，默认 `Qwen/Qwen3-ASR-1.7B`，有服务端时间就用；只返回整段文字时按静音切块约 20 秒并推算时间）或**豆包语音**（录音文件识别极速版，`/auc/bigmodel/recognize/flash`，服务端返回逐句毫秒时间）；自备 API Key，经 `safeStorage` 独立加密，与 LLM Key 互不影响；首次切换会提示音频将上传第三方；默认仍是本地 Whisper，云端失败会明确报错、**不会悄悄改跑本地**；OpenAI 兼容自定义地址仅预留入口 |
 | AI 深度笔记 | 生成 概要 / 要点（带时间戳）/ 关键概念 / 金句，长视频分段提炼不截断；模型可单独指定，同一视频重复生成直接复用缓存 |
 | 翻译 / OCR / Canvas / 拆书 | 自动翻译、本地 OCR（画面文字 / 图片 / 扫描件）、把笔记拆成 Canvas 白板（已存在就在原文件上更新，保留你加的节点）、epub/txt/md 拆书 |
 | B站选集 / 字幕轨 | 多 P 视频在操作栏出现选集下拉，按集解析直链、一集一篇笔记；平台字幕落成 WebVTT（`.vns/subs/`）并自动挂成字幕轨，「字幕」按钮可开关。已有笔记时「生成笔记」变成「重新生成笔记」，只替换 `<!-- vns:auto -->` 区段，覆盖前备份到 `.vns/backup/` |
@@ -71,7 +72,7 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 
 1. 把 `manifest.json`、`main.js`、`styles.css` 放进 `你的vault/.obsidian/plugins/video-note-studio/`（社区市场安装可跳过）
 2. Obsidian → 设置 → 第三方插件 → 关闭安全模式 → 启用 **Video Note Studio**
-3. 想要「本机转录」就再去设置里点两下：**「Python 依赖 → 安装/更新」**（装 faster-whisper / opencc / yt-dlp）→ **「语音模型文件 → 下载模型」**（下 large-v3 约 3 GB，可断点续传）
+3. 想要「本机转录」就再去设置里点两下：**「Python 依赖 → 安装/更新」**（装 faster-whisper / opencc / yt-dlp）→ **「语音模型文件 → 下载模型」**（下 large-v3 约 3 GB，可断点续传）；不想装本地环境可以改用「云端语音识别」（硅基流动 / 豆包语音，需自备 API Key）。
 4. 想要 AI 摘要 / 校对 / 翻译 / 拆书，填一个 OpenAI 兼容的 Base URL + Key（或开 magpie 路由走本机网关），点「测试模型连接」确认可用
 
 只播放视频、只贴链接转笔记，可以跳过 3、4 步。
@@ -166,9 +167,19 @@ yt-dlp 下音频 → ffmpeg 解成 16 kHz PCM → faster-whisper 逐段识别 �
 - 设置项：`没有字幕时用本地 Whisper 转录`、`Python 路径`、`Whisper 模型`、`转录语言`
 - 实测：4 分 54 秒的 B站 视频，`small` 模型在 CPU 上约 1 分钟出 29 行带时间戳文本
 
+## 云端转录（可选）
+
+不想在本机装 Python / 下载 3 GB 的 Whisper 模型，可以在 **设置 → 转录与环境 → 云端语音识别** 把「语音识别引擎」切到「云端识别」。默认仍是本地 Whisper，云端关闭时行为与之前完全一致。
+
+- **硅基流动**：接口 `POST {Base URL}/audio/transcriptions`（默认 `https://api.siliconflow.cn/v1`，multipart 上传），推荐模型 `Qwen/Qwen3-ASR-1.7B`，也可选 `FunAudioLLM/SenseVoiceSmall` 等。返回了片段就直接用服务端时间戳；只返回整段文字时会按静音切块（目标约 20 秒、单块最长 40 秒、并发 3）再按字数把文字摊到对应时间段——**这套时间是推算的，不如 Whisper 准**。
+- **豆包语音（火山引擎）**：录音文件识别极速版，`POST {Base URL}/auc/bigmodel/recognize/flash`（默认 `https://openspeech.bytedance.com/api/v3`），模型 `bigmodel`（`show_utterances: true`）。API Key 是控制台里的**账单 UUID，不是 AK/SK**，需先在控制台开通极速版；返回 `result.utterances` 的毫秒时间戳会保留。长音频按约 300 秒切块（上限 540 秒），带超时与退避重试；`X-Api-Status-Code` `20000000` 成功、`20000003` 视为静音空结果，其它状态码会带上 `X-Api-Message` 原文并区分鉴权/未开通、额度不足、限流、格式不支持。
+- **Key 与隐私**：两家 Key 各自填在对应输入框，经现有 `safeStorage` 加密落盘（拿不到系统钥匙串时不保存明文），不会覆盖模型 API Key。首次切到云端会弹窗确认「音频将上传到第三方语音服务」；未填 Key 或选了暂未实现的自定义地址时只给指引、不发请求。云端识别失败会明确报错并写进 `lastAsrError`，**绝不回退到本地 Whisper**。
+- **音频准备**：下载与转码不加载本地识别模型；下载直链优先，需要时用 ffmpeg / ffprobe 转 16 kHz 单声道并估算静音（本机已有 16 kHz 单声道 WAV 时可直接走纯 JS 路径）；临时文件放在 `~/.vns/cloud-asr-tmp/`。长音频与试听成本由你自己的服务商账户承担。
+- 识别后的热词表（作为术语提示）与转录后校对照常生效。测试覆盖的是协议与错误分支的离线 mock，**未使用真实 Key 做线上验证**。
+
 ## 已知限制（都是真的）
 
-- **B站 多数视频没有 CC/AI 字幕**，`yt-dlp` 只能列出弹幕流；插件会自动回退到本地 Whisper 转录，需要本机装好 Python + faster-whisper（设置里可一键装）。没装时笔记会写明卡在哪一步，不给空壳。
+- **B站 多数视频没有 CC/AI 字幕**，`yt-dlp` 只能列出弹幕流；插件会自动回退到本地 Whisper 转录，需要本机装好 Python + faster-whisper（设置里可一键装）；也可在设置里切到云端识别（自备硅基流动 / 豆包语音 Key，音频会上传到第三方）。都没配时笔记会写明卡在哪一步，不给空壳。
 - **B站 4K / HDR / 杜比**这类流可能解不了（优先挑 `avc1` 兼容流）；遇到花屏或黑屏就点「B站原页」。
 - **抖音** 页面强依赖 JS，播放走「直链原生（优先）→ `webview` 官方页（兜底）」。直链有有效期，过期自动换备用地址，全失败回退原页；直链解析依赖插件内的抖音登录态（设置里 Cookie / 扫码），被风控时回退原页并提示，去原页扫码一次再试即可。
 - **网盘**：分享链接会进内嵌浏览器；只有**你自己发的**分享能直连插件播放器（插件会在你网盘里找到同名文件再取流），别人的分享没有取流权限，未登录只有 90 秒试看。分片签名过期时会提示重新打开链接。
