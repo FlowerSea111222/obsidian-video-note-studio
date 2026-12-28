@@ -1,18 +1,31 @@
 # Video Note Studio
 
-把视频和网页变成能检索的笔记：B站（含**分 P / 合集选集**）/ 抖音 / 公众号 / 网页链接 / **百度网盘** 与本地视频**共用同一个原生播放器**，配时间戳、平台字幕（可直接挂成字幕轨）或转录（本地 Whisper，或云端硅基流动 / 豆包语音）、本地 OCR 读画面、AI 深度笔记、Canvas 拆解与拆书；抖音与 B站收藏可以按收藏夹选片批量生成；内置 PDF 阅读器可选中复制，扫描件可 OCR。**同一链接只保留一篇笔记**，重新生成只更新插件自动区段、手写内容不动。
+> 把 B站 / 抖音 / 公众号 / 网盘 / 网页与本地视频，连同 PDF 和电子书，收进同一个可检索的 Obsidian 知识库。
 
-> 桌面版专用。播放器不嵌在笔记正文里，而是占用一个可拖动的独立窗格，方便和笔记并排查看。播放器、收藏夹选片、B站长视频，**用的是同一个组件**。
+一个独立的原生播放器窗格，加一套自动笔记流水线：贴一次链接就能边看边写，字幕、语音识别、画面 OCR 按可用顺序接上，产出带时间戳的要点、概念与逐字稿。**同一链接只保留一篇笔记**；重新生成只覆盖插件自动区段，手写内容永远不动。
 
-**English** · [English README](README.en.md) — turns video and web links into searchable Obsidian notes: one native player (Bilibili / Douyin / WeChat / web / Baidu Netdisk / local files), platform subtitles, local Whisper or cloud transcription (SiliconFlow / Doubao Voice), local OCR, AI notes, Canvas, and a built-in PDF reader.
+### 核心亮点
+
+- **一个播放器，覆盖全部来源**：B站（分 P / 合集选集 / 画质）、抖音直链、公众号、网页、百度网盘、本地视频与 PDF，共用同一套控制条、快捷键、倍速与时间戳面板；播放器占用可拖动的独立窗格，与笔记并排，不塞进正文。
+- **字幕优先，转录兜底**：有平台字幕就直接挂成 WebVTT 字幕轨；没有则用本地 Whisper（可选 GPU + large-v3），或切云端硅基流动 / 豆包语音；无声视频还能本地 OCR 读画面与烧录字幕，不消耗模型 token。
+- **笔记能回到视频**：每个要点带时间戳，点一下跳回对应秒数；逐字稿侧栏可搜索、播放跟随、跨行复制。
+- **收藏与文件批量入库**：抖音 / B站收藏夹卡片墙选片、跨收藏夹批量队列、目录监听自动转录；知识库跨笔记检索与问答，概念词条自动汇总成索引。
+- **AI 与扩展都是可选项**：任意 OpenAI 兼容模型或本机 magpie 网关可做深度笔记、翻译、校对、拆书与 Canvas；不配模型也能播放、转录、打时间戳。
+- **本地优先，凭据加密**：媒体服务只监听 `127.0.0.1` 且带会话随机令牌；API Key / Cookie 经系统钥匙串加密落盘；PDF 引擎按需解包并做 SHA-256 校验。
+
+### 30 秒上手
+
+1. 安装并启用插件，命令面板运行 `打开视频播放器窗口`，在顶栏粘贴链接或选本地文件。
+2. 点 `⏱ 时间戳` 把当前进度写进笔记；运行 `贴链接生成笔记` 得到带时间戳的要点与逐字稿。
+3. 需要 AI 摘要或本机转录时，再去设置里配模型 API，或一键装 Python 依赖与 Whisper 模型（见下方 [开箱即用清单](#开箱即用清单)）。
 
 ![Video Note Studio：左侧笔记与要点，右侧原生播放器与概要 / 时间戳面板](docs/screenshots/main.png)
 
-**遇到问题 / 想提需求** → [GitHub Issues](https://github.com/FlowerSea111222/obsidian-video-note-studio/issues)（请附 Obsidian 版本、插件版本、复现步骤；设置 → 支持与反馈 里有「复制诊断信息」可直接粘上）。
+**English**：[README.en.md](README.en.md) · **完整说明**：见下方 [功能](#功能) 与 [SETTINGS.md](SETTINGS.md) · **遇到问题 / 提需求**：[GitHub Issues](https://github.com/FlowerSea111222/obsidian-video-note-studio/issues)（请附 Obsidian 版本、插件版本、复现步骤；设置 → 支持与反馈 →「复制诊断信息」可直接粘上）。
 
 ## 体积与安全说明
 
-- **分发包约 4.0 MB，按需取**：`main.js` 约 612 KB（含转录脚本与二维码库）、`styles.css` 约 79 KB（压缩后）、`manifest.json` 不到 1 KB、`pdfjs.pack` 约 3.3 MB（PDF 引擎，社区安装时一起放插件目录，只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`）。HLS 退路是可选文件 `hls.light.min.js`（约 290 KB，新版 Obsidian 内核自带 HLS，删掉它也能放网盘视频，老内核才需要；插件目录缺这个文件时会自动从 Release 下载并做 SHA-256 校验）。不用 `npm install`。
+- **按需取，不用 `npm install`**：必需文件为 `main.js`（含转录脚本与二维码库）、`styles.css`、`manifest.json` 与 PDF 引擎包 `pdfjs.pack`，精确体积见下方事实块；`pdfjs.pack` 只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`。HLS 退路 `hls.light.min.js` 为可选文件（新版 Obsidian 内核自带 HLS，老内核才需要；插件目录缺它时会自动从 Release 下载并做 SHA-256 校验）。
 - **PDF 引擎按需落地并校验**：首次打开 PDF 时才把内嵌的 pdf.js 解到插件目录（`<插件目录>/pdfjs/`），解出后逐个做 **SHA-256 校验**，不匹配不加载；`pdfjs/` 随时可删，下次使用会重新解。
 - **本机媒体服务只监听 `127.0.0.1`**：B站 CDN 不给 `Referer` 就 403、而 `<video>` 带不了请求头，所以插件起一个仅绑定回环地址的媒体服务；**每次会话生成随机令牌**，播放地址必须带令牌才能取流，并**拒绝来自网页的跨域请求**；不对外网开放，卸载即关闭。
 - **浏览器扩展桥接只监听 `127.0.0.1`，且默认关闭**：用到浏览器扩展时到 设置 → 平台登录情况 里开启，开启后配套扩展用插件设置里的配对码换取 Bearer 令牌，只允许 `chrome-extension://` / `moz-extension://` 来源；Cookie 先由扩展展示清单、用户确认后才发送；令牌、配对码与扩展 Cookie 和 API Key 一样经 `safeStorage` 加密落盘，卸载即关闭。
@@ -259,7 +272,7 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.13.1` |
+| 版本 | `1.13.2` |
 | 必需分发文件 | 4291 KB（`main.js` 855 KB + `styles.css` 90 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.47 MB（另含 `hls.light.min.js`） |
 | 设置项 | 114 个 |
@@ -268,6 +281,12 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.13.2（2026-12-28）重写仓库介绍与文档校准
+
+- **重写仓库介绍**：README 中英文开头改为「定位 → 核心亮点 → 30 秒上手」三段式，把「一个播放器看全部来源」「字幕优先、转录兜底」「时间戳回跳」「收藏批量入库」「本地优先与凭据加密」讲清楚；GitHub 仓库 About 同步精简。
+- **校准文档事实**：移除开头过时的分发体积数字，统一指向 `tools/gen-readme-facts.mjs` 自动生成的事实块；重新构建并分发 `main.js` / `styles.css` / `pdfjs.pack`，同步 `versions.json`。
+- 无功能改动，1.13.1 的云端语音识别（硅基流动 / 豆包语音）等能力保持不变。
 
 ### 1.13.1（2026-12-27）云端语音识别：硅基流动 / 豆包语音（issue #14）
 

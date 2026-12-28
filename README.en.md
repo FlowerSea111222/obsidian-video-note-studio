@@ -1,8 +1,19 @@
 # Video Note Studio
 
-Turn video and web links into searchable Obsidian notes. **One native player** for Bilibili (including multi-part videos, episode and collection pickers), Douyin, WeChat articles, web pages, Baidu Netdisk shares and local video files — with timestamps, platform subtitles (mounted as a real WebVTT track), local Whisper (or optional cloud SiliconFlow / Doubao Voice) transcription, local OCR, AI notes, Canvas, book splitting, and a built-in PDF reader.
+> Turn videos, web pages, PDFs and books into searchable, timestamped Obsidian notes.
 
-> Desktop only (`isDesktopOnly: true`). The player lives in its own draggable Obsidian pane instead of being embedded in the note, so you can watch and write side by side. The player, the favorites gallery and Bilibili episode playback are all the same component.
+A draggable native player pane plus an automatic note pipeline: paste a link once and watch while writing. Platform subtitles, local Whisper / optional cloud speech recognition and local OCR pick up where the previous step stops, producing timestamped outlines, key concepts and transcripts. **One note per link** — regenerating replaces only the plugin's auto section and never touches anything you wrote by hand.
+
+### Highlights
+
+- **One player for every source**: Bilibili (multi-part / episode / collection pickers, quality selection), Douyin direct streams, WeChat articles, web pages, Baidu Netdisk shares, local videos and PDFs — all sharing the same control bar, shortcuts, speed control and timestamp panel.
+- **Subtitles first, transcription as fallback**: platform subtitles mount as a real WebVTT track; otherwise use local Whisper (optional GPU + large-v3) or cloud SiliconFlow / Doubao Voice; silent videos can be read with local OCR at zero token cost.
+- **Notes jump back to the video**: click any timestamp to seek; search, follow and copy the transcript sidebar.
+- **Batch your collections**: cover-card galleries for Douyin and Bilibili favorites, unified batch queue, folder watcher, cross-note knowledge base Q&A, and auto-generated concept indexes.
+- **AI is optional**: any OpenAI-compatible API or a local Magpie gateway enables deep notes, translation, proofreading, book splitting and Canvas — playback, transcription and timestamps work without one.
+- **Local-first and encrypted**: the media proxy binds `127.0.0.1` only with a per-session random token; API keys and cookies are encrypted at rest via the OS keychain; the PDF engine is unpacked on demand and SHA-256 verified.
+
+> Desktop only (`isDesktopOnly: true`). The player lives in its own draggable Obsidian pane instead of being embedded in the note, so you can watch and write side by side.
 
 ![Video Note Studio: note with bullet points on the left, native player with summary / timestamp panel on the right](docs/screenshots/main.png)
 

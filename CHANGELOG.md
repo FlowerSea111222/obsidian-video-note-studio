@@ -3,6 +3,12 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.13.2（2026-12-28）重写仓库介绍与文档校准
+
+- **重写仓库介绍**：README 中英文开头改为「定位 → 核心亮点 → 30 秒上手」三段式，把「一个播放器看全部来源」「字幕优先、转录兜底」「时间戳回跳」「收藏批量入库」「本地优先与凭据加密」讲清楚；GitHub 仓库 About 同步精简。
+- **校准文档事实**：移除开头过时的分发体积数字，统一指向 `tools/gen-readme-facts.mjs` 自动生成的事实块；重新构建并分发 `main.js` / `styles.css` / `pdfjs.pack`，同步 `versions.json`。
+- 无功能改动，1.13.1 的云端语音识别（硅基流动 / 豆包语音）等能力保持不变。
+
 ### 1.13.1（2026-12-27）云端语音识别：硅基流动 / 豆包语音（issue #14）
 
 - **新增云端语音识别**：设置 → 转录与环境 → 云端语音识别，引擎可选「本地 Whisper（默认）」或「云端识别」。云端先接**硅基流动**（OpenAI 兼容 `/audio/transcriptions`，默认 `Qwen/Qwen3-ASR-1.7B`，也可选 `FunAudioLLM/SenseVoiceSmall` 等）和**豆包语音·录音文件识别极速版**（`X-Api-Key` 为控制台账单 UUID，资源 `volc.bigasr.auc_turbo`，端点 `/api/v3/auc/bigmodel/recognize/flash`）；OpenAI 兼容自定义地址仅预留入口，暂未实现、不会发请求。
