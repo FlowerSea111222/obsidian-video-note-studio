@@ -12,8 +12,10 @@ function conceptNormKey(term) {
 
 /** 概念词条文件名：Windows/Obsidian 不允许的字符换成短横线，限 60 字 */
 function conceptSafeName(term) {
+  // 控制字符（\u0000-\u001f）要从文件名/术语里清掉：故意匹配控制字符
+  // eslint-disable-next-line no-control-regex
   let s = String(term || "").replace(/[\u0000-\u001f]/g, "").trim();
-  s = s.replace(/[\\/:*?"<>|#^\[\]]/g, "-").replace(/\s+/g, " ").replace(/-{2,}/g, "-").replace(/^[.\s-]+|[.\s-]+$/g, "").trim();
+  s = s.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").replace(/-{2,}/g, "-").replace(/^[.\s-]+|[.\s-]+$/g, "").trim();
   if (!s) s = "未命名概念";
   if (s.length > 60) s = s.slice(0, 60).trim().replace(/[.\s-]+$/g, "") || "未命名概念";
   return s;
@@ -40,8 +42,8 @@ function parseConceptLine(line) {
   if (!CONCEPT_MARK_RE.test(raw)) return null;
   const body = raw.replace(CONCEPT_MARK_RE, "").trim();
   if (!body) return null;
-  let term = "";
-  let desc = "";
+  let term;
+  let desc;
   let m;
   if ((m = /^\*\*(.+?)\*\*\s*[：:]\s*(.+)$/.exec(body))) { term = m[1]; desc = m[2]; }
   else if ((m = /^\*\*(.+?[：:])\*\*\s*(.+)$/.exec(body))) { term = m[1]; desc = m[2]; }

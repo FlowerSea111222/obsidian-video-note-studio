@@ -778,7 +778,7 @@ function renderEnvPanel(plugin, host, foldContent) {
         const toggleFold = () => {
           if (!foldBuilt) { buildFold(foldEl); foldBuilt = true; }   // 首次展开就地构建相关设置项
           const open = foldEl.classList.toggle("is-open");
-          foldEl.style.display = open ? "" : "none";
+          setElStyle(foldEl, "display", open ? "" : "none");
           el.toggleClass("is-open", open);
           chev.setAttribute("aria-expanded", open ? "true" : "false");
           chev.setAttribute("aria-label", open ? "收起相关设置" : "展开相关设置");

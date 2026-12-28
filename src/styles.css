@@ -1557,29 +1557,10 @@ select.vns-fav-filter {
   margin-left: auto;
 }
 .vns-set-section-count:empty { display: none; }
-/* 分区内的子标题：9→6 分区后每个分区内容变多，用它按语义分组。
-   复用 Obsidian 设置页的分组标题观感（h4 + 一条极淡的分隔线），不用自造视觉。 */
-/* 分组卡片外的小标题与说明（sub() 渲染）。
-   注意：标题有两种 DOM（未折叠是 h4，折叠是 details>summary），必须用同一条规则把字号/字距/
-   行高/内边距钉死，否则 h4 会被主题的 h4 排版改小（15px + 负字距）、summary 走正文（16px），
-   两行标题看起来就歪了；左内边距与 .vns-set-group 里 .setting-item 的 14px 对齐。 */
 /* 分组只剩一块卡片（小标题已按用户要求去掉），卡片之间留白要够，
    否则两组的行会连成一片；说明句靠近它解释的那张卡，别贴在上面一张上 */
 /* 分区共享大卡：分组间距靠 details 折叠块自身的外边距 */
 .vns-set-group details.vns-set-fold { margin: 0; border-top: 1px solid var(--background-modifier-border); }
-.vns-settings .vns-set-group-title {
-  display: flex;
-  align-items: center;
-  gap: var(--vns-space-2);
-  margin: 0 0 var(--vns-space-2);
-  padding: 0 14px;
-  font-family: var(--font-interface);
-  font-size: 15px;
-  line-height: 1.5;
-  letter-spacing: normal;
-  font-weight: var(--font-semibold);
-  color: var(--text-normal);
-}
 /* 组说明（sub() 的 desc）说明的是下面整组，行说明（.setting-item-description）说明的是单行：
    字重、颜色、上下留白都拉开一档，否则两句灰字夹在卡片中间分不清谁解释谁 */
 .vns-set-group-desc {
@@ -1720,7 +1701,7 @@ select.vns-model-select option { text-align: center; }
 .vns-empty::before { animation: vns-float 3.4s ease-in-out infinite; }
 
 /* ════════════════════════════════════════════════
-   公众号阅读模式：整块工作区 = 原文，只留底部三键
+   18. 公众号阅读模式：整块工作区 = 原文，只留底部三键
    （.vns-reader 由 main.js 在 weixin 链接时加在 .vns-root 上）
    ════════════════════════════════════════════════ */
 .vns-root.vns-reader { padding: 0; gap: 0; }
@@ -1796,7 +1777,7 @@ select.vns-model-select option { text-align: center; }
 .vns-root.vns-reader-doc .vns-doc-body h1:first-child { margin-top: 0; }
 
 /* ════════════════════════════════════════════════
-   本地文档 / PDF 阅读视图（.vns-reader 下的 .vns-doc）
+   19. 本地文档 / PDF 阅读视图（.vns-reader 下的 .vns-doc）
    ════════════════════════════════════════════════ */
 .vns-root.vns-reader .vns-stage .vns-doc {
   position: absolute;
@@ -2264,7 +2245,6 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
    0.9.42 · 环境体检（设置页「需要额外下载的东西」状态框）
    ============================================================================ */
 .vns-env { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 10px; }
-/* 「可选增强」说明段（.vns-env-intro）已删，别再往面板里塞引导文字 */
 .vns-env-list { display: flex; flex-direction: column; gap: 6px; }
 .vns-env-row {
   display: flex;
@@ -2386,7 +2366,7 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 .vns-welcome-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 
 /* ════════════════════════════════════════════════
-   22. 键盘焦点环（统一补全）
+   20. 键盘焦点环（统一补全）
    兜底规则：本插件作用域内任何拿到键盘焦点的元素都有一圈 accent 环，新增控件不必再登记。
    播放器等深色底另用白环（见 .vns-ctl-btn / .vns-video）；被 all:unset 清掉 outline 的单独回填。
    ════════════════════════════════════════════════ */
@@ -2805,7 +2785,6 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 .vns-settings .setting-item.is-open .vns-env-fold-btn svg { transform: rotate(180deg); }
 /* 「更多目录」开关与「平台登录情况」的「更多设置」共用 vns-env-fold-btn + vns-platform-fold-btn，
    不再单独覆盖（曾有的 margin/gap/字号覆盖导致两处观感不一致） */
-/* 两处开关后面都不再挂计数徽标（.vns-inbox-fold-count 规则已删，别再加回来） */
 .vns-env-fold { width: 100%; padding: 4px 0 0 calc(18px + var(--vns-space-2)); }
 .vns-env-fold .setting-item {
   background: transparent; border: 0; border-radius: 0;
@@ -3082,7 +3061,7 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 }
 
 /* ════════════════════════════════════════════════
-   知识库：跨视频笔记与逐字稿的检索 + 问答（1.9.21）
+   21. 知识库：跨视频笔记与逐字稿的检索 + 问答（1.9.21）
    ════════════════════════════════════════════════ */
 .vns-kb-modal { width: min(900px, 92vw); max-width: min(900px, 92vw); }
 .vns-kb-modal .modal-content { overflow-y: auto; max-height: 82vh; }
@@ -3152,7 +3131,7 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-kb-tools .vns-btn { height: 26px; padding: 0 8px; }
 
 /* ════════════════════════════════════════════════
-   工作台（1.9.23 重做）：侧栏唯一入口 → 贴链接 / 我的收藏 / 知识库 / 批量队列 / 概念词条
+   22. 工作台（1.9.23 重做）：侧栏唯一入口 → 贴链接 / 我的收藏 / 知识库 / 批量队列 / 概念词条
    观感对齐 Obsidian 设置页：卡片用原生 --setting-items-* 变量，行间用原生细分隔线，
    输入框 / 按钮 / kbd 全部走原生样式，插件只加布局与少量变体。
    ════════════════════════════════════════════════ */
@@ -3207,7 +3186,7 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-wb-foot { display: flex; flex-wrap: wrap; gap: var(--vns-space-2); align-items: center; }
 
 /* ════════════════════════════════════════════════
-   跨收藏夹统一队列（1.9.22）
+   23. 跨收藏夹统一队列（1.9.22）
    ════════════════════════════════════════════════ */
 .vns-q-modal { width: min(760px, 94vw); max-width: min(760px, 94vw); }
 .vns-q-modal .modal-content { overflow-y: auto; max-height: 84vh; }

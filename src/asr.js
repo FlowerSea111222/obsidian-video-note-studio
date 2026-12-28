@@ -248,7 +248,7 @@ module.exports = function build(h) {
         w.buf = w.buf.slice(i + 1);
         i = w.buf.indexOf("\n");
         if (!line) continue;
-        let msg = null;
+        let msg;
         try { msg = JSON.parse(line); } catch (e) { continue; }
         const waiter = w.waiters.get(msg.id);
         if (waiter) { w.waiters.delete(msg.id); clearTimeout(waiter.timer); waiter.resolve(msg); }
@@ -589,7 +589,7 @@ module.exports = function build(h) {
   /** 豆包极速版：上传一段音频（Buffer → base64 JSON）→ {ok,text,segments,needsTiming,silent} */
   async cloudAsrCallDoubao(audioBuf, cfg, onProgress) {
     const url = cloudAsrDoubaoUrl(cfg.baseUrl);
-    const cr = globalThis.crypto;
+    const cr = (typeof window !== "undefined" && window.crypto) || null;
     const reqId = (cr && typeof cr.randomUUID === "function") ? cr.randomUUID() : `vns-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const body = cloudAsrDoubaoBody(audioBuf.toString("base64"), { model: cfg.model || CLOUD_DOUBAO_FLASH_MODEL, prompt: String(this.settings.asrGlossary || "").trim() });
     const headers = cloudAsrDoubaoHeaders(cfg.key, reqId, "-1");
@@ -1050,7 +1050,7 @@ module.exports = function build(h) {
     let fixedCount = 0;
     const runPart = async (part) => {
       const numbered = part.map((x, j) => `${j + 1}|${x[1]}`).join("\n");
-      let fixed = "";
+      let fixed;
       try {
         // 额度按输入长度估：输出≈输入（约 1 字 ≈ 1.3 token），固定 8000 对 40 行来说白白放大了上限
         fixed = await chat(this.settings, [

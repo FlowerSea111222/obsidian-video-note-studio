@@ -59,8 +59,14 @@ jobs:
       - name: Run browser extension tests
         run: npm run test:ext
 
-      - name: Lint JS (minimal preset, warnings only)
+      - name: Lint JS + Obsidian rules (eslint)
         run: npm run lint:js
+
+      - name: Lint CSS (stylelint)
+        run: npm run lint:css
+
+      - name: Type-check pure libraries (tsc --checkJs)
+        run: npm run typecheck
 
       - name: Lint Firefox extension manifest
         working-directory: vns-browser-extension

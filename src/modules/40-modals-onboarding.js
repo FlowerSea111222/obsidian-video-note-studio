@@ -2,18 +2,17 @@
  * 只依赖 Modal/Notice 与 DEFAULT_PROMPT_*（调用时才求值），搬出来不改变任何行为。
  */
 
-class VnsOnboardingModal extends Modal {
+class VnsOnboardingModal extends VnsModalBase {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
   }
 
   onOpen() {
-    try { this.modalEl.addClass("vns-onb-modal"); } catch (e) { /* ignore */ }
-    try { this.titleEl.setText("三步开始用"); } catch (e) { /* ignore */ }
+    this.setupModal({ cls: "vns-onb-modal", title: "三步开始用" });
     this.render();
     // 用户去配模型/登录后回到这页，状态自动跟着更新
-    this._syncTimer = setInterval(() => {
+    this._syncTimer = this.modalEvery(() => {
       try {
         const hasModel = !!this.plugin.hasLlm();
         const hasLogin = !!this.plugin.hasDouyinLogin();
@@ -52,28 +51,26 @@ class VnsOnboardingModal extends Modal {
       if (r && r.ok) vnsNotice("抖音登录成功，登录态已保存", 4000);
     });
     row(false, "③ 试生成一条", "进收藏页挑一条视频，点「生成笔记」看笔记长什么样（15 秒到 2 分钟）。", "去挑一条", () => { this.close(); this.plugin.openFavGallery && this.plugin.openFavGallery(); });
-    const foot = c.createDiv({ cls: "vns-mset-actions" });
-    const close = foot.createEl("button", { text: "知道了" });
-    close.onclick = () => this.close();
-    const help = foot.createEl("button", { text: "遇到问题？" });
-    help.onclick = () => { this.close(); new VnsHelpModal(this.app, this.plugin).open(); };
+    this.addModalButtons(c, "vns-mset-actions", [
+      { key: "close", text: "知道了", onClick: () => this.close() },
+      { key: "help", text: "遇到问题？", onClick: () => { this.close(); new VnsHelpModal(this.app, this.plugin).open(); } },
+    ]);
   }
 
   onClose() {
-    if (this._syncTimer) { clearInterval(this._syncTimer); this._syncTimer = null; }
-    this.contentEl.empty();
+    this._syncTimer = null;
+    this.teardownModal();
   }
 }
 
-class VnsTemplateModal extends Modal {
+class VnsTemplateModal extends VnsModalBase {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
   }
 
   onOpen() {
-    try { this.modalEl.addClass("vns-tpl-modal"); } catch (e) { /* ignore */ }
-    try { this.titleEl.setText("笔记模板（提示词）"); } catch (e) { /* ignore */ }
+    this.setupModal({ cls: "vns-tpl-modal", title: "笔记模板（提示词）" });
     const s = this.plugin.settings;
     const c = this.contentEl;
     c.createDiv({ cls: "vns-mset-lead", text: "决定笔记长什么样：要哪几节、每节什么格式。留空就用内置模板；改坏了点「恢复内置」。" });
@@ -92,18 +89,17 @@ class VnsTemplateModal extends Modal {
     const ta = mk("promptDeep", "视频笔记模板", DEFAULT_PROMPT_DEEP_TS);
     const tb = mk("promptDeepArticle", "文章 / 网页笔记模板", DEFAULT_PROMPT_DEEP_ARTICLE);
 
-    const actions = c.createDiv({ cls: "vns-mset-actions" });
-    const save = actions.createEl("button", { cls: "mod-cta", text: "保存" });
-    save.onclick = async () => {
-      s.promptDeep = String(ta.value || "").trim();
-      s.promptDeepArticle = String(tb.value || "").trim();
-      await this.plugin.saveSettings();
-      vnsNotice("模板已保存，下次生成笔记生效", 5000);
-      this.close();
-    };
-    const close = actions.createEl("button", { text: "取消" });
-    close.onclick = () => this.close();
+    this.addModalButtons(c, "vns-mset-actions", [
+      { key: "save", text: "保存", cls: "mod-cta", onClick: async () => {
+        s.promptDeep = String(ta.value || "").trim();
+        s.promptDeepArticle = String(tb.value || "").trim();
+        await this.plugin.saveSettings();
+        vnsNotice("模板已保存，下次生成笔记生效", 5000);
+        this.close();
+      } },
+      { key: "close", text: "取消", onClick: () => this.close() },
+    ]);
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() { this.teardownModal(); }
 }

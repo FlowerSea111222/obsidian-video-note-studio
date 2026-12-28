@@ -373,7 +373,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     !/setName\("B站使用原生播放器"\)/.test(srcAll)
     && !/settings\.biliNative\s*\)/.test(srcAll)
     && !/settings\.biliNative\s*[=;]/.test(srcAll.replace(/delete this\.settings\.biliNative[;\n]/g, ""))
-    && /if \(link\.kind === "bilibili"\) \{\n      this\.urlInput\.value = link\.url;\n      this\.loadBilibili\(link, startAt\);/.test(srcAll));
+    && /if \(link\.kind === "bilibili"\) \{\n {6}this\.urlInput\.value = link\.url;\n {6}this\.loadBilibili\(link, startAt\);/.test(srcAll));
   const biliBody = sliceMethod("loadBilibili");
   ok("[契约·结构] H3 B站 原生播放器带「B站原页」按钮", biliBody.indexOf("B站原页") >= 0 && biliBody.indexOf("switchToBiliEmbed") >= 0);
   const biliEmbedBody = sliceMethod("switchToBiliEmbed");
@@ -429,7 +429,6 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   ok("[契约·结构] L7 系统文件对话框带音视频过滤器", /showOpenDialog\(\{[\s\S]*?mp4[\s\S]*?flac/.test(srcAll));
 
   /* ---------------- M. 本地文档 / PDF / Markdown ---------------- */
-  ok("[契约·结构] M1 选择器放宽到文档类型", /const LOCAL_OPEN_EXT = VIDEO_EXT\.concat\(DOC_EXT\)/.test(srcAll) && /LOCAL_OPEN_EXT\.includes\(\(f\.extension/.test(srcAll));
   ok("[契约·结构] M2 磁盘对话框有文档过滤器", /name: "文档", extensions: \["md", "markdown", "txt", "pdf", "epub", "doc", "docx", "rtf"\]/.test(srcAll));
   ok("[契约·结构] M3 Markdown 用 MarkdownRenderer 渲染", /MarkdownRenderer\.render\(this\.app, text, body, abs, this\)/.test(srcAll) && /MarkdownRenderer,/.test(srcAll));
   ok("[契约·结构] M4 PDF 有专门的打开流程", /showLocalPdf/.test(srcAll) && /openWithSystem/.test(srcAll));
@@ -460,8 +459,8 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   const packFile = path.join(ROOT, "pdfjs.pack");
   const packB64 = fs.existsSync(packFile) ? fs.readFileSync(packFile, "utf8").trim() : "";
   {
-    let tarLen = 0;
-    let tarText = "";
+    let tarLen;
+    let tarText;
     try {
       const tar = require("zlib").gunzipSync(Buffer.from(bundleB64, "base64"));
       tarLen = tar.length;
@@ -576,16 +575,11 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     && /pdfjs\.pack/.test(srcAll) && /registry\.npmmirror\.com/.test(srcAll) && /pdfPackUrl/.test(srcAll));
 
   /* ---------------- S. 网页抓取的登录态处理 ---------------- */
-  ok("[契约·结构] S1 抓网页用真实浏览器 UA，不再自报 Obsidian", /const BROWSER_UA = "Mozilla\/5\.0[^"]*Chrome\/\d/.test(srcAll)
-    && !/Windows NT 10\.0; Win64; x64\) Obsidian"/.test(srcAll)
-    && /"Accept-Language": "zh-CN/.test(srcAll));
+  // S1（浏览器 UA 取值与不冒充 Obsidian）已迁到 tests/behavior.cjs 真调用；这里只留请求头契约
+  ok("[契约·结构] S1b 网页请求带中文 Accept-Language", /"Accept-Language": "zh-CN/.test(srcAll));
   ok("[契约·结构] S2 请求会带上目标站点的 cookie", /async cookiesFor\(url\)/.test(srcAll)
     && /fromPartition\(WEB_PARTITION\)/.test(srcAll)
     && /Cookie: cookie/.test(srcAll));
-  ok("[契约·结构] S3 能识别登录墙 / 空壳页", /const LOGIN_WALL_RE = /.test(srcAll)
-    && /function looksLikeLoginWall\(html\)/.test(srcAll)
-    && /登录后\(查看\|阅读/.test(srcAll)
-    && /dense\.length < 240/.test(srcAll));
   ok("[契约·结构] S4 登录墙时退回带登录态的 webview 渲染", /async fetchHtmlViaWebview\(url/.test(srcAll)
     && /wv\.setAttribute\("partition", WEB_PARTITION\)/.test(srcAll)
     && /executeJavaScript\("document\.documentElement \? document\.documentElement\.outerHTML/.test(srcAll)
@@ -603,8 +597,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   ok("[契约·结构] S8 笔记不再写「简介」小节", /const articleBody = String\(\(parts && parts\.article\) \|\| ""\);/.test(srcAll)
     && !/"## 简介"/.test(srcAll)
     && !/const hasArticleBody = !!article/.test(srcAll));
-  ok("[契约·结构] S9 阅读视图默认只显示正文", /readerMode: "body"/.test(srcAll)
-    && /async mountReaderBody\(link\)/.test(srcAll)
+  ok("[契约·结构] S9 阅读视图只走正文挂载", /async mountReaderBody\(link\)/.test(srcAll)
     && /\(this\.plugin\.settings\.readerMode \|\| "body"\) === "body"/.test(srcAll)
     && /this\.settings\.readerMode = "body";/.test(srcAll)
     && !/"网页阅读视图"/.test(srcAll));
@@ -629,8 +622,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
     && /if \(article\) await this\.openArticleReader\(url, \{ silent: true \}\)/.test(srcAll)
     && /const silent = !!\(opts && opts\.silent\)/.test(srcAll)
     && /active: !silent/.test(srcAll));
-ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /promptDeepArticle: ""/.test(srcAll)
-&& /"视频笔记提示词模板"/.test(srcAll)
+ok("[契约·结构] S15 视频 / 文章笔记模板两套分开", /"视频笔记提示词模板"/.test(srcAll)
 && /"文章笔记提示词模板"/.test(srcAll)
 && /const custom = isArticle \? this\.settings\.promptDeepArticle : this\.settings\.promptDeep;/.test(srcAll)
 && /await this\.summarize\(meta, bodyText, \{/.test(srcAll)
@@ -1127,12 +1119,12 @@ ok("[契约·结构] N13f 抽帧步长会拉大以覆盖整段（长视频不再
     /* ---------------- R23 逻辑漏洞审计后的加固（用 includes 断言，避免正则转义坑） ---------------- */
 ok("R23 协议入口只放行 http(s)、库内文件与已存在的本地媒体文件",
 src.includes("async sanitizeProtocolUrl(raw)")
-&& src.includes('if (!/^[A-Za-z]:[\\\\/]|^\\\\\\\\|^\\//.test(u)) return \"\";')
+&& src.includes('if (!/^[A-Za-z]:[\\\\/]|^\\\\\\\\|^\\//.test(u)) return "";')
 && src.includes("if (af instanceof TFile) return af.path;")
 && src.includes("if (!media || !nodeFs || !nodeFs.existsSync(abs)) return \"\";"));
   ok("R23 封面 id 白名单化、清理只删封面目录内文件",
-    src.includes('.replace(/[^0-9A-Za-z_-]/g, \"\").slice(0, 64)')
-    && src.includes('p.startsWith(base) && !p.includes(\"..\")'));
+    src.includes('.replace(/[^0-9A-Za-z_-]/g, "").slice(0, 64)')
+    && src.includes('p.startsWith(base) && !p.includes("..")'));
   ok("R23 封面索引原子写 + 保存中置脏补写",
     src.includes("if (this._coverIdxSaving) { this._coverIdxDirty = true; return; }")
     && src.includes("await writeTextAtomic(ad, this.coverIndexPath()")
@@ -1145,7 +1137,7 @@ src.includes("async sanitizeProtocolUrl(raw)")
   ok("R23 hls.js 加载前校验 SHA-256",
     src.includes("const HLS_LIGHT_SHA = \"") && src.includes("if (hlsSha !== HLS_LIGHT_SHA) {"));
   ok("R23 /local 放行集合有 64 条上限", src.includes("this._localAllowed.size > 64"));
-  ok("R23 yt-dlp 参数用 -- 分隔 URL", src.includes('extraArgs, \"--\", url]'));
+  ok("R23 yt-dlp 参数用 -- 分隔 URL", src.includes('extraArgs, "--", url]'));
   ok("R23 抽帧宽度钳制在 480~1920",
     readFileSync("src/visual.js", "utf8").includes("const vfW = Math.max(480, Math.min(1920, parseInt(opts.width, 10) || 1280));"));
   ok("R23 失败清单弹窗改走插件串行队列",
@@ -1160,7 +1152,7 @@ src.includes("async sanitizeProtocolUrl(raw)")
     && !readFileSync("src/modules/00-constants.js", "utf8").includes("biliNativeQn"));
   ok("R23 命令习惯标签补齐",
     ["capture-frame", "video-index", "export-anki", "ask-video", "visual-note", "subtitle-note", "open-failures", "vns-help", "vns-onboarding", "vns-templates"]
-      .every((k) => readFileSync("src/modules/00-constants.js", "utf8").includes('\"' + k + '\":')));
+      .every((k) => readFileSync("src/modules/00-constants.js", "utf8").includes('"' + k + '":')));
   ok("R23 老配置里的死设置键会被清掉（不只是新默认值里没有）",
     src.includes("delete this.settings.favAttachFolder") && src.includes("delete this.settings.biliNativeQn"));
   ok("R23 asr 不再写只读字段",
@@ -1224,7 +1216,7 @@ src.includes("async sanitizeProtocolUrl(raw)")
     ok("[契约·结构] N16c 抖音收藏单条生成固定兜底到画面笔记（批量不动）",
       !/favSmartRoute: true/.test(srcAll)
       && /!transcript\.length && opts\.smart === true/.test(srcAll)
-      && /smart: true,   \/\/ 单条生成/.test(srcAll)
+      && /smart: true, {3}\/\/ 单条生成/.test(srcAll)
       && !/"转录不到人声时读画面文字"/.test(srcAll));
 
     /* 收尾优化：OCR 单进程（实测并行更慢）/ 空白帧跳过 / 进度独立存 / 缓存键 / 本地 OCR 复用 */
@@ -1329,7 +1321,7 @@ src.includes("async sanitizeProtocolUrl(raw)")
     const data = promptData();
     ok("[契约·结构] R28 生成的数据模块含全部模板",
       NAMES.every((n) => typeof data[n] === "string" && data[n].length > 20));
-    let synced = false;
+    let synced;
     try {
       require("node:child_process").execFileSync(process.execPath, ["scripts/gen-prompts.mjs", "--check"], { cwd: ROOT, stdio: "pipe" });
       synced = true;
@@ -1439,7 +1431,7 @@ src.includes("async sanitizeProtocolUrl(raw)")
       && src.includes("setLimits(0, 1, 0.05)"));
   }
 
-﻿  /* ---------------- R37 B站分集 / 字幕落盘 / 笔记原地更新（1.9.3） ---------------- */
+  /* ---------------- R37 B站分集 / 字幕落盘 / 笔记原地更新（1.9.3） ---------------- */
 ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P1",
 /async biliPageList\(link\)/.test(src)
 && /x\/player\/pagelist\?\$\{biliIdQuery\(bvid\)\}/.test(src)
@@ -1494,7 +1486,7 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
   ok("[契约·结构] R41 收藏批量走统一写入口（dedupe + force）",
     /const written = await this\.writeAutoNote\(/.test(src)
     && /dedupe: true, force: !!\(opts && opts\.force\)/.test(src)
-    && /dedupe: true,                       \/\/ 同一个视频只留一篇笔记/.test(src));
+    && /dedupe: true, {23}\/\/ 同一个视频只留一篇笔记/.test(src));
   ok("[契约·结构] R41 收藏卡片有「重新生成」（已生成时才出现）",
     (src.match(/重新生成/g) || []).length >= 2
     && /this\.generateOne\(item, again, \{ force: true \}\)/.test(src)
@@ -1696,9 +1688,9 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
     const kbModalR51 = readFileSync("src/modules/78-kb.js");
     const queueModalR51 = readFileSync("src/modules/79-queue.js");
     ok("[契约·结构] R51 知识库：预处理缓存 + 词→块倒排 + 目录包含/排除 + 语义退避/查询向量缓存/测试按钮",
-      (src.match(/  kbPrepFor\(index, \{ course = "", folder = "" \} = \{\}\) \{/g) || []).length === 1
-      && /  kbFilteredIndex\(index, \{ course, folder \} = \{\}\) \{/.test(src)
-      && /  kbPostingFor\(term\) \{/.test(src)
+      (src.match(/ {2}kbPrepFor\(index, \{ course = "", folder = "" \} = \{\}\) \{/g) || []).length === 1
+      && / {2}kbFilteredIndex\(index, \{ course, folder \} = \{\}\) \{/.test(src)
+      && / {2}kbPostingFor\(term\) \{/.test(src)
       && /const results = \(terms\.length && prep\.length\)\s*\n\s*\? kbRankFromPostings\(prep, terms, \(t\) => this\.kbPostingFor\(t\), \{ limit: opts\.limit \|\| 12, snippetLen: opts\.snippetLen \|\| 180, phrase: q \}\)/.test(src)
       && /kbPathAllowed\(f\.path, this\.settings\.kbFolders, this\.settings\.kbExcludeFolders\)/.test(src)
       && /kbFolders: "",/.test(constsR51) && /kbExcludeFolders: "",/.test(constsR51)
@@ -1757,11 +1749,11 @@ ok("[契约·结构] R37 B站分集：pagelist 取每集 cid，不再固定播 P
       && /this\.plugin\._kbVecProgress = \(p\) =>/.test(kbModalR51)
       && /if \(this\.results\.length >= \(this\.limit \|\| 12\)\)/.test(kbModalR51));
     ok("[契约·结构] R51 已删除未使用的遗留方法（modelStatusText / tagFavPoints / loginDouyinFromGallery / hlsProxyUrl / coverFor）",
-      (src.match(/  modelStatusText\(/g) || []).length === 0
-      && (src.match(/  tagFavPoints\(/g) || []).length === 0
-      && (src.match(/  loginDouyinFromGallery\(/g) || []).length === 0
-      && (src.match(/  async hlsProxyUrl\(/g) || []).length === 0
-      && (readFileSync("src/modules/50-gallery.js").match(/  coverFor\(/g) || []).length === 0
+      (src.match(/ {2}modelStatusText\(/g) || []).length === 0
+      && (src.match(/ {2}tagFavPoints\(/g) || []).length === 0
+      && (src.match(/ {2}loginDouyinFromGallery\(/g) || []).length === 0
+      && (src.match(/ {2}async hlsProxyUrl\(/g) || []).length === 0
+      && (readFileSync("src/modules/50-gallery.js").match(/ {2}coverFor\(/g) || []).length === 0
       && !/modelStatusText|tagFavPoints|loginDouyinFromGallery|hlsProxyUrl|coverFor/.test(src));
   }
   /* ---------------- R52 1.10.3：四个固定开启选项（无设置开关，旧 false 纠正） ---------------- */

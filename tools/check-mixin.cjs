@@ -33,7 +33,7 @@ for (const m of mixinSrc.matchAll(/\b([A-Za-z_$][\w$]*)\b/g)) used.add(m[1]);
 
 // mixin 自己声明的（参数、局部 const/let、方法名）
 const local = new Set(toolboxKeys);
-for (const m of mixinSrc.matchAll(/^  (?:async )?([A-Za-z_$][\w$]*)\(/gm)) local.add(m[1]);
+for (const m of mixinSrc.matchAll(/^ {2}(?:async )?([A-Za-z_$][\w$]*)\(/gm)) local.add(m[1]);
 for (const m of mixinSrc.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) local.add(m[1]);
 for (const m of mixinSrc.matchAll(/^\s*const\s*\{([^}]+)\}\s*=/gm)) {
   for (const part of m[1].split(",")) {

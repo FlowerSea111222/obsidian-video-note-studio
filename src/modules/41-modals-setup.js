@@ -1,6 +1,6 @@
 /* 模型设置 / 欢迎页 / 收藏预览三个弹窗（从 src/main.js 拆出，纯搬迁） */
 
-class VnsModelSetupModal extends Modal {
+class VnsModelSetupModal extends VnsModalBase {
   constructor(app, plugin, onDone) {
     super(app);
     this.plugin = plugin;
@@ -9,8 +9,7 @@ class VnsModelSetupModal extends Modal {
   }
 
   onOpen() {
-    this.modalEl.addClass("vns-mset-modal");
-    try { this.titleEl.setText("配好模型，30 秒"); } catch (e) { /* ignore */ }
+    this.setupModal({ cls: "vns-mset-modal", title: "配好模型，30 秒" });
     const s = this.plugin.settings;
     const c = this.contentEl;
 
@@ -58,10 +57,12 @@ class VnsModelSetupModal extends Modal {
     }
 
     const status = c.createDiv({ cls: "vns-mset-status", text: "" });
-    const actions = c.createDiv({ cls: "vns-mset-actions" });
-    const testBtn = actions.createEl("button", { cls: "mod-cta", text: "测试并保存" });
-    const skipBtn = actions.createEl("button", { text: "稍后再说" });
-    skipBtn.onclick = () => this.close();
+    const { btn: msetBtn } = this.addModalButtons(c, "vns-mset-actions", [
+      { key: "test", text: "测试并保存", cls: "mod-cta" },
+      { key: "skip", text: "稍后再说", onClick: () => this.close() },
+    ]);
+    const testBtn = msetBtn.test;
+    const skipBtn = msetBtn.skip;
 
     testBtn.onclick = async () => {
       const key = String(keyInput.value || "").trim();
@@ -102,22 +103,21 @@ class VnsModelSetupModal extends Modal {
   }
 
   onClose() {
-    this.contentEl.empty();
+    this.teardownModal();
     if (!this.finished) this.onDone(false);
   }
 }
 
-class VnsWelcomeModal extends Modal {
+class VnsWelcomeModal extends VnsModalBase {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
   }
 
   async onOpen() {
-    this.modalEl.addClass("vns-welcome-modal");
+    this.setupModal({ cls: "vns-welcome-modal", title: "Video Note Studio 装好了" });
     const c = this.contentEl;
     c.addClass("vns-welcome");
-    try { this.titleEl.setText("Video Note Studio 装好了"); } catch (e) { /* ignore */ }
     c.createDiv({
       cls: "vns-welcome-lead",
       text: "下面这些不用装任何东西就能用；需要额外下载的（转录、抓字幕）是可选的，缺了也不影响主流程。",
@@ -162,21 +162,16 @@ class VnsWelcomeModal extends Modal {
       );
     }).catch(() => { envLine.setText("检查失败，可到 设置 → 转录与环境 → 环境体检与安装 里重试"); });
 
-    const actions = c.createDiv({ cls: "vns-welcome-actions" });
-    if (!this.plugin.hasLlm()) {
-      const mBtn = actions.createEl("button", { cls: "mod-cta", text: "配置模型（30 秒）" });
-      mBtn.onclick = () => { this.close(); new VnsModelSetupModal(this.app, this.plugin).open(); };
-    }
-    const env = actions.createEl("button", { cls: "mod-cta", text: "打开环境体检与安装" });
-    env.onclick = () => { this.close(); this.plugin.openSettingsTo("asr"); };
-    const settingsBtn = actions.createEl("button", { text: "打开插件设置" });
-    settingsBtn.onclick = () => { this.close(); this.plugin.openSettingsTo("note"); };
-    const done = actions.createEl("button", { text: "开始用" });
-    done.onclick = () => { this._openOnboardingNext = true; this.close(); };
+    this.addModalButtons(c, "vns-welcome-actions", [
+      ...(this.plugin.hasLlm() ? [] : [{ key: "model", text: "配置模型（30 秒）", cls: "mod-cta", onClick: () => { this.close(); new VnsModelSetupModal(this.app, this.plugin).open(); } }]),
+      { key: "env", text: "打开环境体检与安装", cls: "mod-cta", onClick: () => { this.close(); this.plugin.openSettingsTo("asr"); } },
+      { key: "settings", text: "打开插件设置", onClick: () => { this.close(); this.plugin.openSettingsTo("note"); } },
+      { key: "done", text: "开始用", onClick: () => { this._openOnboardingNext = true; this.close(); } },
+    ]);
   }
 
   onClose() {
-    this.contentEl.empty();
+    this.teardownModal();
     try {
       this.plugin.settings.onboarded = true;
       this.plugin.saveSettings();
@@ -191,7 +186,7 @@ class VnsWelcomeModal extends Modal {
   }
 }
 
-class VnsFavPreviewModal extends Modal {
+class VnsFavPreviewModal extends VnsModalBase {
   constructor(app, plugin, item, opts) {
     super(app);
     this.plugin = plugin;
@@ -200,7 +195,7 @@ class VnsFavPreviewModal extends Modal {
   }
 
   onOpen() {
-    try { this.modalEl.addClass("vns-preview-modal"); } catch (e) { /* ignore */ }
+    this.setupModal({ cls: "vns-preview-modal" });
     const c = this.contentEl;
     const it = this.item;
     const id = String(it.id || "");
@@ -247,5 +242,5 @@ class VnsFavPreviewModal extends Modal {
     side.createDiv({ cls: "vns-preview-tip", text: "双击卡片可以直接生成；勾选多张可以批量生成。" });
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() { this.teardownModal(); }
 }

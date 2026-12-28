@@ -10,7 +10,7 @@ module.exports = function build(h) {
     ensureFolder, uniquePath, normalizePath, Notice, mimeForPath, PLAY_CACHE_SOFT, setCtlIcon, PICK_PLAY_SRC,
     playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
     playerMouseAction, createMouseClickRecognizer,
-    writeTmpJson, rewriteHlsPlaylist
+    writeTmpJson, rewriteHlsPlaylist, setElStyle
   } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
   void transcriptLooksBad; void pickRelevantTranscript; void frameHash; void frameHashDistance;
@@ -55,7 +55,7 @@ module.exports = function build(h) {
       if (!rect.width || !isFinite(dur) || dur <= 0) return;
       const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
       try { video.currentTime = pct * dur; } catch (e) { /* ignore */ }
-      progFill.style.width = pct * 100 + "%";
+      setElStyle(progFill, "width", pct * 100 + "%");
     };
     let drag = false;
     prog.tabIndex = 0;
@@ -143,7 +143,7 @@ module.exports = function build(h) {
     const idm = (/douyin\.com|iesdouyin\.com/.test(src)
       ? ((src.match(/(?:video|note)\/(\d{6,})/) || src.match(/(\d{6,})/) || [])[1] || "")
       : "");
-    let hot = null;
+    let hot;
     try { hot = idm ? this.playCached(idm) : null; } catch (e) { hot = null; }
     if (hot) {
       if (hot.cover) video.setAttribute("poster", hot.cover);
@@ -155,7 +155,7 @@ module.exports = function build(h) {
     let tried = 0;
     const load = async (silent) => {
       hint.setText(silent ? "正在刷新播放地址…" : "正在获取播放地址…");
-      let r = {};
+      let r;
       if (/douyin\.com|iesdouyin\.com/.test(src)) {
         const m = src.match(/(?:video|note)\/(\d{6,})/);
         const id = m ? m[1] : (src.match(/(\d{6,})/) || [])[1];
@@ -191,7 +191,7 @@ module.exports = function build(h) {
     const paint = () => {
       const dur = isFinite(video.duration) ? video.duration : 0;
       const cur = video.currentTime || 0;
-      progFill.style.width = dur ? `${Math.min(100, (cur / dur) * 100)}%` : "0%";
+      setElStyle(progFill, "width", dur ? `${Math.min(100, (cur / dur) * 100)}%` : "0%");
       timeEl.setText(`${fmtTime(cur)} / ${dur ? fmtTime(dur) : "0:00"}`);
     };
     const togglePlay = () => {
@@ -637,7 +637,7 @@ module.exports = function build(h) {
   } catch (e) { out.err = String((e && e.message) || e); }
   return JSON.stringify(out);
 })()`;
-    let raw = "";
+    let raw;
     try { raw = await wv.executeJavaScript(js, true); } catch (e) { return { ok: false, err: String((e && e.message) || e) }; }
     try { return JSON.parse(raw); } catch (e) { return { ok: false, err: String(raw).slice(0, 120) }; }
   },

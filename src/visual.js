@@ -222,7 +222,7 @@ module.exports = function build(h) {
     if (!total) return [];
     const denseStep = Math.max(0.5, Math.min(15, total / Math.max(40, cap * 8)));
     const fps = 1 / denseStep;
-    let raw = Buffer.alloc(0);
+    let raw;
     try {
       raw = await runProcessBinary("ffmpeg", ["-v", "error", "-i", src,
         "-vf", `fps=${fps.toFixed(6)},scale=16:16,format=gray`, "-f", "rawvideo", "-"], 180000);
@@ -319,7 +319,7 @@ module.exports = function build(h) {
 
   dedupeFrameRows(rows) {
     const out = [];
-    const norm = (x) => String(x || "").replace(/[\s，。、,.!?！？：:；;"'“”‘’()（）\[\]]/g, "").toLowerCase();
+    const norm = (x) => String(x || "").replace(/[\s，。、,.!?！？：:；;"'“”‘’()（）[\]]/g, "").toLowerCase();
     for (const [t, text] of rows) {
       const line = this.cleanFrameOcrLine(text);
       if (!line) continue;
@@ -357,7 +357,7 @@ module.exports = function build(h) {
       undefined, 10 * 60 * 1000);
     const files = nodeFs.readdirSync(tmpRoot).filter((f) => f.startsWith("b-")).sort();
     if (!files.length) return [];
-    let raw = null;
+    let raw;
     try { raw = nodeFs.readFileSync(hashFile); } catch (e) { raw = null; }
     if (!raw || raw.length < files.length * 64) return [];
     const frames = [];
@@ -421,7 +421,7 @@ module.exports = function build(h) {
       description: link.description || "",
     };
     const bodyText = transcript.map((x) => `[${fmtTime(x[0])}] ${x[1]}`).join("\n");
-    let summary = "";
+    let summary;
     try {
       report({ stage: "写成笔记", done: 0, total: 0 });
       summary = await this.summarize({ title: meta.title, author: meta.author }, bodyText, { withTimestamps: true, onProgress: report });
@@ -454,7 +454,7 @@ module.exports = function build(h) {
     const report = this.progressReporter(opts);
     const transcript = rows.map(([t, text]) => [Number(t), String(text)]);
     const material = transcript.map((r) => `[${fmtTime(r[0])}] ${r[1]}`).join("\n");
-    let summary = "";
+    let summary;
     try {
       report({ stage: "写成笔记", done: 0, total: 0 });
       summary = await this.summarize({ title: link.title || "视频", author: link.author || "" }, material, { withTimestamps: true, onProgress: report });
@@ -524,7 +524,7 @@ module.exports = function build(h) {
       ? await this.extractFramesAtTimes(src, times, { width: 1280, pathsOnly: true })
       : [];
     if (!frames.length) throw new Error("没抽到画面：视频源打不开，或这个编码不支持");
-    let rows = [];
+    let rows;
     vnsNotice(`正在用本地 OCR 读 ${frames.length} 帧画面文字（不花 token）…`, 5000);
     try {
       rows = await this.ocrFrameTimeline(frames, report);

@@ -421,6 +421,7 @@ class VideoNoteStudio extends Plugin {
       const fs = nodeFs;
       const adapter = this.app.vault.adapter;
       const base = adapter && typeof adapter.getBasePath === "function" ? adapter.getBasePath() : null;
+      // eslint-disable-next-line obsidianmd/hardcoded-config-path -- 非 Obsidian 环境（单测桩没有 vault.configDir）时的兜底目录名
       const cfg = this.app.vault.configDir || ".obsidian";
       const candidates = [];
       if (base) candidates.push(nodePath.join(base, cfg, "plugins", this.manifest.id, "asr_bridge.py"));
@@ -1162,7 +1163,7 @@ class VideoNoteStudio extends Plugin {
     try {
       const last = Number(this.settings.depCheckedAt) || 0;
       if (Date.now() - last < 3 * 24 * 3600 * 1000) return;
-      setTimeout(async () => {
+      this.later(async () => {
         try {
           const res = await this.checkDependencies({ silent: true });
           this.settings.depCheckedAt = Date.now();
@@ -1672,7 +1673,7 @@ class VideoNoteStudio extends Plugin {
   } catch (e) { out.fatal = String((e && e.message) || e); }
   return JSON.stringify(out);
 })()`;
-    setTimeout(async () => {
+    this.later(async () => {
       try {
         out.raw = await wv.executeJavaScript(script, true);
       } catch (e) { out.error = String((e && e.message) || e); }
@@ -1760,8 +1761,8 @@ class VideoNoteStudio extends Plugin {
       }
       writeTmpJson("vns-douyin-diag.json", out);
     };
-    setTimeout(() => { dump(); }, 9000);
-    setTimeout(() => { try { modal.close(); } catch (e) { /* ignore */ } }, 40000);
+    this.later(() => { dump(); }, 9000);
+    this.later(() => { try { modal.close(); } catch (e) { /* ignore */ } }, 40000);
   }
 
   /** 抓某个抖音页面自己发的接口（用于发现收藏夹/喜欢/作品端点） */
@@ -1782,7 +1783,7 @@ class VideoNoteStudio extends Plugin {
     };
     modal.onClose = () => { try { wv.remove(); } catch (e) { /* ignore */ } modal.contentEl.empty(); };
     modal.open();
-    setTimeout(async () => {
+    this.later(async () => {
       try {
         const js = `(() => {
           const res = (performance.getEntriesByType('resource') || []).map((e) => e.name)
@@ -3671,7 +3672,7 @@ class VideoNoteStudio extends Plugin {
       if (this._coverPending && this._coverPending.size) {
         const next = [...this._coverPending.values()];
         this._coverPending.clear();
-        setTimeout(() => { this.prefetchCovers(next).catch(() => {}); }, 0);
+        this.later(() => { this.prefetchCovers(next).catch(() => {}); }, 0);
       }
     }
   }
@@ -3774,158 +3775,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /* ------------------------------------------------------------------
-     B站收藏夹：和抖音收藏并列的第二来源
-     - 只读公开 API（x/v3/fav/...），登录 Cookie 复用「B站登录」那一份
-     - 播放走同一个 mountNativePlayer（playVideoUrl），不另做播放器
-     - 笔记走同一条 importLink 链路（B站有 CC 字幕就直接用字幕）
-  ------------------------------------------------------------------ */
-
-  biliFavIndexPath() { return ".vns/bili-fav-index.json"; }
-
-  async biliFavIndex() {
-    if (this._biliIdx) return this._biliIdx;
-    const out = {};
-    try {
-      const adapter = this.app.vault.adapter;
-      if (await adapter.exists(this.biliFavIndexPath())) {
-        const raw = await adapter.read(this.biliFavIndexPath());
-        const data = JSON.parse(raw || "{}");
-        if (data && typeof data === "object") for (const k of Object.keys(data)) out[k] = data[k];
-      }
-    } catch (e) { /* 索引坏了不影响主流程 */ }
-    this._biliIdx = out;
-    return out;
-  }
-
-  async saveBiliFavIndex(index) {
-    this._biliIdx = index || {};
-    try {
-      const adapter = this.app.vault.adapter;
-      const dir = ".vns";
-      if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
-      await writeTextAtomic(adapter, this.biliFavIndexPath(), JSON.stringify(this._biliIdx));
-    } catch (e) { console.debug("[vns] 写 B站 收藏索引失败", e && e.message); }
-  }
-
-  biliFavMid() {
-    const u = this.settings.biliUser || {};
-    const c = this.settings.biliCookies || {};
-    return String(u.mid || c.DedeUserID || "");
-  }
-
-  biliFavReady() {
-    const c = this.settings.biliCookies || {};
-    return !!(this.biliFavMid() && c.SESSDATA);
-  }
-
-  biliFavErr(j) {
-    const code = Number((j && j.code) || 0);
-    const msg = String((j && (j.message || j.msg)) || "");
-    if (code === -101) return new Error("B站没登录（或 Cookie 过期）：设置 → 播放与阅读 → 平台登录情况 → B站账号 扫码登录");
-    if (code === -403) return new Error(`B站拒绝了这次请求（${code} ${msg}）：可能是「隐私设置」不让别人看，或登录已过期`);
-    if (code === -352 || code === -412) return new Error(`B站风控拦了一下（${code}）：等半分钟再试，或先在浏览器里打开一次 B站`);
-    if (code === -404) return new Error(`打不开这个收藏夹（${code} ${msg}）`);
-    return new Error(`B站接口返回 ${code || "?"} ${msg}`);
-  }
-
-  async biliFavApi(url) {
-    const j = await this.requestJson(url, this.biliHeaders());
-    if (!j || Number(j.code) !== 0) throw this.biliFavErr(j);
-    return j.data || {};
-  }
-
-  /** 收藏夹列表（5 分钟内复用，避免每次开窗都打接口） */
-  async biliFavFolders(force) {
-    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 播放与阅读 → 平台登录情况 → B站账号 扫码登录");
-    const now = Date.now();
-    if (!force && this._biliFolders && now - Number(this._biliFoldersAt || 0) < 5 * 60 * 1000) return this._biliFolders;
-    const mid = encodeURIComponent(this.biliFavMid());
-    const data = await this.biliFavApi(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${mid}&web_location=333.1387`);
-    const list = (Array.isArray(data.list) ? data.list : []).map((f) => ({
-      id: String(f.id || ""),
-      title: String(f.title || "未命名收藏夹"),
-      count: Number(f.media_count || 0),
-      attr: Number(f.attr || 0),
-      cover: String(f.cover || "").replace(/^http:/, "https:"),
-    })).filter((f) => f.id);
-    // 「默认收藏夹」排最前，其余按条目数降序
-    list.sort((a, b) => {
-      const ad = /默认收藏夹/.test(a.title) ? 0 : 1;
-      const bd = /默认收藏夹/.test(b.title) ? 0 : 1;
-      if (ad !== bd) return ad - bd;
-      return b.count - a.count;
-    });
-    this._biliFolders = list;
-    this._biliFoldersAt = now;
-    return list;
-  }
-
-  /** 单个收藏夹的一页（最多 20 条） */
-  async biliFavPage(mediaId, pn, ps) {
-    if (!this.biliFavReady()) throw new Error("还没登录 B站：设置 → 播放与阅读 → 平台登录情况 → B站账号 扫码登录");
-    const id = encodeURIComponent(String(mediaId || ""));
-    if (!id) throw new Error("没有收藏夹 id");
-    const page = Math.max(1, parseInt(pn, 10) || 1);
-    const size = Math.max(1, Math.min(20, parseInt(ps, 10) || 20));
-    const data = await this.biliFavApi(`https://api.bilibili.com/x/v3/fav/resource/list?media_id=${id}&pn=${page}&ps=${size}&keyword=&order=mtime&type=0&tid=0&platform=web`);
-    const raw = Array.isArray(data.medias) ? data.medias : [];
-    const items = raw.map((m) => {
-      const attr = Number(m.attr || 0);
-      const bvid = String(m.bvid || m.bv_id || "");
-      const type = Number(m.type || 0);
-      const cnt = m.cnt_info || {};
-      return {
-        bvid,
-        aid: String(m.id || ""),
-        type,
-        title: String(m.title || "（无标题）"),
-        up: String((m.upper && m.upper.name) || ""),
-        cover: String(m.cover || "").replace(/^http:/, "https:"),
-        dur: Number(m.duration || 0),
-        pubtime: Number(m.pubtime || m.fav_time || 0),
-        play: Number(cnt.play || 0),
-        playText: String(cnt.view_text_1 || ""),
-        collect: Number(cnt.collect || 0),
-        page: Number(m.page || 1),
-        // attr bit0 = 失效（已删除/已私密）
-        invalid: (attr & 1) === 1 || (!bvid && type !== 12),
-        audio: type === 12,
-        // 多 P 收藏：url 必须带 ?p=，否则播放和生成都按 P1 处理
-        url: bvid ? biliVideoUrl(bvid, Number(m.page || 1)) : String(m.link || ""),
-      };
-    });
-    return {
-      items,
-      hasMore: !!data.has_more,
-      total: Number((data.info && data.info.media_count) || 0),
-      folderTitle: String((data.info && data.info.title) || ""),
-    };
-  }
-
-  async biliFavNote(item, folderTitle, opts) {
-    if (!item || !item.url) throw new Error("这条收藏没有可用的视频链接");
-    // 与抖音收藏同一套单层目录规则：默认收藏夹/未分类 → 收件夹（Clippings）；命名收藏夹 → 根目录同名文件夹
-    const folder = this.favNoteDir(folderTitle || "未分类");
-    const file = await this.importLink(item.url, {
-      folder, from: "bili-fav",
-      dedupe: true,                       // 同一个视频只留一篇笔记（已存在就打开）
-      force: !!(opts && opts.force),      // 「重新生成」：原地替换自动区段，手写内容保留
-      onProgress: opts && opts.onProgress,
-    });
-    if (file && item.bvid) {
-      const idx = await this.biliFavIndex();
-      idx[item.bvid] = { p: file.path, at: Date.now(), title: item.title };
-      const keys = Object.keys(idx);
-      if (keys.length > 4000) {
-        keys.sort((a, b) => Number(idx[a].at || 0) - Number(idx[b].at || 0))
-          .slice(0, keys.length - 4000)
-          .forEach((k) => { delete idx[k]; });
-      }
-      await this.saveBiliFavIndex(idx);
-    }
-    return file;
-  }
 
   /** 统一「我的收藏」入口：弹窗顶部切换 抖音/B站 平台，复用两套选片界面 */
   openFavHub(platform) {
@@ -4204,7 +4053,7 @@ class VideoNoteStudio extends Plugin {
     modal.open();
     // 1.5.0：从「登录过期」提示点进来时，直接替用户把登录窗口开起来
     if (opts && opts.relogin) {
-      setTimeout(() => {
+      this.later(() => {
         try { modal.loginFromGallery && modal.loginFromGallery(); } catch (e) { /* ignore */ }
       }, 400);
     }
@@ -4262,7 +4111,7 @@ class VideoNoteStudio extends Plugin {
     if (!this.settings.favAutoSync) return;
     const last = Number(this.settings.favLastSync) || 0;
     if (Date.now() - last < 12 * 3600 * 1000) return;
-    setTimeout(() => {
+    this.later(() => {
       try { this.openFavSync(); } catch (e) { console.debug("[vns] 自动同步收藏失败", e.message); }
     }, 8000);
   }
@@ -4692,341 +4541,7 @@ class VideoNoteStudio extends Plugin {
     return changed;
   }
 
-  buildFavNote(item, extra) {
-    const url = `https://www.douyin.com/video/${item.id}`;
-    const fm = ["---",
-      `douyin_id: "${item.id}"`,
-      `source: "${url}"`,
-      `author: ${fmValue(item.author || "")}`];
-    // 标签只取模型「## 标签」小节（AI 分析生成）；视频文案自带的 #话题 不再当成笔记标签
-    const tags = [];
-    if (this.settings.autoTags !== false) {
-      for (const one of normalizeTags(this._tagSection(extra && extra.summary), 6)) if (!tags.includes(one)) tags.push(one);
-    }
-    if (tags.length) {
-      fm.push("tags:");
-      for (const t of tags) fm.push(`  - ${t}`);
-    }
-    this._appendExtraFrontmatter(fm);
-    fm.push("---", "");
 
-    // 正文不再写「# 标题」：文件名/属性里已经有标题，重复一行既冗余，
-    // 在阅读视图里点那行还会把整篇折起来（用户反馈不需要）。
-    const body = [];
-    // 链接已放进属性区 source，正文不再重复；视频不再保存截图，图文帖保留原图
-    if (item.type === "image" && item.imgs && item.imgs.length) {
-      body.push(...item.imgs.slice(0, 9).map((u) => `![](${u})`), "");
-    }
-
-    // 深度笔记按 要点 → 关键概念 → 金句 排列，缺哪节就跳过
-    // 概要不写进正文：它只进 .vns/panels 面板数据，在播放器下方显示
-    const sec = splitSections(extra.summary || "");
-    const sp = splitSummary(extra.summary || "");
-    const outline = sec.get("章节", "大纲");
-    const hasSummary = Boolean(sp.overview || sp.points || outline);
-    // 时间戳只放播放器面板（固定行为，正文只留提炼文字）
-    const fmtPts = (t) => this.plainPoints(t);
-    if (outline) body.push("## 章节", "", fmtPts(outline), "");
-    if (sp.points) body.push("## 要点", "", fmtPts(sp.points), "");
-    const concept = sec.get("概念", "关键概念", "概念/术语");
-    if (concept) body.push("## 关键概念", "", concept.trim(), "");
-    const quote = sec.get("金句");
-    if (quote) body.push("## 金句", "", quote.trim(), "");
-    // 视频文案保留，但把 #话题 转义，避免 Obsidian 把原文案里的 #标签 当成笔记标签
-    if (item.desc) body.push("## 文案", "", String(item.desc).trim().slice(0, 4000).replace(/#/g, "\\#"), "");
-
-    if (extra.transcript && extra.transcript.length && this.settings.noteBodyTranscript === true) {
-      // 没有概要/要点时不折叠，保证正文能看出讲了什么
-      body.push(`> [!quote]${hasSummary ? "-" : ""} 视频逐字稿（${extra.transcript.length} 段，点击时间戳在播放器里定位）`);
-      for (const [t, s2] of extra.transcript) {
-        body.push(`> - [${fmtTime(t)}](obsidian://vns?u=${encodeURIComponent(url)}&t=${Math.floor(t)}) ${s2}`);
-      }
-      body.push("");
-    }
-    // 只有文案、没有分析：说清为什么，别让笔记看起来像「生成成功但内容空」
-    if (item.type === "video" && !hasSummary && !(extra.transcript && extra.transcript.length)) {
-      const why = String(this.settings.lastAsrError || "").slice(0, 200);
-      body.push(
-        `> [!warning] 这篇只有文案：平台没有字幕，本地转录这次也没拿到可用内容${why ? `（${why}）` : ""}。`,
-        "> 重新播放一次这个视频再生成，或在「设置 → 转录与环境」里检查转录环境。",
-        "",
-      );
-    } else if (item.type === "video" && extra.asrTried && !(extra.transcript && extra.transcript.length)) {
-      // 有 AI 概要但转录失败时，原来笔记看起来一切正常、其实逐字稿是空的：明确告诉用户
-      const why = String(extra.asrError || this.settings.lastAsrError || "").slice(0, 200);
-      body.push(
-        `> [!warning] 这次没有拿到逐字稿：本地转录未成功${why ? `（${why}）` : ""}。`,
-        "> 播放器面板里的时间戳/逐字稿会是空的；在「设置 → 转录与环境」检查后，用「重新生成」再试。",
-        "",
-      );
-    }
-    // 收藏笔记也包自动区段：重新生成时只替换这段，手写内容不动
-    return fm.join("\n") + wrapAutoBlock(body.join("\n")) + "\n";
-  }
-
-  /** 把设置里的自定义 Frontmatter 追加到 fm 行数组（已有同名属性不覆盖） */
-  _appendExtraFrontmatter(fm) {
-    if (!Array.isArray(fm)) return;
-    const extra = parseExtraFrontmatter(this.settings && this.settings.extraFrontmatter);
-    if (!extra.length) return;
-    const existing = new Set();
-    for (const line of fm) {
-      const m = /^([^\s:#][^:]*):/.exec(String(line || ""));
-      if (m) existing.add(m[1].trim());
-    }
-    for (const [k, v] of extra) {
-      if (existing.has(k)) continue;
-      fm.push(v === "" ? `${k}:` : `${k}: ${v}`);
-    }
-  }
-
-  /** 去掉行首时间戳，正文只留提炼文字（时间戳交给播放器面板） */
-  plainPoints(text) {
-    const clean = (s) => String(s || "").replace(/^[-*+]\s+/, "").trim();
-    return String(text || "").split("\n").map((line) => {
-      const m = line.match(/^\s*[-*+]\s*\[(\d{1,2}(?::\d{2}){1,2})\](?:\([^)]*\))?\s*(.*)$/);
-      if (m) { const r = clean(m[2]); return r ? "- " + r : ""; }
-      const m2 = line.match(/^\s*[-*+]\s*(\d{1,2}(?::\d{2}){1,2})\s*[｜|·—]?\s*(.*)$/);
-      if (m2) { const r = clean(m2[2]); return r ? "- " + r : ""; }
-      const m3 = line.match(/^\s*\[(\d{1,2}(?::\d{2}){1,2})\](?:\([^)]*\))?\s*(.*)$/);
-      if (m3) { const r = clean(m3[2]); return r ? "- " + r : ""; }
-      return line;
-    }).join("\n");
-  }
-
-  /** 收藏夹分类名 → 安全的目录名（非法字符替换、空名兜底、限长） */
-  favCategoryDir(raw) {
-    let s = String(raw || "").replace(/[\u0000-\u001f]/g, "").trim();
-    // 路径分隔符与 Obsidian/Windows 不允许的字符一律换成短横线
-    s = s.replace(/[\\/:*?"<>|#^\[\]]/g, "-");
-    s = s.replace(/\s+/g, " ").replace(/-{2,}/g, "-").replace(/^[.\s-]+|[.\s-]+$/g, "").trim();
-    if (!s) s = "未分类";
-    if (s.length > 60) s = s.slice(0, 60).trim().replace(/[.\s-]+$/g, "") || "未分类";
-    return s;
-  }
-
-  /** 材料预算（字符）：超过就头尾各留 30%、中段均匀抽样 */
-  materialBudget() {
-    const n = Number(this.settings.materialBudget);
-    if (!Number.isFinite(n) || n <= 0) return 26000;
-    return Math.max(4000, Math.min(200000, Math.round(n)));
-  }
-
-  /** 收藏笔记目录（单层）：默认/未分类 → 收件夹（Clippings），有收藏夹名 → 根目录同名文件夹 */
-  favNoteDir(catName) {
-    const raw = String(catName || "").replace(/[\u0000-\u001f]/g, "").trim();
-    const isDefault = !raw || /^(未分类|默认收藏夹|全部收藏|默认|收藏夹|全部)$/.test(raw);
-    // 默认/未分类收藏直接落「内容主目录」；用户指定了其它收件箱目录时不再在根目录造 Clippings
-    const root = this.videoNoteFolder();
-    if (isDefault) return root;
-    const cat = this.favCategoryDir(raw);
-    // 自定义了内容主目录时，命名收藏夹也收进该目录下（默认 Clippings 保持旧的根目录同名文件夹规则）
-    return root !== "Clippings" ? normalizePath(`${root}/${cat}`) : cat;
-  }
-
-  /* ---------- 收藏夹归属：给「全部收藏」里选中的视频找回分类 ---------- */
-
-  favFolderMapPath() { return ".vns/fav-folder-map.json"; }
-
-  async loadFavFolderMap() {
-    if (this._favFolderMap) return this._favFolderMap;
-    const map = {};
-    try {
-      const adapter = this.app.vault.adapter;
-      if (await adapter.exists(this.favFolderMapPath())) {
-        const j = JSON.parse(await adapter.read(this.favFolderMapPath()));
-        // v2 = 由收藏夹接口直接建的全量归属表；更早版本是点页面猜的，数据不可信，直接丢弃
-        if (j && j.v === 2 && j.map && typeof j.map === "object") Object.assign(map, j.map);
-        else if (j && j.map) console.debug("[vns] 旧版收藏夹归属缓存已忽略（不可信），将用接口重建");
-      }
-    } catch (e) { console.debug("[vns] 收藏夹归属缓存读取失败", e.message); }
-    this._favFolderMap = map;
-    return map;
-  }
-
-  async saveFavFolderMap() {
-    try {
-      const adapter = this.app.vault.adapter;
-      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
-      const map = this._favFolderMap || {};
-      await adapter.write(this.favFolderMapPath(), JSON.stringify({ v: 2, at: Date.now(), map }));
-    } catch (e) { console.debug("[vns] 收藏夹归属缓存写入失败", e.message); }
-  }
-
-  /**
-   * 反查一条收藏属于哪个收藏夹。
-   * 顺序：显式字段 → 持久缓存 → 收藏夹列表里已缓存的条目 → 逐个收藏夹翻（每个夹每会话只扫一次）。
-   * 查不到就返回空串（= 未分类），不阻塞生成。
-   */
-  async resolveFavFolder(item, opts) {
-    opts = opts || {};
-    const id = String((item && item.id) || "");
-    if (!id) return "";
-    const explicit = opts.subFolder || item.folderName || item.collectionName || item.collectFolderName || "";
-    if (explicit) return explicit;
-    const map = await this.loadFavFolderMap();
-    if (map[id]) return map[id];
-    if (this.settings.favGuessFolder === false) return "";
-    // 之前同步过某个收藏夹的话，缓存里已经有归属
-    const cache = this._favCache || {};
-    const folders = Array.isArray(cache.folders) ? cache.folders : [];
-    for (const key of Object.keys(cache.bySource || {})) {
-      if (!key) continue;
-      const rows = ((cache.bySource[key] || {}).items) || [];
-      if (!rows.some((r) => String(r.id) === id)) continue;
-      const f = folders.find((x) => String(x.id) === String(key));
-      const name = (f && f.name) || "";
-      if (name) { map[id] = name; await this.saveFavFolderMap(); return name; }
-    }
-    // 走收藏夹接口建全量归属表（缓存在 .vns/fav-folder-map.json）
-    try {
-      const { fwv } = this.getFavWebviews();
-      const ok = await this.waitDouyinPage(fwv, 20000).catch(() => false);
-      if (!ok) return "";
-      const got = await this.mapFavFolders(fwv, [id]);
-      const name = (got && got.map && got.map[id]) || "";
-      if (name) return name;
-      return "";
-    } catch (e) {
-      console.debug("[vns] 收藏夹归属识别失败", e.message);
-      return "";
-    }
-  }
-
-  /** 单条收藏 → 一篇笔记 */
-  async importFavItem(item, mode, opts) {
-    opts = opts || {};
-    // 按抖音收藏夹分类落盘：有名字的夹 → 同名目录；默认收藏夹/未分类 → 收件夹（默认 Clippings）
-    // 「全部收藏」里选中的视频本身不带分类，尽量反查它属于哪个收藏夹（有缓存；查不到就归「未分类」）
-    let catName = opts.subFolder || item.folderName || item.collectionName || item.collectFolderName || "";
-    if (!catName) {
-      try { catName = await this.resolveFavFolder(item, opts); } catch (e) { console.debug("[vns] 收藏夹归属识别失败", e.message); }
-    }
-    const folder = this.favNoteDir(catName);
-    const title = this.favTitle(item);
-    const url = `https://www.douyin.com/video/${item.id}`;
-    await ensureFolder(this.app, folder);
-
-    let transcript = [];
-    // 抖音没有字幕轨，时间戳只能来自本地转录：重模式走 opts.transcribe，轻模式按设置默认也转录
-    // 超过 30 分钟的视频不自动转录（Whisper 太慢），可改用重模式手动触发
-    const maxMin = Number(this.settings.favAsrMaxMin) > 0 ? Number(this.settings.favAsrMaxMin) : 30;
-    const durOk = !item.dur || Number(item.dur) <= maxMin * 60;
-    const cloudAsrOn = cloudAsrConfig(this.settings).engine === "cloud";
-    const wantAsr =
-      item.type === "video" &&
-      durOk &&
-      (cloudAsrOn || this.settings.asrEnabled) &&
-      (mode === "heavy" ? opts.transcribe !== false : true);
-    if (wantAsr && mode !== "heavy") vnsNotice(cloudAsrOn ? "正在用云端识别转录音频，用于生成带时间戳的要点…" : "正在本地转录音频，用于生成带时间戳的要点…");
-    if (wantAsr) {
-      // 不落盘：把直链交给 asr_bridge，由它自己下载到临时目录再转录
-      const tryAsr = (mediaUrl) => this.localTranscript({ kind: "douyin", id: item.id, url, mediaUrl: mediaUrl || "", duration: item.dur });
-      transcript = await tryAsr(item.play);
-      let bad = transcriptLooksBad(transcript, item.dur);
-      if (!transcript.length || bad) {
-        const why = String(this.settings.lastAsrError || "") + (bad ? " 转录结果异常（占位片/广告音轨）" : "");
-        const retryable = bad || /does not contain any stream|没有音轨|Invalid argument|占位|下载的文件太小|403|404|Forbidden|timed out|转录结果异常/i.test(why);
-        if (retryable) {
-          try {
-            const fresh = await this.resolveDouyinPlay(item.id);
-            const cands = ((fresh && fresh.urls) || []).filter((u) => isRealPlayUrl(u) && u !== item.play).slice(0, 3);
-            if (cands.length) vnsNotice(`这条视频的直链像占位片/已过期，重新解析后再试（${cands.length} 条候选）…`, 5000);
-            for (const u of cands) {
-              transcript = await tryAsr(u);
-              bad = transcriptLooksBad(transcript, item.dur);
-              if (transcript.length && !bad) break;
-            }
-          } catch (e) {
-            console.debug("[vns] 直链重解析失败", e && e.message);
-          }
-        }
-      }
-      if (!transcript.length || bad) {
-        // 坏结果不要写进面板（时间戳会全错），也不要进笔记
-        if (bad) {
-          const chars = transcript.reduce((n, r) => n + String(r[1] || "").length, 0);
-          this.settings.lastAsrError = `转录结果异常（${transcript.length} 段 / 共 ${chars} 字），多半拿到的是占位片或广告音轨`;
-        }
-        transcript = [];
-        await this.writeFavFolderProbe({
-          tag: "asr-empty", at: new Date().toISOString(), id: String(item.id || ""),
-          dur: item.dur || 0, play: String(item.play || "").slice(0, 60),
-          err: String(this.settings.lastAsrError || "").slice(0, 300),
-        }).catch(() => {});
-      }
-    }
-
-    // P1：术语表纠错（纯本地替换，不花 token；术语表为空时什么都不做）
-    if (transcript.length && this.settings.termFix !== false && this.settings.asrGlossary) {
-      try { transcript = correctTranscriptTerms(transcript, this.settings.asrGlossary); } catch (e) { console.debug("[vns] 术语纠错失败", e && e.message); }
-    }
-
-    // 单条生成：转录没拿到东西就改读画面文字（本地 OCR）。
-    // 批量默认不走这条（每条多探一次音轨、多抽几十帧，会明显变慢）
-    if (!transcript.length && opts.smart === true
-      && this.settings.localOcr !== false && await this.localOcrReady().catch(() => false)) {
-      try {
-        const favLink = { kind: "douyin", id: item.id, url, duration: item.dur || 0, mediaUrl: item.play || "" };
-        return await this.generateVisualNote(favLink, { folder, force: !!(opts && opts.force) });
-      } catch (e) {
-        console.debug("[vns] 收藏·读画面文字兜底失败", (e && e.message) || e);
-      }
-    }
-
-    let summary = "";
-    // 带时间标记交给模型，要点里才能给出真实时间戳
-    const bodyText = transcript.length
-      ? transcript.map((x) => `[${fmtTime(x[0])}] ${x[1]}`).join("\n")
-      : String(item.desc || "");
-    if (opts.summarize && this.hasLlm() && bodyText.trim().length > 40) {
-      try {
-        summary = await this.summarize({ title, author: item.author }, bodyText, { withTimestamps: transcript.length > 0 });
-      } catch (e) { console.debug("[vns] 收藏摘要失败", e.message); }
-    }
-
-    const md = this.buildFavNote(item, {
-      title, transcript, summary,
-      asrTried: wantAsr,
-      asrError: this.settings.lastAsrError || "",
-    });
-    // 走统一写入口：同一视频已有笔记就复用（force 时原地更新自动区段），不再每次 uniquePath 出新文件
-    const written = await this.writeAutoNote(
-      { kind: "douyin", id: item.id, url },
-      { title },
-      md,
-      { folder, dedupe: true, force: !!(opts && opts.force) },
-    );
-    const path = written.path;
-    // 概要 + 时间戳存到隐藏目录 .vns/panels：播放器下方的面板直接读这份，抖音笔记也能显示时间戳
-    try {
-      const sp = splitSummary(summary);
-      const pts = this.parseFavPoints(sp.points);
-      const rows = transcript.length ? transcript : pts;
-      // 有逐字稿时要点那几条时间戳才当「章节」大纲；没有逐字稿时它已经是「时间戳」了，再放一遍是重复
-      const outlineRows = transcript.length ? pts : [];
-      const data = { title, overview: sp.overview || "", outline: outlineRows, transcript: rows };
-      await this.savePanelData({ id: item.id, url }, data);
-      // 从笔记里的链接打开播放器时 panelKey 可能落到 URL 上，两个 key 都写一份更稳
-      if (this.panelKey({ id: item.id }) !== this.panelKey({ url })) await this.savePanelData({ url }, data);
-    } catch (e) { console.debug("[vns] 面板数据保存失败", e.message); }
-    return path;
-  }
-
-  /** 从要点文本里抠出带时间的行，作为没有逐字稿时的「时间戳」列表 */
-  parseFavPoints(text) {
-    const rows = [];
-    for (const line of String(text || "").split(/\r?\n/)) {
-      const m = line.match(/^\s*[-*+]\s*\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*(.*)$/);
-      if (!m) continue;
-      const p = m[1].split(":").map((x) => parseInt(x, 10));
-      if (p.some((x) => !Number.isFinite(x))) continue;
-      const sec = p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
-      const txt = m[2].replace(/^\([^)]*\)\s*/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*/g, "").trim();
-      if (txt) rows.push([sec, txt]);
-    }
-    return rows;
-  }
 
   pickLocalVideo(cb) {
     new LocalChooserModal(this.app,
@@ -5132,521 +4647,9 @@ class VideoNoteStudio extends Plugin {
 
   /* ================= 知识库：视频笔记 + 逐字稿索引 / 检索 / 问答（1.9.21） ================= */
 
+  /** 打开知识库弹窗（索引 / 检索 / 问答实现在 src/modules/83-domain-kb.js） */
   openKb() {
     new VnsKnowledgeModal(this.app, this).open();
-  }
-
-  kbIndexPath() { return ".vns/kb-index.json"; }
-
-  /** 进索引的笔记范围：带 source / douyin_id / bvid / platform 的视频类笔记（普通笔记不占索引） */
-  kbIsMediaNote(fm) {
-    return !!(fm && (fm.source || fm.douyin_id || fm.bvid || fm.platform));
-  }
-
-  async kbLoadIndex() {
-    if (this._kbIndexMem) return this._kbIndexMem;
-    try {
-      const adapter = this.app.vault.adapter;
-      const path = this.kbIndexPath();
-      if (!adapter || !(await adapter.exists(path))) return null;
-      const raw = await adapter.read(path);
-      const data = JSON.parse(raw);
-      if (!data || data.v !== KB_INDEX_V || !data.docs || typeof data.docs !== "object") return null;
-      this._kbIndexMem = data;
-      return data;
-    } catch (e) { return null; }
-  }
-
-  async kbSaveIndex(index) {
-    this._kbIndexMem = index || null;
-    try {
-      const adapter = this.app.vault.adapter;
-      if (!adapter) return;
-      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
-      await adapter.write(this.kbIndexPath(), JSON.stringify(index));
-    } catch (e) { console.debug("[vns] 知识库索引保存失败", e && e.message); }
-  }
-
-  /**
-   * 同步索引：只重读新增 / 改动过的视频笔记与面板逐字稿（按 mtime+size 判断），删掉已不存在的。
-   * 首次会读所有视频笔记，之后打开知识库只是统计一下文件，几乎瞬间完成。
-   */
-  async kbSyncIndex(opts) {
-    opts = opts || {};
-    const force = !!opts.force;
-    const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
-    const t0 = Date.now();
-    let index = force ? null : await this.kbLoadIndex();
-    if (!index) index = { v: KB_INDEX_V, built: 0, docs: {} };
-    const docs = index.docs;
-    let changed = 0;
-    let removed = 0;
-    let readCount = 0;
-
-    // ---- 1) 视频笔记 ----
-    let files = [];
-    try { files = this.app.vault.getMarkdownFiles() || []; } catch (e) { files = []; }
-    const metaOf = (f) => {
-      try { return this.app.metadataCache.getFileCache(f)?.frontmatter || null; } catch (e) { return null; }
-    };
-    const includeAll = !!this.settings.kbIncludeAll;
-    const todo = [];
-    const seenNote = new Set();
-    for (const f of files) {
-      if (!f || !f.path || f.path.startsWith(".vns/")) continue;
-      const fm = metaOf(f);
-      const isMedia = this.kbIsMediaNote(fm);
-      if (!isMedia && !includeAll) continue;
-      if (!kbPathAllowed(f.path, this.settings.kbFolders, this.settings.kbExcludeFolders)) continue;
-      const docId = "n:" + f.path;
-      seenNote.add(docId);
-      const st = f.stat || {};
-      const sig = `${Math.floor(Number(st.mtime) || 0)}:${Number(st.size) || 0}`;
-      const prev = docs[docId];
-      const course = String(fm?.课程 || fm?.course || "").trim();
-      if (!force && prev && prev.kind === "note" && (prev.course || "") === course && prev.sig === sig && (prev.media !== false) === isMedia) continue;
-      todo.push({ docId, f, fm, sig, isMedia, course });
-    }
-    for (const docId of Object.keys(docs)) {
-      if (docId.startsWith("n:") && !seenNote.has(docId)) { delete docs[docId]; removed += 1; }
-    }
-    if (onProgress) onProgress({ phase: "notes", done: 0, total: todo.length });
-    for (let i = 0; i < todo.length; i += 16) {
-      const batch = todo.slice(i, i + 16);
-      const loaded = await Promise.all(batch.map(async (it) => {
-        let text = "";
-        try { text = await this.app.vault.cachedRead(it.f); }
-        catch (e) { try { text = await this.app.vault.read(it.f); } catch (e2) { text = ""; } }
-        return { it, text };
-      }));
-      for (const row of loaded) {
-        const it = row.it;
-        const fm = it.fm || {};
-        let url = String(fm.source || "").trim();
-        if (!url && fm.douyin_id) url = `https://www.douyin.com/video/${String(fm.douyin_id)}`;
-        const platformCode = String(fm.platform || (url ? platformOf({ url }) : "") || "");
-        docs[it.docId] = {
-          kind: "note",
-          media: !!it.isMedia,
-          sig: it.sig,
-          title: String(fm.title || it.f.basename || it.f.path || ""),
-          path: it.f.path,
-          course: it.course,
-          url,
-          platform: kbPlatformLabel(platformCode),
-          author: String(fm.author || ""),
-          chunks: kbChunkMarkdown(row.text, { maxChars: KB_CHUNK_CHARS }),
-        };
-        readCount += 1;
-        changed += 1;
-      }
-      if (onProgress) onProgress({ phase: "notes", done: readCount, total: todo.length });
-      if (i + 16 < todo.length) await new Promise((r) => setTimeout(r, 0));
-    }
-
-    // ---- 2) 面板逐字稿（.vns/panels/*.json，含概要 / 逐字稿） ----
-    const adapter = this.app.vault.adapter;
-    let panelFiles = [];
-    const pdir = this.panelCacheDir();
-    try {
-      if (adapter && adapter.list) {
-        const listed = await adapter.list(pdir);
-        panelFiles = (listed && listed.files ? listed.files : []).filter((x) => /\.json$/i.test(x));
-      }
-    } catch (e) { panelFiles = []; }
-    const urlToNote = new Map();
-    for (const d of Object.values(docs)) {
-      if (d && d.kind === "note" && d.url) {
-        const key = canonicalUrl(d.url);
-        if (key && !urlToNote.has(key)) urlToNote.set(key, d);
-      }
-    }
-    const seenPanel = new Set();
-    const panelCands = [];
-    let panelDone = 0;
-    const tickPanel = () => {
-      panelDone += 1;
-      if (onProgress) onProgress({ phase: "panels", done: panelDone, total: panelFiles.length });
-    };
-    if (onProgress && panelFiles.length) onProgress({ phase: "panels", done: 0, total: panelFiles.length });
-    for (const pf of panelFiles) {
-      const base = String(pf).split(/[\\/]/).pop().replace(/\.json$/i, "");
-      const docId = "t:" + base;
-      seenPanel.add(docId);
-      let sig = "";
-      try {
-        const st = adapter.stat ? await adapter.stat(pf) : null;
-        if (st && (st.mtime || st.size)) sig = `${Math.floor(Number(st.mtime) || 0)}:${Number(st.size) || 0}`;
-      } catch (e) { sig = ""; }
-      const prev = docs[docId];
-      if (!force && sig && prev && prev.kind === "transcript" && prev.sig === sig) {
-        panelCands.push({ docId, doc: prev });
-        tickPanel();
-        continue;
-      }
-      let raw = "";
-      try { raw = await adapter.read(pf); } catch (e) { raw = ""; }
-      let data = null;
-      try { data = raw ? JSON.parse(raw) : null; } catch (e) { data = null; }
-      if (!data || typeof data !== "object") { tickPanel(); continue; }
-      if (!sig) sig = `${Number(data.updated) || 0}:${raw.length}`;
-      if (!force && prev && prev.kind === "transcript" && prev.sig === sig && prev.url === String(data.url || "")) {
-        panelCands.push({ docId, doc: prev });
-        tickPanel();
-        continue;
-      }
-      const url = String(data.url || "");
-      const noteDoc = url ? urlToNote.get(canonicalUrl(url)) : null;
-      const chunks = [];
-      const overview = String(data.overview || "").trim();
-      if (overview) chunks.push({ heading: "概要", text: overview });
-      if (Array.isArray(data.transcript) && data.transcript.length) {
-        for (const ch of kbChunkTranscript(data.transcript, { maxChars: KB_TRANSCRIPT_CHARS })) {
-          if (ch && ch.text) chunks.push(ch);
-        }
-      }
-      if (chunks.length) {
-        panelCands.push({
-          docId,
-          doc: {
-            kind: "transcript",
-            sig,
-            title: String(data.title || (noteDoc && noteDoc.title) || base),
-            path: (noteDoc && noteDoc.path) || "",
-            url,
-            platform: kbPlatformLabel(platformOf({ url }) || ""),
-            author: (noteDoc && noteDoc.author) || "",
-            chunks,
-          },
-        });
-      }
-      tickPanel();
-    }
-    // 同一个 url 可能有两个面板文件（历史上按 id 存的与按链接存的，内容重复）：只保留内容更全的一份
-    const panelGroups = new Map();
-    for (const c of panelCands) {
-      const key = c.doc.url ? canonicalUrl(c.doc.url) : ("doc:" + c.docId);
-      if (!panelGroups.has(key)) panelGroups.set(key, []);
-      panelGroups.get(key).push(c);
-    }
-    for (const group of panelGroups.values()) {
-      group.sort((a, b) => {
-        const ca = (a.doc.chunks || []).length;
-        const cb = (b.doc.chunks || []).length;
-        if (cb !== ca) return cb - ca;
-        const sa = Number(String(a.doc.sig || "").split(":")[0]) || 0;
-        const sb = Number(String(b.doc.sig || "").split(":")[0]) || 0;
-        if (sb !== sa) return sb - sa;
-        return String(a.docId).length - String(b.docId).length || String(a.docId).localeCompare(String(b.docId));
-      });
-      const winner = group[0];
-      // 面板可能未变，但关联笔记已移动或修改了课程属性。
-      const note = winner.doc.url && urlToNote.get(canonicalUrl(winner.doc.url));
-      winner.doc = { ...winner.doc, path: note?.path || "", course: note?.course || "" };
-      const prevJson = docs[winner.docId] ? JSON.stringify(docs[winner.docId]) : "";
-      const nextJson = JSON.stringify(winner.doc);
-      if (prevJson !== nextJson) { docs[winner.docId] = winner.doc; changed += 1; }
-      for (const c of group) {
-        if (c !== winner && docs[c.docId]) { delete docs[c.docId]; changed += 1; }
-      }
-    }
-    for (const docId of Object.keys(docs)) {
-      if (docId.startsWith("t:") && !seenPanel.has(docId)) { delete docs[docId]; removed += 1; }
-    }
-
-    if (force || changed || removed || !index.built) {
-      index.built = Date.now();
-      index.v = KB_INDEX_V;
-      await this.kbSaveIndex(index);
-    }
-    const stats = kbIndexStats(index);
-    stats.rebuilt = changed;
-    stats.removed = removed;
-    stats.ms = Date.now() - t0;
-    return stats;
-  }
-
-  /* ---------- 知识库语义检索（向量，1.9.22）：设置里的 kbSemantic 打开后启用 ---------- */
-
-  kbVectorPath() { return ".vns/kb-vectors.json"; }
-
-  /** 向量接口配置：跟随现有模型来源（magpie 路由或直连），向量模型可选、留空用当前笔记模型 */
-  kbEmbedConfig() {
-    const s = this.settings || {};
-    const useMagpie = !!s.magpieEnabled;
-    const base = useMagpie ? (s.magpieBaseUrl || "http://127.0.0.1:3425/v1") : (s.llmBaseUrl || "");
-    const headers = { "Content-Type": "application/json" };
-    if (!useMagpie && s.llmApiKey) headers.Authorization = "Bearer " + s.llmApiKey;
-    const model = String(s.kbEmbedModel || (useMagpie ? (s.magpieModel || "") : (s.noteModel || s.llmModel || ""))).trim();
-    return { base: String(base || "").replace(/\/+$/, ""), headers, model, useMagpie };
-  }
-
-  /** 调 OpenAI 兼容的 /embeddings；返回与 texts 一一对应的数值向量 */
-  async kbEmbedTexts(texts) {
-    const list = (texts || []).map((t) => String(t || "").slice(0, 1600)).filter(Boolean);
-    if (!list.length) return [];
-    const cfg = this.kbEmbedConfig();
-    if (!cfg.model) throw new Error("没有可用的向量模型（设置里填「知识库：向量模型」）");
-    let timer = null;
-    const res = await Promise.race([
-      requestUrl({
-        url: `${cfg.base}/embeddings`, method: "POST", throw: false, headers: cfg.headers,
-        body: JSON.stringify({ model: cfg.model, input: list }),
-      }),
-      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("向量接口超时（60s）")), 60000); }),
-    ]).finally(() => { if (timer) clearTimeout(timer); });
-    if (res.status >= 400) throw new Error(`向量接口 ${res.status}: ${String(res.text || "").slice(0, 140)}`);
-    const data = res.json || JSON.parse(res.text || "{}");
-    const arr = Array.isArray(data.data) ? data.data : [];
-    return list.map((_, i) => {
-      const row = arr.find((d) => Number(d && d.index) === i) || arr[i];
-      const e = row && row.embedding;
-      if (!Array.isArray(e) || !e.length) throw new Error("向量接口返回格式不对（缺少 data[].embedding）");
-      return e.map(Number);
-    });
-  }
-
-  async kbLoadVectors() {
-    if (this._kbVecMem) return this._kbVecMem;
-    try {
-      const adapter = this.app.vault.adapter;
-      const path = this.kbVectorPath();
-      if (!adapter || !(await adapter.exists(path))) return { v: 1, model: "", items: {} };
-      const data = JSON.parse(await adapter.read(path));
-      if (!data || data.v !== 1 || !data.items || typeof data.items !== "object") return { v: 1, model: "", items: {} };
-      this._kbVecMem = data;
-      return data;
-    } catch (e) { return { v: 1, model: "", items: {} }; }
-  }
-
-  async kbSaveVectors(store) {
-    this._kbVecMem = store;
-    try {
-      const adapter = this.app.vault.adapter;
-      if (!adapter) return;
-      if (!(await adapter.exists(".vns"))) await adapter.mkdir(".vns");
-      await adapter.write(this.kbVectorPath(), JSON.stringify(store));
-    } catch (e) { console.debug("[vns] 知识库向量保存失败", e && e.message); }
-  }
-
-  /** 只为视频笔记 / 逐字稿算向量（media !== false）；文本没变（hash 相同）就复用旧向量 */
-  async kbEnsureVectors(chunks, scoped = false) {
-    if (this._kbEmbedDown && Date.now() < Number(this._kbEmbedDown.until || 0)) {
-      // 冷却期内的「跳过」不是新的失败：标上 cooling，调用方不要再退避续期
-      const err = new Error(this._kbEmbedDown.msg);
-      err.cooling = true;
-      throw err;
-    }
-    const cfg = this.kbEmbedConfig();
-    let store = await this.kbLoadVectors();
-    if (!store || store.model !== cfg.model) store = { v: 1, model: cfg.model, updated: 0, items: {} };
-    const items = store.items || (store.items = {});
-    const media = (chunks || []).filter((c) => c && c.media !== false && c.text);
-    // 局部查询看不到其它课程的片段，仅全库检索时清理失效向量。
-    const pruned = !scoped && kbPruneVectorItems(items, media.map((c) => c.id));
-    const todo = [];
-    for (const c of media) {
-      const h = kbTextHash(c.text || "");
-      const it = items[c.id];
-      if (!it || it.h !== h || !it.d) todo.push({ c, h });
-    }
-    if (todo.length || pruned) {
-      const BATCH = 16;
-      for (let i = 0; i < todo.length; i += BATCH) {
-        const batch = todo.slice(i, i + BATCH);
-        const texts = batch.map(({ c }) => `${c.title || ""}\n${c.heading || ""}\n${c.text || ""}`.slice(0, 1600));
-        const vecs = await this.kbEmbedTexts(texts);
-        batch.forEach(({ c, h }, j) => { const d = kbVecEncode(vecs[j]); if (d && (Array.isArray(d) ? d.length : String(d).length)) items[c.id] = { h, d }; });
-        if (typeof this._kbVecProgress === "function") { try { this._kbVecProgress({ done: Math.min(todo.length, i + batch.length), total: todo.length }); } catch (e) { /* ignore */ } }
-      }
-      store.updated = Date.now();
-      await this.kbSaveVectors(store);
-    }
-    const vectors = {};
-    for (const c of media) {
-      const it = items[c.id];
-      if (!it || it.h !== kbTextHash(c.text || "")) continue;
-      const v = kbVecDecode(it.d);
-      if (Array.isArray(v) && v.length) vectors[c.id] = v;
-    }
-    return { vectors, model: cfg.model, embedded: todo.length, mediaCount: media.length };
-  }
-
-  async kbSemanticSearch(query, chunks, scoped = false) {
-    const media = (chunks || []).filter((c) => c && c.media !== false && c.text);
-    if (!media.length) return { results: [], info: { skipped: "no-media" } };
-    const { vectors, model, embedded, mediaCount } = await this.kbEnsureVectors(media, scoped);
-    if (!Object.keys(vectors).length) throw new Error("还没有可用的向量（向量接口没返回结果）");
-    // 查询向量缓存：同一问题连搜/连续追问不重复 embed（最多 50 条，模型名一起做键）
-    const cfgModel = this.kbEmbedConfig().model;
-    const qkey = `${cfgModel}|\n|${String(query || "").slice(0, 300)}`;
-    const qcache = this._kbVecQ || (this._kbVecQ = new Map());
-    let qv = qcache.get(qkey) || null;
-    if (!qv) {
-      qv = (await this.kbEmbedTexts([query]))[0];
-      if (qcache.size >= 50) qcache.delete(qcache.keys().next().value);
-      qcache.set(qkey, qv);
-    }
-    if (!qv || !qv.length) throw new Error("查询向量为空");
-    this._kbEmbedFails = 0;
-    this._kbEmbedDown = null;
-    const results = kbSemanticRank(media, vectors, qv, { limit: 24 });
-    return { results, info: { model, embedded, mediaCount, count: Object.keys(vectors).length } };
-  }
-
-  /**
-   * 按课程 / 文件夹过滤知识库索引：课程按 frontmatter 的 课程 字段，文件夹按笔记路径前缀（含子目录）。
-   * 两个条件都没选时直接返回原索引。
-   */
-  kbFilteredIndex(index, { course, folder } = {}) {
-    if (!course && !folder) return index;
-    const docs = {};
-    for (const [id, doc] of Object.entries(index.docs)) {
-      if (course && doc.course !== course) continue;
-      if (folder && !doc.path?.startsWith(folder + "/")) continue;
-      docs[id] = doc;
-    }
-    return { ...index, docs };
-  }
-
-  /**
-   * 预处理缓存：flatten + 小写只做一次（索引没变就复用）；同时重置轻量倒排缓存。
-   * 全库模式下 9.7 万块也能在百毫秒级检索。
-   */
-  kbPrepFor(index, { course = "", folder = "" } = {}) {
-    const docs = index && index.docs ? index.docs : {};
-    const key = `${Number(index && index.built) || 0}:${Object.keys(docs).length}:${JSON.stringify([course, folder])}`;
-    if (this._kbPrep && this._kbPrep.key === key) return this._kbPrep.prep;
-    const prep = kbPrepareChunks(kbFlattenIndex(index));
-    this._kbPrep = { key, prep };
-    this._kbInv = new Map();
-    this._kbInvCells = 0;
-    this._kbInvKey = key;
-    return prep;
-  }
-
-  /** 词 → 块号/词频 的轻量倒排缓存（最多 256 个词 / 300 万单元，超限只算不缓存） */
-  kbPostingFor(term) {
-    if (!this._kbInv) { this._kbInv = new Map(); this._kbInvCells = 0; }
-    const inv = this._kbInv;
-    if (inv.has(term)) return inv.get(term);
-    const prep = this._kbPrep ? this._kbPrep.prep : [];
-    const p = kbBuildPosting(prep, term);
-    if (inv.size < 256 && (this._kbInvCells || 0) + p.df <= 3000000) {
-      inv.set(term, p);
-      this._kbInvCells = (this._kbInvCells || 0) + p.df;
-    }
-    return p;
-  }
-
-  /** 检索：先增量同步索引；用预处理缓存 + 词→块倒排算 BM25，只遍历命中的块；开了语义检索再融合向量分数 */
-  async kbSearch(query, opts) {
-    opts = opts || {};
-    const q = String(query || "").trim().slice(0, 300);
-    if (!q) return { query: "", results: [], stats: null, semantic: null };
-    if (!opts.noSync) await this.kbSyncIndex({ force: !!opts.force });
-    const index = this.kbFilteredIndex((await this.kbLoadIndex()) || { v: KB_INDEX_V, built: 0, docs: {} }, opts);
-    const prep = this.kbPrepFor(index, opts);
-    const terms = kbTermsForQuery(q);
-    const results = (terms.length && prep.length)
-      ? kbRankFromPostings(prep, terms, (t) => this.kbPostingFor(t), { limit: opts.limit || 12, snippetLen: opts.snippetLen || 180, phrase: q })
-      : [];
-    let semantic = null;
-    if (this.settings.kbSemantic && !opts.noSemantic) {
-      try {
-        const chunks = prep.map((p) => p.c);
-        const sem = await this.kbSemanticSearch(q, chunks, !!(opts.course || opts.folder));
-        if (sem.results && sem.results.length) {
-          const merged = kbHybridMerge(results, sem.results, { limit: opts.limit || 12, snippetLen: opts.snippetLen || 180, terms: kbTokens(q) });
-          return { query: q, results: merged, stats: kbIndexStats(index), semantic: Object.assign({ ok: true }, sem.info) };
-        }
-        semantic = Object.assign({ ok: true, empty: true }, sem.info || {});
-      } catch (e) {
-        const msg = String((e && e.message) || e);
-        if (e && e.cooling) {
-          semantic = { ok: false, error: msg, cooling: true };
-        } else {
-          const fails = Number(this._kbEmbedFails || 0) + 1;
-          this._kbEmbedFails = fails;
-          const until = Date.now() + Math.min(30 * 60 * 1000, 30000 * Math.pow(2, fails - 1));
-          this._kbEmbedDown = { at: Date.now(), until, msg };
-          semantic = { ok: false, error: msg };
-        }
-      }
-    }
-    return { query: q, results, stats: kbIndexStats(index), semantic };
-  }
-
-  /** 问答：检索相关片段 → 让模型只依据片段回答（编号引用），返回 answer + hits 供界面显示来源 */
-  async kbAsk(query, opts) {
-    opts = opts || {};
-    const q = String(query || "").trim();
-    if (!q) throw new Error("问题不能为空");
-    if (!this.hasLlm()) throw new Error("先配置模型 API Key（设置 → 模型 API）或开启 magpie 路由");
-    if (typeof opts.onStatus === "function") opts.onStatus("检索相关片段…");
-    const found = await this.kbSearch(q, { limit: 8, course: opts.course, folder: opts.folder, noSync: !!opts.noSync, noSemantic: !!opts.noSemantic });
-    const hits = found.results || [];
-    if (!hits.length) return { query: q, answer: "", hits: [], stats: found.stats, semantic: found.semantic || null };
-    if (typeof opts.onStatus === "function") opts.onStatus("正在让模型综合回答…");
-    const lines = [];
-    hits.forEach((h, i) => {
-      const meta = [h.title || h.path || "未命名", h.heading, h.ts != null ? fmtTime(h.ts) : "", h.path].filter(Boolean).join(" · ");
-      lines.push(`[${i + 1}] ${meta}`);
-      lines.push(String(h.text || "").slice(0, 1600));
-      lines.push("");
-    });
-    const context = lines.join("\n").slice(0, 14000);
-    const answer = await chat(this.settings, [
-      { role: "system", content: SYSTEM_KB },
-      { role: "user", content: `资料：\n${context}` },
-      { role: "user", content: `问题：${q}` },
-    ], { model: this.settings.noteModel, maxTokens: 1800, temperature: 0.2, tag: "知识库问答" });
-    return { query: q, answer: String(answer || "").trim(), hits, stats: found.stats, semantic: found.semantic || null };
-  }
-
-  /** 打开一条知识库结果：{ jump: true } 时优先跳到视频时间点；否则优先打开笔记 */
-  async kbOpenHit(hit, opts) {
-    opts = opts || {};
-    if (!hit) return;
-    const jump = !!opts.jump;
-    if (hit.ts != null && hit.url && (jump || !hit.path)) {
-      const leaf = await this.openPlayer(true);
-      const view = leaf && leaf.view;
-      if (view instanceof VideoPlayerView) {
-        if (view.urlInput) view.urlInput.value = hit.url;
-        await view.load(hit.url, Number(hit.ts) || 0);
-        try { this.app.workspace.revealLeaf(leaf); } catch (e) { /* ignore */ }
-        return;
-      }
-    }
-    if (hit.path) {
-      const f = this.app.vault.getAbstractFileByPath(hit.path);
-      if (f instanceof TFile) {
-        try { await this.app.workspace.getLeaf("tab").openFile(f); } catch (e) { await this.app.workspace.getLeaf(false).openFile(f); }
-        return;
-      }
-    }
-    if (hit.url) { await this.playVideoUrl(hit.url, { silent: true }); return; }
-    vnsNotice("这条结果没有可打开的文件或视频");
-  }
-
-  async kbAppendToActiveNote(text) {
-    const line = String(text || "").replace(/\s+$/, "");
-    if (!line) return;
-    const file = this.app.workspace.getActiveFile ? this.app.workspace.getActiveFile() : null;
-    if (!file || file.extension !== "md") throw new Error("先打开一篇笔记再插入");
-    const add = (data) => `${String(data || "").replace(/\s+$/, "")}\n\n${line}\n`;
-    if (this.app.vault.process) await this.app.vault.process(file, add);
-    else await this.app.vault.modify(file, add(await this.app.vault.read(file)));
-  }
-
-  async kbRebuildAndNotify() {
-    try {
-      const stats = await this.kbSyncIndex({ force: true });
-      vnsNotice(`知识库索引已重建：${stats.notes} 篇视频笔记 · ${stats.transcripts} 份逐字稿/概要 · ${stats.chunks} 个片段`, 6000);
-    } catch (e) {
-      vnsNotice("重建索引失败：" + ((e && e.message) || e), 8000);
-    }
   }
 
   /* ================= 目录监听：本地视频/音频自动转笔记（1.9.22） ================= */
@@ -6269,74 +5272,6 @@ class VideoNoteStudio extends Plugin {
     vnsNotice(`已导出 ${cards.length} 张卡片：${path}（Anki 里「导入文件」即可）`, 10000);
   }
 
-  /**
-   * 就当前视频提问：拿逐字稿当上下文，答案里尽量带时间戳。
-   * 逐字稿优先用播放器面板缓存（生成笔记时会落盘），没有就退回笔记正文。
-   */
-  async askAboutVideo(presetQuestion) {
-    const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
-    const view = leaf && leaf.view instanceof VideoPlayerView ? leaf.view : null;
-    const link = view && view.link;
-    if (!link) { vnsNotice("先打开视频播放器并加载一个视频", 5000); return; }
-    if (!this.hasLlm()) { vnsNotice("先配置模型（设置 → 模型 API）", 6000); return; }
-
-    const go = async (q) => {
-      if (!q) return;
-      this.setStatus && this.setStatus("正在就视频提问…");
-      vnsNotice("正在读逐字稿并回答…", 3000);
-      try {
-        const data = await this.loadPanelData(link);
-        const rows = (data && data.transcript) || [];
-        let material = rows.map(([t, s]) => `[${fmtTime(t)}] ${s}`).join("\n");
-        if (!material) {
-          const bound = this.lookupNote(link.url);
-          const f = bound ? this.app.vault.getAbstractFileByPath(bound) : null;
-          if (f instanceof TFile) material = (await this.app.vault.cachedRead(f)).slice(0, 24000);
-        }
-        if (!material) { vnsNotice("这个视频还没有逐字稿：先生成笔记（会顺带存逐字稿）", 8000); return; }
-        // ⑥ 长逐字稿只挑和问题相关的段：按问题里的词给每行打分，带上前后各一行上下文
-        if (rows.length && material.length > 9000) {
-          material = pickRelevantTranscript(rows, q);
-          if (!material) material = rows.map(([t, s]) => `[${fmtTime(t)}] ${s}`).join("\n").slice(0, 26000);
-        }
-        // ④ 稳定内容（逐字稿）放前面、问题放最后：同一视频连续提问时前缀一致，服务商的自动前缀缓存能命中
-        const ans = await chat(this.settings, [
-          { role: "system", content: SYSTEM_ASK },
-          { role: "user", content: `标题：${link.title || link.id}\n\n逐字稿：\n${material.slice(0, 26000)}` },
-          { role: "user", content: `问题：${q}` },
-        ], { model: this.settings.noteModel, maxTokens: 2000, temperature: 0.2, tag: "视频提问" });
-        const text = String(ans || "").trim() || "（模型没有返回内容）";
-        await this.showAnswer(link, q, text);
-      } catch (e) {
-        vnsNotice(`提问失败：${(e && e.message) || e}`, 9000);
-      }
-    };
-
-    if (presetQuestion) return go(presetQuestion);
-    new UrlModal(this.app, (q) => go(q), "", `就「${String(link.title || link.id).slice(0, 20)}」提问`, "提问").open();
-  }
-
-  /** 答案单独开一个 Markdown 弹窗，顺手给「插入到笔记」按钮 */
-  async showAnswer(link, question, answer) {
-    const modal = new Modal(this.app);
-    modal.titleEl.setText("视频问答");
-    const c = modal.contentEl;
-    c.createEl("h3", { text: question });
-    const body = c.createDiv({ cls: "vns-doc-body" });
-    await MarkdownRenderer.render(this.app, answer, body, "", this);
-    const row = c.createDiv({ cls: "vns-doc-row" });
-    const b1 = row.createEl("button", { cls: "vns-btn mod-cta", text: "插入到笔记" });
-    b1.onclick = async () => {
-      try {
-        await this.insertIntoActiveNote(`### 问：${question}\n\n${answer}\n`, link);
-        vnsNotice("已插入笔记", 4000);
-        modal.close();
-      } catch (e) { vnsNotice(`插入失败：${(e && e.message) || e}`, 6000); }
-    };
-    const b2 = row.createEl("button", { cls: "vns-btn", text: "关闭" });
-    b2.onclick = () => modal.close();
-    modal.open();
-  }
 
   async timestampToNote() {
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_PLAYER)[0];
@@ -6392,138 +5327,6 @@ class VideoNoteStudio extends Plugin {
     el.setText(text);
   }
 
-  /**
-   * 没配模型时先把人领到配置框，配好继续原先的操作。
-   * 返回 true = 可用，false = 用户放弃了。
-   */
-  ensureModel() {
-    if (this.hasLlm()) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      new VnsModelSetupModal(this.app, this, (ok) => resolve(!!ok)).open();
-    });
-  }
-
-  /**
-   * 生成结束后在笔记顶部写一行「本次生成：用时 … · 约 … token」。
-   * tokBefore 是任务开始前的 tokenUsage.total 快照，拿不到就只写用时。
-   */
-  async stampNoteCost(filePath, startedAt, tokBefore) {
-    try {
-      const secs = Math.max(0, Math.round((Date.now() - (startedAt || Date.now())) / 1000));
-      if (!filePath || secs < 3) return;
-      const af = this.app.vault.getAbstractFileByPath(normalizePath(filePath));
-      if (!(af instanceof TFile)) return;
-      const data = await this.app.vault.read(af);
-      if (data.includes("本次生成")) return;   // 重新生成时不重复写
-      let used = 0;
-      let hitPct = -1;
-      const tot = (this.settings.tokenUsage || {}).total || {};
-      if (tokBefore) {
-        const now = (Number(tot.input || 0) + Number(tot.output || 0));
-        const before = (Number(tokBefore.input || 0) + Number(tokBefore.output || 0));
-        used = Math.max(0, now - before);
-        const inpNow = Number(tot.input || 0) - Number(tokBefore.input || 0);
-        const cachedNow = Number(tot.cached || 0) - Number(tokBefore.cached || 0);
-        if (inpNow > 0) hitPct = Math.round((Math.max(0, cachedNow) / inpNow) * 100);
-      }
-      const mins = Math.floor(secs / 60);
-      const dur = mins ? `${mins} 分 ${secs % 60} 秒` : `${secs} 秒`;
-      const tok = used > 0 ? ` · 约 ${used.toLocaleString()} token` : "";
-      // 缓存命中率写进成本行（1.8.1）：用户能直接看到「提示词缓存有没有生效」
-      const cache = hitPct >= 0 ? ` · 缓存命中 ${hitPct}%` : "";
-      const line = `> [!vns-summary]- 本次生成：用时 ${dur}${tok}${cache}｜想重来：在播放器里再点一次「生成笔记」`;
-      // 放在正文最底部：顶部只留模板产出，成本信息当脚注看（用户 2026-12-12 要求）
-      const lines = data.split("\n");
-      while (lines.length && String(lines[lines.length - 1]).trim() === "") lines.pop();
-      lines.push("", line, "");
-      await this.app.vault.modify(af, lines.join("\n"));
-    } catch (e) { console.debug("[vns] 写成本行失败", e && e.message); }
-  }
-
-  /** 统一进度回调：没人接就静默，回调自己出错也不影响主流程 */
-  progressReporter(opts) {
-    const fn = opts && opts.onProgress;
-    return (ev) => { try { if (typeof fn === "function") fn(ev); } catch (e) { /* ignore */ } };
-  }
-
-  async fetchMagpieModels() {
-    const base = (this.settings.magpieBaseUrl || "http://127.0.0.1:3425/v1").replace(/\/+$/, "");
-    const res = await requestUrlTimeout({ url: `${base}/models`, method: "GET", throw: false }, 10000);
-    if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
-    const data = res.json || JSON.parse(res.text || "{}");
-    return (data.data || []).map((m) => m.id).filter(Boolean).sort();
-  }
-
-  /** B站 CDN 校验 Referer，必须给直链请求补上，否则 403。
-   *  注意：不能设 Origin——设了会让 cors 校验把请求变成需要预检的跨域请求而失败。 */
-  setupBiliReferer() {
-    try {
-      const electron = require("electron");
-      const remote = electron.remote;
-      let session = null;
-      let where = "";
-      // 优先注入「当前窗口自己的 session」：Obsidian 主窗口通常不是 defaultSession，
-      // 注错 session 会表现为「注入成功但视频仍 403」。
-      try {
-        if (remote && typeof remote.getCurrentWebContents === "function") {
-          const wc = remote.getCurrentWebContents();
-          if (wc && wc.session) { session = wc.session; where = "webContents"; }
-        }
-      } catch (e) { /* ignore */ }
-      if (!session && remote && remote.session && remote.session.defaultSession) {
-        session = remote.session.defaultSession;
-        where = "defaultSession(remote)";
-      }
-      if (!session && electron.session && electron.session.defaultSession) {
-        session = electron.session.defaultSession;
-        where = "defaultSession";
-      }
-      if (!session || !session.webRequest) {
-        console.debug("[vns] 没有 webRequest 权限，B站 直链可能 403");
-        this._biliRefererOk = false;
-        return;
-      }
-      const isCdn = (host) => /(^|\.)(bilivideo\.(com|cn)|akamaized\.net|szbdyd\.com|hdslb\.com|biliapi\.net)$/i.test(host);
-      this._biliHits = this._biliHits || [];
-      session.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
-        try {
-          const host = new URL(details.url).hostname;
-          if (!isCdn(host)) { callback({}); return; }
-          const h = details.requestHeaders || {};
-          h["Referer"] = "https://www.bilibili.com/";
-          h["Origin"] = "https://www.bilibili.com";
-          if (this._biliHits.length < 6) {
-            this._biliHits.push({ host, hadRef: !!(details.requestHeaders || {}).Referer });
-            writeTmpJson("vns-bili-hits.json", { where, hits: this._biliHits });
-          }
-          callback({ requestHeaders: h });
-        } catch (e) { callback({}); }
-      });
-      this._biliSession = session;
-      // 只挂在本插件自己的会话上：卸载时必须摘掉，否则禁用插件后这个全局钩子还留着
-      try { this.register(() => this.teardownBiliReferer()); } catch (e) { /* ignore */ }
-      this._biliRefererOk = true;
-      this._biliRefererWhere = where;
-      console.debug("[vns] B站 Referer 注入已安装 ->", where);
-    } catch (e) {
-      this._biliRefererOk = false;
-      console.debug("[vns] 安装 B站 Referer 失败", e.message);
-    }
-  }
-
-  /** 摘掉 onBeforeSendHeaders 钩子（Electron 传 null 即取消监听） */
-  teardownBiliReferer() {
-    const session = this._biliSession;
-    this._biliSession = null;
-    this._biliRefererOk = false;
-    try { if (session && session.webRequest) session.webRequest.onBeforeSendHeaders(null); } catch (e) { /* ignore */ }
-  }
-
-  hasBiliLogin() { return !!(this.settings.biliCookies && this.settings.biliCookies.SESSDATA); }
-
-  biliCookieHeader() {
-    return Object.entries(this.settings.biliCookies || {}).map(([k, v]) => `${k}=${v}`).join("; ");
-  }
 
   /**
    * 百度网盘的「在线播放」页：pan.baidu.com/play/video#/video?path=<文件绝对路径>
@@ -6800,6 +5603,7 @@ class VideoNoteStudio extends Plugin {
     try {
       const adapter = this.app.vault.adapter || {};
       const base = adapter.basePath || "";
+      // eslint-disable-next-line obsidianmd/hardcoded-config-path -- 同上：单测桩没有 vault.configDir 时的兜底
       const configDir = this.app.vault.configDir || ".obsidian";
       const raw = (this.manifest && this.manifest.dir) || nodePath.join(configDir, "plugins", this.manifest.id);
       return nodePath.isAbsolute(raw) ? raw : nodePath.join(base, raw);
@@ -7126,14 +5930,7 @@ class VideoNoteStudio extends Plugin {
 
   /* ---------- 抖音 & 分享短链 ---------- */
 
-  douyinCookieHeader() { return String(this.settings.douyinCookieHeader || "").trim(); }
 
-  douyinCookieInfo() {
-    const header = this.douyinCookieHeader();
-    if (!header) return "还没有 Cookie（打开一次抖音播放页会自动抓取）";
-    const at = this.settings.douyinCookieAt ? new Date(this.settings.douyinCookieAt) : null;
-    return `${Math.max(1, Math.round(header.length / 1024))} KB${at ? `，抓取于 ${at.toLocaleString()}` : ""}`;
-  }
 
   /**
    * 解析 v.douyin.com / b23.tv 这类分享短链。
@@ -7400,41 +6197,6 @@ class VideoNoteStudio extends Plugin {
     return ok(src) ? src : "";
   }
 
-  /**
-   * Cookie 里有没有「已登录会话」。抖音未登录也会种一堆匿名 Cookie（ttwid / s_v_web_id 等），
-   * 只看有没有 Cookie 会把匿名态误判成登录态。sessionid / sessionid_ss / sid_tt 才代表已登录。
-   */
-  douyinCookieHasSession(raw) {
-    const keys = ["sessionid", "sessionid_ss", "sid_tt"];
-    const hit = (name) => keys.indexOf(String(name || "").trim()) >= 0;
-    if (!raw) return false;
-    if (Array.isArray(raw)) return raw.some((c) => hit(c && c.name));
-    if (typeof raw === "object") return Object.keys(raw).some(hit);
-    return String(raw).split(";").some((part) => {
-      const i = part.indexOf("=");
-      return i > 0 && hit(part.slice(0, i));
-    });
-  }
-
-  /** 会话 Cookie 指纹：用于判断「重新登录」窗口里是否真的换了登录会话（换账号/重新扫码） */
-  douyinCookieSessionSignature(raw) {
-    const keys = ["sessionid", "sessionid_ss", "sid_tt"];
-    const map = {};
-    const put = (n, v) => {
-      const name = String(n || "").trim();
-      if (keys.indexOf(name) >= 0) map[name] = String(v == null ? "" : v);
-    };
-    if (!raw) return "";
-    if (Array.isArray(raw)) for (const c of raw) put(c && c.name, c && c.value);
-    else if (typeof raw === "object") for (const k of Object.keys(raw)) put(k, raw[k]);
-    else {
-      for (const part of String(raw).split(";")) {
-        const i = part.indexOf("=");
-        if (i > 0) put(part.slice(0, i), part.slice(i + 1));
-      }
-    }
-    return keys.filter((k) => k in map).map((k) => `${k}=${map[k]}`).join("; ");
-  }
 
   /** YouTube / TikTok 登录态读 persist:vns-web 分区（与网页阅读器共用，不碰其他软件数据） */
   async webLoginCookieList(platform) {
@@ -7564,141 +6326,6 @@ class VideoNoteStudio extends Plugin {
     }
   }
 
-  /** 把 Cookie 列表拼成请求头（同名只留一条，避免 www 与 .douyin.com 重复） */
-  douyinCookieHeaderFromList(list) {
-    const seen = new Set();
-    const pairs = [];
-    for (const c of list || []) {
-      const n = String((c && c.name) || "").trim();
-      if (!n || seen.has(n)) continue;
-      seen.add(n);
-      pairs.push(`${n}=${c.value}`);
-    }
-    return pairs.join("; ");
-  }
-
-  /**
-   * 读取抖音会话 Cookie（含 HttpOnly）。Obsidian 1.15 的 <webview> 没有 getWebContents()，
-   * 只读 document.cookie 会漏掉 HttpOnly 的 sessionid / sessionid_ss / sid_tt（登录最关键的三条），
-   * 所以优先走 Electron remote.session.fromPartition(persist:vns-douyin)。
-   */
-  async douyinViewCookieList(wv) {
-    let list = [];
-    const keep = (all) => (all || []).filter((c) => String(c.domain || "").endsWith("douyin.com"));
-    try {
-      const wc = wv && typeof wv.getWebContents === "function" ? wv.getWebContents() : null;
-      if (wc && wc.session && wc.session.cookies) {
-        list = keep(await wc.session.cookies.get({}));
-      }
-    } catch (e) {
-      console.debug("[vns] webview Cookie 读取失败", e.message);
-    }
-    if (!list.length) {
-      try {
-        const electron = require("electron");
-        const remote = electron && electron.remote;
-        const partition = (wv && typeof wv.getAttribute === "function" && wv.getAttribute("partition")) || DOUYIN_PARTITION;
-        const sessionApi = remote && remote.session ? remote.session : (electron && electron.session);
-        const session = sessionApi && typeof sessionApi.fromPartition === "function"
-          ? sessionApi.fromPartition(partition)
-          : null;
-        if (session && session.cookies) list = keep(await session.cookies.get({}));
-      } catch (e) {
-        console.debug("[vns] 读取抖音会话 Cookie 失败", e.message);
-      }
-    }
-    if (!list.length && wv && typeof wv.getWebContentsId === "function") {
-      try {
-        const remote = require("electron").remote;
-        const wc = remote && remote.webContents && typeof remote.webContents.fromId === "function"
-          ? remote.webContents.fromId(wv.getWebContentsId())
-          : null;
-        if (wc && wc.session && wc.session.cookies) list = keep(await wc.session.cookies.get({}));
-      } catch (e) { /* ignore */ }
-    }
-    if (!list.length && wv && typeof wv.executeJavaScript === "function") {
-      try {
-        const raw = await wv.executeJavaScript("document.cookie", true);
-        list = String(raw || "").split(";").map((s) => {
-          const i = s.indexOf("=");
-          return i > 0 ? { name: s.slice(0, i).trim(), value: s.slice(i + 1).trim() } : null;
-        }).filter(Boolean);
-      } catch (e) { /* ignore */ }
-    }
-    return list;
-  }
-
-  /** webview 是否已登录抖音（看会话 Cookie，不靠页面文案） */
-  async douyinViewLoggedIn(wv) {
-    const list = await this.douyinViewCookieList(wv);
-    return this.douyinCookieHasSession(list);
-  }
-
-  /** 从 webview 会话里抓抖音 Cookie（yt-dlp / 直链下载用） */
-  async harvestDouyinCookies(wv) {
-    const list = await this.douyinViewCookieList(wv);
-    const header = this.douyinCookieHeaderFromList(list);
-    if (header) {
-      this.settings.douyinCookieHeader = header;
-      this.settings.douyinCookieAt = Date.now();
-      try { await this.saveSettings(); } catch (e) { console.debug("[vns] 保存抖音 Cookie 失败", e && e.message); }
-      console.debug("[vns] 抖音 Cookie 已抓取", list.length, "条");
-    }
-    return header;
-  }
-
-  /** 启动时从持久化抖音分区补全已保存的 Cookie（旧版只抓了 document.cookie，漏了 HttpOnly 登录 Cookie） */
-  async syncDouyinCookiesFromSession() {
-    try {
-      const list = await this.douyinViewCookieList(null);
-      // 读不到任何 Cookie（无 Electron 会话 / 分区还没起来）时不做判断，不能误清已保存的登录态
-      if (!list.length) return false;
-      if (this.douyinCookieHasSession(list)) {
-        const header = this.douyinCookieHeaderFromList(list);
-        if (!header || header === this.settings.douyinCookieHeader) return false;
-        this.settings.douyinCookieHeader = header;
-        this.settings.douyinCookieAt = Date.now();
-        await this.saveSettings();
-        return true;
-      }
-      // 分区里有匿名 Cookie 但没有会话 Cookie = 已经在 webview 里退出登录：
-      // 清掉设置里残留的旧登录 Cookie，避免界面一直显示「已登录」。
-      // 只认 Electron 会话返回的完整 Cookie（带 httpOnly 字段）；document.cookie 回退看不到 HttpOnly，不能据此清登录。
-      const authoritative = list.some((c) => c && typeof c === "object" && Object.prototype.hasOwnProperty.call(c, "httpOnly"));
-      if (authoritative && this.douyinCookieHasSession(this.settings.douyinCookieHeader)) {
-        this.settings.douyinCookieHeader = "";
-        this.settings.douyinCookieAt = 0;
-        await this.saveSettings();
-        return true;
-      }
-      return false;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  /** 退出抖音登录：同时清设置里的 Cookie 与持久化分区会话，避免「清空」后 webview 仍是旧账号 */
-  async clearDouyinLogin() {
-    this.settings.douyinCookieHeader = "";
-    this.settings.douyinCookieAt = 0;
-    await this.saveSettings();
-    this._favSignerOk = false;
-    this._favFwvOk = false;
-    try {
-      const electron = require("electron");
-      const remote = electron && electron.remote;
-      const session = remote && remote.session && typeof remote.session.fromPartition === "function"
-        ? remote.session.fromPartition(DOUYIN_PARTITION)
-        : null;
-      if (session && typeof session.clearStorageData === "function") {
-        await session.clearStorageData({ storages: ["cookies", "localstorage"] });
-      }
-    } catch (e) { /* ignore */ }
-    try {
-      if (this._favWv && this._favWv.isConnected && typeof this._favWv.reload === "function") this._favWv.reload();
-      if (this._favFwv && this._favFwv.isConnected && typeof this._favFwv.reload === "function") this._favFwv.reload();
-    } catch (e) { /* ignore */ }
-  }
 
   /** 用独立小窗打开抖音页面，抓播放地址 + Cookie（生成笔记时用） */
   async captureDouyinMedia(link, opts = {}) {
@@ -9630,7 +8257,7 @@ class VideoNoteStudio extends Plugin {
     if ((pendingMeta || !this.noteIndex.size) && (this._indexRetries || 0) < 3) {
       this._indexRetries = (this._indexRetries || 0) + 1;
       const delay = 2000 * this._indexRetries;
-      setTimeout(() => { try { this.rebuildIndex(); } catch (e) { /* ignore */ } }, delay);
+      this.later(() => { try { this.rebuildIndex(); } catch (e) { /* ignore */ } }, delay);
     }
     console.debug(`[vns] 索引到 ${this.noteIndex.size} 篇视频笔记`);
   }
@@ -9842,11 +8469,12 @@ const SUBSYS_TOOLS = {
   vnsNotice, asrErrorText, mimeForPath, setCtlIcon, PLAY_CACHE_SOFT, swallow, PICK_PLAY_SRC,
   // 云端识别（issue #14）：asr.js 的云端适配器要用 obsidian 的 requestUrl + 纯函数库
   requestUrl, requestUrlTimeout, cloudAsrLib, cloudAsrConfig, cloudAsrProviderLabel, cloudAsrHeader, cloudAsrUnavailableMessage,
-  writeTmpJson, rewriteHlsPlaylist,
+  writeTmpJson, rewriteHlsPlaylist, setElStyle,
   playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
   playerMouseAction, createMouseClickRecognizer, PLAYER_MOUSE_DBL_MS,
 };
 Object.assign(VideoNoteStudio.prototype,
+  VnsKbDomain, VnsImportDomain, VnsBiliDomain, VnsDouyinDomain, VnsModelDomain,
   require("./asr.js")(SUBSYS_TOOLS),
   require("./douyin-page.js")(SUBSYS_TOOLS),
   require("./visual.js")(SUBSYS_TOOLS));
@@ -9856,6 +8484,7 @@ module.exports = VideoNoteStudio;
 // 供离线测试直接调用内部纯函数（运行时没有任何影响，产物里只多几百字节）。
 // 有了它，tests/behavior.cjs 就不用再从源码里正则切函数了。
 module.exports.__internals = {
+  BROWSER_UA, looksLikeLoginWall, LOCAL_OPEN_EXT,
   splitSections, splitSummary, dedupeSubtitleRows, summaryCacheKey, fmValue,
   brightMaskXor, frameHash, frameHashDistance, hashString, transcriptLooksBad,
   pickRelevantTranscript, cleanSubtitleLine, mergeLines, fmtTime, slug, headingOf,

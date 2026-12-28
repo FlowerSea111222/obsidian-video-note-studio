@@ -105,7 +105,7 @@ async function req(port, method, p, { token = "", body = null, headers = {} } = 
     headers: { ...H, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
     body: body != null ? JSON.stringify(body) : undefined,
   });
-  let data = null;
+  let data;
   try { data = await res.json(); } catch (e) { data = null; }
   return { status: res.status, data, headers: res.headers };
 }

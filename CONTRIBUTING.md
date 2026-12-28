@@ -17,12 +17,14 @@ npm ci
 npm run build
 npm test
 npm run lint:js
+npm run lint:css
 npm run lint:ui
+npm run typecheck
 npm run check:mixin
 ```
 
 - Keep line endings **LF** (`.editorconfig` / `.gitattributes`).
-- Add or update tests in `tests/behavior.cjs` for behavior changes; do not rely on source-regex assertions in `tests/run.cjs` for new tests.
+- Add or update tests in `tests/behavior.cjs` for behavior changes; do not rely on source-regex assertions in `tests/run.cjs` for new tests. If you intentionally change the Settings page layout/copy, run `npm run visual:update` and commit the updated `tests/visual/settings.snapshot.html` alongside your change.
 - Run `npm run facts` after changing version, artifact sizes or settings count so the README facts block stays accurate.
 - Keep the README / CHANGELOG / `versions.json` in sync when changing release metadata.
 

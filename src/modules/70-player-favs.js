@@ -483,7 +483,7 @@ class VideoPlayerView extends ItemView {
   _syncBiliLoginBtn() {
     if (!this.biliLoginBtn) return;
     const logged = !!this.plugin.hasBiliLogin();
-    this.biliLoginBtn.style.display = logged ? "none" : "";
+    setElStyle(this.biliLoginBtn, "display", logged ? "none" : "");
   }
 
   /** 视频信息行已移除（用户要求直接删掉，不做展示），保留空方法兼容调用点 */
@@ -738,7 +738,7 @@ class VideoPlayerView extends ItemView {
       const render = (items, depth) => {
         for (const it of items) {
           const row = panel.createEl("button", { cls: "vns-pdf-side-row", text: it.title || "(未命名)", attr: { type: "button" } });
-          row.style.paddingLeft = `${8 + depth * 12}px`;
+          setElStyle(row, "paddingLeft", `${8 + depth * 12}px`);
           row.onclick = async () => {
             try {
               const dest = typeof it.dest === "string" ? await state.doc.getDestination(it.dest) : it.dest;
@@ -980,8 +980,8 @@ class VideoPlayerView extends ItemView {
       const below = r.bottom + 8;
       const above = r.top - bh - 8;
       const top = below + bh <= vh - 8 ? below : (above >= 8 ? above : Math.min(vh - bh - 8, below));
-      selBar.style.left = Math.round(left) + "px";
-      selBar.style.top = Math.round(Math.max(8, top)) + "px";
+      setElStyle(selBar, "left", Math.round(left) + "px");
+      setElStyle(selBar, "top", Math.round(Math.max(8, top)) + "px");
     };
     const copySelection = async () => {
       const hit = selectionInPage();
@@ -1051,14 +1051,14 @@ class VideoPlayerView extends ItemView {
         const scale = Math.max(0.2, baseScale * state.zoom);
         const vp = page.getViewport({ scale });
         pageEl.empty();
-        pageEl.style.width = Math.floor(vp.width) + "px";
-        pageEl.style.height = Math.floor(vp.height) + "px";
+        setElStyle(pageEl, "width", Math.floor(vp.width) + "px");
+        setElStyle(pageEl, "height", Math.floor(vp.height) + "px");
         const ratio = window.devicePixelRatio || 1;
         const canvas = pageEl.createEl("canvas");
         canvas.width = Math.floor(vp.width * ratio);
         canvas.height = Math.floor(vp.height * ratio);
-        canvas.style.width = Math.floor(vp.width) + "px";
-        canvas.style.height = Math.floor(vp.height) + "px";
+        setElStyle(canvas, "width", Math.floor(vp.width) + "px");
+        setElStyle(canvas, "height", Math.floor(vp.height) + "px");
         const ctx = canvas.getContext("2d");
         ctx.fillStyle = "#ffffff";
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1076,8 +1076,8 @@ class VideoPlayerView extends ItemView {
             pdfPage: page,
             onAppend: (div) => {
               div.style.setProperty("--scale-factor", String(scale));
-              div.style.width = Math.floor(vp.width) + "px";
-              div.style.height = Math.floor(vp.height) + "px";
+              setElStyle(div, "width", Math.floor(vp.width) + "px");
+              setElStyle(div, "height", Math.floor(vp.height) + "px");
               pageEl.appendChild(div);
             },
           });
@@ -1525,8 +1525,8 @@ class VideoPlayerView extends ItemView {
     root.setAttribute("aria-valuetext", "100%");
     const setValue = (v) => {
       pct = Math.min(100, Math.max(0, Number(v) || 0));
-      fill.style.height = `${pct}%`;
-      knob.style.bottom = `${pct}%`;
+      setElStyle(fill, "height", `${pct}%`);
+      setElStyle(knob, "bottom", `${pct}%`);
       root.setAttribute("aria-valuenow", String(Math.round(pct)));
       root.setAttribute("aria-valuetext", `${Math.round(pct)}%`);
       if (container && container.dataset) container.dataset.volNum = String(Math.round(pct));
@@ -2934,7 +2934,7 @@ class VideoPlayerView extends ItemView {
     this.statusEl.setAttribute("aria-busy", view.busy);
     if (view.indeterminate) this._progBar.addClass("is-indeterminate");
     else this._progBar.removeClass("is-indeterminate");
-    this._progFill.style.transform = view.fill;
+    setElStyle(this._progFill, "transform", view.fill);
     for (const [k, v] of Object.entries(view.aria)) this._progBar.setAttribute(k, v);
     if (view.indeterminate) this._progBar.removeAttribute("aria-valuenow");
   }
@@ -2957,7 +2957,7 @@ class VideoPlayerView extends ItemView {
     const dur = this.videoEl.duration || this.link && this.link.duration || 0;
     const cur = this.videoEl.currentTime || 0;
     const pct = seekPercent(cur, dur);
-    this.progFill.style.width = `${pct}%`;
+    setElStyle(this.progFill, "width", `${pct}%`);
     if (this.progTrack) {
       this.progTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
       this.progTrack.setAttribute("aria-valuetext", clockLabel(cur, dur));
@@ -2965,7 +2965,7 @@ class VideoPlayerView extends ItemView {
     try {
       if (this.videoEl.buffered && this.videoEl.buffered.length) {
         const bufEnd = this.videoEl.buffered.end(this.videoEl.buffered.length - 1);
-        this.progBuf.style.width = dur > 0 ? `${Math.min(100, (bufEnd / dur) * 100)}%` : "0%";
+        setElStyle(this.progBuf, "width", dur > 0 ? `${Math.min(100, (bufEnd / dur) * 100)}%` : "0%");
       }
     } catch (e) { /* ignore */ }
     if (this.ctlTime) {

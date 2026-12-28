@@ -1,0 +1,654 @@
+<!-- magpie=true · 99 个设置项 -->
+<div>
+  <div class="vns-set-head">
+    <div class="vns-set-head-row">
+      <h2>Video Note Studio
+      </h2>
+      <span class="vns-set-version">v0.9.22
+      </span>
+    </div>
+  </div>
+  <div class="vns-set-body">
+    <div class="vns-set-section" data-sec="note">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>笔记
+        </h3>
+      </div>
+      <div class="vns-set-group" data-sec="note">
+        <div class="setting-item" name="收件箱目录"></div>
+        <div class="setting-item" name="笔记长度" desc="只改输出上限；标准约 6000 token，简短约 800 字"><dropdown value="" /></div>
+        <div class="setting-item" name="笔记温度" desc="0.25 为默认；调高更口语，调低更贴材料"><slider value="0.25" /></div>
+        <div class="setting-item" name="材料预算（字符）" desc="超出后保留头尾各 30%，中间抽样；默认 26000，0 = 默认"><text value="" placeholder="26000" /></div>
+        <div class="setting-item" name="笔记正文附完整逐字稿"><toggle value="false" /></div>
+        <div class="setting-item" name="自定义 Frontmatter（每行 键: 值）" desc="生成笔记时追加到 frontmatter，例如：type: Clippings（也支持 键=值；已有同名属性不会被覆盖）"><textarea value="" /></div>
+        <div class="vns-env-fold vns-inbox-fold" data-sec="note" style="display:none">
+          <div class="setting-item" name="内容主目录" desc="视频笔记与关联资源归档位置"><text value="" placeholder="Clippings" /></div>
+          <div class="setting-item" name="Canvas 目录"><text value="Canvas" placeholder="Canvas" /></div>
+          <div class="setting-item" name="OCR / 拆书 / 剪藏目录"><text value="Clippings/OCR" placeholder="Clippings" /></div>
+          <div class="setting-item" name="缓存目录" desc="封面缓存目录"><text value=".vns" placeholder=".vns" /></div>
+          <div class="setting-item" name="习惯笔记路径" desc="习惯笔记存放位置"><text value="" placeholder="_meta/使用习惯.md" /></div>
+        </div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>其他选项
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="note">
+            <div class="setting-item" name="本地音视频按课程归档" desc="新笔记按课程、父目录或文件名归档。已有笔记可通过「预览视频内容归档」整理。"><toggle value="false" /></div>
+            <div class="setting-item" name="本地归档使用 AI 命名" desc="开启本地归档且缺少课程时，生成或预览会将文件名、父目录名及最多 2200 字正文发给配置的模型。关闭时仅用本地规则。"><toggle value="false" /></div>
+            <div class="setting-item" name="生成笔记时自动画 Canvas"><toggle value="false" /></div>
+            <div class="setting-item" name="自动翻译为中文"><toggle value="false" /></div>
+            <div class="setting-item" name="翻译目标语言"><dropdown value="" /></div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>自定义提示词模板
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="note">
+            <div class="setting-item" name="视频笔记提示词模板"><textarea value="请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：
+## 概要
+3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。
+## 要点
+6-10 条（宁少勿滥，最多 10 条），按讲解顺序，每条 `- [mm:ss] 小标题 — 具体观点/步骤/数字/结论`；时间必须取自材料里出现过的 [mm:ss]，不要编造；单条不超过 40 字；禁止「介绍了…」这类空话。
+按视频类型取重点：教程 → 步骤与参数；评测 → 优缺点与适用场景；访谈 → 观点与原话；观点 → 论据与反驳。
+## 概念
+2-6 行，每行 `- **术语**：一句话解释`（材料里出现的工具、方法、专有名词）。
+## 金句
+1-4 行，每行 `&gt; 原话`（值得原样保留的判断或结论，必须是材料里的原话）。
+## 追问
+1-5 个具体问题：还有哪些没讲清、下一步该查什么。每问一句，不超过 40 字。
+## 标签
+3-6 个，每行一个，用于以后检索：主题、领域、工具或产品名。不要带 # 号，不要写「视频」「笔记」「分享」这类泛词，不要写整句。" /></div>
+            <div class="setting-item" name="文章笔记提示词模板"><textarea value="请只输出下面这些小节（没有内容的小节整节省略）：
+## 概要
+2-4 句：这段内容到底在讲什么。
+## 要点
+4-8 条，每条具体到观点/步骤/结论，单条不超过 40 字，禁止「介绍了…」。
+## 概念
+2-6 行，每行 `- **术语**：一句话解释`。
+## 追问
+1-3 个具体问题：还有哪些没讲清、下一步该查什么。每问一句，不超过 40 字。
+## 标签
+3-6 个，每行一个，用于以后检索：主题、领域、工具或产品名。不要带 # 号，不要写「文章」「笔记」「分享」这类泛词，不要写整句。" /></div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>知识库、批量队列与目录监听
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="note">
+            <div class="setting-item" name="知识库：包含全部笔记（不只视频笔记）" desc="普通笔记也进索引（更慢更大），语义仍只做视频笔记与逐字稿"><toggle value="false" /></div>
+            <div class="setting-item" name="知识库：只包含这些目录（逗号/换行分隔，留空=全部）" desc="只索引这些目录（含子目录）；普通笔记仍需开「包含全部笔记」"><text value="" placeholder="留空=不限制" /></div>
+            <div class="setting-item" name="知识库：排除这些目录（逗号/换行分隔）" desc="这些目录不进索引（优先于包含）"><text value="" placeholder="例如 公务员考试" /></div>
+            <div class="setting-item" name="知识库：语义检索（向量）" desc="需接口支持 /embeddings；不支持或失败时自动退回关键词检索"><toggle value="false" /></div>
+            <div class="setting-item" name="目录监听：启动时自动开始" desc="监听下方文件夹：新视频/音频自动转录并生成笔记"><toggle value="false" /></div>
+            <div class="setting-item" name="目录监听：文件夹（本机绝对路径）" desc="新视频/音频自动转录并生成笔记（每 15 秒扫描）；留空=关闭"><text value="" placeholder="D:\Videos\待转笔记" /></div>
+            <div class="setting-item" name="目录监听：递归子目录（最多 3 层）" desc="扫描最多 3 层子目录（默认只扫第一层）"><toggle value="false" /></div>
+            <div class="setting-item" name="目录监听：扩展名（逗号分隔，留空=默认音视频）" desc="如 mp4,mkv,mp3,wav；留空用默认音视频列表"><text value="" placeholder="留空=默认列表" /></div>
+            <div class="vns-set-group-desc">只索引视频笔记和逐字稿，需要时再打开
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="vns-set-section" data-sec="play">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>播放与阅读
+        </h3>
+      </div>
+      <div class="vns-set-group" data-sec="play">
+        <div class="setting-item" name="打开笔记时自动打开播放器"><toggle value="false" /></div>
+        <div class="setting-item" name="平台登录情况" desc="未登录；扫码后 B站播放器使用你的账号可用清晰度 ｜ 未登录，点「重新抓取」打开登录窗口扫码登录"></div>
+        <div class="setting-item" name="普通网页用内嵌浏览器打开"><toggle value="false" /></div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>播放器快捷键
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="play">
+            <div class="setting-item" name="播放 / 暂停" desc="键盘：空格 / K ｜ 鼠标：单击"></div>
+            <div class="setting-item" name="后退 5 秒" desc="键盘：← ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="前进 5 秒" desc="键盘：→ ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="音量 +" desc="键盘：↑ ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="音量 −" desc="键盘：↓ ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="静音" desc="键盘：M ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="全屏" desc="键盘：F ｜ 鼠标：双击"></div>
+            <div class="setting-item" name="长按方向键倍速播放"><toggle value="false" /></div>
+            <div class="setting-item" name="长按时的倍数"><dropdown value="" /></div>
+            <div class="setting-item" name="恢复默认快捷键"></div>
+          </div>
+        </details>
+        <div class="vns-env-fold vns-platform-fold" data-sec="play" style="display:none">
+          <div class="setting-item" name="B站账号" desc="未登录；扫码登录后播放器使用你的账号可用清晰度"></div>
+          <div class="setting-item" name="抖音 Cookie" desc="未登录；点「重新抓取」打开抖音登录窗口，扫码登录成功后自动保存 Cookie"></div>
+          <div class="setting-item" name="YouTube 登录" desc="在内置网页里登录 YouTube 一次；抓字幕 / 本地转录时会带上登录态（年龄限制 / 私人视频可能用到）"></div>
+          <div class="setting-item" name="TikTok 登录" desc="在内置网页里登录 TikTok 一次；抓字幕 / 本地转录时会带上登录态"></div>
+          <div class="setting-item" name="安装浏览器扩展" desc="打开扩展商店，搜索 Video Note Studio 剪藏与登录助手；安装后回到这里复制配对码"></div>
+          <div class="setting-item" name="浏览器扩展桥接" desc="已关闭；开启后浏览器扩展才能把 Cookie / 剪藏发送到本机插件"><toggle value="false" /></div>
+          <div class="setting-item" name="浏览器扩展配对码" desc="先开启上面的「浏览器扩展桥接」"></div>
+          <div class="setting-item" name="浏览器扩展已接收的 Cookie" desc="还没有收到扩展发来的 Cookie；在浏览器扩展里点「Cookie」抓取当前网站，确认清单后发送"></div>
+          <div class="setting-item" name="百度网盘登录" desc="检查登录状态…"></div>
+          <div class="setting-item" name="启动时自动同步" desc="默认关闭；开启后启动时（距上次超过 12 小时）同步一次最近收藏，并按下方间隔定时同步"><toggle value="false" /></div>
+          <div class="setting-item" name="定时同步间隔（分钟）" desc="0 = 不自动定时同步（需要先开启「启动时自动同步」）"><text value="0" placeholder="" /></div>
+          <div class="setting-item" name="立即同步" desc="按当前设置拉一次收藏"></div>
+          <div class="setting-item" name="后台预取收藏夹个数" desc="打开收藏窗口后预取最近用过的几个收藏夹的第 1 页（1–12，默认 6）"><text value="6" placeholder="6" /></div>
+        </div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>PDF 与阅读器
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="play">
+            <div class="setting-item" name="阅读器正文字号"><text value="" placeholder="15" /></div>
+            <div class="setting-item" name="阅读器正文宽度"><text value="" placeholder="760" /></div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="vns-set-section" data-sec="asr">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>转录与环境
+        </h3>
+      </div>
+      <div class="vns-set-group" data-sec="asr">
+        <div class="setting-item" name="语音识别引擎" desc="本地 Whisper 完全在本机转写；云端识别更快但需要自备 API Key"><dropdown value="local" /></div>
+        <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
+        <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
+        <div class="setting-item" name="硅基流动识别模型" desc="推荐 Qwen/Qwen3-ASR-1.7B（整段返回，没有服务端时间时按静音切块并推算时间，不如 Whisper 准）；FunAudioLLM/SenseVoiceSmall 等可选"><dropdown value="" /></div>
+        <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
+        <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
+        <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
+        <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
+        <div class="setting-item" name="云端识别说明" desc="云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。"></div>
+        <div class="setting-item" name="读画面最多几帧" desc="按画面变化抽帧，6–60；越多覆盖越全、越慢"><text value="" placeholder="24" /></div>
+        <div class="setting-item" name="字幕转写抽帧间隔（秒）" desc="画面里烧着字幕时每多少秒抽一帧（0.6–4，默认 1.2）；越小覆盖越全、越慢"><text value="1.2" placeholder="1.2" /></div>
+        <div class="setting-item" name="测试本地转录"></div>
+        <div class="setting-item" name="首次使用引导"></div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>环境体检与安装
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="asr">
+            <div class="vns-env">
+              <div class="setting-item" name="yt-dlp 路径" desc="留空则使用 PATH 里的 yt-dlp（不会关闭转录）"><text value="yt-dlp" placeholder="yt-dlp" /></div>
+              <div class="setting-item" name="优先字幕语言" desc="逗号分隔，按顺序尝试"><text value="" placeholder="zh-Hans,zh-CN,zh,en" /></div>
+              <div class="setting-item" name="没有字幕时自动转录" desc="需本机 Python + faster-whisper；选云端识别时只检查下方云端 Key，本地模型不用装"><toggle value="true" /></div>
+              <div class="setting-item" name="转录语言" desc="留空自动检测"><dropdown value="" /></div>
+              <div class="setting-item" name="Whisper 设备" desc="Apple Silicon 可选 Apple Metal，NVIDIA 可选 CUDA。Apple Metal 转录失败时自动回退 CPU"><dropdown value="auto" /></div>
+              <div class="setting-item" name="Metal 高速转录" desc="选择 Apple Metal 后生效。每批处理 4 段，按逐词时间和停顿分句。失败时依次使用普通 Metal 和 CPU。"><toggle value="false" /></div>
+              <div class="setting-item" name="语音识别热词／术语表" desc="用顿号分隔，提高专名准确率"><textarea value="" /></div>
+              <div class="setting-item" name="转录后按术语表纠错" desc="本地替换错别字，不花 token"><toggle value="true" /></div>
+              <div class="setting-item" name="Python 路径" desc="运行转录脚本的 Python"><text value="python" placeholder="python" /></div>
+              <div class="setting-item" name="模型存放目录" desc="留空＝~/.vns/models"><text value="" placeholder="" /></div>
+              <div class="setting-item" name="PDF 引擎包地址" desc="留空时依次用插件内置 → 此地址 → npm"><text value="https://registry.npmmirror.com/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz" placeholder="" /></div>
+              <div class="setting-item" name="magpie 地址" desc="magpie 的 OpenAI 兼容入口"><text value="http://127.0.0.1:3425/v1" placeholder="" /></div>
+            </div>
+            <div class="vns-env-status">stub 检测中…
+            </div>
+          </div>
+        </details>
+        <div class="vns-set-group-desc">选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。
+        </div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>校对细节
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="asr">
+            <div class="setting-item" name="校对全部段落" desc="默认只校对拿不准的段，省 token"><toggle value="false" /></div>
+            <div class="setting-item" name="常驻转录进程（第二次起更快）" desc="下次少等 10–35 秒；占 2–3 GB 显存，空闲 10 分钟退出"><toggle value="false" /></div>
+            <div class="setting-item" name="自动转录时长上限（分钟）"><text value="" placeholder="30" /></div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="vns-set-section" data-sec="api">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>模型 API
+        </h3>
+      </div>
+      <div class="vns-set-group" data-sec="api">
+        <div class="setting-item" name="使用 magpie 路由"><toggle value="true" /></div>
+        <div class="setting-item" name="magpie 地址"><text value="http://127.0.0.1:3425/v1" placeholder="http://127.0.0.1:3425/v1" /></div>
+        <div class="setting-item" name="magpie 模型"></div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>各功能使用的模型
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="api">
+            <div class="setting-item" name="深度笔记模型"></div>
+            <div class="setting-item" name="备用模型"></div>
+            <div class="setting-item" name="省钱模型（分段提炼用）" desc="留空＝与深度笔记相同"></div>
+            <div class="setting-item" name="校对用的模型"></div>
+            <div class="setting-item" name="知识库：向量模型（可选）" desc="留空用当前笔记模型（magpie 路由下用 magpie 模型）；例如 text-embedding-3-small"><text value="" placeholder="留空＝当前笔记模型" /></div>
+            <div class="setting-item" name="测试向量接口" desc="用当前向量模型请求一次 /embeddings，看返回维度或具体报错（不落盘）"></div>
+            <div class="setting-item" name="Whisper 模型" desc="越大越准也越慢；有 GPU 再上 large-v3"><dropdown value="large-v3" /></div>
+            <div class="setting-item" name="测试连接"></div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>token 用量
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="api">
+            <div class="setting-item" name="清空 token 用量"></div>
+            <div class="vns-set-group-desc">按功能统计输入/缓存/输出 token
+            </div>
+            <div class="vns-token-usage">
+              <p>还没有模型调用记录
+              </p>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="vns-set-section" data-sec="help">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>支持与反馈
+        </h3>
+      </div>
+      <div class="vns-feedback-card">
+        <h4>用着不顺手？直接写信给我
+        </h4>
+        <div class="vns-feedback-mail">
+          <span class="vns-feedback-mail-label">反馈邮箱
+          </span>
+          <span class="vns-feedback-mail-value">1379350278@qq.com
+          </span>
+        </div>
+        <p class="vns-feedback-tip">这个插件是边用边改出来的：遇到 bug、想要新功能、或者哪里别扭，欢迎发邮件。附上「哪个视频 / 点了什么 / 报什么错（截图更好）」会定位得快很多。不知道说什么？点「写邮件（附使用习惯分析）」，插件会按你的操作统计让模型提炼一段使用建议写进邮件，并生成一份习惯分析 md（在弹出的资源管理器里把它拖进邮件附件即可）。
+        </p>
+        <div class="vns-feedback-actions">
+          <button class="mod-cta">复制邮箱
+          </button>
+          <button>写邮件
+          </button>
+          <button>写邮件（附使用习惯分析）
+          </button>
+          <button>复制诊断信息
+          </button>
+        </div>
+      </div>
+      <div class="vns-set-group" data-sec="help">
+        <div class="setting-item" name="记录使用习惯"><toggle value="false" /></div>
+        <div class="setting-item" name="AI 分析使用习惯" desc="分析模型：deepseek-v4.1-flash（magpie 路由）"></div>
+        <div class="setting-item" name="清空使用习惯"></div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>开发者诊断
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="help">
+            <div class="setting-item" name="开发诊断模式" desc="允许 vns:// 诊断命令（selftest / playerprobe 等）运行；会往系统临时目录写诊断 JSON"><toggle value="false" /></div>
+            <div class="vns-set-group-desc">排查问题时用：打开后允许 obsidian://vns?cmd=… 这类自检 / 探针命令写临时文件；普通使用保持关闭
+            </div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>诊断日志
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="help">
+            <div class="setting-item" name="诊断日志" desc="环形缓冲 200 条，重启插件清空"></div>
+            <div class="vns-set-group-desc">最近 30 条内部记录
+            </div>
+            <div class="vns-log-box">
+              <div class="is-empty vns-log-line">还没有记录
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- magpie=false · 100 个设置项 -->
+<div>
+  <div class="vns-set-head">
+    <div class="vns-set-head-row">
+      <h2>Video Note Studio
+      </h2>
+      <span class="vns-set-version">v0.9.22
+      </span>
+    </div>
+  </div>
+  <div class="vns-set-body">
+    <div class="vns-set-section" data-sec="note">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>笔记
+        </h3>
+      </div>
+      <div class="vns-set-group" data-sec="note">
+        <div class="setting-item" name="收件箱目录"></div>
+        <div class="setting-item" name="笔记长度" desc="只改输出上限；标准约 6000 token，简短约 800 字"><dropdown value="" /></div>
+        <div class="setting-item" name="笔记温度" desc="0.25 为默认；调高更口语，调低更贴材料"><slider value="0.25" /></div>
+        <div class="setting-item" name="材料预算（字符）" desc="超出后保留头尾各 30%，中间抽样；默认 26000，0 = 默认"><text value="" placeholder="26000" /></div>
+        <div class="setting-item" name="笔记正文附完整逐字稿"><toggle value="false" /></div>
+        <div class="setting-item" name="自定义 Frontmatter（每行 键: 值）" desc="生成笔记时追加到 frontmatter，例如：type: Clippings（也支持 键=值；已有同名属性不会被覆盖）"><textarea value="" /></div>
+        <div class="vns-env-fold vns-inbox-fold" data-sec="note" style="display:none">
+          <div class="setting-item" name="内容主目录" desc="视频笔记与关联资源归档位置"><text value="" placeholder="Clippings" /></div>
+          <div class="setting-item" name="Canvas 目录"><text value="Canvas" placeholder="Canvas" /></div>
+          <div class="setting-item" name="OCR / 拆书 / 剪藏目录"><text value="Clippings/OCR" placeholder="Clippings" /></div>
+          <div class="setting-item" name="缓存目录" desc="封面缓存目录"><text value=".vns" placeholder=".vns" /></div>
+          <div class="setting-item" name="习惯笔记路径" desc="习惯笔记存放位置"><text value="" placeholder="_meta/使用习惯.md" /></div>
+        </div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>其他选项
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="note">
+            <div class="setting-item" name="本地音视频按课程归档" desc="新笔记按课程、父目录或文件名归档。已有笔记可通过「预览视频内容归档」整理。"><toggle value="false" /></div>
+            <div class="setting-item" name="本地归档使用 AI 命名" desc="开启本地归档且缺少课程时，生成或预览会将文件名、父目录名及最多 2200 字正文发给配置的模型。关闭时仅用本地规则。"><toggle value="false" /></div>
+            <div class="setting-item" name="生成笔记时自动画 Canvas"><toggle value="false" /></div>
+            <div class="setting-item" name="自动翻译为中文"><toggle value="false" /></div>
+            <div class="setting-item" name="翻译目标语言"><dropdown value="" /></div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>自定义提示词模板
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="note">
+            <div class="setting-item" name="视频笔记提示词模板"><textarea value="请只输出下面这些小节（没有内容的小节整节省略，不要写「无」）：
+## 概要
+3-5 句：主题是什么、结论是什么、能解决什么问题。让人不看视频也能明白。
+## 要点
+6-10 条（宁少勿滥，最多 10 条），按讲解顺序，每条 `- [mm:ss] 小标题 — 具体观点/步骤/数字/结论`；时间必须取自材料里出现过的 [mm:ss]，不要编造；单条不超过 40 字；禁止「介绍了…」这类空话。
+按视频类型取重点：教程 → 步骤与参数；评测 → 优缺点与适用场景；访谈 → 观点与原话；观点 → 论据与反驳。
+## 概念
+2-6 行，每行 `- **术语**：一句话解释`（材料里出现的工具、方法、专有名词）。
+## 金句
+1-4 行，每行 `&gt; 原话`（值得原样保留的判断或结论，必须是材料里的原话）。
+## 追问
+1-5 个具体问题：还有哪些没讲清、下一步该查什么。每问一句，不超过 40 字。
+## 标签
+3-6 个，每行一个，用于以后检索：主题、领域、工具或产品名。不要带 # 号，不要写「视频」「笔记」「分享」这类泛词，不要写整句。" /></div>
+            <div class="setting-item" name="文章笔记提示词模板"><textarea value="请只输出下面这些小节（没有内容的小节整节省略）：
+## 概要
+2-4 句：这段内容到底在讲什么。
+## 要点
+4-8 条，每条具体到观点/步骤/结论，单条不超过 40 字，禁止「介绍了…」。
+## 概念
+2-6 行，每行 `- **术语**：一句话解释`。
+## 追问
+1-3 个具体问题：还有哪些没讲清、下一步该查什么。每问一句，不超过 40 字。
+## 标签
+3-6 个，每行一个，用于以后检索：主题、领域、工具或产品名。不要带 # 号，不要写「文章」「笔记」「分享」这类泛词，不要写整句。" /></div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>知识库、批量队列与目录监听
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="note">
+            <div class="setting-item" name="知识库：包含全部笔记（不只视频笔记）" desc="普通笔记也进索引（更慢更大），语义仍只做视频笔记与逐字稿"><toggle value="false" /></div>
+            <div class="setting-item" name="知识库：只包含这些目录（逗号/换行分隔，留空=全部）" desc="只索引这些目录（含子目录）；普通笔记仍需开「包含全部笔记」"><text value="" placeholder="留空=不限制" /></div>
+            <div class="setting-item" name="知识库：排除这些目录（逗号/换行分隔）" desc="这些目录不进索引（优先于包含）"><text value="" placeholder="例如 公务员考试" /></div>
+            <div class="setting-item" name="知识库：语义检索（向量）" desc="需接口支持 /embeddings；不支持或失败时自动退回关键词检索"><toggle value="false" /></div>
+            <div class="setting-item" name="目录监听：启动时自动开始" desc="监听下方文件夹：新视频/音频自动转录并生成笔记"><toggle value="false" /></div>
+            <div class="setting-item" name="目录监听：文件夹（本机绝对路径）" desc="新视频/音频自动转录并生成笔记（每 15 秒扫描）；留空=关闭"><text value="" placeholder="D:\Videos\待转笔记" /></div>
+            <div class="setting-item" name="目录监听：递归子目录（最多 3 层）" desc="扫描最多 3 层子目录（默认只扫第一层）"><toggle value="false" /></div>
+            <div class="setting-item" name="目录监听：扩展名（逗号分隔，留空=默认音视频）" desc="如 mp4,mkv,mp3,wav；留空用默认音视频列表"><text value="" placeholder="留空=默认列表" /></div>
+            <div class="vns-set-group-desc">只索引视频笔记和逐字稿，需要时再打开
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="vns-set-section" data-sec="play">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>播放与阅读
+        </h3>
+      </div>
+      <div class="vns-set-group" data-sec="play">
+        <div class="setting-item" name="打开笔记时自动打开播放器"><toggle value="false" /></div>
+        <div class="setting-item" name="平台登录情况" desc="未登录；扫码后 B站播放器使用你的账号可用清晰度 ｜ 未登录，点「重新抓取」打开登录窗口扫码登录"></div>
+        <div class="setting-item" name="普通网页用内嵌浏览器打开"><toggle value="false" /></div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>播放器快捷键
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="play">
+            <div class="setting-item" name="播放 / 暂停" desc="键盘：空格 / K ｜ 鼠标：单击"></div>
+            <div class="setting-item" name="后退 5 秒" desc="键盘：← ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="前进 5 秒" desc="键盘：→ ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="音量 +" desc="键盘：↑ ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="音量 −" desc="键盘：↓ ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="静音" desc="键盘：M ｜ 鼠标：（未绑定）"></div>
+            <div class="setting-item" name="全屏" desc="键盘：F ｜ 鼠标：双击"></div>
+            <div class="setting-item" name="长按方向键倍速播放"><toggle value="false" /></div>
+            <div class="setting-item" name="长按时的倍数"><dropdown value="" /></div>
+            <div class="setting-item" name="恢复默认快捷键"></div>
+          </div>
+        </details>
+        <div class="vns-env-fold vns-platform-fold" data-sec="play" style="display:none">
+          <div class="setting-item" name="B站账号" desc="未登录；扫码登录后播放器使用你的账号可用清晰度"></div>
+          <div class="setting-item" name="抖音 Cookie" desc="未登录；点「重新抓取」打开抖音登录窗口，扫码登录成功后自动保存 Cookie"></div>
+          <div class="setting-item" name="YouTube 登录" desc="在内置网页里登录 YouTube 一次；抓字幕 / 本地转录时会带上登录态（年龄限制 / 私人视频可能用到）"></div>
+          <div class="setting-item" name="TikTok 登录" desc="在内置网页里登录 TikTok 一次；抓字幕 / 本地转录时会带上登录态"></div>
+          <div class="setting-item" name="安装浏览器扩展" desc="打开扩展商店，搜索 Video Note Studio 剪藏与登录助手；安装后回到这里复制配对码"></div>
+          <div class="setting-item" name="浏览器扩展桥接" desc="已关闭；开启后浏览器扩展才能把 Cookie / 剪藏发送到本机插件"><toggle value="false" /></div>
+          <div class="setting-item" name="浏览器扩展配对码" desc="先开启上面的「浏览器扩展桥接」"></div>
+          <div class="setting-item" name="浏览器扩展已接收的 Cookie" desc="还没有收到扩展发来的 Cookie；在浏览器扩展里点「Cookie」抓取当前网站，确认清单后发送"></div>
+          <div class="setting-item" name="百度网盘登录" desc="检查登录状态…"></div>
+          <div class="setting-item" name="启动时自动同步" desc="默认关闭；开启后启动时（距上次超过 12 小时）同步一次最近收藏，并按下方间隔定时同步"><toggle value="false" /></div>
+          <div class="setting-item" name="定时同步间隔（分钟）" desc="0 = 不自动定时同步（需要先开启「启动时自动同步」）"><text value="0" placeholder="" /></div>
+          <div class="setting-item" name="立即同步" desc="按当前设置拉一次收藏"></div>
+          <div class="setting-item" name="后台预取收藏夹个数" desc="打开收藏窗口后预取最近用过的几个收藏夹的第 1 页（1–12，默认 6）"><text value="6" placeholder="6" /></div>
+        </div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>PDF 与阅读器
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="play">
+            <div class="setting-item" name="阅读器正文字号"><text value="" placeholder="15" /></div>
+            <div class="setting-item" name="阅读器正文宽度"><text value="" placeholder="760" /></div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="vns-set-section" data-sec="asr">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>转录与环境
+        </h3>
+      </div>
+      <div class="vns-set-group" data-sec="asr">
+        <div class="setting-item" name="语音识别引擎" desc="本地 Whisper 完全在本机转写；云端识别更快但需要自备 API Key"><dropdown value="local" /></div>
+        <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
+        <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
+        <div class="setting-item" name="硅基流动识别模型" desc="推荐 Qwen/Qwen3-ASR-1.7B（整段返回，没有服务端时间时按静音切块并推算时间，不如 Whisper 准）；FunAudioLLM/SenseVoiceSmall 等可选"><dropdown value="" /></div>
+        <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
+        <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
+        <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
+        <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
+        <div class="setting-item" name="云端识别说明" desc="云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。"></div>
+        <div class="setting-item" name="读画面最多几帧" desc="按画面变化抽帧，6–60；越多覆盖越全、越慢"><text value="" placeholder="24" /></div>
+        <div class="setting-item" name="字幕转写抽帧间隔（秒）" desc="画面里烧着字幕时每多少秒抽一帧（0.6–4，默认 1.2）；越小覆盖越全、越慢"><text value="1.2" placeholder="1.2" /></div>
+        <div class="setting-item" name="测试本地转录"></div>
+        <div class="setting-item" name="首次使用引导"></div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>环境体检与安装
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="asr">
+            <div class="vns-env">
+              <div class="setting-item" name="yt-dlp 路径" desc="留空则使用 PATH 里的 yt-dlp（不会关闭转录）"><text value="yt-dlp" placeholder="yt-dlp" /></div>
+              <div class="setting-item" name="优先字幕语言" desc="逗号分隔，按顺序尝试"><text value="" placeholder="zh-Hans,zh-CN,zh,en" /></div>
+              <div class="setting-item" name="没有字幕时自动转录" desc="需本机 Python + faster-whisper；选云端识别时只检查下方云端 Key，本地模型不用装"><toggle value="true" /></div>
+              <div class="setting-item" name="转录语言" desc="留空自动检测"><dropdown value="" /></div>
+              <div class="setting-item" name="Whisper 设备" desc="Apple Silicon 可选 Apple Metal，NVIDIA 可选 CUDA。Apple Metal 转录失败时自动回退 CPU"><dropdown value="auto" /></div>
+              <div class="setting-item" name="Metal 高速转录" desc="选择 Apple Metal 后生效。每批处理 4 段，按逐词时间和停顿分句。失败时依次使用普通 Metal 和 CPU。"><toggle value="false" /></div>
+              <div class="setting-item" name="语音识别热词／术语表" desc="用顿号分隔，提高专名准确率"><textarea value="" /></div>
+              <div class="setting-item" name="转录后按术语表纠错" desc="本地替换错别字，不花 token"><toggle value="true" /></div>
+              <div class="setting-item" name="Python 路径" desc="运行转录脚本的 Python"><text value="python" placeholder="python" /></div>
+              <div class="setting-item" name="模型存放目录" desc="留空＝~/.vns/models"><text value="" placeholder="" /></div>
+              <div class="setting-item" name="PDF 引擎包地址" desc="留空时依次用插件内置 → 此地址 → npm"><text value="https://registry.npmmirror.com/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz" placeholder="" /></div>
+              <div class="setting-item" name="magpie 地址" desc="magpie 的 OpenAI 兼容入口"><text value="http://127.0.0.1:3425/v1" placeholder="" /></div>
+            </div>
+            <div class="vns-env-status">stub 检测中…
+            </div>
+          </div>
+        </details>
+        <div class="vns-set-group-desc">选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。
+        </div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>校对细节
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="asr">
+            <div class="setting-item" name="校对全部段落" desc="默认只校对拿不准的段，省 token"><toggle value="false" /></div>
+            <div class="setting-item" name="常驻转录进程（第二次起更快）" desc="下次少等 10–35 秒；占 2–3 GB 显存，空闲 10 分钟退出"><toggle value="false" /></div>
+            <div class="setting-item" name="自动转录时长上限（分钟）"><text value="" placeholder="30" /></div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="vns-set-section" data-sec="api">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>模型 API
+        </h3>
+      </div>
+      <div class="vns-set-group" data-sec="api">
+        <div class="setting-item" name="使用 magpie 路由"><toggle value="false" /></div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>直连模型服务（OpenAI 兼容）
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="api">
+            <div class="setting-item" name="Base URL"><text value="https://api.deepseek.com/v1" placeholder="https://api.deepseek.com/v1" /></div>
+            <div class="setting-item" name="API Key"></div>
+            <div class="setting-item" name="对话模型"></div>
+            <div class="vns-set-group-desc">不用 magpie 时才填
+            </div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>各功能使用的模型
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="api">
+            <div class="setting-item" name="深度笔记模型"></div>
+            <div class="setting-item" name="备用模型"></div>
+            <div class="setting-item" name="省钱模型（分段提炼用）" desc="留空＝与深度笔记相同"></div>
+            <div class="setting-item" name="校对用的模型"></div>
+            <div class="setting-item" name="知识库：向量模型（可选）" desc="留空用当前笔记模型（magpie 路由下用 magpie 模型）；例如 text-embedding-3-small"><text value="" placeholder="留空＝当前笔记模型" /></div>
+            <div class="setting-item" name="测试向量接口" desc="用当前向量模型请求一次 /embeddings，看返回维度或具体报错（不落盘）"></div>
+            <div class="setting-item" name="Whisper 模型" desc="越大越准也越慢；有 GPU 再上 large-v3"><dropdown value="large-v3" /></div>
+            <div class="setting-item" name="测试连接"></div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>token 用量
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="api">
+            <div class="setting-item" name="清空 token 用量"></div>
+            <div class="vns-set-group-desc">按功能统计输入/缓存/输出 token
+            </div>
+            <div class="vns-token-usage">
+              <p>还没有模型调用记录
+              </p>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="vns-set-section" data-sec="help">
+      <div class="vns-set-section-head">
+        <span class="vns-set-section-icon" aria-hidden="true">
+        </span>
+        <h3>支持与反馈
+        </h3>
+      </div>
+      <div class="vns-feedback-card">
+        <h4>用着不顺手？直接写信给我
+        </h4>
+        <div class="vns-feedback-mail">
+          <span class="vns-feedback-mail-label">反馈邮箱
+          </span>
+          <span class="vns-feedback-mail-value">1379350278@qq.com
+          </span>
+        </div>
+        <p class="vns-feedback-tip">这个插件是边用边改出来的：遇到 bug、想要新功能、或者哪里别扭，欢迎发邮件。附上「哪个视频 / 点了什么 / 报什么错（截图更好）」会定位得快很多。不知道说什么？点「写邮件（附使用习惯分析）」，插件会按你的操作统计让模型提炼一段使用建议写进邮件，并生成一份习惯分析 md（在弹出的资源管理器里把它拖进邮件附件即可）。
+        </p>
+        <div class="vns-feedback-actions">
+          <button class="mod-cta">复制邮箱
+          </button>
+          <button>写邮件
+          </button>
+          <button>写邮件（附使用习惯分析）
+          </button>
+          <button>复制诊断信息
+          </button>
+        </div>
+      </div>
+      <div class="vns-set-group" data-sec="help">
+        <div class="setting-item" name="记录使用习惯"><toggle value="false" /></div>
+        <div class="setting-item" name="AI 分析使用习惯" desc="分析模型：deepseek-chat"></div>
+        <div class="setting-item" name="清空使用习惯"></div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>开发者诊断
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="help">
+            <div class="setting-item" name="开发诊断模式" desc="允许 vns:// 诊断命令（selftest / playerprobe 等）运行；会往系统临时目录写诊断 JSON"><toggle value="false" /></div>
+            <div class="vns-set-group-desc">排查问题时用：打开后允许 obsidian://vns?cmd=… 这类自检 / 探针命令写临时文件；普通使用保持关闭
+            </div>
+          </div>
+        </details>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>诊断日志
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="help">
+            <div class="setting-item" name="诊断日志" desc="环形缓冲 200 条，重启插件清空"></div>
+            <div class="vns-set-group-desc">最近 30 条内部记录
+            </div>
+            <div class="vns-log-box">
+              <div class="is-empty vns-log-line">还没有记录
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>

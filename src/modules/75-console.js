@@ -144,7 +144,7 @@ class VnsTaskCenterModal extends Modal {
     const bar = root.createDiv({ cls: "vns-console-bar" });
     const fill = bar.createDiv({ cls: "vns-console-bar-fill" });
     const pct = job.total ? Math.min(100, Math.round(((job.done + job.failed) / job.total) * 100)) : 0;
-    fill.style.width = pct + "%";
+    setElStyle(fill, "width", pct + "%");
     if (job.failed) fill.addClass("is-bad");
 
     const actions = root.createDiv({ cls: "vns-console-actions" });

@@ -50,6 +50,7 @@ const CLOUD_ASR_RETRIES = 2;
  * @param {string} kind @param {string} message @param {{raw?: string, hint?: string, status?: number}} [extra]
  */
 function cloudAsrError(kind, message, extra) {
+  /** @type {Error & {kind?: string, raw?: string, hint?: string, status?: number}} */
   const e = new Error(message);
   e.kind = kind;
   e.raw = String((extra && extra.raw) || "");
@@ -290,6 +291,7 @@ function cloudAsrTidyText(text) {
 
 /** 把一段带 {start,end,text} 的列表规整成 [start, end, text] 字幕行（丢弃坏时间/空文本） */
 function cloudAsrNormalizeSegments(list) {
+  /** @type {Array<[number, number, string]>} */
   const out = [];
   for (const it of Array.isArray(list) ? list : []) {
     if (!it) continue;
@@ -340,6 +342,7 @@ function cloudAsrParseDoubao(body, statusCode, apiMessage) {
   }
   const result = data.result || {};
   const utterances = Array.isArray(result.utterances) ? result.utterances : [];
+  /** @type {Array<[number, number, string]>} */
   const segs = [];
   for (const u of utterances) {
     if (!u) continue;
@@ -453,6 +456,7 @@ function cloudAsrDistributeText(text, start, end) {
   const sentences = cloudAsrSplitSentences(text);
   if (!sentences.length || e <= s) return [];
   const totalChars = sentences.reduce((n, x) => n + Math.max(1, x.length), 0);
+  /** @type {Array<[number, number, string]>} */
   const out = [];
   let t = s;
   for (let i = 0; i < sentences.length; i++) {

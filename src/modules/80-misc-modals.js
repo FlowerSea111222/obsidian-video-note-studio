@@ -1,6 +1,6 @@
 ﻿/* 杂项弹窗：语音模型/本地视频/文件选择/时间输入/B站登录/抖音抓取（纯搬迁） */
 
-class VoiceModelSetupModal extends Modal {
+class VoiceModelSetupModal extends VnsModalBase {
   constructor(app, plugin, opts) {
     super(app);
     this.plugin = plugin;
@@ -12,8 +12,8 @@ class VoiceModelSetupModal extends Modal {
 
   onOpen() {
     const { contentEl } = this;
-    contentEl.empty();
-    try { this.titleEl.setText("下载语音模型"); } catch (e) { /* ignore */ }
+    this.contentEl.empty();
+    this.setupModal({ title: "下载语音模型" });
     contentEl.createEl("p", {
       text: "从 hf-mirror.com 下载 faster-whisper 模型到本地，下完直接用于转录，之后不用再联网拉权重。模型越大越准、也越慢。",
     });
@@ -42,7 +42,7 @@ class VoiceModelSetupModal extends Modal {
 
   onClose() {
     this.cancelled = true;
-    this.contentEl.empty();
+    this.teardownModal();
   }
 
   setStat(t) {
@@ -73,7 +73,7 @@ class VoiceModelSetupModal extends Modal {
     const fTotal = Number(p.fileTotal) || 0;
     const fGot = Number(p.fileBytes) || 0;
     const pct = fTotal > 0 ? Math.min(100, Math.round((fGot / fTotal) * 100)) : 0;
-    if (this.fillEl) this.fillEl.style.width = `${pct}%`;
+    if (this.fillEl) setElStyle(this.fillEl, "width", `${pct}%`);
     const parts = [`${p.file || ""} ${Number(p.fileIndex) + 1}/${p.fileCount || 1}`];
     if (fTotal > 0) parts.push(`${this.fmtMB(fGot)} / ${this.fmtMB(fTotal)} · ${pct}%`);
     else parts.push(this.fmtMB(fGot));

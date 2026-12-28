@@ -3,6 +3,14 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.13.5（2026-12-28）工程整理与测试基建：收紧 lint、拆分大文件、视觉回归（无功能 / 界面改动）
+
+- **仓库与发布**：重建本地 git 并对齐远端；`tools/push-github.mjs` 同步删除远端文件前须显式 `--allow-delete`；`AGENTS.md` 过期说明更新；`README` 更新日志只留最近 5 个版本（更早见 `CHANGELOG.md`）；删除无用 CSS / 过期注释 / 本地缓存，`SESSION-SUMMARY.md` 归档到 `docs/archive/`。
+- **拆分大文件**：`VnsSettingTab.display()` 按 5 个分区拆成构建器；`src/main.js` 按领域拆出 62 个方法到 `src/modules/83`–`87`；新增弹窗公共基类 `VnsModalBase`（6 个弹窗迁移）。
+- **工具链收紧**：ESLint 对独立文件开启 `eslint:recommended`，`src` 接入 `eslint-plugin-obsidianmd`；新增 `stylelint`（`npm run lint:css`）与 `tsc --checkJs`（`npm run typecheck`，覆盖 `src/lib/*.js`）并接入 CI；残余内联样式统一走 `setElStyle`，插件生命周期定时器改走 `this.later`。
+- **测试**：新增设置页视觉回归快照（`npm run test:visual`，654 行，magpie 开/关两种渲染）；源码正则契约首批迁移到真实行为测试（`BROWSER_UA` / `looksLikeLoginWall` / `LOCAL_OPEN_EXT` / 默认值，行为 213 → 216 条，契约 358 → 356 条）。
+- 功能与前端界面保持不变。
+
 ### 1.13.4（2026-12-28）设置页外观回到 1.11.x：大类单卡片 + 折叠项内置靠后 + 行垂直居中
 
 - **每个大类一张卡片**：所有选项统一收进一张 `.vns-set-group` 卡片（背景 + 1px 边框 + 圆角，兼容 Obsidian 1.15 默认 `--setting-items-border-width: 0`）；修复「支持与反馈」区「AI 分析使用习惯」「清空使用习惯」两行因提前缓存分区容器而落在卡片外的问题。
@@ -1122,7 +1130,7 @@
 
 ### 0.9.36
 
-- 新增 [SESSION-SUMMARY.md](SESSION-SUMMARY.md)：这段时间的开发会话总结（版本时间线、架构、工程实践、踩坑清单、后续可做）。
+- 新增 [SESSION-SUMMARY.md](docs/archive/SESSION-SUMMARY.md)：这段时间的开发会话总结（版本时间线、架构、工程实践、踩坑清单、后续可做）。
 - 没有功能改动。
 
 ### 0.9.35

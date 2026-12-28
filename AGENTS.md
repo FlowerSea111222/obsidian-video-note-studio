@@ -26,10 +26,11 @@
 
 ## 3. 测试布局与「按模块文件名读取」的断言
 
-- `npm test` 串跑：`tests/run.cjs`（358 条契约，正则/结构断言）→ `scripts/check-subsys.cjs` → `tests/smoke.cjs` → `tests/behavior.cjs`（213 条真调用）→ `network.cjs` → `frames.cjs` → `proxy.cjs` → `dist-load.cjs` → `settings-render.cjs` → `settings-behavior.cjs` → `buildnote.cjs` → `extension-bridge.cjs` → `confirm-modal.cjs` → `lint:ui` → `gen-readme-facts --check` → `gen-asr --check`。
+- `npm test` 串跑：`tests/run.cjs`（356 条契约，正则/结构断言）→ `scripts/check-subsys.cjs` → `tests/smoke.cjs` → `tests/behavior.cjs`（216 条真调用）→ `network.cjs` → `frames.cjs` → `proxy.cjs` → `dist-load.cjs` → `settings-render.cjs` → `tests/visual.cjs`（设置页静态 HTML 快照回归）→ `settings-behavior.cjs` → `buildnote.cjs` → `extension-bridge.cjs` → `confirm-modal.cjs` → `lint:ui` → `gen-readme-facts --check` → `gen-asr --check`。
 - 工具：`tests/logical-src.cjs` 提供 `readLogicalSource()`（modules+main）、`readAllSource()`（再加 `douyin-page/asr/visual/log/lib/text`）、`readContractSource()`（modules+main+douyin-page）、`sliceClass(src, name)`；新测试统一走它，不要自己再拼源码。
 - **重要**：`tests/run.cjs` 有十几处直接 `readFileSync("src/modules/60-settings-sync.js")` 这类**按文件名**读取的断言（`00-constants.js`、`00a-imports.js`、`50-gallery.js`、`60-settings-sync.js`、`70-more.js`、`70-player-favs.js`、`71-fav-modals.js`、`78-kb.js`、`79-queue.js`、`90-failures.js`、`05-prompts-data.js`）。**移动/重命名/拆分这些模块文件时，同步改这些断言**（`tests/extension-bridge.cjs` 直接读 `72-extension-bridge.js` 同理）。
-- 行为测试优先写进 `tests/behavior.cjs`（真调函数）；`run.cjs` 头部约定：新测试不要再往 `run.cjs` 加源码正则。纯源码字符串断言有棘轮上限（`tests/smoke.cjs`：不超过 160 条），只许变少。
+- 行为测试优先写进 `tests/behavior.cjs`（真调函数）；`run.cjs` 头部约定：新测试不要再往 `run.cjs` 加源码正则。纯源码字符串断言有棘轮上限（`tests/smoke.cjs`：不超过 160 条），只许变少。已迁走的第一批：`BROWSER_UA`、`looksLikeLoginWall`、`LOCAL_OPEN_EXT`、`DEFAULT_SETTINGS.readerMode` / `promptDeepArticle`（原 S1/S3/S9/S15/M1 的正则部分）。
+- 设置页渲染桩在 `tests/settings-harness.cjs`（`settings-render.cjs` 与 `tests/visual.cjs` 共用）。视觉回归基线是 `tests/visual/settings.snapshot.html`（magpie 开/关两种渲染结果）；有意改设置页结构/文案后运行 `npm run visual:update` 更新并一起提交。
 - `tests/behavior.cjs` 依赖 `src/main.js` 末尾 `module.exports.__internals = { ... }` 导出的内部函数；新增可测试纯函数记得加进这个清单。
 
 ## 4. 构建与验证命令
@@ -37,20 +38,23 @@
 ```bash
 npm run build       # 生成 05-* 数据 → 拼模块 → esbuild 压缩 → main.js + styles.css + pdfjs.pack → 自检加载 → 同步 README 事实块
 npm test            # 全套离線测试
-npm run lint:js     # eslint（0 error / 0 warning；shared-scope 文件关闭 no-unused-vars）
+npm run lint:js     # eslint（0 error / 0 warning；独立文件开 eslint:recommended，src 叠加 eslint-plugin-obsidianmd，shared-scope 文件关闭 no-unused-vars）
+npm run lint:css    # stylelint（src/styles.css；no-duplicate-selectors 因分章节级联覆盖而关闭）
 npm run lint:ui     # CSS/UI 规则（DESIGN-SYSTEM.md §0）
+npm run typecheck   # tsc --checkJs（仅 src/lib/*.js，配置在 jsconfig.json + types/globals.d.ts）
+npm run test:visual # 设置页静态 HTML 快照比对；有意改样式/结构后 npm run visual:update 更新基线
 npm run check:mixin # 三个 mixin 的 SUBSYS_TOOLS 注入检查
 npm run test:ext    # 浏览器扩展测试（依赖 vns-browser-extension/node_modules）
 npm run facts       # 重算 README 事实块（改版本/体积/设置项数后必跑）
 ```
 
 - 行尾统一 **LF**（`.editorconfig` + `.gitattributes` `eol=lf`）；文档/源码不要写 CRLF。
-- ESLint 对 `src/modules/*.js` + `src/main.js` 开启 `no-undef` 并把各文件顶层声明注入 globals（因为拼接共享作用域）；对独立文件（mixin、`src/lib`、tests、scripts、tools）开启 `no-undef` + `no-unused-vars`。`00-constants.js` 被 ignore（含大段字面量）。
-- CI（`.github/workflows/ci.yml`）：三平台跑 build + `npm test`、扩展 `npm ci` + `npm run test:ext`、`npm run lint:js`、`web-ext lint`。
+- ESLint 对 `src/modules/*.js` + `src/main.js` 开启 `no-undef` 并把各文件顶层声明注入 globals（因为拼接共享作用域），并叠加 `eslint-plugin-obsidianmd` 推荐规则（`prefer-window-timers` / `prefer-active-doc` / `prefer-setting-definitions` 三条在配置里写明了关闭理由）；对独立文件（mixin、`src/lib`、tests、scripts、tools、build/deploy）开启 `eslint:recommended` + `no-undef` + `no-unused-vars`。`00-constants.js` 被 ignore（含大段字面量）。动态内联样式一律走 `setElStyle`；插件生命周期里的延时任务走 `this.later`（弹窗用 `modalLater`），脚本注入上下文 / 纯等待的 `setTimeout` 保持裸写。
+- CI（`.github/workflows/ci.yml`）：三平台跑 build + `npm test`（含视觉快照）、扩展 `npm ci` + `npm run test:ext`、`npm run lint:js`、`npm run lint:css`、`npm run typecheck`、`web-ext lint`。
 
 ## 5. 功能与安全约定
 
-- **版本号**：`manifest.json` / `package.json` / `README.md` 顶部更新日志 / `CHANGELOG.md` / `versions.json` 需一致（`npm run versions` 同步；`tests/run.cjs` A8/A8b 校验）。发版 tag 用**裸版本号**（`1.12.6`，不要 `v` 前缀）。**当前 1.12.7 的 CHANGELOG 条目是暂缓状态，不要擅自改版本号**。
+- **版本号**：`manifest.json` / `package.json` / `README.md` 顶部更新日志 / `CHANGELOG.md` / `versions.json` 需一致（`npm run versions` 同步；`tests/run.cjs` A8/A8b 校验）。发版 tag 用**裸版本号**（`1.12.6`，不要 `v` 前缀）。当前版本以 `manifest.json` 为准；要升版本按发版流程同步五处并跑 `npm run versions`，不要只手改其中一处。
 - **设置项默认值**：全部在 `src/modules/00-constants.js` 的 `DEFAULT_SETTINGS`。固定开启/移除的开关不要在默认表里出现，由 `loadSettings` 统一置位并清理残留键；`README` 事实块的设置项数由 `npm run facts` 重算。
 - **密钥**：API Key / Cookie / 扩展桥接令牌走 `SECRET_FIELDS` + `getSafeStorage()` 加密落盘（`10-utils.js` 的 `encryptSecret/decryptSecret/secretFromPlain/secretToPlain`）。不要在日志/临时文件里打明文。
 - **诊断写盘**：一律 `writeTmpJson(name, data)`（只在 `settings.debugMode === true` 时落盘），不要直接 `fs.writeFileSync(os.tmpdir(), ...)`。
@@ -61,7 +65,7 @@ npm run facts       # 重算 README 事实块（改版本/体积/设置项数后
 
 ## 6. 其他文件
 
-- `DEV-NOTES.md`：历史开发记录（前半部分版本信息停在 1.1.0，仅供参考）。`SESSION-SUMMARY.md`：0.9.x 历史归档。`CHANGELOG.md`：完整版本历史。`DESIGN-SYSTEM.md`：UI 规范（改界面前必读）。
+- `DEV-NOTES.md`：历史开发记录（前半部分版本信息停在 1.1.0，仅供参考）。`docs/archive/SESSION-SUMMARY.md`：0.9.x 历史归档（旧文件 `SESSION-SUMMARY.md` 已移入 `docs/archive/`）。`CHANGELOG.md`：完整版本历史。`DESIGN-SYSTEM.md`：UI 规范（改界面前必读）。
 - `tools/README.md`：工具脚本一览（已接 npm script：`facts` / `versions` / `check:mixin` / `docs:settings` / `docs:changelog` / `pdfjs:pack` / `smoke:real`）。
 - 一次性/历史脚本在 `tools/oneoff/`，**不要接入构建或测试**（其中有硬编码个人路径的脚本）。
 - `vns-browser-extension/` 是独立 npm 包（自带 `node_modules` / `dist` / `tests`），在它目录里跑 `npm test` 或根目录 `npm run test:ext`。

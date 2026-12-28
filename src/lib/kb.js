@@ -397,7 +397,7 @@ function kbTextHash(text) {
 
 /** 向量存盘编码：Float32Array → base64（没有 Buffer 的环境退化成数组） */
 function kbVecEncode(vec) {
-  const arr = Array.isArray(vec) || ArrayBuffer.isView(vec) ? Array.from(vec) : [];
+  const arr = Array.isArray(vec) ? Array.from(vec) : ArrayBuffer.isView(vec) ? Array.from(/** @type {ArrayLike<number>} */ (/** @type {unknown} */ (vec))) : [];
   if (typeof Buffer === "undefined") return arr;
   const f = Float32Array.from(arr);
   return Buffer.from(f.buffer, f.byteOffset, f.byteLength).toString("base64");

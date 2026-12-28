@@ -463,9 +463,71 @@ display() {
       return setting;
     };
 
+    // 分区构建器共用上下文：helpers 闭包共享 mount（sub() 切换挂载点），section 构建函数只读挂载点或经 setter 切换
+    const ctx = {
+      s, sections, SECTIONS,
+      sub, sec, rowEl, markSettingRows, hideWhen, text, secretSetting, toggle, selectSetting, modelSetting,
+      get mount() { return mount; },
+      set mount(v) { mount = v; },
+    };
+    // 各分区构建器按原顺序调用（DOM 结构与输出必须与拆分前完全一致）
+    this._buildNoteSection(ctx);
+    this._buildPlaySection(ctx);
+    this._buildAsrSection(ctx);
+    this._buildApiSection(ctx);
+    this._buildHelpSection(ctx);
+
+    // ---------- 展开区一律收到各自卡片的最后 ----------
+    // 折叠行 / 折叠块夹在普通行中间时，点开的内容会把下面的行顶走，也看不出「点开的东西出现在哪」。
+    // 整页画完后再按原顺序把三类折叠相关元素挪到卡片末尾：
+    //   ① 行内带折叠开关的行（收件箱目录 / 平台登录情况）
+    //   ② 紧跟其后的 .vns-env-fold 展开区
+    //   ③ <details class="vns-set-fold"> 折叠块（低频项）
+    // 只是移动 DOM，不动构建顺序：行的控件与 dataset.sec 都不变，测试桩没有这些 API 时自然跳过。
+    const liftFoldsToBottom = () => {
+      const hasCls = (el, c) => !!(el && el.classList && typeof el.classList.contains === "function" && el.classList.contains(c));
+      const queryAll = (el, sel) => {
+        try { return el && typeof el.querySelectorAll === "function" ? Array.from(el.querySelectorAll(sel)) : []; } catch (e) { return []; }
+      };
+      for (const [sid] of SECTIONS) {
+        const secEl = sections[sid];
+        if (!secEl) continue;
+        for (const card of queryAll(secEl, ".vns-set-group")) {
+          const kids = Array.from((card && card.children) || []);
+          if (kids.length < 2) continue;
+          const picked = [];
+          for (const el of kids) {
+            const isFoldBlock = hasCls(el, "vns-set-fold");
+            const isFoldPanel = hasCls(el, "vns-env-fold");
+            const isFoldRow = !isFoldBlock && !isFoldPanel && queryAll(el, ".vns-env-fold-btn").length > 0;
+            if (isFoldBlock || isFoldPanel || isFoldRow) picked.push(el);
+          }
+          if (!picked.length) continue;
+          // 已经整块在末尾（顺序也对）就别动 DOM，省掉一次无意义的重排
+          const start = kids.length - picked.length;
+          if (picked.every((el, i) => kids[start + i] === el)) continue;
+          for (const el of picked) {
+            try { card.appendChild(el); } catch (e) { /* 移动失败就保持原位 */ }
+          }
+        }
+      }
+    };
+    liftFoldsToBottom();
+    markSettingRows();
+
+    // 页面内重画：把滚动位置写回去（外部跳转 / 首次打开走上面的 scrollToSection）
+    this._rendered = true;
+    this._jump = false;
+    this._jumpOpenBili = false;
+    this._jumpOpenAsr = false;
+    if (keepScroll) this.restoreScroll(keepScroll);
+  }
+
+  _buildNoteSection(ctx) {
+    const { s, sub, sec, toggle, text, selectSetting, hideWhen, rowEl, markSettingRows } = ctx;
     // ---------- ① 笔记：存放位置 + 生成方式 ----------
     sub("note", "存放位置", "");
-    const noteGroup = mount;
+    const noteGroup = ctx.mount;
     // 收件箱目录行加折叠箭头：所有「笔记存哪儿」的目录都收进展开区。
     // 展开区必须与该行同级、紧跟其后：放进行内会被 .setting-item 的 flex 拉到行的右侧。
     // 收件箱目录行只留标题 + 展开箭头（行内的输入框已去掉；inboxFolder 仍按默认 Clippings 生效）
@@ -505,7 +567,7 @@ display() {
     };
     // 收件箱行同样只留箭头；语义都在 aria-label（展开更多目录 / 收起更多目录）里
     if (typeof inboxCtl.insertBefore === "function" && inboxCtl.firstChild) inboxCtl.insertBefore(inboxBtn, inboxCtl.firstChild);
-    mount = inboxFold;   // 后续目录项挂进折叠区
+    ctx.mount = inboxFold;   // 后续目录项挂进折叠区
     text("note", "内容主目录", "contentRoot", "视频笔记与关联资源归档位置", "Clippings");
     text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
     // OCR / 拆书 / 剪藏以前是三个独立设置（ocrFolder / bookFolder / clipperTags），界面上三行都写 Clippings；
@@ -540,7 +602,7 @@ display() {
         }));
     // 习惯分析笔记也是一条笔记：路径一并收到这里（原来在「支持与反馈 → 使用习惯统计」）
     text("note", "习惯笔记路径", "habitNote", "习惯笔记存放位置", "_meta/使用习惯.md");
-    mount = noteGroup;   // 目录项挂完，回到大卡继续后面的组
+    ctx.mount = noteGroup;   // 目录项挂完，回到大卡继续后面的组
 
     sub("note", "生成方式", "");
     selectSetting("note", "笔记长度", "noteLen",
@@ -639,6 +701,10 @@ display() {
   toggle("note", "目录监听：递归子目录（最多 3 层）", "watchRecursive", "扫描最多 3 层子目录（默认只扫第一层）");
   text("note", "目录监听：扩展名（逗号分隔，留空=默认音视频）", "watchExts", "如 mp4,mkv,mp3,wav；留空用默认音视频列表", "留空=默认列表");
 
+  }
+
+  _buildPlaySection(ctx) {
+    const { s, sub, sec, toggle, text, selectSetting, hideWhen, rowEl, markSettingRows } = ctx;
     // ---------- ② 播放与阅读：播放器行为 + 视频源与登录 + PDF/阅读器 ----------
     sub("play", "播放器行为", "");
     toggle("play", "打开笔记时自动打开播放器", "autoOpenPlayerOnNote", "");
@@ -805,7 +871,7 @@ display() {
     // ---------- 平台：顶层只留两条登录情况，其余平台选项收进各自条目正下方的展开区（默认收起） ----------
     // 原独立小窗口（VnsHubModal）里的内容整体迁到这里；改了登录态后整页重画，顶层概要才会跟着更新
     sub("play", "平台登录", "");
-    const playGroup = mount;
+    const playGroup = ctx.mount;
     const repaintRow = (st, cond) => {
       const el = st.settingEl || st.controlEl;
       const paint = () => {
@@ -1045,6 +1111,10 @@ display() {
     text("play", "阅读器正文字号", "readerFontSize", "", "15");
     text("play", "阅读器正文宽度", "readerWidth", "", "760");
 
+  }
+
+  _buildAsrSection(ctx) {
+    const { s, sub, sec, toggle, text, selectSetting, secretSetting, hideWhen, rowEl, markSettingRows } = ctx;
     // ---------- ③ 转录与环境 ----------
     // 体检面板是排障用的：默认收起，页面短一截；首次安装 / 转录报错时点开即可
     const asrGroup = sub("asr", "环境体检与安装", "", { fold: true });
@@ -1206,6 +1276,10 @@ display() {
       .setDesc("")
       .addButton((b) => b.setButtonText("打开引导").onClick(() => new VnsWelcomeModal(this.app, this.plugin).open()));
 
+  }
+
+  _buildApiSection(ctx) {
+    const { s, sub, sec, text, secretSetting, modelSetting } = ctx;
     // ---------- ④ 收藏夹：已并入「播放与阅读 → 平台（B站 / 抖音）」窗口 ----------
     // 收藏笔记 / B站收藏笔记 / 附件 / 缓存四个目录在「笔记 → 收件箱目录」展开区（都是笔记存哪儿）；
     // 登录、同步模式、同步节奏、自动同步、立即同步、B站收藏夹、收藏夹加速都在
@@ -1335,6 +1409,10 @@ display() {
         renderUsage();
       }));
 
+  }
+
+  _buildHelpSection(ctx) {
+    const { s, sub, sec, toggle, rowEl } = ctx;
     // ---------- ⑥ 支持与反馈 ----------
     const FEEDBACK_MAIL = "1379350278@qq.com";
     const helpSec = sec("help");
@@ -1452,50 +1530,6 @@ display() {
         vnsNotice("使用习惯已清空");
       }));
 
-    // ---------- 展开区一律收到各自卡片的最后 ----------
-    // 折叠行 / 折叠块夹在普通行中间时，点开的内容会把下面的行顶走，也看不出「点开的东西出现在哪」。
-    // 整页画完后再按原顺序把三类折叠相关元素挪到卡片末尾：
-    //   ① 行内带折叠开关的行（收件箱目录 / 平台登录情况）
-    //   ② 紧跟其后的 .vns-env-fold 展开区
-    //   ③ <details class="vns-set-fold"> 折叠块（低频项）
-    // 只是移动 DOM，不动构建顺序：行的控件与 dataset.sec 都不变，测试桩没有这些 API 时自然跳过。
-    const liftFoldsToBottom = () => {
-      const hasCls = (el, c) => !!(el && el.classList && typeof el.classList.contains === "function" && el.classList.contains(c));
-      const queryAll = (el, sel) => {
-        try { return el && typeof el.querySelectorAll === "function" ? Array.from(el.querySelectorAll(sel)) : []; } catch (e) { return []; }
-      };
-      for (const [sid] of SECTIONS) {
-        const secEl = sections[sid];
-        if (!secEl) continue;
-        for (const card of queryAll(secEl, ".vns-set-group")) {
-          const kids = Array.from((card && card.children) || []);
-          if (kids.length < 2) continue;
-          const picked = [];
-          for (const el of kids) {
-            const isFoldBlock = hasCls(el, "vns-set-fold");
-            const isFoldPanel = hasCls(el, "vns-env-fold");
-            const isFoldRow = !isFoldBlock && !isFoldPanel && queryAll(el, ".vns-env-fold-btn").length > 0;
-            if (isFoldBlock || isFoldPanel || isFoldRow) picked.push(el);
-          }
-          if (!picked.length) continue;
-          // 已经整块在末尾（顺序也对）就别动 DOM，省掉一次无意义的重排
-          const start = kids.length - picked.length;
-          if (picked.every((el, i) => kids[start + i] === el)) continue;
-          for (const el of picked) {
-            try { card.appendChild(el); } catch (e) { /* 移动失败就保持原位 */ }
-          }
-        }
-      }
-    };
-    liftFoldsToBottom();
-    markSettingRows();
-
-    // 页面内重画：把滚动位置写回去（外部跳转 / 首次打开走上面的 scrollToSection）
-    this._rendered = true;
-    this._jump = false;
-    this._jumpOpenBili = false;
-    this._jumpOpenAsr = false;
-    if (keepScroll) this.restoreScroll(keepScroll);
   }
 
 }

@@ -6,6 +6,12 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import js from "@eslint/js";
+import obsidianmd from "eslint-plugin-obsidianmd";
+
+// 独立文件（测试/脚本/工具/构建脚本、mixin、lib）在基础结构规则之外再启用 eslint:recommended；
+// 拼接进同一作用域的模块（src/modules/*.js、src/main.js）因共享顶层声明，仍只用最小预设 + 注入 globals。
+const RECOMMENDED = js.configs.recommended.rules;
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const MOD_DIR = join(ROOT, "src", "modules");
@@ -86,6 +92,7 @@ export default [
     },
     linterOptions: { reportUnusedDisableDirectives: "off" },
     rules: {
+      ...RECOMMENDED,
       "no-undef": "error",
       "no-dupe-keys": "error",
       "no-dupe-args": "error",
@@ -126,6 +133,7 @@ export default [
     languageOptions: { ecmaVersion: "latest", sourceType: "script", globals: BROWSER_AND_NODE },
     linterOptions: { reportUnusedDisableDirectives: "off" },
     rules: {
+      ...RECOMMENDED,
       "no-undef": "error",
       "no-dupe-keys": "error",
       "no-dupe-args": "error",
@@ -136,6 +144,21 @@ export default [
       "no-constant-condition": ["warn", { checkLoops: false }],
       "no-self-assign": "warn",
       "no-unused-vars": ["warn", { args: "none", varsIgnorePattern: "^_", caughtErrors: "none", ignoreRestSiblings: true }],
+    },
+  },
+  // 插件源码再叠加 Obsidian 官方规则集（eslint-plugin-obsidianmd）：校验设置页 API、禁用 DOM、
+  // 动态样式收口等 error 级规则保持开启；下面三条因与既有实现/测试桩冲突而关闭，理由写在行尾。
+  {
+    files: ["src/modules/*.js", "src/main.js", "src/asr.js", "src/visual.js", "src/douyin-page.js", "src/lib/*.js"],
+    plugins: { obsidianmd },
+    rules: {
+      ...obsidianmd.ruleConfigs.recommended,
+      // 定时器统一裸写 setTimeout：src/douyin-page.js 是注入网页上下文的脚本，且离线测试桩只提供裸定时器
+      "obsidianmd/prefer-window-timers": "off",
+      // 设置页是自绘 UI（兼容旧版 Obsidian），不迁移到 1.13+ 的声明式 getSettingDefinitions API
+      "obsidianmd/settings-tab/prefer-setting-definitions": "off",
+      // 大量调用点位于注入页面脚本与离线沙箱（无 activeDocument），统一主窗口 document 是有意选择
+      "obsidianmd/prefer-active-doc": "off",
     },
   },
   {

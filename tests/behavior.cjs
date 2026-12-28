@@ -453,6 +453,34 @@ it("detectLink：B站链接解析出 page", () => {
   eq(detectLink("https://vm.tiktok.com/ZMabc123/").kind, "short");
 });
 
+/* ---------------- 网页抓取：UA / 登录墙判定 / 本地可打开类型（从 run.cjs 源码正则迁来） ---------------- */
+it("BROWSER_UA：用桌面 Chrome 的 UA，不自报 Obsidian", () => {
+  const ua = internals.BROWSER_UA;
+  assert.strictEqual(typeof ua, "string", "__internals 缺 BROWSER_UA");
+  assert.ok(/^Mozilla\/5\.0 \(Windows NT 10\.0; Win64; x64\)/.test(ua), ua);
+  assert.ok(/Chrome\/\d+/.test(ua), ua);
+  assert.ok(!/Obsidian/i.test(ua), ua);
+});
+
+it("looksLikeLoginWall：空响应 / 过短页面 / 登录提示页判为墙，正常长文不判", () => {
+  const f = has("looksLikeLoginWall");
+  assert.strictEqual(f(""), true);
+  assert.strictEqual(f("   "), true);
+  assert.strictEqual(f("<html><body><p>短内容</p></body></html>"), true);
+  assert.strictEqual(f("<html><body><p>请登录后查看全文</p></body></html>"), true);
+  const longArticle = "<article><p>" + "这是一段正常的技术文章正文，讲述如何配置本地转录与笔记生成流程。".repeat(20) + "</p></article>";
+  assert.strictEqual(f(longArticle), false);
+  const wallWithLongPage = "<html><body><p>" + "页面其余装饰性内容。".repeat(120) + "</p><div>登录后查看全文</div></body></html>";
+  assert.strictEqual(f(wallWithLongPage), true);
+});
+
+it("LOCAL_OPEN_EXT：本地打开同时支持视频音频与文档，不含可执行文件", () => {
+  const ext = internals.LOCAL_OPEN_EXT;
+  assert.ok(Array.isArray(ext), "__internals 缺 LOCAL_OPEN_EXT");
+  for (const e of ["mp4", "mp3", "md", "pdf", "epub", "docx"]) assert.ok(ext.includes(e), "缺 " + e);
+  for (const e of ["exe", "bat", "js"]) assert.ok(!ext.includes(e), "不该含 " + e);
+});
+
 it("linkCacheKey：第 1 集沿用旧键，第 2 集起带 -p{n}", () => {
   const linkCacheKey = has("linkCacheKey");
   assert.strictEqual(linkCacheKey({ kind: "bilibili", id: "BV1xx411c7mD", page: 1 }), "BV1xx411c7mD");
@@ -1046,8 +1074,8 @@ it("buildNote：frontmatter + 自动区段 + 模板小节 + 模型关键词标�
   assert.ok(md.indexOf("## 标签") < 0, "标签不该作为正文小节重复");
   assert.ok(/tags:[\s\S]*线性代数/.test(md), "模型关键词标签要保留");
   assert.ok(md.indexOf("线性代数") > 0, "模型给的标签要保留");
-  assert.ok(!/^  - (videos|B站|抖音|YouTube|公众号|网页|网盘|本地文件|直链)$/m.test(md), "不再生成 videos / 平台标签");
-  assert.ok(!/^  - Clippings$/m.test(md), "不再生成剪藏兼容标签");
+  assert.ok(!/^ {2}- (videos|B站|抖音|YouTube|公众号|网页|网盘|本地文件|直链)$/m.test(md), "不再生成 videos / 平台标签");
+  assert.ok(!/^ {2}- Clippings$/m.test(md), "不再生成剪藏兼容标签");
   const mdNoTags = inst.buildNote(link, { title: "无标签" }, { summary: "## 要点\n- 只有要点", transcript: [] });
   assert.ok(!/^tags:/m.test(mdNoTags), "没有模型标签时不再输出空 tags 块");
   inst.settings.extraFrontmatter = "type: Clippings\n来源=视频";
@@ -1062,9 +1090,9 @@ it("buildFavNote：标签来自 AI 摘要而不是视频文案的 #话题；自�
   const md = inst.buildFavNote(item, { title: "从零搭建量化策略", transcript: [], summary: "## 要点\n- 要点\n\n## 标签\n量化策略\n教程" });
   assert.ok(md.indexOf('douyin_id: "7713097583358496019"') > 0, md.slice(0, 120));
   assert.ok(md.indexOf("<!-- vns:auto:start -->") > 0);
-  assert.ok(!/^  - douyin$/m.test(md), "不再生成 douyin 平台标签");
-  assert.ok(/^  - 量化策略$/m.test(md) && /^  - 教程$/m.test(md), "应使用 AI 摘要的标签");
-  assert.ok(!/^  - (python|量化)$/m.test(md), "视频文案的 #话题不能当笔记标签");
+  assert.ok(!/^ {2}- douyin$/m.test(md), "不再生成 douyin 平台标签");
+  assert.ok(/^ {2}- 量化策略$/m.test(md) && /^ {2}- 教程$/m.test(md), "应使用 AI 摘要的标签");
+  assert.ok(!/^ {2}- (python|量化)$/m.test(md), "视频文案的 #话题不能当笔记标签");
   assert.ok(md.includes("\\#python") && md.includes("\\#量化"), "正文文案里的 # 要转义，避免 Obsidian 当标签解析");
   assert.ok(/^type: Clippings$/m.test(md) && /^来源: 抖音$/m.test(md), "自定义 Frontmatter 应追加到笔记");
   // 已有同名属性不被自定义覆盖
@@ -1542,6 +1570,8 @@ itAsync("DEFAULT_SETTINGS / loadSettings：默认值与老配置迁移都是真�
   eq("favLightTranscribe" in I.DEFAULT_SETTINGS, false, "固定开启项已移出 DEFAULT_SETTINGS");
   eq("favSmartRoute" in I.DEFAULT_SETTINGS, false, "固定开启项已移出 DEFAULT_SETTINGS");
   eq(I.DEFAULT_SETTINGS.asrModel, "small");
+  eq(I.DEFAULT_SETTINGS.readerMode, "body", "阅读视图默认只显示正文（原 run.cjs S9）");
+  eq(I.DEFAULT_SETTINGS.promptDeepArticle, "", "文章笔记提示词默认留空、走内置模板（原 run.cjs S15）");
   eq(I.SUBTITLE_GEN_ENABLED, true, "1.12.7：字幕生成固定开启（常量，不在设置里提供开关）");
   assert.ok(I.SUBTITLE_GEN_ENABLED === true, "1.12.7：字幕生成固定开启（常量，不在设置里提供开关）");
   eq("subtitleEnabled" in I.DEFAULT_SETTINGS, false, "1.12.7：设置里不再有字幕生成开关");

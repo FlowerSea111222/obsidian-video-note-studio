@@ -13,7 +13,7 @@ const manifest = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8"));
 const version = manifest.version;
 const minApp = String(manifest.minAppVersion || "1.5.0");
 
-let map = {};
+let map;
 try {
   map = JSON.parse(readFileSync(VERSIONS, "utf8")) || {};
 } catch (e) {

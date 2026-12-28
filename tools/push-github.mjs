@@ -1,7 +1,9 @@
 // 把本地插件工程推回 GitHub（本机没有 git，走 Git Data API）。
 // 用法：
-//   node tools/push-github.mjs            # 只打印计划，不写远端
-//   node tools/push-github.mjs --apply    # 真正提交
+//   node tools/push-github.mjs                 # 只打印计划，不写远端
+//   node tools/push-github.mjs --apply         # 真正提交（若计划里要删除远端文件则中止）
+//   node tools/push-github.mjs --apply --allow-delete  # 明确确认要同步删除远端文件
+// 删除保护：远端有而本地没有的文件只有在显式加 --allow-delete 时才会删除，避免本地误删/漏文件把仓库删空。
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, relative, sep } from "node:path";
@@ -12,6 +14,7 @@ const OWNER = "FlowerSea111222";
 const REPO = "obsidian-video-note-studio";
 const BRANCH = "main";
 const APPLY = process.argv.includes("--apply");
+const ALLOW_DELETE = process.argv.includes("--allow-delete");
 
 const auth = JSON.parse(readFileSync(join(process.env.USERPROFILE || process.env.HOME, ".dsh", ".dsh-github-connect", "auth.json"), "utf8"));
 const TOKEN = auth.token;
@@ -97,6 +100,11 @@ if (!APPLY) {
 if (!changed.length && !added.length && !deletions.length) {
   console.log("没有改动，跳过提交");
   process.exit(0);
+}
+if (deletions.length && !ALLOW_DELETE) {
+  console.error(`\n拒绝提交：计划会删除远端 ${deletions.length} 个文件（见上方 D 列表）。`);
+  console.error("请确认这些文件确实该删；确认后加 --allow-delete 重新执行：node tools/push-github.mjs --apply --allow-delete");
+  process.exit(1);
 }
 
 const entries = [];

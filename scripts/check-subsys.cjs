@@ -100,7 +100,7 @@ function localNames(modSrc) {
     for (const m of src.matchAll(re)) out.add(m[1]);
   }
   // 解构赋值：const { a, b } = x / const [a, b] = x
-  for (const m of src.matchAll(/(?:const|let|var)\s*[\{\[](?![^}\]]*=\s*h\s*;)([\s\S]*?)[\}\]]\s*=/g)) {
+  for (const m of src.matchAll(/(?:const|let|var)\s*[{[](?![^}\]]*=\s*h\s*;)([\s\S]*?)[}\]]\s*=/g)) {
     for (const part of m[1].split(",")) {
       const name = part.split(":")[0].trim();
       if (/^[A-Za-z_$][\w$]*$/.test(name)) out.add(name);
@@ -188,7 +188,7 @@ if (require.main === module) {
     };`;
     const tmp = path.join(ROOT, ".tmp-subsys-fixture.js");
     fs.writeFileSync(tmp, fake);
-    let violations = [];
+    let violations;
     try {
       violations = checkModule(".tmp-subsys-fixture.js", { tools, defined, sources: [fake] });
     } finally {

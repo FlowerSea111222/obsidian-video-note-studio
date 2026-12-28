@@ -21,7 +21,7 @@ function add(abs, name) {
   entries.push({ name, data: readFileSync(abs), mode: 0o644 });
 }
 function addDir(absDir, prefix) {
-  let list = [];
+  let list;
   try { list = readdirSync(absDir, { withFileTypes: true }); } catch (e) { return; }
   // 按名字排序：目录枚举顺序随文件系统而变，不排序会让 tar/gzip/base64 在 Linux 与 Windows 上生成不同字节的 pdfjs.pack（CI 三平台 facts 校验因此漂移）
   list.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

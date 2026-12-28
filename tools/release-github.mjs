@@ -75,7 +75,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitForCI(sha) {
   if (skipCi) { console.log("--skip-ci：跳过 CI 门禁（确定要发就发）"); return; }
 
-  let hasWorkflow = true;
+  let hasWorkflow;
   try {
     const wf = await api("/actions/workflows");
     hasWorkflow = (wf.total_count || 0) > 0;
@@ -148,7 +148,7 @@ try {
 }
 
 // 2) release（幂等）
-let release = null;
+let release;
 try {
   release = await api(`/releases/tags/${version}`);
   console.log(`Release ${version} 已存在 (#${release.id})`);
