@@ -48,8 +48,8 @@ body {
   /* 选区气泡要压过 Obsidian 1.15 自带的选区工具栏（其层级高于 60），单独一档 */
   --vns-z-selbar: 9000;
 
-  /* 控件尺寸：映射原生 --input-height（主题/尺寸档覆盖后跟着变） */
-  --vns-control-h: var(--input-height, 30px);
+  /* 控件尺寸（1.13.4 起按用户要求恢复 1.12.7 设置页观感） */
+  --vns-control-h: 30px;
   --vns-space-6: 32px;
 
   /* 阴影 */
@@ -1601,10 +1601,10 @@ select.vns-fav-filter {
   /* 上下留白靠行高（min-height）而不是 margin：收起时标题在整行里垂直居中，
      不会贴着上方分隔线 */
   box-sizing: border-box;
-  /* 行高 = 两行文字 + 上下留白（原生 --size-4-5），随 Obsidian 尺寸档变化 */
-  min-height: calc(2lh + var(--size-4-5, 20px));
+  /* 与带说明的设置行同高（B站登录情况等 51px），折叠标题行不会比相邻行矮一截 */
+  min-height: 51px;
   margin: 0;
-  padding: 0 var(--vns-space-3);
+  padding: 0 14px;
   font-family: var(--font-interface);
   font-size: var(--vns-fs-small);
   line-height: 1.6;
@@ -1614,20 +1614,21 @@ select.vns-fav-filter {
 }
 .vns-settings .vns-set-fold-toggle::-webkit-details-marker { display: none; }
 .vns-settings .vns-set-fold-toggle:hover { color: var(--text-accent); }
-.vns-settings .vns-set-fold-chev {
+.vns-settings .vns-set-fold-toggle::after {
+  content: "";
   margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--icon-size);
-  height: var(--icon-size);
+  width: 14px;
+  height: 14px;
   flex: 0 0 auto;
-  color: var(--text-muted);
+  /* 向下的 V 形折线箭头：用 background-image + -webkit-mask 画（不用 CSS mask 属性，避开 css-masks 警告）：background-color 随 currentColor 变，hover 时箭头跟着文字变强调色 */
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 5l3.5 3.5L10.5 5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 14px 14px;
   transition: transform var(--vns-speed) var(--vns-ease);
 }
-.vns-settings .vns-set-fold-chev .svg-icon { width: 100%; height: 100%; }
-.vns-settings .vns-set-fold-toggle:hover .vns-set-fold-chev { color: var(--text-accent); }
-.vns-settings .vns-set-fold[open] > .vns-set-fold-toggle .vns-set-fold-chev { transform: rotate(180deg); }
+.vns-settings .vns-set-fold[open] > .vns-set-fold-toggle::after { transform: rotate(180deg); }
 .vns-settings .vns-set-fold-toggle:focus-visible {
   outline: 2px solid var(--text-accent);
   outline-offset: 2px;
@@ -2661,8 +2662,8 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 
 /* ==================== 25. 视图导航行：交给 Obsidian 原生 .view-header（不再压 padding/height） ==================== */
 /* ==================== 26. 压掉核心 button 的 min-height（行距问题的最终根源） ==================== */
-/* 核心 button 有 min-height: var(--input-height)：插件紧凑控件用 --vns-control-h（= var(--input-height)），
-   所以核心部分的相关按钮只需放开 min-height，避免与核心的 min-height 规则叠加；设置页控件直接跟随 --input-height（见第 27 节） */
+/* 核心 button 有 min-height: var(--input-height)（36px）：我们写的 height: 26/30px 全被它撑爆，
+   按钮实际渲染 36px 高（46 物理px）——这就是"按钮怎么改都看不到变化"的根源 */
 .vns-btn, .vns-ctl-btn, .vns-url,
 .vns-btn-group .clickable-icon,
 .vns-fav-tools button, .vns-fav-foot button, .vns-fav-actions button,
@@ -2673,37 +2674,56 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
   min-height: 0;
 }
 
-/* ==================== 27. 设置页控件高度统一：跟随原生 --input-height ==================== */
-/* Setting 组件生成的按钮/输入/下拉不带 .vns-btn 类。这里不再把核心 min-height 压成 0 再写死
-   --vns-control-h（30px），而是直接把高度对齐到 Obsidian 原生 form 控件高度 --input-height：
-   主题/核心改控件高度时设置页跟着变，也不与核心的 min-height 规则打架。 */
+/* ==================== 27. 设置页控件高度统一（压掉核心 min-height: 36px） ==================== */
+/* Setting 组件生成的按钮/输入/下拉不带 .vns-btn 类，核心 button/input 的
+   min-height: var(--input-height)（36px）把它们撑高——"背景框太高"的根源 */
 .vns-settings .setting-item button,
 .vns-settings .setting-item input:not([type="checkbox"]):not([type="textarea"]),
 .vns-settings .setting-item select {
-  height: var(--input-height);
+  min-height: 0;
+  height: var(--vns-control-h);
   padding-top: 0;
   padding-bottom: 0;
 }
 
-/* ==================== 28. 设置项分组：只保留竖排与分隔线，尺寸全部用原生 token ==================== */
-/* 分组容器 .vns-set-group 已不再画卡片背景/边框（Obsidian 1.15+ 原生 .setting-item 自带卡片），
-   这里只负责：组与组之间的竖向间距、组内分隔线、多行文本框行顶对齐。
-   所有 padding / 行高都走 --size-4-* 与原生设置项变量，跟随 Obsidian 尺寸档与主题，不再写死 px。 */
+/* ==================== 28. 设置项卡片压扁（核心 1.15 卡片化 padding 16px 太厚） ==================== */
+/* Obsidian 1.15 起设置项原生卡片化：background + padding: var(--size-4-4)（16px），
+   卡片高度 = 内容 + 32px——用户要求压薄。只作用于本插件设置页 */
+/* 一个大类一块卡片：卡片是 .vns-set-group 容器（标题在框外），
+   组内设置项透明，项间细分隔线 */
 .vns-settings .vns-set-group {
-  margin-bottom: var(--vns-space-3);
+  background: var(--setting-items-background, var(--background-secondary));
+  /* 不用 --setting-items-border-width：Obsidian 1.15 默认把它设为 0，卡片边界会消失；
+     固定 1px 边框，卡片轮廓和卡片内分隔线才都看得清 */
+  border: 1px solid var(--setting-items-border-color, var(--background-modifier-border));
+  border-radius: var(--setting-items-radius, var(--vns-radius-m));
+  padding: 4px 0;
+  margin-bottom: 14px;
 }
+
 .vns-settings .vns-set-group .setting-item {
-  padding: calc(var(--size-4-3, 12px) / 2) var(--setting-items-padding-x, var(--vns-space-3));
-  border-bottom: var(--setting-items-divider-width, 1px) solid var(--setting-items-border-color, var(--background-modifier-border));
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--background-modifier-border);
   border-radius: 0;
+  padding: 7px 14px;
   margin-bottom: 0;
+  /* 每行文字与右侧控件都相对整行垂直居中（核心默认 flex-start 会把文字顶到上面） */
+  align-items: center;
 }
-/* 组内最后一条可见行不留悬空的线：被条件隐藏的行 / 折叠组都不算「后面还有行」，
-   用 JS 打的 is-last-vis 标记（不依赖 :has）。 */
+/* 分隔线画在下边（不是上边）：行被条件隐藏时相邻关系不会断，border-top 方案会漏线或双线。
+   组内最后一条可见行不留悬空的线——被隐藏的行、说明块、折叠组都不算「后面还有行」。 */
 .vns-settings .vns-set-group .setting-item.is-last-vis { border-bottom: 0; }
-/* 带多行文本框的行顶对齐：居中会把标签挤到文本框中间 */
+/* 带多行文本框的行顶对齐：居中会把标签挤到文本框中间，跟别的行对不上 */
 .vns-settings .vns-set-group .setting-item.is-textarea { align-items: flex-start; }
-.vns-settings .vns-set-group .setting-item.is-textarea .setting-item-info { padding-top: var(--size-4-1, 4px); }
+.vns-settings .vns-set-group .setting-item.is-textarea .setting-item-info { padding-top: 2px; }
+/* 折叠组后面直接跟设置行时补一条上边线：details 只有 border-top、自身没有下边线，
+   否则「播放器快捷键 → B站登录情况」之间会缺分割线 */
+.vns-settings .vns-set-group .vns-set-fold + .setting-item {
+  border-top: 0;
+  /* 用内阴影画线，不占高度：这一行仍然保持 51px，和折叠标题行完全对齐 */
+  box-shadow: inset 0 1px 0 var(--background-modifier-border);
+}
 
 /* ==================== 29. 提示词模板：名称在上，textarea 全宽在下方（基准图布局） ==================== */
 .vns-settings .setting-item.is-prompt-row {
@@ -2780,33 +2800,60 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
   outline: 2px solid var(--text-accent);
   outline-offset: 2px;
 }
-.vns-env-row.is-open .vns-env-fold-btn svg { transform: rotate(180deg); }
+/* 展开时只转箭头：整块旋转会把「更多目录」几个字倒过来 */
+.vns-env-row.is-open .vns-env-fold-btn svg,
+.vns-settings .setting-item.is-open .vns-env-fold-btn svg { transform: rotate(180deg); }
+/* 「更多目录」开关与「平台登录情况」的「更多设置」共用 vns-env-fold-btn + vns-platform-fold-btn，
+   不再单独覆盖（曾有的 margin/gap/字号覆盖导致两处观感不一致） */
+/* 两处开关后面都不再挂计数徽标（.vns-inbox-fold-count 规则已删，别再加回来） */
 .vns-env-fold { width: 100%; padding: 4px 0 0 calc(18px + var(--vns-space-2)); }
 .vns-env-fold .setting-item {
   background: transparent; border: 0; border-radius: 0;
   padding: 7px 10px; margin-bottom: 0; align-items: center;
 }
+/* 展开区里的行同样把分隔线画在下边，最后一行不留悬空线 */
 .vns-env-fold > .setting-item { border-bottom: 1px solid var(--background-modifier-border); }
 .vns-env-fold > .setting-item:last-child { border-bottom: 0; }
-
-/* 收件箱目录 / 平台登录情况：和「其他选项」同一套 <details><summary> 折叠（vns-set-fold）——
-   本块只补它们特有的行内间距与数字输入框宽度，折叠样式本身复用上面的 .vns-set-fold 规则 */
-.vns-settings .vns-dir-fold .setting-item,
-.vns-settings .vns-platform-fold .setting-item {
-  padding: calc(var(--size-4-3, 12px) / 2) var(--setting-items-padding-x, var(--vns-space-3));
-  min-height: calc(2lh + var(--size-4-5, 20px));
+/* 设置页「收件箱目录」展开区：与该行同级、紧贴其下（放进行内会被行的 flex 拉到右侧）。
+   行内边距与同卡其它行一致，各目录的输入框才和收件箱那一行对齐 */
+.vns-settings .vns-inbox-fold {
+  padding: 0;
+  border-top: 1px solid var(--background-modifier-border);
 }
-.vns-settings .vns-dir-fold .setting-item-control input[type="text"] { min-width: 220px; }
+.vns-settings .vns-inbox-fold .setting-item { padding: 7px 14px; }
+/* 收件箱目录标题行与展开区里的目录行统一行高：无说明的行（Canvas / OCR / 拆书 / 剪藏标签）
+   和有说明的行（内容主目录 / 收藏笔记目录 / 缓存目录）原来分别是 45 / 51px，标题行只有 31px */
+.vns-settings .vns-set-group .setting-item.vns-dir-row,
+.vns-settings .vns-inbox-fold .setting-item { min-height: 51px; }
+/* 展开时这条上边线就是「收件箱目录」行的分隔线，行本身不再画（否则是双线）。
+   等价于 :has(+ .vns-inbox-fold.is-open)，改由 markSettingRows 打 is-before-open-fold 类 */
+.vns-settings .vns-set-group .setting-item.is-before-open-fold { border-bottom: 0; }
+/* 展开区最后一行：后面还有可见行时补一条下边线（等价于 :has(~ .setting-item:not(.is-off))） */
+.vns-settings .vns-set-group .vns-inbox-fold.is-open.is-followed > .setting-item:last-child {
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+/* 目录输入框：给一个最小宽度，路径长一点不会挤成一小条 */
+.vns-settings .vns-set-group .setting-item.vns-dir-row .setting-item-control input[type="text"],
+.vns-settings .vns-inbox-fold .setting-item-control input[type="text"] {
+  min-width: 220px;
+}
 @media (max-width: 720px) {
-  .vns-settings .vns-dir-fold .setting-item-control input[type="text"] { min-width: 0; }
+  .vns-settings .vns-set-group .setting-item.vns-dir-row .setting-item-control input[type="text"],
+  .vns-settings .vns-inbox-fold .setting-item-control input[type="text"] { min-width: 0; }
 }
-/* 平台折叠区：字体统一 + 数字输入框统一宽度 */
+
+/* ---- 平台展开区（B站 / 抖音登录条目点开后的那块）---- */
+/* 字体统一：核心 button 用 font: menu（系统菜单字体 + 590 字重），其余文字都跟
+   --font-interface（400）走，按钮看起来明显更粗更"另类"。归一到界面字体 + medium 字重 */
 .vns-settings .vns-platform-fold .setting-item button {
   font-family: var(--font-interface);
   font-weight: var(--font-medium);
   font-size: var(--font-ui-small);
 }
+/* 说明文字避免孤字折行：窄列里「…重新抓/取」「…等半/天」这种单字尾行很难看，
+   text-wrap: pretty 让浏览器回排避免短尾行 */
 .vns-settings .vns-platform-fold .setting-item-description { text-wrap: pretty; }
+/* 数字输入框统一宽度：否则「每次同步条数」的单框和「翻页间隔」的两个并排框宽窄不一 */
 .vns-settings .vns-platform-fold .setting-item-control input[type="text"] { width: 120px; }
 
 /* ===== 1.4.0 上手与效率 ===== */

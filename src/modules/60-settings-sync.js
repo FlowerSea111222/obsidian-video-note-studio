@@ -104,29 +104,54 @@ class VnsSettingTab extends PluginSettingTab {
     setTimeout(apply, 0);   // 布局稳定后再补一次，避免内容高度变化把位置冲掉
   }
 
-  /** 折叠行右侧箭头：用 lucide 的 chevron-down（原生 setIcon），展开时由 CSS 在 [open] 上旋转 180°，不再内嵌 SVG data-URI / mask */
-  makeFoldChevron(sum) {
-    const ic = sum.createSpan({ cls: "vns-set-fold-chev" });
-    try { setIcon(ic, "chevron-down"); } catch (e) { /* 图标缺失不影响折叠 */ }
-    ic.setAttribute("aria-hidden", "true");
-    return ic;
+  /** 登录态一行概要（设置页顶层条目的说明文字） */
+  biliLoginSummary() {
+    const u = this.plugin.settings.biliUser;
+    return this.plugin.hasBiliLogin()
+      ? `已登录${u && u.uname ? `：${u.uname}` : ""}；视频使用账号可用清晰度`
+      : "未登录；扫码后 B站播放器使用你的账号可用清晰度";
   }
+  douyinLoginSummary() {
+    let info = "";
+    try { info = this.plugin.hasDouyinLogin() ? this.plugin.douyinCookieInfo() : ""; } catch (e) { /* ignore */ }
+    return info ? `已登录抖音（${info}）` : "未登录，点「重新抓取」打开登录窗口扫码登录";
+  }
+
   /**
-   * 平台条目的展开区：和「其他选项」一样用 <details><summary> 折叠（点击整行标题就能展开，默认收起）。
-   * summary 是「平台登录情况」这一行本身，行下沿用原来的设置行（没有箭头按钮）。
-   * 返回 { details, body, setOpen }：body 是展开区容器（dataset.sec 已设）。
+   * 平台条目的展开区：顶层一行只显示登录状态概要，其余平台选项都收在这一行正下方的展开区里（默认收起）。
+   * 与「收件箱目录」展开区同一套结构（与该行同级、紧跟其后），行内的 flex 不会把展开区拉到右边。
+   * 返回 { fold, mount, setOpen }：mount 是展开区容器（dataset.sec 已设），后续 new Setting(mount) 的行都落在展开区里。
    */
-  mountPlatformFold(groupEl, secId, title, onToggle) {
-    const detailsEl = groupEl.createEl("details", { cls: "vns-set-fold vns-platform-fold" });
-    detailsEl.open = false;
-    const sum = detailsEl.createEl("summary", { cls: "vns-set-fold-toggle" });
-    sum.createSpan({ text: title });   // 和 sub() 的 details 标题同一个写法
-    this.makeFoldChevron(sum);
-    const body = detailsEl.createDiv({ cls: "vns-set-fold-body" });
-    body.dataset.sec = secId;
-    const setOpen = (open) => { detailsEl.open = !!open; try { if (onToggle) onToggle(!!open); } catch (e) { /* ignore */ } };
-    try { detailsEl.addEventListener("toggle", () => { try { if (onToggle) onToggle(detailsEl.open); } catch (e) { /* ignore */ } }); } catch (e) { /* ignore */ }
-    return { details: detailsEl, body, setOpen };
+  mountPlatformFold(rowEl, groupEl, secId, btnCtl, label, onToggle) {
+    const fold = groupEl.createEl("div", { cls: "vns-env-fold vns-platform-fold" });
+    fold.dataset.sec = secId;
+    if (rowEl.parentElement === groupEl) {
+      if (typeof rowEl.insertAdjacentElement === "function") rowEl.insertAdjacentElement("afterend", fold);
+      else if (typeof groupEl.insertAfter === "function") groupEl.insertAfter(fold, rowEl);
+      else if (rowEl.nextSibling) groupEl.insertBefore(fold, rowEl.nextSibling);
+    }
+    setElStyle(fold, "display", "none");
+    const setOpen = (open) => {
+      fold.classList.toggle("is-open", open);
+      setElStyle(fold, "display", open ? "" : "none");
+      rowEl.toggleClass("is-open", open);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.setAttribute("aria-label", open ? `收起${label}` : `展开${label}`);
+      try { if (onToggle) onToggle(open); } catch (e) { /* ignore */ }
+    };
+    const btn = btnCtl.createSpan({ cls: "vns-env-fold-btn vns-platform-fold-btn" });
+    btn.setAttribute("role", "button");
+    btn.tabIndex = 0;
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-label", `展开${label}`);
+    try { setIcon(btn, "chevron-down"); } catch (e) { btn.setText("▾"); }
+    btn.onclick = () => setOpen(!fold.classList.contains("is-open"));
+    btn.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setOpen(!fold.classList.contains("is-open")); }
+    };
+    // 开关只剩一枚向下箭头（用户要求：连「更多设置」几个字也去掉），语义放进 aria-label
+    if (typeof btnCtl.insertBefore === "function" && btnCtl.firstChild) btnCtl.insertBefore(btn, btnCtl.firstChild);
+    return { fold, mount: fold, setOpen };
   }
 
 display() {
@@ -250,7 +275,6 @@ display() {
         const sum = foldEl.createEl("summary", { cls: "vns-set-fold-toggle" });
         // 箭头只留右侧一枚（CSS ::after），不在标题前再画一个
         sum.createSpan({ text: title || "更多" });
-        this.makeFoldChevron(sum);
         host = foldEl.createDiv({ cls: "vns-set-fold-body" });
         host.dataset.sec = id;   // sec(id) 按 mount.dataset.sec 认容器，折叠体里的行要挂进折叠体
         host.foldEl = foldEl;    // 外部跳转（如「环境体检与安装」）可直接展开这一块
@@ -265,10 +289,29 @@ display() {
     const rowEl = (st) => st.settingEl || st.controlEl;
     /** 条件显示：cond() 为假时整行隐藏（只切 class，不重渲染、不丢滚动位置） */
     // 标记设置行（替代 CSS 的 :has 选择器——Obsidian 样式检查警告 :has 有性能问题）：
-    //  - 组内最后一条「未隐藏」的 .setting-item → is-last-vis
+    //  - 组内最后一条「未隐藏」的 .setting-item（按同一父元素下的后续兄弟判断，等价 :has(~ .setting-item:not(.is-off))）→ is-last-vis
     //  - 行内含 textarea → is-textarea；行内含 .vns-prompt-area → is-prompt-row
+    //  - 收件箱目录行紧跟着展开中的 .vns-inbox-fold → is-before-open-fold
+    //  - 展开中的收件箱目录折叠区后面还有未隐藏行 → is-followed
     const markSettingRows = () => {
       try {
+        const hasCls = (el, c) => !!(el && el.classList && typeof el.classList.contains === "function" && el.classList.contains(c));
+        const kidsOf = (el) => Array.from((el && el.children) || []);
+        const nextVisibleSibling = (el, wantItem) => {
+          const kids = kidsOf(el && el.parentElement);
+          const at = kids.indexOf(el);
+          if (at < 0) return null;
+          for (let i = at + 1; i < kids.length; i++) {
+            const k = kids[i];
+            if (!k) continue;
+            if (wantItem) {
+              if (hasCls(k, "setting-item") && !hasCls(k, "is-off")) return k;
+            } else if (hasCls(k, "vns-inbox-fold") && hasCls(k, "is-open")) {
+              return k;
+            }
+          }
+          return null;
+        };
         for (const secEl of Object.values(sections)) {
           if (!secEl || typeof secEl.querySelectorAll !== "function") continue;
           let groups = [];
@@ -276,20 +319,30 @@ display() {
           for (const group of groups) {
             let items = [];
             try { items = Array.from(group.querySelectorAll(".setting-item")); } catch (e) { items = []; }
-            let lastVis = null;
             for (const it of items) {
-              const cls = it && it.classList;
-              const off = cls && typeof cls.contains === "function" && cls.contains("is-off");
-              if (!off) lastVis = it;
               const hasTa = typeof it.querySelector === "function" && !!it.querySelector("textarea");
               const hasPrompt = typeof it.querySelector === "function" && !!it.querySelector(".vns-prompt-area");
               try {
                 it.classList.toggle("is-textarea", hasTa);
                 it.classList.toggle("is-prompt-row", hasPrompt);
               } catch (e) { /* ignore */ }
+              try { it.classList.toggle("is-last-vis", !nextVisibleSibling(it, true)); } catch (e) { /* ignore */ }
+              try { it.classList.toggle("is-before-open-fold", !!nextVisibleSibling(it, false)); } catch (e) { /* ignore */ }
             }
-            for (const it of items) {
-              try { it.classList.toggle("is-last-vis", it === lastVis); } catch (e) { /* ignore */ }
+            let inboxFolds = [];
+            try { inboxFolds = Array.from(group.querySelectorAll(".vns-inbox-fold")); } catch (e) { inboxFolds = []; }
+            for (const fold of inboxFolds) {
+              const open = hasCls(fold, "is-open");
+              let followed = false;
+              if (open) {
+                // 折叠区后面还有未隐藏的设置行（同一父元素下的后续兄弟）
+                const sibs = kidsOf(fold.parentElement);
+                const at = sibs.indexOf(fold);
+                for (let i = at + 1; at >= 0 && i < sibs.length; i++) {
+                  if (hasCls(sibs[i], "setting-item") && !hasCls(sibs[i], "is-off")) { followed = true; break; }
+                }
+              }
+              try { fold.classList.toggle("is-followed", followed); } catch (e) { /* ignore */ }
             }
           }
         }
@@ -413,15 +466,45 @@ display() {
     // ---------- ① 笔记：存放位置 + 生成方式 ----------
     sub("note", "存放位置", "");
     const noteGroup = mount;
-    // 收件箱目录：和其它折叠组一样用 <details><summary> 折叠——点标题文字或箭头都能展开 / 收起。
-    // 所有「笔记存哪儿」的目录都收进它下面的展开区（原来行内的输入框已去：inboxFolder 仍按默认 Clippings 生效）
-    const inboxDetails = noteGroup.createEl("details", { cls: "vns-set-fold vns-dir-fold" });
-    inboxDetails.open = false;
-    const inboxSum = inboxDetails.createEl("summary", { cls: "vns-set-fold-toggle" });
-    inboxSum.createSpan({ text: "收件箱目录" });
-    this.makeFoldChevron(inboxSum);
-    const inboxFold = inboxDetails.createDiv({ cls: "vns-set-fold-body" });
+    // 收件箱目录行加折叠箭头：所有「笔记存哪儿」的目录都收进展开区。
+    // 展开区必须与该行同级、紧跟其后：放进行内会被 .setting-item 的 flex 拉到行的右侧。
+    // 收件箱目录行只留标题 + 展开箭头（行内的输入框已去掉；inboxFolder 仍按默认 Clippings 生效）
+    const inboxSetting = new Setting(sec("note")).setName("收件箱目录");
+    const inboxRow = rowEl(inboxSetting);
+    inboxRow.addClass("vns-dir-row");
+    const inboxFold = noteGroup.createEl("div", { cls: "vns-env-fold vns-inbox-fold" });
     inboxFold.dataset.sec = "note";   // 让 sec(id) 把后续目录项挂进这个折叠区
+    // 行是组的直接子元素时才挪位（真实 Obsidian）；离线测试桩没有这些方法，留在组末尾即可
+    if (inboxRow.parentElement === noteGroup) {
+      if (typeof inboxRow.insertAdjacentElement === "function") inboxRow.insertAdjacentElement("afterend", inboxFold);
+      else if (typeof noteGroup.insertAfter === "function") noteGroup.insertAfter(inboxFold, inboxRow);
+      else if (inboxRow.nextSibling) noteGroup.insertBefore(inboxFold, inboxRow.nextSibling);
+    }
+    setElStyle(inboxFold, "display", "none");
+    // 展开开关：span + role=button + tabIndex（与收藏墙标题同一套写法），Tab 能到、Enter/空格能触发、
+    // 展开状态同步给读屏；行内唯一的控件就是它，展开区各行输入框右缘与它对齐
+    const setInboxOpen = (open) => {
+      inboxFold.classList.toggle("is-open", open);
+      setElStyle(inboxFold, "display", open ? "" : "none");
+      inboxRow.toggleClass("is-open", open);
+      inboxBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      inboxBtn.setAttribute("aria-label", open ? "收起更多目录" : "展开更多目录");
+      markSettingRows();
+    };
+    const inboxCtl = inboxSetting.controlEl;
+    // 与「平台登录情况」的展开开关同一套样式（vns-env-fold-btn 基础类，无专属覆盖）
+    const inboxBtn = inboxCtl.createSpan({ cls: "vns-env-fold-btn vns-platform-fold-btn" });
+    inboxBtn.setAttribute("role", "button");
+    inboxBtn.tabIndex = 0;
+    inboxBtn.setAttribute("aria-expanded", "false");
+    inboxBtn.setAttribute("aria-label", "展开更多目录");
+    try { setIcon(inboxBtn, "chevron-down"); } catch (e) { inboxBtn.setText("▾"); }
+    inboxBtn.onclick = () => setInboxOpen(!inboxFold.classList.contains("is-open"));
+    inboxBtn.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setInboxOpen(!inboxFold.classList.contains("is-open")); }
+    };
+    // 收件箱行同样只留箭头；语义都在 aria-label（展开更多目录 / 收起更多目录）里
+    if (typeof inboxCtl.insertBefore === "function" && inboxCtl.firstChild) inboxCtl.insertBefore(inboxBtn, inboxCtl.firstChild);
     mount = inboxFold;   // 后续目录项挂进折叠区
     text("note", "内容主目录", "contentRoot", "视频笔记与关联资源归档位置", "Clippings");
     text("note", "Canvas 目录", "canvasFolder", "", "Canvas");
@@ -735,12 +818,23 @@ display() {
     // 展开状态要跨重画保留：改一个开关会 this.display()，不能让用户刚展开的区又收回去
     const platformOpen = this._platformOpen || (this._platformOpen = { platform: false });
     const rememberOpen = (key) => (open) => { platformOpen[key] = open; };
+    const openIfRemembered = (h, key) => { if (platformOpen[key]) h.setOpen(true); };
     const afterLogin = () => { try { this.display(); } catch (e) { /* ignore */ } };
 
+    /** 条目行：只显示登录状态概要，右侧是一枚展开箭头 */
+    const platformEntry = (name, descText, foldLabel, openKey) => {
+      const st = new Setting(sec("play")).setName(name).setDesc(descText);
+      const row = rowEl(st);
+      const h = this.mountPlatformFold(row, playGroup, "play", st.controlEl, foldLabel, rememberOpen(openKey));
+      return { st, row, fold: h.fold, setOpen: h.setOpen };
+    };
+
     // ────────────────── 平台登录情况（B站 + 抖音合并成一个入口、一个展开区） ──────────────────
-    // 和其他选项（低频项）同一套 <details><summary> 折叠：点标题文字或箭头都能展开 / 收起
-    const platformH = this.mountPlatformFold(playGroup, "play", "平台登录情况", rememberOpen("platform"));
-    const bili = platformH.body;
+    const platformH = platformEntry("平台登录情况", "", "更多设置", "platform");
+    try {
+      platformH.st.setDesc([this.biliLoginSummary(), this.douyinLoginSummary()].filter(Boolean).join(" ｜ "));
+    } catch (e) { /* ignore */ }
+    const bili = platformH.fold;
     new Setting(bili).setName("B站账号")
       .setDesc(this.plugin.hasBiliLogin()
         ? `当前已登录${(this.plugin.settings.biliUser && this.plugin.settings.biliUser.uname) ? `：${this.plugin.settings.biliUser.uname}` : ""}`
@@ -752,7 +846,7 @@ display() {
     // 收藏笔记目录（抖音 + B站共用一套）在「笔记 → 收件箱目录」展开区，这里不重复
 
     // 抖音的设置与 B站 共用上面同一个展开区
-    const dy = platformH.body;
+    const dy = platformH.fold;
     new Setting(dy).setName("抖音 Cookie")
       .setDesc(this.plugin.hasDouyinLogin()
         ? `已登录抖音（${this.plugin.douyinCookieInfo()}）；点「重新抓取」可退出 / 切换账号`
@@ -937,9 +1031,9 @@ display() {
           s.favPrefetchMax = Number.isFinite(n) ? Math.max(1, Math.min(12, n)) : 6;
           await this.plugin.saveSettings();
         }));
-    platformH.details.open = !!platformOpen.platform;
+    openIfRemembered(platformH, "platform");
     // 外部跳转（体检「B站登录」、B站收藏夹窗口的登录按钮）进来时把平台条目展开
-    if (this._jumpOpenBili) { platformOpen.platform = true; platformH.details.open = true; }
+    if (this._jumpOpenBili) { platformOpen.platform = true; platformH.setOpen(true); }
 
 
     toggle("play", "普通网页用内嵌浏览器打开", "webviewPages", "");
@@ -1306,7 +1400,7 @@ display() {
     const habitModel = s.magpieEnabled
       ? `${s.magpieModel || "auto/deepseek-v4.1-flash"}（magpie 路由）`
       : (s.llmModel || "deepseek-chat");
-    new Setting(helpSec).setName("AI 分析使用习惯")
+    new Setting(sec("help")).setName("AI 分析使用习惯")
       .setDesc(`分析模型：${String(habitModel).split("/").pop()}`)
       .addButton((b) => b.setButtonText("生成分析").setCta().onClick(async () => {
         b.setDisabled(true);
@@ -1337,8 +1431,10 @@ display() {
       .addButton((b) => b.setButtonText("清空").onClick(() => { vnsLog.clear(); paintLog(); }));
 
     // 清空使用习惯：一步误点数据就没了，改成两步——点一下先进确认状态，3 秒不点自动恢复原样
+    // 先切回卡片容器（上面的「诊断日志」是折叠体，不切回会掉进它的折叠区里）
+    sub("help", "", "");
     let habitArmedAt = 0;
-    new Setting(helpSec).setName("清空使用习惯").setDesc("")
+    new Setting(sec("help")).setName("清空使用习惯").setDesc("")
       .addButton((b) => b.setButtonText("清空").setWarning().onClick(async () => {
         const now = Date.now();
         if (now - habitArmedAt > 3000) {
@@ -1356,36 +1452,42 @@ display() {
         vnsNotice("使用习惯已清空");
       }));
 
-    // ---------- 所有折叠项（<details>）统一收到各自卡片的最后 ----------
-    // 折叠项夹在普通行中间时，点开的内容会把下面的行顶走，也看不出「点开的东西出现在哪」。
-    // 整页画完后再按原顺序把每个卡片里的 .vns-set-fold 挪到卡片末尾（只挪 DOM，不动构建顺序）。
-    const moveFoldsToBottom = () => {
+    // ---------- 展开区一律收到各自卡片的最后 ----------
+    // 折叠行 / 折叠块夹在普通行中间时，点开的内容会把下面的行顶走，也看不出「点开的东西出现在哪」。
+    // 整页画完后再按原顺序把三类折叠相关元素挪到卡片末尾：
+    //   ① 行内带折叠开关的行（收件箱目录 / 平台登录情况）
+    //   ② 紧跟其后的 .vns-env-fold 展开区
+    //   ③ <details class="vns-set-fold"> 折叠块（低频项）
+    // 只是移动 DOM，不动构建顺序：行的控件与 dataset.sec 都不变，测试桩没有这些 API 时自然跳过。
+    const liftFoldsToBottom = () => {
       const hasCls = (el, c) => !!(el && el.classList && typeof el.classList.contains === "function" && el.classList.contains(c));
+      const queryAll = (el, sel) => {
+        try { return el && typeof el.querySelectorAll === "function" ? Array.from(el.querySelectorAll(sel)) : []; } catch (e) { return []; }
+      };
       for (const [sid] of SECTIONS) {
         const secEl = sections[sid];
-        if (!secEl || typeof secEl.querySelectorAll !== "function") continue;
-        let cards = [];
-        try { cards = Array.from(secEl.querySelectorAll(".vns-set-group")); } catch (e) { cards = []; }
-        for (const card of cards) {
+        if (!secEl) continue;
+        for (const card of queryAll(secEl, ".vns-set-group")) {
           const kids = Array.from((card && card.children) || []);
-          const folds = kids.filter((el) => hasCls(el, "vns-set-fold"));
-          if (!folds.length) continue;
-          // 已经整块在末尾（顺序也对）就别动 DOM，省掉一次无意义的重排
-          const start = kids.length - folds.length;
-          if (!folds.every((el, i) => kids[start + i] === el)) {
-            for (const el of folds) {
-              try { card.appendChild(el); } catch (e) { /* 移动失败就保持原位 */ }
-            }
+          if (kids.length < 2) continue;
+          const picked = [];
+          for (const el of kids) {
+            const isFoldBlock = hasCls(el, "vns-set-fold");
+            const isFoldPanel = hasCls(el, "vns-env-fold");
+            const isFoldRow = !isFoldBlock && !isFoldPanel && queryAll(el, ".vns-env-fold-btn").length > 0;
+            if (isFoldBlock || isFoldPanel || isFoldRow) picked.push(el);
           }
-          // 卡片本身也要是分区的最后一个子元素（支持与反馈里反馈卡/习惯行是分区直属，会落在卡片之后）
-          try {
-            const secKids = Array.from(secEl.children || []);
-            if (secKids[secKids.length - 1] !== card) secEl.appendChild(card);
-          } catch (e) { /* ignore */ }
+          if (!picked.length) continue;
+          // 已经整块在末尾（顺序也对）就别动 DOM，省掉一次无意义的重排
+          const start = kids.length - picked.length;
+          if (picked.every((el, i) => kids[start + i] === el)) continue;
+          for (const el of picked) {
+            try { card.appendChild(el); } catch (e) { /* 移动失败就保持原位 */ }
+          }
         }
       }
     };
-    moveFoldsToBottom();
+    liftFoldsToBottom();
     markSettingRows();
 
     // 页面内重画：把滚动位置写回去（外部跳转 / 首次打开走上面的 scrollToSection）

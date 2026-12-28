@@ -140,7 +140,7 @@ function promptTpl(name) {
 
 const factory = new Function(
   "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "document", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
-  "setVnsTooltip", "CLOUD_ASR_SILICONFLOW_MODELS", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText",
+  "setVnsTooltip", "setElStyle", "CLOUD_ASR_SILICONFLOW_MODELS", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText",
   `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
 var renderEnvPanel = renderEnvPanel;
@@ -159,7 +159,7 @@ const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModa
     host.createDiv({ cls: "vns-env-status", text: "stub 检测中…" });
     if (foldContent) for (const build of Object.values(foldContent)) build(card);
   }), vnsLogStub, renderDocStub, shortcutHelpers.PLAYER_SHORTCUT_ACTIONS, shortcutHelpers.playerShortcutText, shortcutHelpers.playerShortcutLabel, shortcutHelpers.playerShortcutWithCode, shortcutHelpers.playerShortcutClear, shortcutHelpers.playerMouseText, shortcutHelpers.playerMouseWithGesture, shortcutHelpers.playerMouseClear, shortcutHelpers.createMouseClickRecognizer, shortcutHelpers.PLAYER_MOUSE_DBL_MS,
-  (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); }, require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText);
+  (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); }, (el, prop, value) => { if (el && el.style) el.style[prop] = value; }, require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText);
 
 let failed = 0;
 for (const magpie of [true, false]) {
@@ -174,15 +174,16 @@ for (const magpie of [true, false]) {
     const byName = (n) => settingsSeen.filter((s) => s.name === n)[0];
     const flatAll = (el, out) => { for (const c of el.children) { out.push(c); flatAll(c, out); } return out; };
     const allTop = flatAll(tab.containerEl, []);
-    const biliFoldTop = allTop.find((n) => n.tagName === "details" && String(n.cls || "").includes("vns-platform-fold"));
-    const biliEntry = biliFoldTop ? (biliFoldTop.children.find((c) => c.tagName === "summary") || null) : null;
+    const hasCls = (n, c) => String(n.cls || "").split(/\s+/).includes(c);
+    const biliFoldTop = allTop.find((n) => hasCls(n, "vns-platform-fold"));
+    const platformEntryRow = byName("平台登录情况");
     const btnTexts = settingsSeen.flatMap((s) => s.buttons.map((b) => b.buttonText)).filter(Boolean);
     const dlRow = byName("下载中心");
     const checks = [
-      ["顶层条目「平台登录情况」（B站 + 抖音合并）", !!biliEntry],
+      ["顶层条目「平台登录情况」（B站 + 抖音合并）", !!platformEntryRow && !!biliFoldTop],
       ["不再有独立的 B站/抖音 登录条目", !byName("B站登录情况") && !byName("抖音登录情况")],
-      ["顶层条目只显示登录概要（没有按钮）", !!biliEntry],
-      ["顶层条目不再显示登录概要小字", !!biliEntry],
+      ["顶层条目只显示登录概要（没有按钮）", !!platformEntryRow && platformEntryRow.buttons.length === 0 && /登录/.test(String(platformEntryRow.desc || ""))],
+      ["顶层条目概要同时包含 B站 与 抖音 登录状态", /B站/.test(String((platformEntryRow || {}).desc || "")) && /(抖音|重新抓取)/.test(String((platformEntryRow || {}).desc || ""))],
       ["B站收藏夹按键已移除", !has("B站收藏夹")],
       ["收藏夹两个开关已移除（固定开启）", !has("轻量模式也转录（生成时间戳）") && !has("转录不到人声时读画面文字")],
       ["顶层不残留「管理」入口（小窗口已删）", !btnTexts.some((t) => t === "管理")],
@@ -223,25 +224,28 @@ for (const magpie of [true, false]) {
     if (!usageOk) failed += 1;
     console.log("  按钮:", [...new Set(btnTexts)].join(" / "));
 
-    // 2026-12-22：平台登录情况 / 收件箱目录改为和「其他选项」一样的 <details><summary> 折叠（整行可点）
+    // 2026-12-22：平台登录情况 / 收件箱目录是行内展开区（Setting 行 + 箭头按钮 + 紧随其后的 div.vns-env-fold）
     const all = walkAll(tab.containerEl, []);
-    const isFold = (n) => String(n.cls || "").split(/\s+/).includes("vns-platform-fold");
+    const isFold = (n) => hasCls(n, "vns-platform-fold");
     const folds = all.filter(isFold);
-    const foldEl = folds[0] || null;   // <details class="vns-set-fold vns-platform-fold">
-    const foldBody = foldEl ? foldEl.children.find((c) => String(c.cls || "").split(/\s+/).includes("vns-set-fold-body")) : null;
-    const foldSum = foldEl ? foldEl.children.find((c) => c.tagName === "summary") : null;
-    const inFold = (fold, name) => { const r = byName(name); return !!r && !!fold && r.container === fold; };
+    const foldEl = folds[0] || null;   // <div class="vns-env-fold vns-platform-fold">
+    const hasBtn = (row) => {
+      const w = (n) => { if (hasCls(n, "vns-env-fold-btn")) return true; return (n.children || []).some(w); };
+      return !!row && w(row.controlEl);
+    };
+    const foldElsIn = (name) => { const r = byName(name); return !!r && !!foldEl && r.container === foldEl; };
     const biliRows = ["B站账号"];
     const biliNativeRowGone = !byName("B站使用原生播放器");
     const dyRows = ["抖音 Cookie", "YouTube 登录", "TikTok 登录", "百度网盘登录", "启动时自动同步", "定时同步间隔（分钟）", "立即同步", "后台预取收藏夹个数"];
     const foldChecks = [
-      ["平台折叠区是 details（和「其他选项」同一套）", folds.length === 1 && foldEl.tagName === "details"],
-      ["平台折叠区带 summary 标题「平台登录情况」（整行可点）", !!foldSum && (() => { let f = false; const w = (n) => { if ((n.text || "") === "平台登录情况") f = true; for (const c of (n.children || [])) w(c); }; w(foldSum); return f; })()],
-      ["平台折叠区默认收起（details.open=false）", !!foldEl && foldEl.open === false],
-      ["B站相关设置全部落在平台折叠区里", biliRows.every((n) => inFold(foldBody, n))],
+      ["平台展开区是 div.vns-env-fold（1.11.3 行内展开区）", folds.length === 1 && foldEl.tagName === "div" && hasCls(foldEl, "vns-env-fold")],
+      ["平台展开区默认收起（display:none）", !!foldEl && foldEl.style.display === "none"],
+      ["平台条目行带行内展开箭头（vns-env-fold-btn）", hasBtn(byName("平台登录情况"))],
+      ["B站相关设置全部落在平台展开区里", biliRows.every(foldElsIn)],
       ["「B站使用原生播放器」开关已从设置页移除（固定开启）", biliNativeRowGone],
-      ["抖音相关设置全部落在平台折叠区里", dyRows.every((n) => inFold(foldBody, n))],
-      ["收件箱目录也是 details 折叠（vns-dir-fold）", all.some((n) => n.tagName === "details" && String(n.cls || "").includes("vns-dir-fold"))],
+      ["抖音相关设置全部落在平台展开区里", dyRows.every(foldElsIn)],
+      ["收件箱目录是行内展开区（div.vns-inbox-fold）", all.some((n) => n.tagName === "div" && hasCls(n, "vns-inbox-fold"))],
+      ["收件箱目录行带行内展开箭头", hasBtn(byName("收件箱目录"))],
     ];
     for (const [label, cond] of foldChecks) {
       console.log(`  ${cond ? "PASS" : "FAIL"} ${label}`);
@@ -257,14 +261,14 @@ for (const magpie of [true, false]) {
       // 用户要求去掉「中标题」这一层：分组不再画 h4/summary 标题，只剩分区标题 + 卡片
       ["P0-⑥ 设置页不再画分组小标题", !/createEl\("h4", \{ cls: "vns-set-group-title"/.test(clsSrc) && !/createEl\("summary", \{ cls: "vns-set-group-title"/.test(clsSrc)],
       // 「更多目录」独立折叠行已按用户要求删除——低频目录收进「收件箱目录」行的展开区（div.vns-env-fold）
-      ["低频目录折叠区存在（details vns-dir-fold）", /vns-dir-fold/.test(clsSrc) && /收件箱目录/.test(clsSrc)],
+      ["低频目录折叠区存在（vns-inbox-fold）", /vns-inbox-fold/.test(clsSrc) && /收件箱目录/.test(clsSrc)],
       // 平台小窗口已整体迁入设置页：VnsHubModal / openLoginHub 不应残留
       ["平台小窗口已删除（VnsHubModal）", !/class VnsHubModal extends Modal/.test(src)],
       ["平台小窗口入口 openLoginHub 已删除", !/openLoginHub/.test(src)],
       ["旧平台入口行「平台（B站 / 抖音）」已删除", !/setName\("平台（B站 \/ 抖音）"\)/.test(clsSrc)],
       ["环境体检渲染可复用（renderEnvPanel）", /function renderEnvPanel\(/.test(src)],
-      ["平台条目展开区由 mountPlatformFold 创建（details 版）", /mountPlatformFold\(groupEl, secId, title, onToggle\)/.test(clsSrc) && /vns-platform-fold/.test(clsSrc)],
-      ["折叠项统一收到卡片末尾（moveFoldsToBottom）", /moveFoldsToBottom/.test(clsSrc) && /vns-set-fold/.test(clsSrc)],
+      ["平台条目展开区由 mountPlatformFold 创建（vns-env-fold 版）", /mountPlatformFold\(rowEl, groupEl, secId, btnCtl, label, onToggle\)/.test(clsSrc) && /vns-platform-fold/.test(clsSrc)],
+      ["折叠项统一收到卡片末尾（liftFoldsToBottom）", /liftFoldsToBottom/.test(clsSrc) && /vns-set-fold/.test(clsSrc)],
       ["P0-① 收藏墙不再引用已删除的 chipsEl", !/this\.chipsEl\.children/.test(src)],
       ["P0-② 播放器 setStatus 写可见状态行", /setStatus\(text\) \{\s*console\.debug\("\[vns\]", text\);\s*if \(!this\.statusEl\)/.test(src)],
     ];

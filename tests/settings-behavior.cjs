@@ -34,7 +34,14 @@ function makeEl(tag) {
       toggle: (c, force) => { const on = force === undefined ? !el._cls.has(c) : !!force; if (on) el._cls.add(c); else el._cls.delete(c); return on; },
       contains: (c) => el._cls.has(c),
     },
-    empty() { el.children.length = 0; },
+    get firstChild() { return el.children[0] || null; },
+    get nextSibling() {
+      const p = el.parentElement;
+      if (!p) return null;
+      const i = p.children.indexOf(el);
+      return i >= 0 ? (p.children[i + 1] || null) : null;
+    },
+    empty() { for (const c of el.children) c.parentElement = null; el.children.length = 0; },
     setText(t) { el.text = t; return el; },
     setAttr() { return el; },
     addClass(...c) { c.forEach((x) => el._cls.add(x)); return el; },
@@ -49,9 +56,30 @@ function makeEl(tag) {
     },
     createDiv(o) { return el.createEl("div", o); },
     createSpan(o) { return el.createEl("span", o); },
-    appendChild(c) { el.children.push(c); c.parentElement = el; return c; },
+    appendChild(c) {
+      if (c.parentElement) {
+        const i = c.parentElement.children.indexOf(c);
+        if (i >= 0) c.parentElement.children.splice(i, 1);
+      }
+      el.children.push(c);
+      c.parentElement = el;
+      return c;
+    },
+    insertBefore(c, ref) {
+      if (c.parentElement) {
+        const i = c.parentElement.children.indexOf(c);
+        if (i >= 0) c.parentElement.children.splice(i, 1);
+      }
+      const i = ref ? el.children.indexOf(ref) : -1;
+      if (i >= 0) el.children.splice(i, 0, c); else el.children.push(c);
+      c.parentElement = el;
+      return c;
+    },
     insertAdjacentElement(pos, node) {
-      el.children.push(node); node.parentElement = el; return node;
+      if (pos === "afterend" && el.parentElement) return el.parentElement.insertBefore(node, el.nextSibling);
+      if (pos === "beforebegin" && el.parentElement) return el.parentElement.insertBefore(node, el);
+      if (pos === "afterbegin") return el.insertBefore(node, el.firstChild);
+      return el.appendChild(node);
     },
     // 源码里密钥行的「保存 / 清除」是原生 <button> 用 addEventListener 绑的；桩里把回调记下来供测试触发
     addEventListener(type, fn) { (el.listeners = el.listeners || {})[type] = fn; },
@@ -59,8 +87,20 @@ function makeEl(tag) {
     setAttribute(k, v) { el.attrs[k] = v; return el; },
     removeAttribute(k) { delete el.attrs[k]; },
     getAttribute: (k) => (k in el.attrs ? el.attrs[k] : null),
-    querySelector: () => null,
-    querySelectorAll: () => [],
+    matchesSimple(sel) {
+      if (!sel) return false;
+      if (sel === "textarea" || sel === "input" || sel === "button") return el.tagName === sel;
+      if (sel[0] === ".") return el._cls.has(sel.slice(1));
+      return el.tagName === sel;
+    },
+    querySelectorAll(sel) {
+      const sels = String(sel || "").split(",").map((x) => x.trim()).filter(Boolean);
+      const out = [];
+      const walk = (node) => { for (const c of node.children) { if (sels.some((s) => c.matchesSimple(s))) out.push(c); walk(c); } };
+      walk(el);
+      return out;
+    },
+    querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
     scrollIntoView() { el._scrolledIntoView = (el._scrolledIntoView || 0) + 1; },
     get scrollHeight() { return 0; },
     get clientHeight() { return 0; },
@@ -85,13 +125,22 @@ const settingsSeen = [];
 class Setting {
   constructor(container) {
     this.container = container;
-    this.controlEl = makeEl("div");
-    this.descEl = makeEl("div");
+    // 模拟真实 Obsidian 的 Setting DOM：container > .setting-item > (.setting-item-info > name/desc + .setting-item-control)
+    this.settingEl = makeEl("div"); this.settingEl.addClass("setting-item");
+    this.infoEl = makeEl("div"); this.infoEl.addClass("setting-item-info");
+    this.nameEl = makeEl("div"); this.nameEl.addClass("setting-item-name");
+    this.descEl = makeEl("div"); this.descEl.addClass("setting-item-description");
+    this.controlEl = makeEl("div"); this.controlEl.addClass("setting-item-control");
+    this.infoEl.appendChild(this.nameEl);
+    this.infoEl.appendChild(this.descEl);
+    this.settingEl.appendChild(this.infoEl);
+    this.settingEl.appendChild(this.controlEl);
+    if (container && typeof container.appendChild === "function") container.appendChild(this.settingEl);
     this.name = ""; this.buttons = []; this.texts = []; this.toggles = []; this.dropdowns = []; this.textAreas = [];
     settingsSeen.push(this);
   }
-  setName(n) { this.name = n; return this; }
-  setDesc(d) { this.desc = d; return this; }
+  setName(n) { this.name = n; this.nameEl.setText(n); return this; }
+  setDesc(d) { this.desc = d; this.descEl.setText(d); return this; }
   setClass() { return this; }
   setCta() { return this; }
   setDisabled() { return this; }
@@ -178,7 +227,7 @@ const getSafeStorage = () => (safeAvailable ? {
 } : null);
 
 const factory = new Function(
-"PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "vnsNotice", "document", "setVnsTooltip", "CLOUD_ASR_SILICONFLOW_MODELS", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
+"PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "vnsNotice", "document", "setVnsTooltip", "setElStyle", "CLOUD_ASR_SILICONFLOW_MODELS", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
   `${clsSrc}
 ;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
@@ -202,6 +251,7 @@ const Tab = factory(
   vnsNotice,
   keyCaptureDoc,
   (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); },
+  (el, prop, value) => { if (el && el.style) el.style[prop] = value; },
   require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText,
   shortcutHelpers.PLAYER_SHORTCUT_ACTIONS,
   shortcutHelpers.playerShortcutText,
@@ -257,31 +307,39 @@ it("不认识的分区 id 回落到「笔记」", () => {
   assert.strictEqual(tab._setSec, "note");
 });
 
+const foldBtnOf = (row) => (row ? findEl(row.controlEl, (e) => e._cls.has("vns-env-fold-btn")) : null);
+const foldPanel = (tab, cls) => findEl(tab.containerEl, (e) => e._cls.has(cls));
+
 it("setSection('play') 会把平台条目展开（「去登录 B站」跳过来的路径）", () => {
   const tab = freshTab();
   tab.setSection("play");
-  const fold = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-platform-fold"));
-  assert.ok(fold, "平台条目下要有 details 折叠区");
-  assert.strictEqual(fold.open, true, "跳过来时折叠区应该是打开的");
+  const fold = foldPanel(tab, "vns-platform-fold");
+  assert.ok(fold, "平台条目下要有展开区");
+  assert.strictEqual(fold._cls.has("is-open"), true, "跳过来时展开区应该是打开的");
+  assert.strictEqual(fold.style.display, "", "展开区应该可见");
   assert.ok(tab._platformOpen && tab._platformOpen.platform === true, "展开状态要被记住");
 });
 
 /* ---------------- 2. 折叠状态跨重画保留 ---------------- */
-it("平台折叠区：details 默认收起 → 展开后改任何设置触发重画 → 仍然是打开的", () => {
+it("平台展开区：默认收起 → 点行内箭头展开 → 改任何设置触发重画 → 仍然是打开的", () => {
   const tab = freshTab();
   tab.display();
-  const foldBefore = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-platform-fold"));
-  assert.ok(foldBefore, "要有平台 details 折叠区");
-  assert.strictEqual(foldBefore.open, false, "默认收起");
-  assert.strictEqual(foldBefore.children.some((c) => c.tagName === "summary"), true, "要有可点的 summary 标题");
+  const foldBefore = foldPanel(tab, "vns-platform-fold");
+  assert.ok(foldBefore, "要有平台展开区");
+  assert.strictEqual(foldBefore._cls.has("is-open"), false, "默认收起");
+  assert.strictEqual(foldBefore.style.display, "none", "默认隐藏");
+  const btn = foldBtnOf(byName("平台登录情况"));
+  assert.ok(btn, "平台条目行要有行内展开箭头");
 
-  foldBefore.open = true;   // 用户点开（details 切换 open 后浏览器会派发 toggle）
-  if (foldBefore.listeners && foldBefore.listeners.toggle) foldBefore.listeners.toggle();
+  btn.onclick();   // 用户点开
+  assert.strictEqual(foldBefore._cls.has("is-open"), true, "点箭头后展开");
+  assert.strictEqual(foldBefore.style.display, "", "展开后可见");
 
   tab.display();   // 模拟改一个开关后重画
-  const foldAfter = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-platform-fold"));
-  assert.ok(foldAfter, "重画后折叠区还在");
-  assert.strictEqual(foldAfter.open, true, "重画后仍然是打开的（用户刚展开的区不该收回去）");
+  const foldAfter = foldPanel(tab, "vns-platform-fold");
+  assert.ok(foldAfter, "重画后展开区还在");
+  assert.strictEqual(foldAfter._cls.has("is-open"), true, "重画后仍然是打开的（用户刚展开的区不该收回去）");
+  assert.strictEqual(foldAfter.style.display, "", "重画后仍然可见");
 });
 
 it("hide()（离开设置页）后展开状态清零", () => {
@@ -294,26 +352,104 @@ it("hide()（离开设置页）后展开状态清零", () => {
   assert.strictEqual(tab._rendered, false);
 });
 
-it("平台折叠区 summary 是可点的 details 标题（标题文字 = 平台登录情况）", () => {
+it("平台展开箭头带 aria-label / aria-expanded，Enter 与空格也能切换", () => {
   const tab = freshTab();
   tab.display();
-  const fold = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-platform-fold"));
-  const sum = fold && fold.children.find((c) => c.tagName === "summary");
-  assert.ok(sum, "要有 summary");
-  let found = false;
-  const w = (n) => { if ((n.text || "") === "平台登录情况") found = true; for (const c of (n.children || [])) w(c); };
-  w(sum);
-  assert.ok(found, "summary 里要有「平台登录情况」文字");
+  const btn = foldBtnOf(byName("平台登录情况"));
+  assert.ok(btn, "要有箭头");
+  assert.strictEqual(btn.attrs["aria-label"], "展开更多设置");
+  assert.strictEqual(btn.attrs["aria-expanded"], "false");
+  btn.onkeydown({ key: "Enter", preventDefault() {} });
+  const fold = foldPanel(tab, "vns-platform-fold");
+  assert.strictEqual(fold._cls.has("is-open"), true, "Enter 展开");
+  assert.strictEqual(btn.attrs["aria-label"], "收起更多设置");
+  assert.strictEqual(btn.attrs["aria-expanded"], "true");
+  btn.onkeydown({ key: " ", preventDefault() {} });
+  assert.strictEqual(fold._cls.has("is-open"), false, "空格再收起");
 });
 
-it("收件箱目录也是 details 折叠（vns-dir-fold），点标题整行就能展开", () => {
+it("收件箱目录是行内展开区（vns-inbox-fold）：标题行带 vns-dir-row 与箭头，默认收起、点箭头展开", () => {
   const tab = freshTab();
   tab.display();
-  const fold = findEl(tab.containerEl, (e) => e.tagName === "details" && e._cls.has("vns-dir-fold"));
-  assert.ok(fold, "要有收件箱目录 details 折叠区");
-  assert.strictEqual(fold.open, false, "默认收起");
-  const sum = fold.children.find((c) => c.tagName === "summary");
-  assert.ok(sum, "要有 summary 标题");
+  const row = byName("收件箱目录");
+  assert.ok(row, "要有收件箱目录行");
+  assert.ok(row.settingEl._cls.has("vns-dir-row"), "标题行要带 vns-dir-row");
+  const fold = foldPanel(tab, "vns-inbox-fold");
+  assert.ok(fold && fold.tagName === "div", "要有收件箱目录展开区");
+  assert.strictEqual(fold._cls.has("is-open"), false, "默认收起");
+  assert.strictEqual(fold.style.display, "none", "默认隐藏");
+  const btn = foldBtnOf(row);
+  assert.ok(btn, "标题行要有展开箭头");
+  btn.onclick();
+  assert.strictEqual(fold._cls.has("is-open"), true, "点箭头后展开");
+  assert.strictEqual(fold.style.display, "", "展开后可见");
+  btn.onclick();
+  assert.strictEqual(fold._cls.has("is-open"), false, "再点收起");
+});
+
+/* ---------------- 2b. 每个大类一张卡片；折叠项在卡片里且排在后面 ---------------- */
+it("每个分区的选项都在同一张 .vns-set-group 卡片里（含折叠区里的行）", () => {
+  const tab = freshTab();
+  tab.display();
+  const secs = findAll(tab.containerEl, (e) => e._cls.has("vns-set-section"));
+  assert.strictEqual(secs.length, 5, "五个分区");
+  for (const sec of secs) {
+    const secId = sec.dataset.sec;
+    const items = findAll(sec, (e) => e._cls.has("setting-item"));
+    assert.ok(items.length > 0, `分区 ${secId} 要有设置行`);
+    const cards = new Set();
+    for (const it of items) {
+      let inside = false;
+      for (let p = it.parentElement; p && p !== sec; p = p.parentElement) {
+        if (p._cls.has("vns-set-group")) { cards.add(p); inside = true; break; }
+      }
+      assert.ok(inside, `分区 ${secId} 的设置行必须落在某个 .vns-set-group 卡片里`);
+    }
+    assert.strictEqual(cards.size, 1, `分区 ${secId} 只能有一张卡片（实际 ${cards.size} 张）`);
+    assert.strictEqual(sec.children.filter((e) => e._cls.has("setting-item")).length, 0, `分区 ${secId} 不该有裸挂在卡片外的设置行`);
+  }
+});
+
+it("卡片里的折叠行 / 展开区 / <details> 都排在普通设置行之后", () => {
+  const tab = freshTab();
+  tab.display();
+  const cards = findAll(tab.containerEl, (e) => e._cls.has("vns-set-group"));
+  let foldSeen = 0, cardSeen = 0;
+  for (const card of cards) {
+    // 卡片里每行/块：普通设置行、说明块、折叠行/展开区/折叠 details
+    let seenFold = false;
+    for (const kid of card.children) {
+      const isFoldRow = kid._cls.has("setting-item") && !!findEl(kid, (e) => e._cls.has("vns-env-fold-btn"));
+      const isFold = kid._cls.has("vns-set-fold") || kid._cls.has("vns-env-fold") || isFoldRow;
+      const isRow = kid._cls.has("setting-item") && !isFoldRow;
+      if (isFold) { seenFold = true; foldSeen += 1; }
+      else if (isRow) {
+        assert.ok(!seenFold, "折叠项后面不能再出现普通设置行");
+        cardSeen += 1;
+      }
+    }
+    // 展开区（inbox / platform）必须直接挂在卡片下，属于卡片
+    for (const fold of findAll(card, (e) => e._cls.has("vns-env-fold"))) {
+      assert.strictEqual(fold.parentElement, card, "展开区要直接挂在卡片下");
+    }
+  }
+  assert.ok(foldSeen >= 3, "收件箱目录 / 平台登录情况 / 低频折叠块都应被识别为折叠项");
+  assert.ok(cardSeen >= 10, "普通设置行数量应正常");
+});
+
+it("折叠项在卡片中的相对顺序保持原样（折叠行在前、展开区紧随）", () => {
+  const tab = freshTab();
+  tab.display();
+  const noteCard = findAll(tab.containerEl, (e) => e._cls.has("vns-set-group"))[0];
+  const kids = noteCard.children;
+  const inboxRowAt = kids.findIndex((k) => k._cls.has("setting-item") && !!findEl(k, (e) => e._cls.has("vns-env-fold-btn")));
+  const inboxFoldAt = kids.findIndex((k) => k._cls.has("vns-inbox-fold"));
+  assert.ok(inboxRowAt >= 0 && inboxFoldAt >= 0, "收件箱行与展开区都要在卡片里");
+  assert.strictEqual(inboxFoldAt, inboxRowAt + 1, "收件箱展开区紧跟标题行");
+  const firstDetailAt = kids.findIndex((k) => k._cls.has("vns-set-fold"));
+  assert.ok(firstDetailAt > inboxFoldAt, "低频 details 排在收件箱展开区之后");
+  // 收件箱行之前全是普通设置行
+  for (let i = 0; i < inboxRowAt; i++) assert.ok(kids[i]._cls.has("setting-item"), "收件箱行之前应为普通设置行");
 });
 
 /* ---------------- 3. 改一个文本设置 ---------------- */
