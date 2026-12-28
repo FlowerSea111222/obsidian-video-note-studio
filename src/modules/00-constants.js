@@ -41,7 +41,7 @@ const DEFAULT_SETTINGS = {
   transcriptOpen: false, // 逐字稿侧栏是否展开（记忆上次选择）
   transcriptWidth: 35,   // 逐字稿侧栏宽度（百分比，24–60）
   playProgress: {},     // 每个视频的上次位置 { key: { t, d, at } }，只留最近 300 条
-  pdfPackUrl: "https://github.com/FlowerSea111222/obsidian-video-note-studio/releases/latest/download/pdfjs.pack",  // PDF 引擎包地址；留空则用插件目录里的 pdfjs.pack，再退回 npm 镜像
+  pdfPackUrl: "https://raw.githubusercontent.com/FlowerSea111222/obsidian-video-note-studio/main/pdfjs.pack",  // PDF 引擎包地址；留空则用插件目录里的 pdfjs.pack，再退回 npm 镜像
   fallbackModel: "",    // 主模型失败（限流/超时/额度）时自动换这个
   promptDeep: "",       // 视频笔记（深度笔记）的提示词模板；留空用内置模板
   promptDeepArticle: "", // 文章笔记（网页/公众号/网盘）的提示词模板；留空用内置模板

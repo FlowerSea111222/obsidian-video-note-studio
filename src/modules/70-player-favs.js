@@ -694,7 +694,7 @@ class VideoPlayerView extends ItemView {
     const pageEl = scroll.createDiv({ cls: "vns-pdf-page" });
     // 搜索/目录结果都落在这个可折叠面板里
     const sideEl = wrap.createDiv({ cls: "vns-pdf-side" });
-    sideEl.style.display = "none";
+    setElStyle(sideEl, "display", "none");
 
     const state = { doc: null, page: 1, zoom: 1, fit: "width", busy: false, pdfjs: null, base: "", renderTask: null, drawToken: 0 };
     // 挂到视图上：销毁/切换内容时要能取消还在跑的渲染任务
@@ -717,7 +717,7 @@ class VideoPlayerView extends ItemView {
     /** 侧栏面板（搜索 / 目录共用） */
     const sideHead = (titleText, onClose) => {
       sideEl.empty();
-      sideEl.style.display = "block";
+      setElStyle(sideEl, "display", "block");
       const head = sideEl.createDiv({ cls: "vns-pdf-side-head" });
       head.createSpan({ text: titleText });
       const close = head.createEl("button", { cls: "vns-pdf-btn", text: "关闭" });
@@ -730,7 +730,7 @@ class VideoPlayerView extends ItemView {
       if (!state.doc) return;
       let outline = null;
       try { outline = await state.doc.getOutline(); } catch (e) { outline = null; }
-      const panel = sideHead("目录", () => { sideEl.style.display = "none"; });
+      const panel = sideHead("目录", () => { setElStyle(sideEl, "display", "none"); });
       if (!outline || !outline.length) {
         panel.createDiv({ cls: "vns-pdf-side-empty", text: "这份 PDF 没有目录大纲" });
         return;
@@ -765,7 +765,7 @@ class VideoPlayerView extends ItemView {
     const doSearch = async (kw) => {
       // 取消令牌：连搜两次时，旧扫描完成后不得覆盖新结果
       const searchToken = (this._pdfSearchToken = (this._pdfSearchToken || 0) + 1);
-      const panel = sideHead(`搜索「${kw}」`, () => { sideEl.style.display = "none"; });
+      const panel = sideHead(`搜索「${kw}」`, () => { setElStyle(sideEl, "display", "none"); });
       panel.createDiv({ cls: "vns-pdf-side-empty", text: "正在扫描…" });
       const hits = [];
       const needle = kw.toLowerCase();
@@ -787,12 +787,12 @@ class VideoPlayerView extends ItemView {
       } catch (e) {
         if (searchToken !== this._pdfSearchToken) return;   // 已被新搜索顶替
         panel.empty();
-        const head = sideHead(`搜索「${kw}」`, () => { sideEl.style.display = "none"; });
+        const head = sideHead(`搜索「${kw}」`, () => { setElStyle(sideEl, "display", "none"); });
         head.createDiv({ cls: "vns-pdf-side-empty", text: "搜索出错：" + ((e && e.message) || e) });
         return;
       }
       if (searchToken !== this._pdfSearchToken) return;   // 已被新搜索顶替
-      const head = sideHead(`搜索「${kw}」（${hits.length} 页）`, () => { sideEl.style.display = "none"; });
+      const head = sideHead(`搜索「${kw}」（${hits.length} 页）`, () => { setElStyle(sideEl, "display", "none"); });
       if (!hits.length) {
         head.createDiv({ cls: "vns-pdf-side-empty", text: "没有匹配。扫描件需要先「OCR 本页」才有文字层。" });
         return;
@@ -814,7 +814,7 @@ class VideoPlayerView extends ItemView {
         try {
           const ta = document.createElement("textarea");
           ta.value = text;
-          ta.style.cssText = "position:fixed;left:-9999px";
+          setElStyle(ta, "cssText", "position:fixed;left:-9999px");
           document.body.appendChild(ta);
           ta.select();
           const ok = document.execCommand("copy");
@@ -935,7 +935,7 @@ class VideoPlayerView extends ItemView {
     const selWin = selDoc.defaultView || window;
     const selBar = selDoc.createElement("div");
     selBar.className = "vns-pdf-selbar";
-    selBar.style.display = "none";
+    setElStyle(selBar, "display", "none");
     const selInfo = selDoc.createElement("span");
     selInfo.className = "vns-pdf-selinfo";
     selBar.appendChild(selInfo);
@@ -951,7 +951,7 @@ class VideoPlayerView extends ItemView {
     mkSelBtn("复制", "复制选中的文字（也可直接按 Ctrl+C）", () => copySelection());
     mkSelBtn("复制整页", "复制本页全部文字", () => copyPage());
     selDoc.body.appendChild(selBar);
-    const hideSelBar = () => { selBar.style.display = "none"; };
+    const hideSelBar = () => { setElStyle(selBar, "display", "none"); };
     const selectionInPage = () => {
       const sel = selWin.getSelection();
       if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
@@ -969,7 +969,7 @@ class VideoPlayerView extends ItemView {
       try { r = hit.sel.getRangeAt(0).getBoundingClientRect(); } catch (e) { r = null; }
       if (!r || (!r.width && !r.height)) { hideSelBar(); return; }
       selInfo.textContent = `${hit.text.replace(/\s+/g, " ").trim().length} 字`;
-      selBar.style.display = "flex";
+      setElStyle(selBar, "display", "flex");
       const bw = selBar.offsetWidth || 168;
       const bh = selBar.offsetHeight || 30;
       const vw = selWin.innerWidth || 1200;
@@ -1798,8 +1798,8 @@ class VideoPlayerView extends ItemView {
   resetStageAspect() {
     this.stageAspect = 0;
     if (!this.stage) return;
-    this.stage.style.width = "";
-    this.stage.style.height = "";
+    setElStyle(this.stage, "width", "");
+    setElStyle(this.stage, "height", "");
   }
 
   async onWebviewReady(link, startAt) {
@@ -1863,8 +1863,8 @@ class VideoPlayerView extends ItemView {
     const tipEl = document.createElement("div");
     tipEl.className = "vns-doc-tip";
     tipEl.textContent = "正在提取正文…";
-    const styleEl = document.createElement("style");
-    styleEl.textContent = READER_SHADOW_CSS;
+    // 用构造样式表（adoptedStyleSheets）给影子树上样式，避免动态创建 <style> 元素
+    let shadowCss = READER_SHADOW_CSS;
     // 用 Obsidian 自己阅读区的**实际计算色**做基准。
     // 深色主题下 --text-normal 未必等于正文观感色（部分主题单独覆写了 markdown 区），
     // 直接取 computedStyle 最稳。
@@ -1884,10 +1884,20 @@ class VideoPlayerView extends ItemView {
       extra.push(".vns-doc-host.vns-doc-host * { color: inherit; -webkit-text-fill-color: currentColor; opacity: 1; }");
       extra.push(".vns-doc-host.vns-doc-host a { color: var(--link-color); -webkit-text-fill-color: var(--link-color); }");
       extra.push(".vns-doc-host.vns-doc-host th, .vns-doc-host.vns-doc-host td { color: inherit; }");
-      styleEl.textContent = READER_SHADOW_CSS + "\n" + extra.join("\n");
+      shadowCss = READER_SHADOW_CSS + "\n" + extra.join("\n");
     } catch (e) { /* 取不到就用主题变量兜底 */ }
+    const applyShadowCss = () => {
+      try {
+        if (shadow && shadow.adoptedStyleSheets && typeof CSSStyleSheet !== "undefined") {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(shadowCss);
+          shadow.adoptedStyleSheets = [sheet];
+        }
+      } catch (e) { /* 老内核不支持构造样式表时退化为无额外样式 */ }
+    };
+    applyShadowCss();
     const setTip = (t) => { try { tipEl.textContent = t; } catch (e) { /* ignore */ } };
-    try { shadow.replaceChildren(styleEl, tipEl); } catch (e) { try { wrap.setText(tipEl.textContent); } catch (e2) { /* ignore */ } }
+    try { shadow.replaceChildren(tipEl); } catch (e) { try { wrap.setText(tipEl.textContent); } catch (e2) { /* ignore */ } }
 
     this.setStatus("正在提取正文…");
     const token = (this._readerToken = (this._readerToken || 0) + 1);
@@ -1917,8 +1927,12 @@ class VideoPlayerView extends ItemView {
       if (!clean) throw new Error("没提取到正文（可能需要登录）");
       const host = document.createElement("article");
       host.className = "vns-doc-host";
-      host.innerHTML = clean;
-      try { shadow.replaceChildren(styleEl, host); } catch (e) {
+      // clean 已经过 extractMainHtml 白名单清洗；用 DOMParser + importNode 挂载，避免 innerHTML 赋值
+      const parsed = new DOMParser().parseFromString(clean, "text/html");
+      const nodes = parsed && parsed.body ? Array.from(parsed.body.childNodes) : [];
+      host.replaceChildren(...nodes.map((n) => document.importNode(n, true)));
+      applyShadowCss();
+      try { shadow.replaceChildren(host); } catch (e) {
         // Shadow DOM 挂不上就当提取失败：clean 是第三方 HTML，不能直接塞进 Obsidian 主文档
         throw new Error("阅读器容器不可用");
       }

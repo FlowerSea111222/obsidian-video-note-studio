@@ -54,7 +54,7 @@ const BROWSER_AND_NODE = {
   MutationObserver: "readonly", IntersectionObserver: "readonly", ResizeObserver: "readonly",
   getComputedStyle: "readonly", matchMedia: "readonly", requestAnimationFrame: "readonly",
   cancelAnimationFrame: "readonly", CustomEvent: "readonly", Event: "readonly", Node: "readonly",
-  HTMLElement: "readonly", HTMLInputElement: "readonly", HTMLTextAreaElement: "readonly",
+  CSSStyleSheet: "readonly", HTMLElement: "readonly", HTMLInputElement: "readonly", HTMLTextAreaElement: "readonly",
   HTMLVideoElement: "readonly", HTMLAudioElement: "readonly", HTMLCanvasElement: "readonly",
   CanvasRenderingContext2D: "readonly", OffscreenCanvas: "readonly", ImageData: "readonly",
   AudioContext: "readonly", WebAssembly: "readonly", crypto: "readonly", performance: "readonly",

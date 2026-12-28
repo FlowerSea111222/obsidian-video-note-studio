@@ -40,10 +40,9 @@ const body = [
   "",
   lastFive,
   "",
-  "### 下载",
-  "- `main.js` / `manifest.json` / `styles.css`：装到 `<vault>/.obsidian/plugins/video-note-studio/`",
-  "- `pdfjs.pack`：PDF 内置阅读器的引擎包，插件会按 `pdfjsPackUrl` 自动下载，也可手动放插件目录",
-  "- `hls.light.min.js`（可选）：老内核播放网盘 HLS 的退路；新版 Obsidian 自带 HLS，不放也能用（插件目录缺它时会从最新 Release 自动下载并校验）",
+  "### 安装",
+  "- 下载 `main.js` / `manifest.json` / `styles.css`，装到 `<vault>/.obsidian/plugins/video-note-studio/`",
+  "- `pdfjs.pack`（PDF 引擎）与 `hls.light.min.js`（老内核 HLS 退路）在仓库根目录，社区安装时会自动按需下载并做 SHA-256 校验，也可手动放进插件目录",
 ].join("\n").trim();
 
 // 用法：node tools/release-github.mjs [--sha <提交>] [--skip-ci] [--ci-timeout 分钟]
@@ -163,12 +162,12 @@ try {
 }
 
 // 3) 资产上传（已存在同名资产则跳过）
+// 社区目录只认这三个根级资产；pdfjs.pack / hls.light.min.js 留在仓库供手动安装与按需下载，
+// 不作为 Release 资产上传（否则复审会报「Release contains extra unsupported files」）。
 const ASSETS = [
   ["main.js", "text/javascript"],
   ["manifest.json", "application/json"],
   ["styles.css", "text/css"],
-  ["pdfjs.pack", "application/octet-stream"],
-  ["hls.light.min.js", "text/javascript"],
 ];
 const existing = new Set((release.assets || []).map((a) => a.name));
 for (const [name, type] of ASSETS) {

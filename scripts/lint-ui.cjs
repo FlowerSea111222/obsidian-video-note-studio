@@ -170,5 +170,32 @@ const BANNED_REVIVED = [
   }
 }
 
+/* ---------- R10 CSS 语法：块外不得出现声明（防止漏写 { 导致整块规则失效） ---------- */
+{
+  const clean = cssRaw.replace(/\/\*[\s\S]*?\*\//g, (s) => s.replace(/[^\n]/g, " "));
+  let depth = 0;
+  let buf = "";
+  let ln = 1;
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    if (ch === "\n") ln += 1;
+    if (ch === "{") {
+      if (depth === 0 && buf.includes(";")) {
+        failAt("R10", "styles.css", lineOf(clean, i - buf.length), "选择器块缺少 `{`，导致声明出现在块外（Obsidian 审核会报 Unknown word）");
+      }
+      depth += 1;
+      buf = "";
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth < 0) failAt("R10", "styles.css", ln, "多余的 `}`");
+      buf = "";
+    } else if (depth === 0) {
+      buf += ch;
+    }
+  }
+  if (depth !== 0) failAt("R10", "styles.css", clean.split("\n").length, "花括号未闭合");
+  if (buf.includes(";")) failAt("R10", "styles.css", clean.split("\n").length, "文件末尾有块外声明");
+}
+
 console.log(`${fail ? "FAIL" : "PASS"} lint:ui · ${fail} 处违规`);
 process.exit(fail ? 1 : 0);

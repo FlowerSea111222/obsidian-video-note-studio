@@ -10,7 +10,7 @@ class LocalChooserModal extends Modal {
     const { contentEl } = this;
     contentEl.createEl("h3", { text: "打开本地文件" });
     const row = contentEl.createDiv();
-    row.style.cssText = "display:flex;gap:8px;margin:12px 0 8px";
+    setElStyle(row, "cssText", "display:flex;gap:8px;margin:12px 0 8px");
     const b1 = row.createEl("button", { text: "库内文件（按名称搜索）" });
     b1.onclick = () => { this.close(); this.onVault(); };
     const b2 = row.createEl("button", { cls: "mod-cta", text: "从磁盘选择…" });

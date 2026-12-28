@@ -843,7 +843,7 @@ display() {
     new Setting(dy).setName("浏览器扩展配对码")
       .setDesc(extStatus.enabled === false
         ? "先开启上面的「浏览器扩展桥接」"
-        : (extCode ? `配对码：${extCode}　在浏览器扩展面板 / 设置里粘贴，点击「连接」` : "正在生成配对码…"))
+        : (extCode ? `配对码：${extCode} 在浏览器扩展面板 / 设置里粘贴，点击「连接」` : "正在生成配对码…"))
       .addButton((b) => b.setButtonText("复制").onClick(async () => {
         if (!extCode) { vnsNotice("配对码还没生成好，请稍后再试", 5000); return; }
         try { await navigator.clipboard.writeText(extCode); vnsNotice("配对码已复制；请在浏览器扩展里粘贴并点击「连接」", 6000); }
@@ -1288,7 +1288,7 @@ display() {
       const lines = [
         `Video Note Studio ${ver}`,
         `Obsidian ${(typeof window !== "undefined" && window.app && window.app.version) || (this.app && this.app.appVersion) || "?"}`,
-        `平台 ${navigator.platform || "?"} / Electron ${(navigator.userAgent.match(/Electron\/[\d.]+/) || ["?"])[0]}`,
+        `平台 ${Platform.isWindows ? "Windows" : Platform.isMacOS ? "macOS" : Platform.isLinux ? "Linux" : "?"} / Electron ${(typeof process !== "undefined" && process.versions && process.versions.electron) || "?"}`,
         `B站登录：${bili}`,
         `抖音 Cookie：${douyin}`,
         `内置 PDF 阅读器：${this.plugin.settings.pdfEmbedded === false ? "关闭" : "开启"}`,

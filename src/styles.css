@@ -1494,7 +1494,7 @@ select.vns-fav-filter {
   .vns-bili-modal.vns-bili-modal *,
   .vns-welcome-modal.vns-welcome-modal *,
   .vns-settings.vns-settings *,
-  .vns-pdf-selbar.vns-pdf-selbar *
+  .vns-pdf-selbar.vns-pdf-selbar * {
     transition: none;
     animation: none;
   }

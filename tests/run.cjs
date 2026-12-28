@@ -541,7 +541,7 @@ const T = new Function("VOICE_MODEL_HINT", "requestUrl", "runProcess", "requestU
   }
 
   /* ---------------- Q. 内置 PDF 阅读器（插件内渲染） ---------------- */
-  ok("[契约·结构] Q1 用动态 import 加载 pdf.js + Blob worker", /new Function\("u", "return import\(u\)"\)/.test(srcAll) && /URL\.createObjectURL\(new Blob/.test(srcAll));
+  ok("[契约·结构] Q1 用原生动态 import 加载 pdf.js + Blob worker（不用 new Function）", /await import\(base \+ "pdf\.min\.mjs"\)/.test(srcAll) && /URL\.createObjectURL\(new Blob/.test(srcAll) && !/new Function\(/.test(srcAll));
   ok("[契约·结构] Q2 本机服务必须带会话令牌、校验 Host/Origin，且不再放 CARO *", !/Access-Control-Allow-Origin": "\*"/.test(srcAll)
     && /originBlocked/.test(srcAll)
     && /bad host/.test(srcAll)
@@ -1140,8 +1140,8 @@ src.includes("async sanitizeProtocolUrl(raw)")
   ok("R23 自检导出设置页前给 API Key 打码",
     src.includes('safeHtml = safeHtml.split(secret).join("***")')
     && src.includes('type="password"[^>]*value=")[^"]*(")/gi'));
-  ok("R23 hls.js 工厂能取到类本体（UMD 直接挂 module.exports）",
-    src.includes('typeof __m === "function" ? __m : (__m.Hls || __m.default)'));
+  ok("R23 hls.js 经 Blob ESM 动态 import 取到类本体（不用 new Function）",
+    src.includes('export default globalThis.Hls;') && src.includes('await import(blobUrl)'));
   ok("R23 hls.js 加载前校验 SHA-256",
     src.includes("const HLS_LIGHT_SHA = \"") && src.includes("if (hlsSha !== HLS_LIGHT_SHA) {"));
   ok("R23 /local 放行集合有 64 条上限", src.includes("this._localAllowed.size > 64"));

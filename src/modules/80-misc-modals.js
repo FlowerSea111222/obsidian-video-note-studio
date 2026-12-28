@@ -26,13 +26,13 @@ class VoiceModelSetupModal extends Modal {
         d.onChange((v) => { this.model = v; this.renderState(); });
       });
     this.infoEl = contentEl.createEl("div");
-    this.infoEl.style.cssText = "font-size:12px;opacity:.75;margin:6px 0;word-break:break-all";
+    setElStyle(this.infoEl, "cssText", "font-size:12px;opacity:.75;margin:6px 0;word-break:break-all");
     const bar = contentEl.createEl("div");
-    bar.style.cssText = "height:8px;border-radius:4px;background:var(--background-modifier-border);overflow:hidden;margin:10px 0";
+    setElStyle(bar, "cssText", "height:8px;border-radius:4px;background:var(--background-modifier-border);overflow:hidden;margin:10px 0");
     this.fillEl = bar.createEl("div");
-    this.fillEl.style.cssText = "height:100%;width:0%;background:var(--interactive-accent);transition:width .2s";
+    setElStyle(this.fillEl, "cssText", "height:100%;width:0%;background:var(--interactive-accent);transition:width .2s");
     this.statEl = contentEl.createEl("div");
-    this.statEl.style.cssText = "font-family:var(--font-monospace);font-size:12px;min-height:18px;word-break:break-all";
+    setElStyle(this.statEl, "cssText", "font-family:var(--font-monospace);font-size:12px;min-height:18px;word-break:break-all");
     const row = new Setting(contentEl);
     this.startBtn = row.addButton((b) => b.setButtonText("开始下载").setCta().onClick(() => this.start()));
     row.addButton((b) => b.setButtonText("取消").onClick(() => { this.cancelled = true; this.setStat("正在取消…"); }));
@@ -96,7 +96,7 @@ class VoiceModelSetupModal extends Modal {
       });
       this.plugin.settings.asrModel = this.model;
       try { await this.plugin.saveSettings(); } catch (e) { swallow("保存设置", e); }
-      if (this.fillEl) this.fillEl.style.width = "100%";
+      if (this.fillEl) setElStyle(this.fillEl, "width", "100%");
       this.setStat(`完成：${this.model}（${this.fmtMB(r.bytes)}）`);
       vnsNotice(`语音模型 ${this.model} 已就绪，可以直接转录了`, 9000);
       if (typeof this.opts.onDone === "function") this.opts.onDone();
@@ -469,7 +469,7 @@ class DouyinCaptureModal extends Modal {
       if (ev && (ev.errorCode === -3 || ev.errorCode === 0)) return;
       this.statusEl.setText(`页面加载失败：${ev && ev.errorDescription}`);
     });
-    this.wv.style.height = "72vh";
+    setElStyle(this.wv, "height", "72vh");
     if (isLogin) {
       // 登录窗口不能几秒就自动关：给足扫码/手机号验证的时间，关闭时也不把匿名 Cookie 当登录成功
       this.hardTimer = setTimeout(() => this.finish({ ok: false, cookie: "", mediaUrl: "" }, "登录超时，窗口已自动关闭；重新点「登录抖音」再试"), 10 * 60 * 1000);
@@ -692,7 +692,7 @@ class WebSiteLoginModal extends Modal {
       this.statusEl.setText(`内嵌浏览器不可用：${e.message}`);
       return;
     }
-    this.wv.style.height = "72vh";
+    setElStyle(this.wv, "height", "72vh");
     this.wv.addEventListener("did-fail-load", (ev) => {
       if (ev && (ev.errorCode === -3 || ev.errorCode === 0)) return;
       this.statusEl.setText(`页面加载失败：${ev && ev.errorDescription}`);

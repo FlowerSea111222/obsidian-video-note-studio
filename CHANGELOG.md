@@ -3,6 +3,14 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.13.3（2026-12-28）社区审核合规整改
+
+- **修 CSS 语法错误**：`src/styles.css` 减少动效块补上缺失的 `{`（此前导致 Scorecard 两条 `Unknown word` Risks、整块规则失效）；`lint:ui` 新增 R10 块外声明检查防止回归。
+- **清理官方 lint Error**：53 处 `element.style.*` 静态赋值统一走 `setElStyle()`；动态 `<style>` 注入改构造样式表（`adoptedStyleSheets`）；阅读器正文挂载改 `DOMParser` + `importNode` 替代 `innerHTML`；平台判断改 Obsidian `Platform` API；清掉全角空格与 `console.info`。
+- **去除 `new Function`**：PDF 引擎、文本层与 HLS 加载改为原生动态 `import()`（HLS 仍先做 SHA-256 校验，再经 Blob ESM 导入）。
+- **发布合规**：Release 只上传 `main.js` / `manifest.json` / `styles.css` 三个必需资产，`pdfjs.pack` 与 `hls.light.min.js` 按需从仓库下载并校验；CI 为三个资产签发 GitHub artifact attestation。
+- **政策披露**：README / README.en.md 新增「远程服务与 vault 外文件访问」集中披露，补充 `CONTRIBUTING.md`。功能行为不变。
+
 ### 1.13.2（2026-12-28）重写仓库介绍与文档校准
 
 - **重写仓库介绍**：README 中英文开头改为「定位 → 核心亮点 → 30 秒上手」三段式，把「一个播放器看全部来源」「字幕优先、转录兜底」「时间戳回跳」「收藏批量入库」「本地优先与凭据加密」讲清楚；GitHub 仓库 About 同步精简。

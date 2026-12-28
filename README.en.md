@@ -59,6 +59,16 @@ Optional setup, only when you need those features (Settings → Transcription & 
 - **External links:** only `http`, `https` and `mailto` links are opened from notes and the reader.
 - **Web content sanitized:** scripts, styles, iframes, event-handler attributes and `javascript:` URLs are stripped before page content is rendered in the reader.
 
+## External services and files outside the vault
+
+In accordance with the Obsidian developer policies:
+
+- **Remote services:** video / web platforms (Bilibili, Douyin, YouTube, TikTok, Baidu Netdisk, WeChat articles and any URL you paste) for link resolution, subtitles and article text; optional cloud speech recognition (SiliconFlow / Doubao Voice, off by default, explicit confirmation before uploading audio); an OpenAI-compatible model API or local Magpie gateway you configure yourself for AI features.
+- **Files outside the vault:** the plugin's own `pdfjs/` unpack directory, temporary audio/frame files, `~/.vns/` state, local media folders you explicitly select, and local Python / Whisper / yt-dlp / ffmpeg executables — used for PDF rendering, local transcription, folder watching and batch queue state.
+- **Local processes:** Python, yt-dlp, ffmpeg and ffprobe are launched only for local transcription, audio conversion and frame extraction, after you install or point to them in Settings.
+
+There is no client telemetry, no dynamic ads, no obfuscated code and no self-updating.
+
 ## Documentation
 
 - [README.md](README.md) — full documentation (Chinese): every feature, settings, usage flows, limitations.

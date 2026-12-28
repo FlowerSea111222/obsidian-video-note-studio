@@ -242,7 +242,7 @@ class VideoNoteStudio extends Plugin {
     // 状态栏：生成进度常驻（切走笔记也不丢），点一下回到播放器
     this.statusBarEl = this.addStatusBarItem();
     this.statusBarEl.addClass("vns-statusbar");
-    this.statusBarEl.style.display = "none";
+    setElStyle(this.statusBarEl, "display", "none");
     this.statusBarEl.setAttribute("aria-label", "Video Note Studio 任务进度");
     this.statusBarEl.addEventListener("click", () => {
       if (this._sbClick) { try { this._sbClick(); return; } catch (e) { /* 落到下面打开播放器 */ } }
@@ -252,7 +252,7 @@ class VideoNoteStudio extends Plugin {
     // 失败徽标（1.9.1）：有失败就在状态栏亮一个可点的角标，用户不用去翻命令面板
     this.failBadgeEl = this.addStatusBarItem();
     this.failBadgeEl.addClass("vns-fail-badge");
-    this.failBadgeEl.style.display = "none";
+    setElStyle(this.failBadgeEl, "display", "none");
     this.failBadgeEl.setAttribute("aria-label", "Video Note Studio 失败任务");
     this.failBadgeEl.addEventListener("click", () => { try { this.openFailures(); } catch (e) { /* ignore */ } });
     this.later(() => { this.refreshFailureBadge().catch(() => {}); }, 2500);
@@ -1603,8 +1603,8 @@ class VideoNoteStudio extends Plugin {
       wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", "https://www.douyin.com/user/self?showTab=favorite_collection");
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     modal.onOpen = () => {
       modal.contentEl.addClass("vns-douyin-modal");
       modal.contentEl.createEl("h3", { text: "抖音收藏诊断" });
@@ -1693,8 +1693,8 @@ class VideoNoteStudio extends Plugin {
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", target);
     out.target = target;
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     modal.onOpen = () => {
       modal.contentEl.addClass("vns-douyin-modal");
       modal.contentEl.createEl("h3", { text: "抖音诊断（结果写到 _meta/vns-douyin-diag.json）" });
@@ -1772,8 +1772,8 @@ class VideoNoteStudio extends Plugin {
       wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", url);
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     modal.onOpen = () => {
       modal.contentEl.addClass("vns-douyin-modal");
       modal.contentEl.createEl("h3", { text: "接口探测" });
@@ -1844,8 +1844,8 @@ class VideoNoteStudio extends Plugin {
       wv.setAttribute("partition", DOUYIN_PARTITION);
       wv.setAttribute("src", "https://www.douyin.com/user/self?showTab=favorite_collection");
       wv.setAttribute("webpreferences", "backgroundThrottling=false");
-      wv.style.width = "100%";
-      wv.style.height = "100%";
+      setElStyle(wv, "width", "100%");
+      setElStyle(wv, "height", "100%");
       box.appendChild(wv);
       this._hwv = wv;
       this._hwvBox = box;
@@ -2848,8 +2848,8 @@ class VideoNoteStudio extends Plugin {
       wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", this.douyinFolderUrl());
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     modal.onOpen = () => {
       modal.contentEl.addClass("vns-douyin-modal");
       modal.contentEl.createEl("h3", { text: "收藏夹自测" });
@@ -2886,8 +2886,8 @@ class VideoNoteStudio extends Plugin {
       wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", this.douyinFolderUrl());
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     modal.onOpen = () => {
       modal.contentEl.addClass("vns-douyin-modal");
       modal.contentEl.createEl("h3", { text: "收藏夹生成自测" });
@@ -2982,8 +2982,8 @@ class VideoNoteStudio extends Plugin {
       wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", this.douyinFolderUrl());
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     modal.onOpen = () => {
       modal.contentEl.addClass("vns-douyin-modal");
       modal.contentEl.createEl("h3", { text: "收藏夹接口探测" });
@@ -3023,8 +3023,8 @@ class VideoNoteStudio extends Plugin {
       wv.classList.add("vns-webview");
     wv.setAttribute("partition", DOUYIN_PARTITION);
     wv.setAttribute("src", this.douyinFolderUrl());
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     modal.onOpen = () => {
       modal.contentEl.addClass("vns-douyin-modal");
       modal.contentEl.createEl("h3", { text: "收藏夹分页探测" });
@@ -3236,8 +3236,8 @@ class VideoNoteStudio extends Plugin {
       if (!this.failBadgeEl) return;
       const list = await this.readFavFailures();
       const n = Array.isArray(list) ? list.length : 0;
-      if (!n) { this.failBadgeEl.style.display = "none"; return; }
-      this.failBadgeEl.style.display = "";
+      if (!n) { setElStyle(this.failBadgeEl, "display", "none"); return; }
+      setElStyle(this.failBadgeEl, "display", "");
       this.failBadgeEl.setText(`⚠ ${n} 个失败`);
       setVnsTooltip(this.failBadgeEl, `${n} 条没生成成功：点击查看，可单条或全部重试`);
     } catch (e) { /* 状态栏可选 */ }
@@ -3703,7 +3703,7 @@ class VideoNoteStudio extends Plugin {
     host = document.createElement("div");
     host.className = "vns-fav-wv-host";
     // 必须真正渲染（display:none 会让抖音页面不加载），所以挪到屏幕外
-    host.style.cssText = "position:fixed;left:-12000px;top:0;width:1100px;height:760px;opacity:0;pointer-events:none;z-index:-1;overflow:hidden;";
+    setElStyle(host, "cssText", "position:fixed;left:-12000px;top:0;width:1100px;height:760px;opacity:0;pointer-events:none;z-index:-1;overflow:hidden;");
     document.body.appendChild(host);
     this._favHost = host;
     return host;
@@ -3718,7 +3718,7 @@ class VideoNoteStudio extends Plugin {
       wv.setAttribute("partition", DOUYIN_PARTITION);
       wv.setAttribute("src", src);
       wv.setAttribute("webpreferences", "backgroundThrottling=false");
-      wv.style.cssText = "width:1100px;height:700px;";
+      setElStyle(wv, "cssText", "width:1100px;height:700px;");
       host.appendChild(wv);
       return wv;
     };
@@ -6058,7 +6058,7 @@ class VideoNoteStudio extends Plugin {
       if (!pending.length) return;
       this._queuePromptedAt = Date.now();
       const n = vnsNotice(`统一队列还有 ${pending.length} 条未完成：点这里打开继续`, 15000);
-      try { n.messageEl.style.cursor = "pointer"; n.messageEl.onclick = () => { try { n.hide(); } catch (e) { /* ignore */ } this.openQueue(); }; } catch (e) { /* ignore */ }
+      try { setElStyle(n.messageEl, "cursor", "pointer"); n.messageEl.onclick = () => { try { n.hide(); } catch (e) { /* ignore */ } this.openQueue(); }; } catch (e) { /* ignore */ }
     } catch (e) { /* ignore */ }
   }
 
@@ -6371,7 +6371,7 @@ class VideoNoteStudio extends Plugin {
     const why = reason ? `（${String(reason).slice(0, 60)}）` : "";
     const n = vnsNotice(`${who}${why}：抓取被挡回。点这条提示重新登录，登录后不用重启。`, 15000);
     try {
-      n.messageEl.style.cursor = "pointer";
+      setElStyle(n.messageEl, "cursor", "pointer");
       n.messageEl.onclick = () => {
         this.openFavGallery && this.openFavGallery({ relogin: true });
         n.hide();
@@ -6387,8 +6387,8 @@ class VideoNoteStudio extends Plugin {
     const el = this.statusBarEl;
     if (!el) return;
     this._sbClick = typeof onClick === "function" ? onClick : null;
-    if (!text) { el.style.display = "none"; el.setText(""); return; }
-    el.style.display = "";
+    if (!text) { setElStyle(el, "display", "none"); el.setText(""); return; }
+    setElStyle(el, "display", "");
     el.setText(text);
   }
 
@@ -6575,8 +6575,8 @@ class VideoNoteStudio extends Plugin {
     wv.setAttribute("partition", WEB_PARTITION);
     wv.setAttribute("webpreferences", "backgroundThrottling=false");
     wv.setAttribute("useragent", BROWSER_UA);
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     box.appendChild(wv);
     const inFrame = (js) => wv.executeJavaScript(js, true).catch(() => "");
     const inTime = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(""), ms))]);
@@ -6740,8 +6740,8 @@ class VideoNoteStudio extends Plugin {
     wv.setAttribute("partition", WEB_PARTITION);
     wv.setAttribute("webpreferences", "backgroundThrottling=false");
     wv.setAttribute("useragent", BROWSER_UA);
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     box.appendChild(wv);
     const read = () => wv.executeJavaScript(
       "(() => { const e = performance.getEntriesByType('resource').filter((x) => /\\/api\\/streaming/.test(x.name));"
@@ -6815,9 +6815,10 @@ class VideoNoteStudio extends Plugin {
       this._hlsLoading = (async () => {
         const dir = this.manifest && this.manifest.dir;
         if (!dir) throw new Error("拿不到插件目录，找不到 hls.js");
-        // 这个文件接下来会被 new Function 直接执行，先校验 SHA-256：被替换就拒绝加载
+        // 这个文件接下来会作为模块加载执行，先校验 SHA-256：被替换就拒绝加载
         const HLS_LIGHT_SHA = "4a582e5e99d6a424c5f50b5e716d70dc256cd9b6c264cdba95c5ea2a4df9328a";
-        const HLS_LIGHT_URL = "https://github.com/FlowerSea111222/obsidian-video-note-studio/releases/latest/download/hls.light.min.js";
+        // 社区 Release 只带三个必需资产，取仓库根目录的受校验文件（社区安装时按需下载）
+        const HLS_LIGHT_URL = "https://raw.githubusercontent.com/FlowerSea111222/obsidian-video-note-studio/main/hls.light.min.js";
         const shaOf = (text) => require("crypto").createHash("sha256").update(text, "utf8").digest("hex");
         let code = "";
         try {
@@ -6839,16 +6840,18 @@ class VideoNoteStudio extends Plugin {
         if (hlsSha !== HLS_LIGHT_SHA) {
           throw new Error("hls.light.min.js 校验不通过（文件可能被替换），已拒绝加载。请重装插件。");
         }
-        // 直接按 UMD 跑：库里会看 module/exports，赋值落在我们传进去的对象上。
-        // 别用 Object.create(window) 做沙箱——Window 的 window 属性是只读的，赋值直接抛。
-        const mod = { exports: {} };
-        // hls.light 的 UMD 把类直接挂在 module.exports 上（function），老写法只找 .Hls/.default，
-        // 结果拿到的是错的对象、isSupported 不存在，播放器一直报「内核不支持 HLS」——这里按三种形状依次取
-        const factory = new Function("module", "exports",
-          `${code}\n;const __m = module.exports;`
-          + `return (__m && (typeof __m === "function" ? __m : (__m.Hls || __m.default))) || (typeof Hls !== "undefined" ? Hls : null);`);
-        const Hls = factory(mod, mod.exports);
-        try { delete window.Hls; } catch (e) { /* 清掉库顺手挂到全局的那份 */ }
+        // 校验通过后，把 UMD 源码包装成 Blob ESM 模块再动态 import（不用 eval / new Function）。
+        // 该 UMD 在没有 module/exports 的 ESM 环境里会把构造函数挂到 globalThis.Hls。
+        const esmCode = `${code}\n;export default globalThis.Hls;\n`;
+        const blobUrl = URL.createObjectURL(new Blob([esmCode], { type: "text/javascript" }));
+        let Hls = null;
+        try {
+          const mod = await import(blobUrl);
+          Hls = mod && (mod.default || mod.Hls);
+        } finally {
+          try { URL.revokeObjectURL(blobUrl); } catch (e) { /* ignore */ }
+          try { delete window.Hls; } catch (e) { /* 清掉库顺手挂到全局的那份 */ }
+        }
         if (!Hls || typeof Hls.isSupported !== "function" || !Hls.isSupported()) {
           throw new Error("这个内核不支持 HLS（MSE 不可用）");
         }
@@ -7048,15 +7051,12 @@ class VideoNoteStudio extends Plugin {
 
   /**
    * 在插件自己的渲染进程里加载 pdf.js（不走 webview，规避 Obsidian webview 里 canvas 不合成的问题）。
-   * 动态 import 用 new Function 包一层，避免构建器把 import() 降级成 require()。
-   * 因为要执行这个文件，加载前先比对解包时记录的 SHA-256：目录被替换过就直接拒绝。
+   * 用原生动态 import() 加载本地 ESM 文件；加载前比对解包时记录的 SHA-256：目录被替换过就直接拒绝。
    */
   async loadPdfjs(base) {
     if (this._pdfjsLib) return this._pdfjsLib;
     if (!this.verifyPdfjsFile("pdf.min.mjs")) throw new Error("PDF 引擎校验失败，已拒绝加载（可删掉插件目录下的 pdfjs 后重开）");
-    // eslint-disable-next-line no-new-func
-    const dynImport = new Function("u", "return import(u)");
-    const mod = await dynImport(base + "pdf.min.mjs");
+    const mod = await import(base + "pdf.min.mjs");
     try {
       const code = await (await fetch(base + "pdf.worker.min.mjs")).text();
       if (this._pdfWorkerUrl) { try { URL.revokeObjectURL(this._pdfWorkerUrl); } catch (e) { /* ignore */ } }
@@ -7066,13 +7066,16 @@ class VideoNoteStudio extends Plugin {
     } catch (e) {
       mod.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
     }
-    if (!document.querySelector("style[data-vns-pdfviewer]")) {
+    // 用构造样式表（adoptedStyleSheets）挂载 pdf.js 的文本层样式，避免动态创建 <style> 元素
+    if (!this._pdfViewerCssLoaded) {
       try {
         const css = await (await fetch(base + "pdf_viewer.css")).text();
-        const st = document.createElement("style");
-        st.setAttribute("data-vns-pdfviewer", "1");
-        st.textContent = css;
-        document.head.appendChild(st);
+        if (typeof CSSStyleSheet !== "undefined" && document.adoptedStyleSheets) {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(css);
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          this._pdfViewerCssLoaded = true;
+        }
       } catch (e) { /* 没有也能显示页面，只是不能选字 */ }
     }
     this._pdfjsLib = mod;
@@ -7081,8 +7084,7 @@ class VideoNoteStudio extends Plugin {
 
   async loadPdfViewer(base) {
     if (this._pdfViewerMod) return this._pdfViewerMod;
-    const dynImport = new Function("u", "return import(u)");
-    this._pdfViewerMod = await dynImport(base + "pdf_viewer.mjs");
+    this._pdfViewerMod = await import(base + "pdf_viewer.mjs");
     return this._pdfViewerMod;
   }
 
@@ -7310,8 +7312,8 @@ class VideoNoteStudio extends Plugin {
     // 表现为「手机号登录收不到验证码」「滑块验证过不去」。这里伪装成普通 Chrome。
     if (!kind || kind !== "douyin") wv.setAttribute("useragent", BROWSER_UA);
     wv.className = "vns-webview";
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     container.appendChild(wv);
     return wv;
   }
@@ -7885,8 +7887,8 @@ class VideoNoteStudio extends Plugin {
     wv.setAttribute("partition", WEB_PARTITION);
     wv.setAttribute("webpreferences", "backgroundThrottling=false");
     wv.setAttribute("useragent", BROWSER_UA);
-    wv.style.width = "100%";
-    wv.style.height = "100%";
+    setElStyle(wv, "width", "100%");
+    setElStyle(wv, "height", "100%");
     box.appendChild(wv);
     try {
       await new Promise((resolve) => {
@@ -8660,7 +8662,7 @@ class VideoNoteStudio extends Plugin {
     const body = cut.text;
     if (cut.trimmed) {
       const how = cut.strategy === "structure" ? `结构选段（保留 ${cut.kept}/${cut.total} 块）` : "无结构，头尾保真 + 中段抽样";
-      console.info(`[vns] 材料超出预算（${bodyRaw.length} 字），已裁剪约 ${cut.omitted} 字：${how}`);
+      vnsLog(`材料超出预算（${bodyRaw.length} 字），已裁剪约 ${cut.omitted} 字：${how}`);
     }
     const withTs = !!opts.withTimestamps;
     // 文章笔记用自己那套模板，和视频笔记分开

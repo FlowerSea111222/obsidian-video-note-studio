@@ -25,10 +25,26 @@
 
 ## 体积与安全说明
 
-- **按需取，不用 `npm install`**：必需文件为 `main.js`（含转录脚本与二维码库）、`styles.css`、`manifest.json` 与 PDF 引擎包 `pdfjs.pack`，精确体积见下方事实块；`pdfjs.pack` 只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`。HLS 退路 `hls.light.min.js` 为可选文件（新版 Obsidian 内核自带 HLS，老内核才需要；插件目录缺它时会自动从 Release 下载并做 SHA-256 校验）。
+- **按需取，不用 `npm install`**：必需文件为 `main.js`（含转录脚本与二维码库）、`styles.css`、`manifest.json` 与 PDF 引擎包 `pdfjs.pack`，精确体积见下方事实块；`pdfjs.pack` 只有首次打开 PDF 才解到 `<插件目录>/pdfjs/`。HLS 退路 `hls.light.min.js` 为可选文件（新版 Obsidian 内核自带 HLS，老内核才需要；插件目录缺它时会自动从仓库下载并做 SHA-256 校验）。
 - **PDF 引擎按需落地并校验**：首次打开 PDF 时才把内嵌的 pdf.js 解到插件目录（`<插件目录>/pdfjs/`），解出后逐个做 **SHA-256 校验**，不匹配不加载；`pdfjs/` 随时可删，下次使用会重新解。
 - **本机媒体服务只监听 `127.0.0.1`**：B站 CDN 不给 `Referer` 就 403、而 `<video>` 带不了请求头，所以插件起一个仅绑定回环地址的媒体服务；**每次会话生成随机令牌**，播放地址必须带令牌才能取流，并**拒绝来自网页的跨域请求**；不对外网开放，卸载即关闭。
 - **浏览器扩展桥接只监听 `127.0.0.1`，且默认关闭**：用到浏览器扩展时到 设置 → 平台登录情况 里开启，开启后配套扩展用插件设置里的配对码换取 Bearer 令牌，只允许 `chrome-extension://` / `moz-extension://` 来源；Cookie 先由扩展展示清单、用户确认后才发送；令牌、配对码与扩展 Cookie 和 API Key 一样经 `safeStorage` 加密落盘，卸载即关闭。
+
+## 合规披露（远程服务与 vault 外文件访问）
+
+按 Obsidian 开发者政策集中列出本插件的外部访问与用途：
+
+| 类别 | 具体用途 | 触发条件与边界 |
+| --- | --- | --- |
+| 远程视频 / 网页服务 | B站、抖音、YouTube、TikTok、百度网盘、公众号及任意粘贴的网页链接 | 解析直链、字幕、封面与正文；仅在用户主动粘贴链接、播放或同步自己的收藏时访问 |
+| 云端语音识别 | 硅基流动（`api.siliconflow.cn`）、豆包语音（`openspeech.bytedance.com`） | 默认关闭；仅在设置里切到「云端识别」并弹窗确认后上传音频，失败不回退本地 |
+| 模型 API | 用户自填的 OpenAI 兼容 Base URL，或本机 magpie 网关 | 仅 AI 摘要 / 校对 / 翻译 / 拆书 / 知识库问答时请求；密钥经系统钥匙串加密落盘 |
+| 本机媒体服务 | `127.0.0.1` 随机端口 | B站 / 抖音 CDN 需要 `Referer` 而 `<video>` 带不了请求头；带每次会话随机令牌、拒绝网页跨域请求，卸载即关闭 |
+| 浏览器扩展桥接 | `127.0.0.1`，仅放行 `chrome-extension://` / `moz-extension://` | 默认关闭；用于抓取登录 Cookie 与网页剪藏，Cookie 先展示清单、用户确认后才发送 |
+| vault 外文件读写 | `<插件目录>/pdfjs/`、临时音频与抽帧文件、`~/.vns/cloud-asr-tmp/`、`~/.vns/watch-state.json`、用户选择的本地音视频目录、Python / Whisper / yt-dlp / ffmpeg 可执行文件 | 用于内置 PDF 引擎解包校验、本地转录与抽帧、目录监听与批量队列状态持久化；不修改其它 vault 外文件 |
+| 外部进程 | `python`、`yt-dlp`、`ffmpeg`、`ffprobe` | 仅本地转录 / 音频转码 / 抽帧时调用，由用户在设置里一键安装或自行指定路径 |
+
+无客户端遥测、无动态广告、不混淆代码、不自我更新；依赖与许可证见 [LICENSE](LICENSE) 与 `*-LICENSE.txt`。
 
 ## 三类入口，一个播放器
 
@@ -233,7 +249,7 @@ npm run release      # build → test → 版本清单 → 推 main → 等 CI �
 
 `npm run release` 是一条**带门禁**的链路：推完 main 会轮询这次提交的 GitHub Actions，只有全绿才创建 tag 与 Release（红灯时打印失败的 run 链接并退出，提交已经上去了但不会发版）。确实要绕过用 `node tools/release-github.mjs --skip-ci`，想给指定的历史提交补发版用 `--sha <提交>`。
 
-社区分发需要 `main.js` / `manifest.json` / `styles.css`，外加 PDF 引擎包 `pdfjs.pack`（可选 `hls.light.min.js`，缺少时按需从 Release 下载并校验）：二维码库与转录脚本（`asr_bridge.py`）内嵌在 `main.js` 里，运行时不需要额外的包外文件（`tests/dist-load.cjs` 每次都会验一遍引擎包能解开且校验通过）。
+社区分发需要 `main.js` / `manifest.json` / `styles.css`，外加 PDF 引擎包 `pdfjs.pack`（可选 `hls.light.min.js`，缺少时按需从仓库下载并校验）：二维码库与转录脚本（`asr_bridge.py`）内嵌在 `main.js` 里，运行时不需要额外的包外文件（`tests/dist-load.cjs` 每次都会验一遍引擎包能解开且校验通过）。
 
 ## UI 设计规范（改界面前必读）
 
@@ -272,7 +288,7 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.13.2` |
+| 版本 | `1.13.3` |
 | 必需分发文件 | 4291 KB（`main.js` 855 KB + `styles.css` 90 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.47 MB（另含 `hls.light.min.js`） |
 | 设置项 | 114 个 |
@@ -281,6 +297,14 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.13.3（2026-12-28）社区审核合规整改
+
+- **修 CSS 语法错误**：`src/styles.css` 减少动效块补上缺失的 `{`（此前导致 Scorecard 两条 `Unknown word` Risks、整块规则失效）；`lint:ui` 新增 R10 块外声明检查防止回归。
+- **清理官方 lint Error**：53 处 `element.style.*` 静态赋值统一走 `setElStyle()`；动态 `<style>` 注入改构造样式表（`adoptedStyleSheets`）；阅读器正文挂载改 `DOMParser` + `importNode` 替代 `innerHTML`；平台判断改 Obsidian `Platform` API；清掉全角空格与 `console.info`。
+- **去除 `new Function`**：PDF 引擎、文本层与 HLS 加载改为原生动态 `import()`（HLS 仍先做 SHA-256 校验，再经 Blob ESM 导入）。
+- **发布合规**：Release 只上传 `main.js` / `manifest.json` / `styles.css` 三个必需资产，`pdfjs.pack` 与 `hls.light.min.js` 按需从仓库下载并校验；CI 为三个资产签发 GitHub artifact attestation。
+- **政策披露**：README / README.en.md 新增「远程服务与 vault 外文件访问」集中披露，补充 `CONTRIBUTING.md`。功能行为不变。
 
 ### 1.13.2（2026-12-28）重写仓库介绍与文档校准
 

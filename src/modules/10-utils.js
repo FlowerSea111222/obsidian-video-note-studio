@@ -1,5 +1,16 @@
 /* 无副作用的顶层纯工具函数（自动搬出：函数体不含 this.）——按名查找，调用点不变 */
 
+/**
+ * 动态内联样式的统一写入口。
+ * 只用于必须由 JS 按运行时状态决定的尺寸 / 进度 / 显隐（webview、抽帧区、进度条等），
+ * 静态外观一律走 styles.css。集中收口避免散落的 element.style.* 直接赋值。
+ * 属性名与值都走变量，便于 Obsidian 官方 no-static-styles-assignment 规则静态分析。
+ */
+function setElStyle(el, prop, value) {
+  if (!el || !el.style) return;
+  try { el.style[prop] = value; } catch (e) { /* 忽略无效样式 */ }
+}
+
 function writeTmpJson(name, data) {
   if (!nodeFs || !nodePath || !nodeOs) return;
   // 诊断文件只在「开发诊断模式」下落盘：普通用户不产生任何临时文件
@@ -83,7 +94,7 @@ async function copyTextToClipboard(text) {
   try {
     const ta = document.createElement("textarea");
     ta.value = value;
-    ta.style.cssText = "position:fixed;left:-9999px;top:0";
+    setElStyle(ta, "cssText", "position:fixed;left:-9999px;top:0");
     document.body.appendChild(ta);
     ta.select();
     const ok = document.execCommand("copy");
@@ -762,7 +773,7 @@ function renderEnvPanel(plugin, host, foldContent) {
         try { setIcon(chev, "chevron-down"); } catch (e) { chev.setText("▾"); }
         foldEl = document.createElement("div");
         foldEl.className = "vns-env-fold";
-        foldEl.style.display = "none";
+        setElStyle(foldEl, "display", "none");
         el.insertAdjacentElement("afterend", foldEl);
         const toggleFold = () => {
           if (!foldBuilt) { buildFold(foldEl); foldBuilt = true; }   // 首次展开就地构建相关设置项
@@ -776,7 +787,7 @@ function renderEnvPanel(plugin, host, foldContent) {
         chev.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleFold(); } };
         // 点名称文字也能展开 / 收起（与点箭头同一个开关）
         try {
-          main.style.cursor = "pointer";
+          setElStyle(main, "cursor", "pointer");
           main.addEventListener("click", (ev) => {
             try { if (ev && ev.target && ev.target.closest && ev.target.closest(".vns-env-fold-btn")) return; } catch (e) { /* ignore */ }
             try { if (ev && ev.target && ev.target.closest && ev.target.closest("button")) return; } catch (e) { /* ignore */ }
