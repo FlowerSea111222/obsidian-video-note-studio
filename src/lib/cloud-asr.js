@@ -137,7 +137,7 @@ function cloudAsrMessageOf(body) {
   if (body == null) return "";
   if (typeof body === "string") {
     const t = body.trim();
-    try { return cloudAsrMessageOf(JSON.parse(t)); } catch (e) { return t.slice(0, 300); }
+    try { return cloudAsrMessageOf(JSON.parse(t)); } catch { return t.slice(0, 300); }
   }
   if (typeof body !== "object") return String(body).slice(0, 300);
   const err = body.error;
@@ -268,7 +268,7 @@ function cloudAsrParseJson(text) {
   if (text && typeof text === "object") return text;
   const t = String(text == null ? "" : text).trim();
   if (!t) return null;
-  try { return JSON.parse(t); } catch (e) { return null; }
+  try { return JSON.parse(t); } catch { return null; }
 }
 
 /** 取响应头（不区分大小写） */

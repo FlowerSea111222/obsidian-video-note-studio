@@ -1,5 +1,7 @@
 # Video Note Studio
 
+**English** — Video Note Studio is an Obsidian plugin that turns videos, web pages, PDFs and e-books into searchable, timestamped notes. Paste a link once and keep writing while you watch: platform subtitles, local Whisper or optional cloud speech recognition, and local OCR pick up where the previous step stops, producing timestamped outlines, key concepts and transcripts. **One note per link** — regenerating replaces only the plugin's auto-generated section and never touches anything written by hand. It bundles a native player pane for Bilibili, Douyin, WeChat official accounts, Baidu Netdisk, web pages, local videos and PDFs, plus batch import for Douyin / Bilibili favorites, a cross-note knowledge base, concept indexes and optional AI notes. Desktop only (Windows / macOS / Linux); credentials are stored in the OS keychain and the local media server listens on `127.0.0.1` only. Full English documentation: [README.en.md](README.en.md).
+
 > 把 B站 / 抖音 / 公众号 / 网盘 / 网页与本地视频，连同 PDF 和电子书，收进同一个可检索的 Obsidian 知识库。
 
 一个独立的原生播放器窗格，加一套自动笔记流水线：贴一次链接就能边看边写，字幕、语音识别、画面 OCR 按可用顺序接上，产出带时间戳的要点、概念与逐字稿。**同一链接只保留一篇笔记**；重新生成只覆盖插件自动区段，手写内容永远不动。
@@ -288,7 +290,7 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.13.5` |
+| 版本 | `1.13.6` |
 | 必需分发文件 | 4296 KB（`main.js` 860 KB + `styles.css` 91 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.48 MB（另含 `hls.light.min.js`） |
 | 设置项 | 114 个 |
@@ -297,6 +299,12 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.13.6（2026-12-29）社区审核修复：补全 eslint 指令说明、清理低风险警告
+
+- **修复审核 Error**：`src/lib/concepts.js` 的 `eslint-disable-next-line no-control-regex` 补上 `-- 原因` 说明，满足「指令注释必须带描述」的检查；全仓复查其余 eslint 指令注释均已有说明。
+- **清理警告**：3 处未使用的 `catch (e)`（`src/lib/cloud-asr.js` ×2、`src/lib/kb.js` ×1）改为不带绑定；`README.md` 开头补英文简介，满足社区目录「README 需有英文说明」的要求。
+- 无功能 / 界面改动；`main.js` 仅版本号与注释变化。
 
 ### 1.13.5（2026-12-28）工程整理与测试基建：收紧 lint、拆分大文件、视觉回归（无功能 / 界面改动）
 
@@ -327,13 +335,5 @@ MIT
 - **重写仓库介绍**：README 中英文开头改为「定位 → 核心亮点 → 30 秒上手」三段式，把「一个播放器看全部来源」「字幕优先、转录兜底」「时间戳回跳」「收藏批量入库」「本地优先与凭据加密」讲清楚；GitHub 仓库 About 同步精简。
 - **校准文档事实**：移除开头过时的分发体积数字，统一指向 `tools/gen-readme-facts.mjs` 自动生成的事实块；重新构建并分发 `main.js` / `styles.css` / `pdfjs.pack`，同步 `versions.json`。
 - 无功能改动，1.13.1 的云端语音识别（硅基流动 / 豆包语音）等能力保持不变。
-
-### 1.13.1（2026-12-27）云端语音识别：硅基流动 / 豆包语音（issue #14）
-
-- **新增云端语音识别**：设置 → 转录与环境 → 云端语音识别，引擎可选「本地 Whisper（默认）」或「云端识别」。云端先接**硅基流动**（OpenAI 兼容 `/audio/transcriptions`，默认 `Qwen/Qwen3-ASR-1.7B`，也可选 `FunAudioLLM/SenseVoiceSmall` 等）和**豆包语音·录音文件识别极速版**（`X-Api-Key` 为控制台账单 UUID，资源 `volc.bigasr.auc_turbo`，端点 `/api/v3/auc/bigmodel/recognize/flash`）；OpenAI 兼容自定义地址仅预留入口，暂未实现、不会发请求。
-- **密钥各自独立**：`cloudSiliconflowKey` / `cloudDoubaoKey` 与 `llmApiKey` 分开，加入 `SECRET_FIELDS` 走系统钥匙串（`safeStorage`）加密落盘；拿不到钥匙串时宁可不落盘，不会覆盖 LLM 的 Key。
-- **默认不改行为**：默认仍用本地 Whisper，云端默认关闭；首次把引擎切到「云端识别」会弹窗确认「音频将上传到第三方语音服务」，同意后才生效。
-- **失败不悄悄回退**：选云端但没填 Key、填了未实现的 OpenAI 兼容或服务端报错时，给出明确提示并把原因写进 `lastAsrError`，**绝不会改用本地 Whisper**。
-- **时长与时间戳**：硅基流动若只返回整段文字，按静音处切块（约 20 秒，最长 40 秒，并发 3），按字数摊到时间段（推算时间不如 Whisper 准）；豆包按约 300 秒一块（最长 540 秒）上传，`result.utterances` 的毫秒时间原样换算，`20000003` 静音视为空结果；两家都带超时/重试与错误分类（Key 无效、额度不足、限流、格式不支持）。
 
 更早的版本见 [CHANGELOG.md](CHANGELOG.md)。

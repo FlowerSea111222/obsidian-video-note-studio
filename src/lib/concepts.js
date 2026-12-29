@@ -13,7 +13,7 @@ function conceptNormKey(term) {
 /** 概念词条文件名：Windows/Obsidian 不允许的字符换成短横线，限 60 字 */
 function conceptSafeName(term) {
   // 控制字符（\u0000-\u001f）要从文件名/术语里清掉：故意匹配控制字符
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- 需要匹配控制字符才能在生成文件名/术语时把它们清掉
   let s = String(term || "").replace(/[\u0000-\u001f]/g, "").trim();
   s = s.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").replace(/-{2,}/g, "-").replace(/^[.\s-]+|[.\s-]+$/g, "").trim();
   if (!s) s = "未命名概念";

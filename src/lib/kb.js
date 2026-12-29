@@ -411,7 +411,7 @@ function kbVecDecode(data) {
     if (!b.length || b.length % 4 !== 0) return null;
     const f = new Float32Array(b.buffer, b.byteOffset, Math.floor(b.byteLength / 4));
     return Array.from(f);
-  } catch (e) { return null; }
+  } catch { return null; }
 }
 
 /** 余弦相似度（两个等长数值数组） */

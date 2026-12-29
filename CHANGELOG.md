@@ -3,6 +3,12 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.13.6（2026-12-29）社区审核修复：补全 eslint 指令说明、清理低风险警告
+
+- **修复审核 Error**：`src/lib/concepts.js` 的 `eslint-disable-next-line no-control-regex` 补上 `-- 原因` 说明，满足「指令注释必须带描述」的检查；全仓复查其余 eslint 指令注释均已有说明。
+- **清理警告**：3 处未使用的 `catch (e)`（`src/lib/cloud-asr.js` ×2、`src/lib/kb.js` ×1）改为不带绑定；`README.md` 开头补英文简介，满足社区目录「README 需有英文说明」的要求。
+- 无功能 / 界面改动；`main.js` 仅版本号与注释变化。
+
 ### 1.13.5（2026-12-28）工程整理与测试基建：收紧 lint、拆分大文件、视觉回归（无功能 / 界面改动）
 
 - **仓库与发布**：重建本地 git 并对齐远端；`tools/push-github.mjs` 同步删除远端文件前须显式 `--allow-delete`；`AGENTS.md` 过期说明更新；`README` 更新日志只留最近 5 个版本（更早见 `CHANGELOG.md`）；删除无用 CSS / 过期注释 / 本地缓存，`SESSION-SUMMARY.md` 归档到 `docs/archive/`。
