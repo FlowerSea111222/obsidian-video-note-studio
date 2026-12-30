@@ -356,7 +356,6 @@ test("clip: sendClip posts the documented body and omits images unless downloadI
     sourceUrl: "https://example.com/post",
     mode: "create",
     open: true,
-    images: [],
   });
 });
 
@@ -410,7 +409,10 @@ test("clip: planClipImages drops what would exceed the 8 MB request budget but k
   const long = "a".repeat(5 * 1024 * 1024);
   const imgA = { url: "https://img.example/a.png", filename: "a.png", mime: "image/png", base64: "A".repeat(1500000) };
   const imgB = { url: "https://img.example/b.png", filename: "b.png", mime: "image/png", base64: "B".repeat(4500000) };
-  const plan = planClipImages(long, [imgA, imgB]);
+  const note = { title: "长文", folder: "Clippings", filename: "长文.md", markdown: long, sourceUrl: "https://example.com/long", mode: "create", open: false };
+  const plan = planClipImages(note, [imgA, imgB]);
+  assert.ok(plan.total <= 8 * 1024 * 1024);
+  assert.ok(plan.skipped.length === 1);
   assert.deepEqual(plan.images.map((x) => x.filename), ["a.png"]);
   assert.deepEqual(plan.skipped.map((x) => x.filename), ["b.png"]);
 });
@@ -452,4 +454,16 @@ test("bridge: enrich preview/run, annotation and note-exists use authenticated r
   await checkNotesExist(["Clippings/a.md"]);
   assert.deepEqual(seen.map((s) => new URL(s.url).pathname), ["/v1/enrich-preview", "/v1/enrich", "/v1/annotation", "/v1/notes-exist"]);
   assert.ok(seen.every((s) => s.method === "POST" && s.auth === "Bearer tok-x"));
+});
+
+
+test("clip: sendClip rejects exact oversized body with TOO_LARGE", async () => {
+  reset();
+  const { saveSettings } = await import("../src/lib/settings.js");
+  await saveSettings({ bridgeToken: "tok-clip", bridgePort: 27128, downloadImages: false });
+  let calls = 0;
+  handler = async () => { calls += 1; return json({ ok: true }); };
+  const huge = "a".repeat(8 * 1024 * 1024);
+  await assert.rejects(sendClip({ title: "大", folder: "C", filename: "x.md", markdown: huge, sourceUrl: "https://example.com" }), (e) => e && e.code === "TOO_LARGE");
+  assert.equal(calls, 0);
 });

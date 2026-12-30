@@ -361,48 +361,50 @@ export function clipBodyBytes(text) {
   return bytes;
 }
 
-export function planClipImages(markdown, images, limit = VNS_CLIP_BODY_LIMIT) {
-  // Estimate JSON request bytes as base64 payloads + metadata/body. The bridge counts raw UTF-8 body bytes,
-  // so base64 sizes are exact enough; keep some headroom for title/folder/sourceUrl/filename/image metadata.
-  const base = clipBodyBytes(JSON.stringify({ markdown: String(markdown || ""), title: "x".repeat(200), folder: "x".repeat(260), filename: "x".repeat(260), sourceUrl: "x".repeat(2048), mode: "overwrite", open: false, images: [] }));
+/** 构造真实的 /v1/clips 请求体（不含空图片），确保大小预算按最终发送的 JSON 字节计算。 */
+export function buildClipPayload(note, images = []) {
+  return {
+    title: note.title || "",
+    folder: note.folder || "",
+    filename: note.filename || "",
+    markdown: note.markdown || "",
+    sourceUrl: note.sourceUrl || "",
+    mode: note.mode || "create",
+    open: note.open !== false,
+    ...(images.length ? { images } : {}),
+  };
+}
+
+export function planClipImages(note, images, limit = VNS_CLIP_BODY_LIMIT) {
+  // 用精确的最终 JSON 字节数做预算：正文 + 字段元数据 + 每张图片。
+  const base = clipBodyBytes(JSON.stringify(buildClipPayload(note, [])));
   const kept = [];
   const skipped = [];
   let used = base;
   for (const img of images || []) {
-    const cost = clipBodyBytes(JSON.stringify({ url: img.url || "", filename: img.filename || "", mime: img.mime || "", base64: img.base64 || "" })) + 1;
+    const cost = clipBodyBytes(JSON.stringify(img)) + 1;
     if (used + cost <= limit) { kept.push(img); used += cost; } else skipped.push(img);
   }
-  return { images: kept, skipped };
+  return { images: kept, skipped, base, total: used };
 }
 
 export async function sendClip(note) {
   const settings = await getSettings();
   let images = [];
   let skippedImages = 0;
-  if (settings.downloadImages && note && note.markdown) {
+  const wantImages = !!(settings.downloadImages && note && note.markdown);
+  if (wantImages) {
     const collected = await collectClipImages(note.markdown);
-    const plan = planClipImages(note.markdown, collected);
+    const plan = planClipImages(note, collected);
     images = plan.images;
     skippedImages = plan.skipped.length;
-    if (skippedImages && images.length === 0) {
-      // Even without images the clip is too large for one request: surface it clearly.
-      const err = new BridgeError(`剪藏内容过大（约 ${Math.round(clipBodyBytes(note.markdown) / 1024)} KB），本机插件单次最多接收 8 MB；请删减正文或关闭「本地化图片」后重试`, "TOO_LARGE");
-      throw err;
-    }
   }
-  const res = await authedRequest("/v1/clips", {
-    method: "POST",
-    body: {
-      title: note.title || "",
-      folder: note.folder || "",
-      filename: note.filename || "",
-      markdown: note.markdown || "",
-      sourceUrl: note.sourceUrl || "",
-      mode: note.mode || "create",
-      open: note.open !== false,
-      images,
-    },
-  });
+  const payload = buildClipPayload(note, images);
+  const bodyBytes = clipBodyBytes(JSON.stringify(payload));
+  if (bodyBytes > VNS_CLIP_BODY_LIMIT) {
+    throw new BridgeError(`剪藏内容过大（约 ${Math.round(bodyBytes / 1024)} KB），本机插件单次最多接收 8 MB；请删减正文，或关闭「本地化图片」、缩短标题与来源后再试`, "TOO_LARGE");
+  }
+  const res = await authedRequest("/v1/clips", { method: "POST", body: payload });
   if (res && typeof res === "object" && skippedImages) {
     res.warning = `图片较多或较大：${skippedImages} 张未能随本次请求本地化（已跳过，不影响正文保存）`;
     res.skippedImages = skippedImages;
