@@ -118,3 +118,9 @@ body { background: var(--bg); }
   .topbar { padding: 10px 14px; }
   .brand-title { font-size: 13px; }
 }
+
+.history-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.history-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); display: flex; flex-direction: column; gap: 4px; }
+.history-title { font-weight: 600; color: var(--text); }
+.history-excerpt { color: var(--muted); }
+.history-meta { color: var(--muted); }

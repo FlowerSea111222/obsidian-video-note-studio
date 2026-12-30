@@ -58,22 +58,51 @@ function codeLanguage(el) {
   return "";
 }
 
+/** 判断懒加载占位地址（data: 小图、about:blank、常见 spacer/blank/loading 文件名，或 1x1 像素占位特征）。 */
+function isPlaceholderImageUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return true;
+  if (/^(about:blank|javascript:|#)/i.test(s)) return true;
+  if (/^data:/i.test(s) && s.length < 800) return true; // 极小的内联占位图
+  if (/(\/|^)(blank|spacer|placeholder|transparent|loading|lazyload|grey|gray|pixel)[^/.]*(?:\.(?:gif|png|svg|jpe?g|webp))?(?:[?#]|$)/i.test(s)) return true;
+  return false;
+}
+
+/** 从 srcset 里取候选：优先宽度/密度最大的条目（通常就是真实图）。 */
+function pickFromSrcset(srcset, base) {
+  const items = String(srcset || "").split(",").map((part) => {
+    const seg = part.trim();
+    if (!seg) return null;
+    const bits = seg.split(/\s+/);
+    const url = absUrl(bits[0], base);
+    if (!url) return null;
+    const desc = String(bits[1] || "");
+    const w = desc.endsWith("w") ? Number(desc.slice(0, -1)) : 0;
+    const d = desc.endsWith("x") ? Number(desc.slice(0, -1)) * 1000 : 0;
+    return { url, score: Math.max(w, d) };
+  }).filter(Boolean);
+  if (!items.length) return "";
+  items.sort((x, y) => y.score - x.score);
+  return items[0].url;
+}
+
 function imageSource(img, base) {
-  const attrs = [
-    "currentSrc", "src", "data-src", "data-original", "data-lazy-src",
-    "data-actualsrc", "data-url", "data-echo",
+  const lazyAttrs = [
+    "data-src", "data-original", "data-lazy-src", "data-actualsrc", "data-url",
+    "data-echo", "data-original-src", "data-original-srcset", "data-lazyload",
   ];
-  for (const a of attrs) {
-    const raw = a === "currentSrc" ? img.currentSrc : img.getAttribute(a);
-    const url = absUrl(raw, base);
-    if (url) return url;
+  const srcset = img.getAttribute("data-srcset") || img.getAttribute("srcset") || "";
+  const large = pickFromSrcset(srcset, base);
+  // 懒加载：优先真实懒加载属性，忽略占位符 src/data: 小图。
+  for (const a of lazyAttrs) {
+    const url = absUrl(img.getAttribute(a), base);
+    if (url && !isPlaceholderImageUrl(url)) return url;
   }
-  const srcset = img.getAttribute("srcset") || img.getAttribute("data-srcset") || "";
-  if (srcset) {
-    const first = srcset.split(",")[0].trim().split(/\s+/)[0];
-    return absUrl(first, base);
-  }
-  return "";
+  if (large && !isPlaceholderImageUrl(large)) return large;
+  const cur = absUrl(img.currentSrc || img.getAttribute("src"), base);
+  if (cur && !isPlaceholderImageUrl(cur)) return cur;
+  // 最后才回退到占位（记录一张，至少不要丢图），但优先返回 real。
+  return cur || large || "";
 }
 
 function isHidden(el) {

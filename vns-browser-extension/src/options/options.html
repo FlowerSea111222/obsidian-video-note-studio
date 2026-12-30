@@ -27,6 +27,7 @@
       <button class="nav-item active" data-section="connection" type="button">连接</button>
       <button class="nav-item" data-section="templates" type="button">模板</button>
       <button class="nav-item" data-section="clip" type="button">剪藏</button>
+      <button class="nav-item" data-section="history" type="button">剪藏历史</button>
       <button class="nav-item" data-section="privacy" type="button">隐私与权限</button>
       <button class="nav-item" data-section="about" type="button">关于</button>
     </nav>
@@ -126,6 +127,10 @@
               <label for="tplMatch">匹配地址 <span class="label-hint">每行一条，* 通配</span></label>
               <textarea id="tplMatch" class="input mono" rows="3" spellcheck="false" placeholder="*youtube.com*"></textarea>
             </div>
+            <div class="field">
+              <label for="tplDomains">域名覆盖 <span class="label-hint">每行一个，支持 *.example.com；命中时优先于上面的地址通配</span></label>
+              <textarea id="tplDomains" class="input mono" rows="2" spellcheck="false" placeholder="zhihu.com"></textarea>
+            </div>
             <div class="field span-2">
               <label for="tplProperties">属性 <span class="label-hint">每行 key: value；空值不会写入</span></label>
               <textarea id="tplProperties" class="input mono" rows="7" spellcheck="false" placeholder="title: {{title}}&#10;source: {{url}}&#10;created: {{date}}"></textarea>
@@ -210,6 +215,35 @@
         </div>
       </section>
 
+      <section id="section-history" class="section hidden">
+        <div class="section-head">
+          <div>
+            <h1>剪藏历史</h1>
+            <p>最近保存的剪藏笔记（最多 100 条）：搜索标题、路径、网址、目录或摘要，可一键打开对应网页或重新复制 Obsidian 链接。</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <input id="historySearchInput" class="input grow" type="search" placeholder="搜索标题 / 路径 / 网址 / 摘要…" autocomplete="off">
+            <button id="historyRefreshBtn" class="btn ghost small" type="button">刷新</button>
+            <button id="historyClearBtn" class="btn ghost small" type="button">清空历史</button>
+          </div>
+          <p id="historyCount" class="card-sub" style="margin-top:8px"></p>
+          <ul id="historyList" class="history-list"></ul>
+        </div>
+        <div class="card">
+          <h2 class="card-title">设置备份（JSON）</h2>
+          <p class="card-sub">导出模板和剪藏偏好为 JSON（不含配对令牌、Cookie 或剪藏正文）；导入文件只会合并白名单设置字段。</p>
+          <div class="row wrap" style="gap:6px">
+            <label class="check small"><input id="exportHistoryCheck" type="checkbox"><span>同时导出剪藏历史（标题/路径/网址/摘要）</span></label>
+          </div>
+          <div class="row wrap" style="gap:6px;margin-top:10px">
+            <button id="exportAllBtn" class="btn primary small" type="button">导出设置 JSON</button>
+            <input id="importAllFile" type="file" accept="application/json,.json" class="hidden">
+            <label for="importAllFile" class="btn small">导入设置 JSON</label>
+          </div>
+        </div>
+      </section>
       <section id="section-privacy" class="section hidden">
         <div class="section-head">
           <div>

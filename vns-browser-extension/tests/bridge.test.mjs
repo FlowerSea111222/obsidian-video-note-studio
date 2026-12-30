@@ -72,6 +72,11 @@ const {
   generateNote,
   collectClipImages,
   sendClip,
+  planClipImages,
+  previewEnrichClippings,
+  runEnrichClippings,
+  appendAnnotation,
+  checkNotesExist,
   getPluginStatus,
 } = await import("../src/lib/bridge.js");
 
@@ -398,4 +403,53 @@ test("note: getNoteConfig wraps discovery failures in a BridgeError", async () =
     throw new TypeError("fetch failed");
   };
   await assert.rejects(getNoteConfig(), isCode("BRIDGE_NOT_FOUND"));
+});
+
+
+test("clip: planClipImages drops what would exceed the 8 MB request budget but keeps small images alongside long text", () => {
+  const long = "a".repeat(5 * 1024 * 1024);
+  const imgA = { url: "https://img.example/a.png", filename: "a.png", mime: "image/png", base64: "A".repeat(1500000) };
+  const imgB = { url: "https://img.example/b.png", filename: "b.png", mime: "image/png", base64: "B".repeat(4500000) };
+  const plan = planClipImages(long, [imgA, imgB]);
+  assert.deepEqual(plan.images.map((x) => x.filename), ["a.png"]);
+  assert.deepEqual(plan.skipped.map((x) => x.filename), ["b.png"]);
+});
+
+test("clip: sendClip warns when some images were skipped and still saves the note", async () => {
+  reset();
+  const { saveSettings } = await import("../src/lib/settings.js");
+  await saveSettings({ bridgeToken: "tok-clip", bridgePort: 27128, downloadImages: true });
+  handler = async (url) => {
+    if (url.includes("img.example")) return new Response(new Uint8Array(1700000), { status: 200, headers: { "Content-Type": "image/png" } });
+    if (url.endsWith("/v1/clips")) return json({ ok: true, path: "Clippings/big.md" });
+    return json({ error: "no" }, { status: 404 });
+  };
+  let receivedImages = 0;
+  const realHandler = handler;
+  handler = async (url, opts) => {
+    if (url.endsWith("/v1/clips")) receivedImages = JSON.parse(opts.body).images.length;
+    return realHandler(url, opts);
+  };
+  const links = ["https://img.example/1.png", "https://img.example/2.png", "https://img.example/3.png", "https://img.example/4.png"];
+  const markdown = links.map((u, i) => `![${i}](${u})`).join("\n\n");
+  const res = await sendClip({ title: "大图", markdown });
+  assert.equal(res.path, "Clippings/big.md");
+  assert.ok(receivedImages >= 1 && receivedImages < 4);
+  assert.equal(res.skippedImages, 4 - receivedImages);
+  assert.match(res.warning, /未能随本次请求本地化/);
+});
+
+
+test("bridge: enrich preview/run, annotation and note-exists use authenticated routes", async () => {
+  reset();
+  const { saveSettings } = await import("../src/lib/settings.js");
+  await saveSettings({ bridgeToken: "tok-x", bridgePort: 27128 });
+  const seen = [];
+  handler = async (url, opts) => { seen.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : null, auth: opts.headers.Authorization }); return json({ ok: true, count: 1, items: [{ path: "Clippings/a.md" }] }); };
+  await previewEnrichClippings({ scope: "current", path: "Clippings/a.md" });
+  await runEnrichClippings({ scope: "folder", path: "" });
+  await appendAnnotation({ path: "Clippings/a.md", anchor: "a1", text: "批注" });
+  await checkNotesExist(["Clippings/a.md"]);
+  assert.deepEqual(seen.map((s) => new URL(s.url).pathname), ["/v1/enrich-preview", "/v1/enrich", "/v1/annotation", "/v1/notes-exist"]);
+  assert.ok(seen.every((s) => s.method === "POST" && s.auth === "Bearer tok-x"));
 });

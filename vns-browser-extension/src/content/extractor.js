@@ -111,51 +111,41 @@ function cleanClone(root, title) {
   return clone;
 }
 
+/** 更完整的正文节点打分（Reader 风格）：段落文本/标点、链接密度惩罚、class/id 语义加减分，返回最优元素。 */
 function pickContentRoot() {
+  const candidates = new Map();
   const isNoise = (el) => {
     const tag = el.tagName;
-    if (["NAV", "HEADER", "FOOTER", "ASIDE", "FORM"].includes(tag)) return true;
-    const role = el.getAttribute("role") || "";
-    if (["navigation", "banner", "complementary", "contentinfo"].includes(role)) return true;
-    return false;
+    const role = (el.getAttribute("role") || "").toLowerCase();
+    return tag === "NAV" || tag === "HEADER" || tag === "FOOTER" || tag === "ASIDE" || tag === "FORM" || role === "navigation" || role === "banner" || role === "complementary" || role === "contentinfo";
   };
-
-  const scores = new Map();
-  const add = (el, score) => {
-    if (!el || el.nodeType !== 1 || isNoise(el)) return;
-    scores.set(el, (scores.get(el) || 0) + score);
-  };
-  const blocks = document.querySelectorAll("p, pre, blockquote, li, td, dd");
-  for (const el of blocks) {
+  const addScore = (el, delta) => { if (!el || el === document.body || el === document.documentElement) return; const prev = candidates.get(el) || 0; candidates.set(el, prev + delta); };
+  for (const el of document.querySelectorAll("p, pre, blockquote, li, td, dd, h2, h3")) {
     if (isNoise(el)) continue;
-    const text = String(el.textContent || "").replace(/\s+/g, " ").trim();
+    const text = (el.textContent || "").trim();
     if (text.length < 20) continue;
     const commas = (text.match(/[,，。；;、]/g) || []).length;
-    const score = 1 + commas + Math.min(4, text.length / 120);
-    add(el.parentElement, score);
-    add(el.parentElement?.parentElement, score / 2);
+    const base = 1 + commas + Math.min(4, text.length / 120);
+    // 文本越长、句子越多的段落贡献越大；短行/列表项权重更低
+    const weight = /^H[23]$/.test(el.tagName) ? 0.8 : el.tagName === "P" ? 1 : 0.4;
+    addScore(el.parentElement, base * weight);
+    const gp = el.parentElement && el.parentElement.parentElement;
+    // 链接密集（导航/目录/摘要列表）的段落降权
+    const linkText = Array.from(el.querySelectorAll("a")).reduce((n, x) => n + (x.textContent || "").length, 0);
+    const density = text.length ? linkText / text.length : 0;
+    addScore(gp, base * weight * 0.5 * (density > 0.5 ? 0.2 : 1));
   }
-  // Structural hints.
-  for (const el of document.querySelectorAll("article, main, [role='main']")) {
-    add(el, 8);
-  }
+  for (const el of document.querySelectorAll("article, main, [role='main']")) addScore(el, 8);
   for (const el of document.querySelectorAll("[class], [id]")) {
     const sig = `${el.getAttribute("class") || ""} ${el.getAttribute("id") || ""}`.toLowerCase();
-    if (/(article|content|post|entry|markdown|prose|rich_media|js_content|story|main)/.test(sig)) add(el, 4);
-    if (/(comment|share|sidebar|footer|header|nav|advert|recommend|related)/.test(sig)) add(el, -6);
+    if (/(article|content|post|entry|markdown|prose|rich_media|js_content|story|main)/.test(sig)) addScore(el, 4);
+    if (/(comment|share|sidebar|footer|header|nav|advert|recommend|related)/.test(sig)) addScore(el, -6);
   }
-
-  let best = null;
-  let bestScore = 0;
-  for (const [el, score] of scores) {
-    // Skip elements that contain the whole body or are tiny.
-    const textLen = String(el.textContent || "").trim().length;
-    if (textLen < 120) continue;
-    if (el === document.body || el === document.documentElement) continue;
-    if (score > bestScore) {
-      best = el;
-      bestScore = score;
-    }
+  let best = null; let bestScore = -Infinity;
+  for (const [el, score] of candidates) {
+    if ((el.textContent || "").trim().length < 120) continue;
+    const total = el.querySelectorAll("a").length ? score * (1 - Math.min(0.6, Array.from(el.querySelectorAll("a")).reduce((n, x) => n + (x.textContent || "").length, 0) / Math.max(1, (el.textContent || "").length))) : score;
+    if (total > bestScore) { bestScore = total; best = el; }
   }
   if (best) return best;
   return document.querySelector("article, main, [role='main']") || document.body;
@@ -280,6 +270,10 @@ function extractPage(options = {}) {
     }
   }
   content = String(content || "").trim();
+  const isPdfDoc = /\.pdf(?:[?#]|$)/i.test(canonical) || /application\/pdf/i.test(document.contentType || "");
+  if (isPdfDoc && content.replace(/\s+/g, "").length < 30) {
+    content = `> [!info] PDF 文档\n> 这篇剪藏来自 PDF：浏览器内置查看器不允许扩展读取文本层。\n> 已记录标题和来源链接；如需正文，请在浏览器下载 PDF 后用 Video Note Studio 插件的「读 PDF」/PDF 阅读器打开，或把文本复制到笔记。\n\n来源：[${title}](${canonical || location.href})`;
+  }
   if (content.length > MAX_CONTENT_CHARS) content = `${content.slice(0, MAX_CONTENT_CHARS)}\n\n…（内容过长，已截断）`;
   const wordCount = countWords(content);
   const readingMinutes = Math.max(1, Math.round(wordCount / 300));

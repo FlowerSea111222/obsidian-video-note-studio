@@ -1,5 +1,5 @@
 import { api } from "../lib/browser.js";
-import { getSettings, saveSettings } from "../lib/settings.js";
+import { getSettings, saveSettings, getClipHistory, clearClipHistory, filterClipHistory, exportSettingsSnapshot, importSettingsSnapshot } from "../lib/settings.js";
 import {
   allTemplates,
   newTemplate,
@@ -39,7 +39,7 @@ function show(el, visible) {
 }
 
 function switchSection(name) {
-  const allowed = ["connection", "templates", "clip", "privacy", "about"];
+  const allowed = ["connection", "templates", "clip", "history", "privacy", "about"];
   state.section = allowed.includes(name) ? name : "connection";
   for (const btn of document.querySelectorAll(".nav-item")) {
     btn.classList.toggle("active", btn.dataset.section === state.section);
@@ -53,6 +53,7 @@ function switchSection(name) {
     /* ignore */
   }
   if (state.section === "privacy") renderOrigins();
+  if (state.section === "history") renderHistory();
 }
 
 async function renderConnection() {
@@ -249,6 +250,7 @@ function openTemplateEditor(template, isNew) {
   $("tplFolder").value = template.folder || "Clippings";
   $("tplNoteName").value = template.noteName || "{{title}}";
   $("tplMatch").value = Array.isArray(template.match) ? template.match.join("\n") : "";
+  $("tplDomains").value = Array.isArray(template.domains) ? template.domains.join("\n") : "";
   $("tplProperties").value = propertiesToText(template.properties);
   $("tplBody").value = template.body || "{{content}}";
   $("tplHighlights").checked = template.includeHighlights !== false;
@@ -273,7 +275,9 @@ async function saveTemplate() {
     return;
   }
   const match = $("tplMatch").value.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  const domains = $("tplDomains").value.split(/\n+/).map((s) => s.trim().toLowerCase()).filter(Boolean).slice(0, 30);
   const data = {
+    domains,
     name,
     description: $("tplDesc").value.trim(),
     folder: $("tplFolder").value.trim() || "Clippings",
@@ -460,6 +464,101 @@ async function revokeSitePermissions() {
   }
 }
 
+let historyCache = [];
+
+function renderHistoryList(items) {
+  const list = $("historyList");
+  if (!list) return;
+  list.textContent = "";
+  if (!items.length) {
+    const li = document.createElement("li");
+    li.className = "card-sub";
+    li.textContent = historyCache.length ? "没有匹配的剪藏。" : "还没有剪藏历史；保存一篇剪藏后会出现在这里。";
+    list.appendChild(li);
+    return;
+  }
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.className = "history-item";
+    const title = document.createElement("div");
+    title.className = "history-title";
+    title.textContent = item.title || "未命名";
+    const meta = document.createElement("div");
+    meta.className = "history-meta small muted";
+    const when = item.at ? new Date(item.at).toLocaleString() : "";
+    meta.textContent = [item.path, when].filter(Boolean).join(" · ");
+    const excerpt = document.createElement("div");
+    excerpt.className = "history-excerpt small";
+    excerpt.textContent = item.excerpt || "";
+    const row = document.createElement("div");
+    row.className = "row wrap";
+    row.style.gap = "6px";
+    if (item.url) {
+      const open = document.createElement("button");
+      open.className = "btn ghost small";
+      open.type = "button";
+      open.textContent = "打开来源";
+      open.addEventListener("click", () => api.tabs.create({ url: item.url }));
+      row.appendChild(open);
+    }
+    const copy = document.createElement("button");
+    copy.className = "btn ghost small";
+    copy.type = "button";
+    copy.textContent = "复制路径";
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(item.path || item.title || ""); toast("已复制笔记路径"); } catch { toast("复制失败", "error"); }
+    });
+    row.appendChild(copy);
+    const titleRow = document.createElement("div");
+    titleRow.className = "row";
+    titleRow.style.gap = "8px";
+    titleRow.appendChild(title);
+    li.appendChild(titleRow);
+    li.appendChild(meta);
+    li.appendChild(excerpt);
+    li.appendChild(row);
+    list.appendChild(li);
+  }
+}
+
+async function renderHistory() {
+  try { historyCache = await getClipHistory(); } catch { historyCache = []; }
+  const query = $("historySearchInput") ? $("historySearchInput").value : "";
+  const items = filterClipHistory(historyCache, query);
+  if ($("historyCount")) $("historyCount").textContent = historyCache.length ? `共 ${historyCache.length} 条，匹配 ${items.length} 条` : "暂无剪藏历史";
+  renderHistoryList(items);
+}
+
+async function exportAllSettings() {
+  const includeHistory = !!($("exportHistoryCheck") && $("exportHistoryCheck").checked);
+  const snap = await exportSettingsSnapshot(includeHistory);
+  const blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "vns-extension-settings.json";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("设置已导出");
+}
+
+async function importAllSettings(file) {
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const res = await importSettingsSnapshot(parsed);
+    state.settings = await getSettings();
+    renderTemplates();
+    renderClipSettings();
+    renderHistory();
+    toast(`已导入设置（${res.fields} 个字段${res.history ? "，历史 " + res.history + " 条" : ""}）`);
+  } catch (e) {
+    toast(String((e && e.message) || e || "导入失败"), "error");
+  }
+}
+
 async function clearLocalData() {
   if (!window.confirm("清除扩展本地数据？这会删除自定义模板、配对令牌、偏好和临时草稿；Cookie 从未保存在扩展里。此操作不可撤销。")) return;
   await api.storage.local.clear();
@@ -468,6 +567,8 @@ async function clearLocalData() {
   renderTemplates();
   renderClipSettings();
   await renderConnection();
+  historyCache = [];
+  if (state.section === "history") renderHistory();
   toast("已清除扩展本地数据");
 }
 
@@ -488,6 +589,14 @@ function bindEvents() {
   for (const btn of document.querySelectorAll(".nav-item")) {
     btn.addEventListener("click", () => switchSection(btn.dataset.section));
   }
+  $("historySearchInput").addEventListener("input", () => renderHistoryList(filterClipHistory(historyCache, $("historySearchInput").value)));
+  $("historyRefreshBtn").addEventListener("click", renderHistory);
+  $("historyClearBtn").addEventListener("click", async () => {
+    if (!window.confirm("清空剪藏历史？只删除扩展里的标题/路径/网址/摘要记录，不会删除 Obsidian 里的笔记。")) return;
+    await clearClipHistory(); historyCache = []; renderHistory(); toast("剪藏历史已清空");
+  });
+  $("exportAllBtn").addEventListener("click", exportAllSettings);
+  $("importAllFile").addEventListener("change", (e) => { const f = e.target.files && e.target.files[0]; if (f) importAllSettings(f); e.target.value = ""; });
   $("reconnectBtn").addEventListener("click", renderConnection);
   $("disconnectBtn").addEventListener("click", disconnect);
   $("pairBtn").addEventListener("click", pair);

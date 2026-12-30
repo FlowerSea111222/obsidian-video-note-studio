@@ -154,10 +154,88 @@ export async function cleanupDrafts(maxAgeMs = 24 * 60 * 60 * 1000) {
 export function addRecentClip(settings, clip) {
   const list = Array.isArray(settings.recentClips) ? settings.recentClips : [];
   const next = [
-    { title: clip.title || "未命名", path: clip.path || "", url: clip.url || "", at: Date.now() },
+    { title: clip.title || "未命名", path: clip.path || "", url: clip.url || "", folder: clip.folder || "", excerpt: clip.excerpt || "", updated: !!clip.updated, at: Date.now() },
     ...list.filter((c) => c.path !== clip.path || !clip.path),
   ].slice(0, 12);
   return saveSettings({ recentClips: next });
+}
+
+/** Dedicated clip history (up to 100 entries), richer than the 12-item recent list. */
+const HISTORY_KEY = "vns.clipHistory";
+export const CLIP_HISTORY_LIMIT = 100;
+
+export function normalizeClipHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((x) => x && typeof x === "object" && (x.path || x.url || x.title)).map((x) => ({
+    title: String(x.title || "未命名"), path: String(x.path || ""), url: String(x.url || ""),
+    folder: String(x.folder || ""), excerpt: String(x.excerpt || ""), updated: !!x.updated, at: Number(x.at) || 0,
+  })).sort((a, b) => b.at - a.at).slice(0, CLIP_HISTORY_LIMIT);
+}
+
+export async function getClipHistory() {
+  const stored = await api.storage.local.get(HISTORY_KEY);
+  return normalizeClipHistory(stored && stored[HISTORY_KEY]);
+}
+
+export async function addClipHistory(clip) {
+  const list = await getClipHistory();
+  const next = [{
+    title: clip.title || "未命名", path: clip.path || "", url: clip.url || "", folder: clip.folder || "",
+    excerpt: clip.excerpt || "", updated: !!clip.updated, at: Date.now(),
+  }, ...list.filter((c) => !clip.path || c.path !== clip.path)].slice(0, CLIP_HISTORY_LIMIT);
+  await api.storage.local.set({ [HISTORY_KEY]: next });
+  return next;
+}
+
+export async function clearClipHistory() {
+  await api.storage.local.set({ [HISTORY_KEY]: [] });
+}
+
+/** Filter history by a query against title/path/url/excerpt/folder. All terms must match (AND). */
+export function filterClipHistory(list, query = "") {
+  const terms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return list.slice();
+  return (list || []).filter((c) => {
+    const hay = `${c.title} ${c.path} ${c.url} ${c.excerpt || ""} ${c.folder || ""}`.toLowerCase();
+    return terms.every((t) => hay.includes(t));
+  });
+}
+
+/** Exportable settings snapshot (templates, defaults, clip options; no tokens/cookies/history unless requested). */
+export async function exportSettingsSnapshot(includeHistory = false) {
+  const s = await getSettings();
+  const snap = {
+    app: "vns-browser-extension", version: 1, exportedAt: new Date().toISOString(),
+    settings: {
+      defaultTemplateId: s.defaultTemplateId, defaultFolder: s.defaultFolder, saveMode: s.saveMode,
+      openAfterSave: s.openAfterSave, includeHighlights: s.includeHighlights, downloadImages: s.downloadImages,
+      preferLoginCookies: s.preferLoginCookies, customTemplates: s.customTemplates, onboardingSeen: s.onboardingSeen,
+    },
+  };
+  if (includeHistory) snap.clipHistory = await getClipHistory();
+  return snap;
+}
+
+/** Import settings snapshot: merges whitelisted fields only; never imports bridge tokens. Returns count of applied fields. */
+export async function importSettingsSnapshot(snapshot) {
+  const raw = snapshot && typeof snapshot === "object" && snapshot.settings ? snapshot.settings : snapshot;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("设置文件格式不正确");
+  const patch = {};
+  for (const k of ["defaultTemplateId", "defaultFolder", "includeHighlights", "downloadImages", "preferLoginCookies", "openAfterSave", "onboardingSeen"]) {
+    if (typeof raw[k] === typeof DEFAULT_SETTINGS[k]) patch[k] = raw[k];
+  }
+  if (SAVE_MODES.includes(raw.saveMode)) patch.saveMode = raw.saveMode;
+  if (Array.isArray(raw.customTemplates)) {
+    patch.customTemplates = raw.customTemplates.filter((t) => t && typeof t === "object" && typeof t.name === "string").slice(0, 60).map((t) => ({ ...t, builtin: false }));
+  }
+  let historyImported = 0;
+  if (Array.isArray(snapshot && snapshot.clipHistory)) {
+    const hist = normalizeClipHistory(snapshot.clipHistory);
+    await api.storage.local.set({ [HISTORY_KEY]: hist });
+    historyImported = hist.length;
+  }
+  if (Object.keys(patch).length) await saveSettings(patch);
+  return { fields: Object.keys(patch).length, history: historyImported };
 }
 
 export function customTemplateList(settings) {

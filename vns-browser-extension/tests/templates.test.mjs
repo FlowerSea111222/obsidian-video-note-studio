@@ -15,6 +15,7 @@ import {
   propertiesToText,
   newTemplate,
   cloneTemplate,
+  templateDomainMatches,
 } from "../src/lib/templates.js";
 
 const NOW = new Date("2026-12-22T10:30:00");
@@ -191,3 +192,27 @@ test("extraFrontmatter appends plugin-style frontmatter lines without overriding
   assert.equal((note.markdown.match(/^title:/gm) || []).length, 1);
   assert.match(note.markdown, /title: "测试文章"/);
 });
+
+test("conditional blocks: if/else/unless, comparisons, nested", () => {
+  assert.equal(renderString("{{#if author}}BY {{author}}{{else}}NO{{/if}}", {author:"Ann"}), "BY Ann");
+  assert.equal(renderString("{{#if author}}BY {{author}}{{else}}NO{{/if}}", {author:""}), "NO");
+  assert.equal(renderString("{{#if wordCount > 100}}LONG{{else}}SHORT{{/if}}", {wordCount:"150"}), "LONG");
+  assert.equal(renderString("{{#unless tags}}无标签{{/unless}}", {tags:""}), "无标签");
+  assert.equal(renderString("{{#if author}}外{{#if language}}内{{/if}}{{/if}}", {author:"A", language:"zh"}), "外内");
+  assert.equal(renderString("{{#if kind == \"video\"}}V{{/if}}", {kind:"video"}), "V");
+});
+test("regex filter replaces all matches and tolerates invalid patterns", () => {
+  assert.equal(renderString("{{title|regex:/[a-z]+/g,X}}", {title:"ab cd"}), "X X");
+  assert.equal(renderString("{{title|regex:/a|b/g,Y}}", {title:"AB cd"}), "AB cd");
+  assert.equal(renderString("{{title|regex:[|X}}", {title:"abc"}), "abc");
+  assert.equal(renderString("{{title|regex:/ab/i,cd}}", {title:"AB x"}), "cd x");
+});
+test("domain overrides take priority over patterns and page type", () => {
+  const custom = [{ id:"zhihu", name:"知乎", domains:["zhihu.com"], match:[] }, { id:"article", name:"文章", match:["*"] }];
+  assert.equal(pickTemplate(custom, "https://www.zhihu.com/question/1", "article", "article").id, "zhihu");
+  assert.equal(pickTemplate(custom, "https://sub.zhihu.com/q/1").id, "zhihu");
+  assert.equal(pickTemplate(custom, "https://example.com/1").id, "article");
+  assert.equal(templateDomainMatches({domains:["*.mp.weixin.qq.com"]}, "https://mp.weixin.qq.com/s/a"), true);
+  assert.equal(templateDomainMatches({domains:["weixin.qq.com"]}, "https://qq.com/a"), false);
+});
+

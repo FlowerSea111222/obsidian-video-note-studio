@@ -70,3 +70,16 @@ test("inline code and Obsidian highlight marks", () => {
   const md = convert("<p>Use <code>npm test</code> and <mark>important</mark>.</p>");
   assert.match(md, /Use `npm test` and ==important==\./);
 });
+
+
+test("lazy-loaded images prefer real sources over placeholders", () => {
+  assert.match(convert('<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="https://cdn.example.com/real.jpg" alt="A">'), /!\[A\]\(https:\/\/cdn\.example\.com\/real\.jpg\)/);
+  assert.match(convert('<img src="https://example.com/loading.gif" data-original="https://cdn.example.com/pic.png" alt="B">'), /https:\/\/cdn\.example\.com\/pic\.png/);
+  assert.match(convert('<img src="https://cdn.example.com/small.jpg" srcset="https://cdn.example.com/small.jpg 320w, https://cdn.example.com/large.jpg 1280w" alt="S">'), /https:\/\/cdn\.example\.com\/large\.jpg/);
+});
+
+
+test("PDF viewer placeholder text is preserved as a note", () => {
+  const md = convert('<blockquote><p>[!info] PDF 文档</p><p>浏览器内置 PDF 阅读器不能导出文字层</p></blockquote>');
+  assert.match(md, /PDF/);
+});

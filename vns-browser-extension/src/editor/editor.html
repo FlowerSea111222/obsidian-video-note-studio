@@ -100,12 +100,23 @@
           <div class="row">
             <h2 class="card-title grow">正文</h2>
             <button id="aiBtn" class="btn ghost small" type="button" title="调用 Video Note Studio 插件里配置的大模型生成笔记（与插件同款提示词）">AI 生成笔记</button>
-            <button id="aiTranslateBtn" class="btn ghost small" type="button" title="让大模型把当前笔记翻译成英文，追加到正文末尾">AI 翻译</button>
+            <select id="aiTranslateLang" class="input input-small" aria-label="翻译目标语言" title="翻译目标语言（译文追加到正文末尾）">
+              <option value="English">英文</option>
+              <option value="简体中文">简体中文</option>
+              <option value="日本語">日本語</option>
+              <option value="한국어">한국어</option>
+              <option value="Français">Français</option>
+              <option value="Deutsch">Deutsch</option>
+              <option value="Español">Español</option>
+              <option value="Русский">Русский</option>
+            </select>
+            <button id="aiTranslateBtn" class="btn ghost small" type="button" title="让大模型把当前笔记翻译成所选语言，追加到正文末尾">AI 翻译</button>
             <button id="regenerateBtn" class="btn ghost small" type="button" title="按当前模板与属性重新生成正文">从模板重新生成</button>
           </div>
           <p id="aiHint" class="field-hint hidden" style="margin:6px 0 0"></p>
           <div class="row ai-ask-row" style="margin-top:6px;gap:6px">
             <input id="aiQuestionInput" class="input grow" type="text" placeholder="对这篇笔记追问，例如：第 3 点是什么意思？" aria-label="AI 追问问题">
+            <input id="aiAskLength" class="input input-small" type="number" min="50" max="4000" step="50" value="200" aria-label="追问回答字数上限" title="追问回答的字数上限（50–4000，默认 200）">
             <button id="aiAskBtn" class="btn ghost small" type="button" title="用插件里的大模型根据当前正文回答">AI 追问</button>
           </div>
           <div class="body-options">
@@ -133,16 +144,39 @@
       <div id="saveStatus" class="save-status small muted">保存前不会向插件发送任何内容。</div>
       <div class="save-actions">
         <button id="cancelBtn" class="btn ghost" type="button">关闭</button>
-        <button id="enrichBtn" class="btn" type="button" title="保存后让插件补全 Clippings 目录里视频剪藏的历史时间戳（最多 15 篇）">补全剪藏时间戳</button>
+        <button id="enrichBtn" class="btn" type="button" title="让插件补全本机视频剪藏的时间戳；先选择范围并预览，再确认执行">补全剪藏时间戳…</button>
         <button id="obsidianBtn" class="btn" type="button" title="通过 obsidian:// 写入（内容较长时可能失败）">用 Obsidian 打开</button>
         <button id="downloadBtn" class="btn" type="button">下载 .md</button>
         <button id="copyBtn" class="btn" type="button">复制 Markdown</button>
         <button id="saveBtn" class="btn primary" type="button">保存到 Video Note Studio</button>
       </div>
+      <div id="enrichPanel" class="enrich-panel hidden" role="region" aria-label="补全剪藏时间戳">
+        <p class="small"><strong>作用范围：本机 Obsidian 库</strong>（不是仅这篇笔记的正文；会改写库内已有剪藏笔记）</p>
+        <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
+          <label class="check small"><input id="enrichScopeCurrent" type="radio" name="enrichScope" value="current" checked><span>只处理当前这篇笔记</span></label>
+          <label class="check small"><input id="enrichScopeFolder" type="radio" name="enrichScope" value="folder"><span>Clippings 文件夹内视频剪藏（最多 15 篇）</span></label>
+          <button id="enrichPreviewBtn" class="btn ghost small" type="button">预览</button>
+          <button id="enrichRunBtn" class="btn primary small" type="button" disabled>确认补全</button>
+          <button id="enrichCloseBtn" class="btn ghost small" type="button">取消</button>
+        </div>
+        <ul id="enrichPreviewList" class="enrich-preview small"></ul>
+      </div>
+      <div id="annotatePanel" class="annotate-panel" role="region" aria-label="写批注">
+        <p class="small"><strong>写批注：</strong>会保存为笔记里的引用块（带定位锚点和来源回链）。还没保存或没连插件时，先存在扩展里，保存时自动写回。</p>
+        <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
+          <input id="annotationInput" class="input grow" type="text" spellcheck="false" autocomplete="off" placeholder="写下你的想法，或选中页面文字后点「批注选区」">
+          <input id="annotationAnchorInput" class="input mono small" type="text" spellcheck="false" autocomplete="off" placeholder="锚点（可选，默认按时间生成）" aria-label="批注锚点">
+          <button id="annotationSaveBtn" class="btn primary small" type="button">写批注</button>
+          <button id="annotationSelectionBtn" class="btn ghost small" type="button">批注选区</button>
+        </div>
+        <p id="annotationStatus" class="small muted" aria-live="polite"></p>
+        <ul id="annotationList" class="annotation-list small"></ul>
+      </div>
     </div>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="annotation.js"></script>
   <script src="editor.js"></script>
 </body>
 </html>

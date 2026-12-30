@@ -81,6 +81,10 @@
           <button id="clipAllTabsBtn" class="btn ghost small grow" type="button" title="把当前窗口里所有普通网页标签逐个剪藏到 Clippings（需要先连接插件）">批量剪藏本窗口标签页</button>
           <button id="pickElementBtn" class="btn ghost small" type="button" title="到页面上点选一个区域，只剪藏该区域的正文">选择页面区域</button>
         </div>
+        <div class="row" style="margin-top:8px;gap:8px;align-items:center;flex-wrap:wrap">
+          <label class="check small" style="display:inline-flex;gap:6px;align-items:center"><input id="batchSummaryCheck" type="checkbox"><span>同时让 AI 生成摘要</span></label>
+          <input id="batchSummaryPrompt" class="input small grow" type="text" placeholder="可选：补充摘要要求" style="font-size:12px;height:30px" autocomplete="off">
+        </div>
         <div id="pageError" class="alert danger hidden" style="margin-top:10px"><span class="alert-icon">!</span><span id="pageErrorText"></span></div>
       </section>
 

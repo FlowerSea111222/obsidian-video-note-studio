@@ -1,7 +1,7 @@
 /* ============================ 浏览器扩展桥接 ============================
  * 给配套浏览器扩展（Chrome / Firefox）用的本机 HTTP 桥：
  *   - 只监听 127.0.0.1，端口从 27125 起尝试最多 10 个
- *   - 所有写接口都要 Bearer 令牌；令牌来自插件设置里的配对码
+ *   - 除 ping/pair 外所有接口都要 Bearer 令牌；令牌来自插件设置里的配对码
  *   - 只允许 chrome-extension:// / moz-extension:// 来源的跨域请求
  *   - Cookie 值只存在插件设置里（saveSettings 走 safeStorage 加密）
  *   - 日志只打印站点和数量，绝不打印 Cookie 值或令牌
@@ -20,6 +20,68 @@ const VNS_EXT_COOKIE_MAX_BYTES = 2 * 1024 * 1024;
 // 提示词/模型设置）。请求体上限 2MB，单次调用超时 120s。
 const VNS_EXT_NOTE_MAX_BYTES = 2 * 1024 * 1024;
 const VNS_EXT_NOTE_TIMEOUT_MS = 120000;
+
+// 批注 / 时间戳补全：只改 vault 里已存在的剪藏笔记，范围由调用方明确指定（当前笔记或 Clippings 下的前 15 篇）。
+const VNS_EXT_ANNOTATION_MAX_BYTES = 64 * 1024;
+const VNS_EXT_ANNOTATION_MAX_TEXT = 8000;
+const VNS_EXT_ANNOTATION_MAX_PER_NOTE = 200;
+const VNS_EXT_ENRICH_LIMIT = 15;
+const VNS_EXT_HISTORY_MAX = 500;
+
+/** 给批注生成稳定的锚点：基于引用文本的短哈希，FHV1 块里保存它便于幂等追加。 */
+function vnsExtAnchorHash(text) {
+  let h = 0x811c9dc5;
+  const s = String(text || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return ("0000000" + h.toString(16)).slice(-8);
+}
+
+function vnsExtCleanAnnotationText(raw, max = VNS_EXT_ANNOTATION_MAX_TEXT) {
+  return String(raw == null ? "" : raw)
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    .replace(/<!--/g, "&lt;!--")
+    .replace(/-->/g, "--&gt;")
+    .trim()
+    .slice(0, max);
+}
+
+function vnsExtAnnotationBlocks(markdown) {
+  const out = [];
+  const re = /\n?<!-- vns:annotation:start anchor="([^"]*)" path="([^"]*)" ts="([^"]*)" -->[\s\S]*?<!-- vns:annotation:end -->/g;
+  let m;
+  while ((m = re.exec(String(markdown || ""))) !== null) out.push({ match: m[0], anchor: m[1], path: m[2], ts: m[3], index: m.index });
+  return out;
+}
+
+/** 构造一个自包含的批注块（HTML 注释只在源码可见；Obsidian 把它当普通 Markdown 引用块渲染）。 */
+function vnsExtBuildAnnotationBlock({ anchor, path, ts, text, url, title, excerpt }) {
+  const head = `<!-- vns:annotation:start anchor="${anchor}" path="${path}" ts="${ts}" -->`;
+  const lines = ["", head, "", `> [!quote] 我的批注`, `> ${text.replace(/\n/g, "\n> ")}`, ""];
+  if (excerpt) lines.push(`> — 摘自：${excerpt}`, "");
+  const label = (title || "").trim() || (url || "").trim() || "我的批注";
+  const link = url ? (/[?#]/.test(url) ? url : `${url}#vns-anchor-${anchor}`) : "";
+  lines.push(`[${label}](${link})`, "<!-- vns:annotation:end -->", "");
+  return lines.join("\n");
+}
+
+/** 已存在同锚点的批注块：把新内容追加到块内最后一个 end 标记之前。 */
+function vnsExtAppendAnnotation(markdown, block, { anchor, text, excerpt }) {
+  const src = String(markdown || "");
+  const blocks = vnsExtAnnotationBlocks(src).filter((b) => b.anchor === anchor);
+  if (!blocks.length) {
+    const sep = src.endsWith("\n") ? "\n" : "\n\n";
+    return { markdown: `${src}${sep}${block.trimEnd()}\n`, appended: "new" };
+  }
+  const last = blocks[blocks.length - 1];
+  const inner = [`> ${text.replace(/\n/g, "\n> ")}`];
+  if (excerpt) inner.push(`> — 摘自：${excerpt}`);
+  const updated = last.match.replace(/\n?<!-- vns:annotation:end -->\s*$/, "\n\n" + inner.join("\n") + "\n<!-- vns:annotation:end -->");
+  return { markdown: src.slice(0, last.index) + updated + src.slice(last.index + last.match.length), appended: "same-block" };
+}
 
 const VNS_EXT_PLATFORM_DOMAINS = {
   youtube: ["youtube.com", "google.com"],
@@ -162,7 +224,7 @@ function vnsExtCleanCookie(c) {
   if (!path.startsWith("/")) path = `/${path}`;
   const sameSite = ["unspecified", "no_restriction", "lax", "strict", "none"].includes(c.sameSite) ? c.sameSite : "unspecified";
   const exp = Number(c.expirationDate);
-  return {
+  const out = {
     name,
     value,
     domain,
@@ -173,6 +235,12 @@ function vnsExtCleanCookie(c) {
     session: !!c.session || !Number.isFinite(exp),
     expirationDate: Number.isFinite(exp) ? exp : null,
   };
+  if (c.partitionKey && typeof c.partitionKey === "object" && c.partitionKey.topLevelSite) {
+    out.partitionKey = { topLevelSite: String(c.partitionKey.topLevelSite).slice(0, 253), hasCrossSiteAncestor: !!c.partitionKey.hasCrossSiteAncestor };
+  }
+  if (c.firstPartyDomain) out.firstPartyDomain = String(c.firstPartyDomain).slice(0, 253);
+  if (c.storeId) out.storeId = String(c.storeId).slice(0, 120);
+  return out;
 }
 
 class VnsExtensionBridge {
@@ -492,6 +560,55 @@ class VnsExtensionBridge {
     }
     // 扩展生成笔记：把插件里配置的大模型（llmBaseUrl / llmApiKey / noteModel / magpie）借给扩展用。
     // 扩展本身不保存 API Key，只通过配对令牌调用本机桥接。
+    // 剪藏时间戳补全：先预览（只读）再按选定范围执行；不再无条件改动整个 Clippings 目录。
+    if (path === "/v1/enrich-preview" && method === "POST") {
+      let body;
+      try { body = await this._readJson(req, VNS_EXT_ANNOTATION_MAX_BYTES); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      try {
+        this._sendJson(res, 200, await this._previewEnrichClippings(body));
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "预览失败", code: e.code || "BAD_REQUEST" });
+      }
+      return;
+    }
+    if (path === "/v1/annotation" && method === "POST") {
+      let body;
+      try { body = await this._readJson(req, VNS_EXT_ANNOTATION_MAX_BYTES); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      try {
+        this._sendJson(res, 200, await this._appendAnnotation(body));
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "写入批注失败", code: e.code || "BAD_REQUEST" });
+      }
+      return;
+    }
+    if (path === "/v1/notes-exist" && method === "POST") {
+      let body;
+      try { body = await this._readJson(req, VNS_EXT_ANNOTATION_MAX_BYTES); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      try {
+        this._sendJson(res, 200, this._checkNotesExist(body));
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "检查笔记失败", code: e.code || "BAD_REQUEST" });
+      }
+      return;
+    }
+    if (path === "/v1/annotations" && method === "GET") {
+      const want = url.searchParams.get("path") || "";
+      try {
+        this._sendJson(res, 200, await this._listAnnotations(want));
+      } catch (e) {
+        this._sendJson(res, e.status || 400, { error: e.message || "读取批注失败", code: e.code || "BAD_REQUEST" });
+      }
+      return;
+    }
     if (path === "/v1/note-config" && method === "GET") {
       this._sendJson(res, 200, this._noteConfigPayload());
       return;
@@ -532,13 +649,47 @@ class VnsExtensionBridge {
     }
     // 剪藏补全：对 Clippings 目录里缺时间戳的视频剪藏，用插件现有的 enrichClippings 逻辑补「## 时间戳」。
     if (path === "/v1/enrich" && method === "POST") {
-      if (typeof this.plugin.enrichClippings !== "function") {
+      if (typeof this.plugin.enrichClippings !== "function" && typeof this.plugin.enrichClippingsPaths !== "function") {
         this._sendJson(res, 400, { error: "当前插件版本不支持补全剪藏", code: "UNSUPPORTED" });
         return;
       }
+      let body;
+      try { body = await this._readJson(req, VNS_EXT_ANNOTATION_MAX_BYTES); } catch (e) {
+        this._sendJson(res, e.code === "TOO_LARGE" ? 413 : 400, { error: e.message, code: e.code || "BAD_REQUEST" });
+        return;
+      }
+      this._extRequestBody = body || {};
       try {
-        await this.plugin.enrichClippings();
-        this._sendJson(res, 200, { ok: true, message: "已补全 Clippings 目录里的视频剪藏时间戳（最多 15 篇）" });
+        // 作用域补全：只写用户预览后确认的笔记（当前篇 / 目录最多 15 篇）；指定路径时逐个调用插件单篇写入。
+        const scope = String((body && body.scope) || "folder").toLowerCase();
+        const wantPath = String((body && body.path) || "").trim();
+        const preview = await this._previewEnrichClippings({ scope, path: wantPath });
+        const items = (preview && preview.items) || [];
+        if (!items.length) {
+          this._sendJson(res, 200, { ok: true, updated: 0, items: [], message: "没有需要补全的剪藏（或缺 source / 已有时间戳）" });
+          return;
+        }
+        // 单篇补全：若插件支持 enrichClippingsPaths(paths)，只写选定路径；否则回退旧版整目录补全（仅目录范围）。
+        let updated = 0;
+        const results = [];
+        if (typeof this.plugin.enrichClippingsPaths === "function") {
+          const r = await this.plugin.enrichClippingsPaths(items.map((it) => it.path));
+          updated = (r && r.updated) || 0;
+          results.push(...((r && r.items) || []));
+        } else if (typeof this.plugin.enrichClippings === "function") {
+          // 旧插件版本不支持按路径补全：只允许整目录（scope=folder 且无指定 path）。
+          if (scope === "current" || wantPath) {
+            this._sendJson(res, 400, { error: "当前插件版本不支持只补全单篇笔记，请升级插件到最新版", code: "UNSUPPORTED_SCOPE" });
+            return;
+          }
+          await this.plugin.enrichClippings();
+          updated = items.length;
+          for (const it of items) results.push({ path: it.path, title: it.title, ok: true });
+        } else {
+          this._sendJson(res, 400, { error: "当前插件版本不支持补全剪藏", code: "UNSUPPORTED" });
+          return;
+        }
+        this._sendJson(res, 200, { ok: true, updated, count: items.length, items: results, message: updated ? `已补全 ${updated} 篇剪藏的时间戳` : "没有成功补全的剪藏（可能都没有字幕）" });
       } catch (e) {
         this._sendJson(res, 400, { error: e.message || "补全剪藏失败", code: e.code || "ENRICH_ERROR" });
       }
@@ -746,7 +897,9 @@ class VnsExtensionBridge {
       if (clean.length >= VNS_EXT_COOKIE_MAX) break;
       const cc = vnsExtCleanCookie(c);
       if (!cc) continue;
-      const key = `${cc.name}\u0000${cc.domain}\u0000${cc.path}`;
+      // 分区 Cookie（CHIPS）与跨方 Cookie 同名但归属不同，按归属分开存。
+      const attr = cc.partitionKey ? `${cc.partitionKey.topLevelSite}|${cc.partitionKey.hasCrossSiteAncestor ? 1 : 0}` : (cc.firstPartyDomain || cc.storeId || "");
+      const key = `${cc.name}\u0000${cc.domain}\u0000${cc.path}\u0000${attr}`;
       if (seen.has(key)) continue;
       seen.add(key);
       clean.push(cc);
@@ -944,6 +1097,112 @@ class VnsExtensionBridge {
       updated,
       mode,
     };
+  }
+
+  // ---- 剪藏时间戳补全（范围化 + 预览） ---------------------------------
+  /** 扫描候选剪藏并返回预览；只读，不改任何笔记。scope: "current"（仅当前笔记）| "folder"（Clippings 前 15 篇）。 */
+  async _previewEnrichClippings(body) {
+    const vault = this.plugin.app && this.plugin.app.vault;
+    if (!vault) { const e = new Error("找不到 Obsidian 库"); e.code = "NO_VAULT"; throw e; }
+    const scope = body && body.scope === "current" ? "current" : "folder";
+    const folder = this.plugin.settings.contentRoot || this.plugin.settings.inboxFolder || "Clippings";
+    const norm = typeof normalizePath === "function" ? normalizePath : (p) => String(p || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const candidates = [];
+    let skipped = 0;
+    if (scope === "current") {
+      const rawPath = String((body && body.path) || "").trim();
+      const p = norm(rawPath);
+      const f = p ? vault.getAbstractFileByPath(p) : null;
+      if (!p || !f || f.extension !== "md") {
+        return { ok: false, code: "BAD_PATH", reason: "当前笔记不存在或尚未保存", scope, path: p, items: [], count: 0, skipped: 0 };
+      }
+      candidates.push(f);
+    } else {
+      const root = norm(folder);
+      for (const f of vault.getMarkdownFiles()) {
+        if (!String(f.path || "").startsWith(root + "/")) continue;
+        candidates.push(f);
+        if (candidates.length > 300) break;
+      }
+    }
+    const items = [];
+    const limit = VNS_EXT_ENRICH_LIMIT;
+    for (const f of candidates) {
+      const text = await vault.cachedRead(f);
+      if (!/^source:/m.test(text) || /^## 时间戳/m.test(text)) { skipped += 1; continue; }
+      const m = text.match(/^source:\s*"?([^"\n]+)"?/m);
+      const link = m ? detectLink(m[1]) : null;
+      if (!link || !["bilibili", "youtube", "tiktok", "douyin"].includes(link.kind)) { skipped += 1; continue; }
+      const why = link.kind === "bilibili" || link.kind === "youtube" || link.kind === "douyin" || link.kind === "tiktok" ? "缺少「## 时间戳」小节" : "来源不受支持";
+      items.push({ path: f.path, title: f.basename || "", kind: link.kind, reason: why });
+      if (items.length >= limit) break;
+    }
+    return { ok: true, scope, path: scope === "current" ? norm(body.path) : "", items, count: items.length, skipped };
+  }
+
+  // ---- 批注（追加到已保存笔记的块，幂等） --------------------------------
+  _annotationVaultFile(rawPath) {
+    const vault = this.plugin.app && this.plugin.app.vault;
+    if (!vault) { const e = new Error("找不到 Obsidian 库"); e.code = "NO_VAULT"; throw e; }
+    const p = typeof normalizePath === "function" ? normalizePath(String(rawPath || "").trim()) : String(rawPath || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const f = p ? vault.getAbstractFileByPath(p) : null;
+    if (!p || !f || f.extension !== "md") { const e = new Error("只能给已保存的 Markdown 笔记写批注"); e.code = "BAD_PATH"; e.status = 400; throw e; }
+    return { f, p, vault };
+  }
+
+  async _appendAnnotation(body) {
+    const { f, p, vault } = this._annotationVaultFile(body && body.path);
+    const anchorRaw = String((body && body.anchor) || "").trim();
+    const excerpt = vnsExtCleanAnnotationText((body && body.excerpt) || "", 300).replace(/\n/g, " ");
+    const anchor = (anchorRaw || vnsExtAnchorHash(excerpt || String((body && body.text) || "") + "\u0000" + String((body && body.url) || ""))).slice(0, 80);
+    const text = vnsExtCleanAnnotationText((body && body.text) || "");
+    if (!text) { const e = new Error("批注内容不能为空"); e.code = "EMPTY_ANNOTATION"; e.status = 400; throw e; }
+    const url = String((body && body.url) || "").trim().slice(0, 2000);
+    const title = String((body && body.title) || "").trim().slice(0, 200);
+    const old = await vault.read(f);
+    const blocks = vnsExtAnnotationBlocks(old);
+    if (blocks.length >= VNS_EXT_ANNOTATION_MAX_PER_NOTE) { const e = new Error("这篇笔记的批注数量已达上限"); e.code = "ANNOTATION_LIMIT"; e.status = 400; throw e; }
+    const ts = new Date().toISOString();
+    const block = vnsExtBuildAnnotationBlock({ anchor, path: p, ts, text, url, title, excerpt });
+    const out = vnsExtAppendAnnotation(old, block, { anchor, ts, text, url, title, excerpt });
+    await vault.modify(f, out.markdown);
+    return { ok: true, path: p, anchor, appended: out.appended, ts };
+  }
+
+  _listAnnotations(wantPath) {
+    const vault = this.plugin.app && this.plugin.app.vault;
+    if (!vault) { const e = new Error("找不到 Obsidian 库"); e.code = "NO_VAULT"; throw e; }
+    const files = [];
+    if (wantPath) {
+      const { f, p } = this._annotationVaultFile(wantPath);
+      files.push({ f, p });
+    } else {
+      for (const f of vault.getMarkdownFiles()) files.push({ f, p: f.path });
+    }
+    const out = [];
+    return (async () => {
+      for (const { f, p } of files) {
+        let text = "";
+        try { text = await vault.cachedRead(f); } catch { continue; }
+        if (!text.includes("vns:annotation:start")) continue;
+        for (const b of vnsExtAnnotationBlocks(text)) out.push({ path: p, anchor: b.anchor, ts: b.ts });
+        if (out.length > VNS_EXT_HISTORY_MAX) break;
+      }
+      return { ok: true, items: out.slice(0, VNS_EXT_HISTORY_MAX) };
+    })();
+  }
+
+  /** 历史里的路径是否还存在：只查 vault 索引，不读文件内容。 */
+  _checkNotesExist(body) {
+    const vault = this.plugin.app && this.plugin.app.vault;
+    if (!vault) { const e = new Error("找不到 Obsidian 库"); e.code = "NO_VAULT"; throw e; }
+    const paths = Array.isArray(body && body.paths) ? body.paths : [];
+    const items = paths.slice(0, 200).map((raw) => {
+      const p = typeof normalizePath === "function" ? normalizePath(String(raw || "").trim()) : String(raw || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      const f = p ? vault.getAbstractFileByPath(p) : null;
+      return { path: p, exists: !!(f && f.extension === "md") };
+    });
+    return { ok: true, items };
   }
 
   async _openNote(body) {

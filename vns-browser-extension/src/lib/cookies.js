@@ -17,7 +17,7 @@ import {
 } from "./sites.js";
 
 export const MAX_COOKIES = 600;
-export const MAX_COOKIE_VALUE = 16384;
+export const MAX_COOKIE_VALUE = 32768;
 
 /**
  * Minimal cookie set needed to use a logged-in site:
@@ -101,20 +101,28 @@ export function detectLoginState(cookies, site) {
   let keyNames = [];
   if (site && !site.generic) keyNames = coreLoginNames(site).slice();
   if (!keyNames.length) keyNames = (site && Array.isArray(site.loginNames) ? site.loginNames : []).slice();
+  // 已有票据过期的不算命中（会话 Cookie 没有过期时间，仍按命中处理）。
+  const nowSec = Date.now() / 1000;
+  const expiredNames = new Set();
+  for (const c of cookies || []) {
+    if (typeof c.expirationDate === "number" && c.expirationDate > 0 && c.expirationDate < nowSec) expiredNames.add(c.name);
+  }
   const matched = [];
   const missing = [];
+  const expired = [];
   for (const name of keyNames) {
-    if (names.has(name)) matched.push(name);
+    if (names.has(name) && !expiredNames.has(name)) matched.push(name);
+    else if (names.has(name) && expiredNames.has(name)) expired.push(name);
     else missing.push(name);
   }
   let loggedIn;
   if (keyNames.length) {
     loggedIn = matched.length > 0;
   } else {
-    // 通用站点：没有固定的核心名单，按登录名称启发式看看有没有命中
-    loggedIn = (cookies || []).some((c) => isLoginCookieName(c.name, site));
+    // 通用站点：没有固定的核心名单，按登录名称启发式看看有没有命中（跳过已过期的）
+    loggedIn = (cookies || []).some((c) => !expiredNames.has(c.name) && isLoginCookieName(c.name, site));
   }
-  return { loggedIn, matched, missing, keyNames };
+  return { loggedIn, matched, missing, expired, keyNames };
 }
 
 /** Ask for host permission for this site. Must be called from a user gesture. */
@@ -145,7 +153,8 @@ export async function resolveCookieStoreId(tabId) {
   if (tabId == null || !api?.cookies?.getAllCookieStores) return undefined;
   try {
     const stores = await api.cookies.getAllCookieStores();
-    const hit = (stores || []).find((s) => Array.isArray(s.tabIds) && s.tabIds.includes(tabId));
+    // tabIds 可能是数字或字符串（部分容器扩展/旧版本给字符串），统一按字符串比较。
+    const hit = (stores || []).find((s) => Array.isArray(s.tabIds) && s.tabIds.some((t) => String(t) === String(tabId)));
     return hit && hit.id ? hit.id : undefined;
   } catch {
     return undefined;
@@ -154,9 +163,9 @@ export async function resolveCookieStoreId(tabId) {
 
 function cleanCookie(c) {
   const value = String(c.value == null ? "" : c.value);
-  return {
+  const out = {
     name: String(c.name || ""),
-    value: value.length > MAX_COOKIE_VALUE ? value.slice(0, MAX_COOKIE_VALUE) : value,
+    value,
     domain: String(c.domain || ""),
     path: String(c.path || "/"),
     secure: !!c.secure,
@@ -165,7 +174,27 @@ function cleanCookie(c) {
     session: !!c.session,
     expirationDate: typeof c.expirationDate === "number" ? c.expirationDate : null,
     hostOnly: !!c.hostOnly,
+    truncated: false,
   };
+  // 超长值不再静默截断（截断后的票据是无效值）：保留完整值并打标记，界面会跳过它。
+  if (value.length > MAX_COOKIE_VALUE) out.truncated = true;
+  // 分区 Cookie / 跨方 Cookie 的归属信息：同一名字可能在不同分区各有一份，必须带上。
+  if (c.partitionKey && typeof c.partitionKey === "object") {
+    out.partitionKey = { topLevelSite: c.partitionKey.topLevelSite || "", hasCrossSiteAncestor: !!c.partitionKey.hasCrossSiteAncestor };
+  }
+  if (c.firstPartyDomain != null && c.firstPartyDomain !== "") out.firstPartyDomain = String(c.firstPartyDomain);
+  if (c.storeId != null && c.storeId !== "") out.storeId = String(c.storeId);
+  return out;
+}
+
+/** Dedupe key: name/domain/path are the cookie identity; the partition makes
+ *  partitioned (CHIPS) or first-party cookies distinct from the top-level one. */
+export function cookiePartitionKey(c) {
+  const pk = c && c.partitionKey && typeof c.partitionKey === "object"
+    ? String(c.partitionKey.topLevelSite || "") + (c.partitionKey.hasCrossSiteAncestor ? "!" : "")
+    : "";
+  const fpd = c && c.firstPartyDomain ? String(c.firstPartyDomain) : "";
+  return pk || fpd ? `${pk}|${fpd}` : "";
 }
 
 export function dedupeCookies(list) {
@@ -174,11 +203,12 @@ export function dedupeCookies(list) {
   for (const raw of list || []) {
     if (!raw || !raw.name) continue;
     const c = cleanCookie(raw);
-    const key = `${c.name}\u0000${c.domain}\u0000${c.path}`;
+    const key = `${c.name}\u0000${c.domain}\u0000${c.path}\u0000${cookiePartitionKey(c)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(c);
   }
+  out.truncated = (list || []).some((raw) => raw && raw.name && String(raw.value == null ? "" : raw.value).length > MAX_COOKIE_VALUE);
   return out;
 }
 
@@ -236,7 +266,9 @@ export async function readSiteCookies(site, url, options = {}) {
     const d = c.domain.replace(/^\./, "");
     return [...hostSet].some((h) => cookieDomainMatches(h, d) || cookieDomainMatches(d, h));
   });
-  const sorted = sortCookies(scoped, site).slice(0, MAX_COOKIES);
+  const sortedAll = sortCookies(scoped, site);
+  const sorted = sortedAll.slice(0, MAX_COOKIES);
+  sorted.truncated = !!dedupedAll.truncated || sortedAll.length > MAX_COOKIES;
   const useful = sorted.filter((c) => isUsefulLoginCookie(c.name, site));
   return {
     cookies: sorted,
@@ -244,8 +276,12 @@ export async function readSiteCookies(site, url, options = {}) {
     usefulCount: useful.length,
     domains,
     total: sorted.length,
+    totalFound: sortedAll.length,
     loginCount: useful.length,
     noiseCount: noise.length,
+    truncated: !!sorted.truncated,
+    truncatedValues: dedupedAll.filter((c) => c.value.length > MAX_COOKIE_VALUE).map((c) => c.name),
+    truncatedCount: Math.max(0, sortedAll.length - sorted.length),
     loginState: detectLoginState(sorted, site),
   };
 }
@@ -253,7 +289,8 @@ export async function readSiteCookies(site, url, options = {}) {
 /** Initial selection: login-relevant cookies, or everything if none match. */
 export function defaultSelectedKeys(cookies, site, preferLoginOnly = true) {
   const keys = new Set();
-  const list = (cookies || []).filter((c) => !isNoiseCookieName(c.name));
+  // 值超长（会被插件拒收）的 Cookie 不默认勾选，避免“看起来已选、实际被丢”。
+  const list = (cookies || []).filter((c) => !isNoiseCookieName(c.name) && !isTruncatedCookie(c));
   const login = list.filter((c) => isUsefulLoginCookie(c.name, site));
   const generic = site && site.generic ? list.filter((c) => isLoginCookieName(c.name, site)) : [];
   const chosen = preferLoginOnly && login.length ? login : (preferLoginOnly && generic.length ? generic : list);
@@ -261,8 +298,13 @@ export function defaultSelectedKeys(cookies, site, preferLoginOnly = true) {
   return keys;
 }
 
+/** Cookie 值超过上限：我们不截断，但默认不勾选、不发送（截断后的票据是无效值）。 */
+export function isTruncatedCookie(c) {
+  return !!c && (String(c.value == null ? "" : c.value).length > MAX_COOKIE_VALUE);
+}
+
 export function cookieKey(c) {
-  return `${c.name}\u0000${c.domain}\u0000${c.path}`;
+  return `${c.name}\u0000${c.domain}\u0000${c.path}\u0000${cookiePartitionKey(c)}`;
 }
 
 export function selectedCookies(cookies, selectedKeys) {
@@ -276,6 +318,7 @@ export function toCookieHeader(cookies) {
   for (const c of cookies || []) {
     const n = String(c.name || "").trim();
     if (!n || seen.has(n)) continue;
+    if (isTruncatedCookie(c)) continue;
     seen.add(n);
     pairs.push(`${n}=${c.value == null ? "" : c.value}`);
   }
@@ -322,5 +365,3 @@ export function maskValue(value) {
   if (v.length <= 4) return "•".repeat(v.length);
   return `${v.slice(0, 2)}${"•".repeat(Math.min(12, Math.max(4, v.length - 4)))}${v.slice(-2)}`;
 }
-
-

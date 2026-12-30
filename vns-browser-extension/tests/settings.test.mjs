@@ -48,6 +48,12 @@ const {
   cleanupDrafts,
   addRecentClip,
   customTemplateList,
+  addClipHistory,
+  getClipHistory,
+  clearClipHistory,
+  filterClipHistory,
+  exportSettingsSnapshot,
+  importSettingsSnapshot,
 } = await import("../src/lib/settings.js");
 
 /** Write a raw value under the settings key, bypassing saveSettings. */
@@ -282,4 +288,26 @@ test("addRecentClip puts the newest clip first, replaces the same path and caps 
   const repaired = await addRecentClip({ ...s, recentClips: "broken" }, { title: "C", path: "C.md" });
   assert.deepEqual(repaired.recentClips.map((c) => c.title), ["C"]);
   assert.deepEqual(customTemplateList({ customTemplates: "nope" }), []);
+});
+
+
+test("clip history stores newest first, dedupes by path, filters by query and exports/imports", async () => {
+  await clearClipHistory();
+  const a = await addClipHistory({ title: "甲", path: "Clippings/a.md", url: "https://a", folder: "Clippings", excerpt: "讲 Rust 的所有权" });
+  assert.equal(a.length, 1);
+  const b = await addClipHistory({ title: "乙", path: "Clippings/b.md", url: "https://b", excerpt: "Python 异步" });
+  assert.equal(b[0].title, "乙");
+  await addClipHistory({ title: "甲更新", path: "Clippings/a.md", url: "https://a", folder: "Clippings", excerpt: "讲 Rust 的所有权，更新" });
+  const now = await getClipHistory();
+  assert.equal(now.length, 2); assert.equal(now[0].title, "甲更新");
+  assert.equal(filterClipHistory(now, "rust").length, 1);
+  assert.equal(filterClipHistory(now, "Clippings").length, 2);
+  assert.equal(filterClipHistory(now, "乙 clippings").length, 1);
+  const snap = await exportSettingsSnapshot(true);
+  assert.equal(snap.settings.bridgeToken, undefined);
+  assert.equal(snap.clipHistory.length, 2);
+  const noHist = await exportSettingsSnapshot(false); assert.equal(noHist.clipHistory, undefined);
+  const res = await importSettingsSnapshot({ settings: { defaultFolder: "笔记", saveMode: "append", bridgeToken: "SHOULD_NOT_IMPORT", customTemplates: [{ id: "tpl-x", name: "自定义", body: "x", builtin: true }] }, clipHistory: now });
+  assert.ok(res.fields >= 2); assert.equal(res.history, 2);
+  const cur = await getSettings(); assert.equal(cur.defaultFolder, "笔记"); assert.equal(cur.saveMode, "append"); assert.equal(cur.bridgeToken, ""); assert.equal(cur.customTemplates.length, 1); assert.equal(cur.customTemplates[0].name, "自定义");
 });

@@ -5,9 +5,9 @@
  * permission prompt and the confirmation UI happen in the same user gesture.
  */
 import { api, isRestrictedUrl, getActiveTab, getTab } from "../lib/browser.js";
-import { cleanupDrafts, saveDraft, deleteDraft, getSettings } from "../lib/settings.js";
+import { cleanupDrafts, saveDraft, deleteDraft, getSettings, addClipHistory } from "../lib/settings.js";
 import { allTemplates, pickTemplate, buildContext, renderString, renderBody, buildNote, sanitizeFilename } from "../lib/templates.js";
-import { sendClip } from "../lib/bridge.js";
+import { sendClip, generateNote } from "../lib/bridge.js";
 
 const MENU = {
   clipPage: "vns-clip-page",
@@ -265,8 +265,8 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message.type === "vns.clipAllTabs") {
-    clipAllTabs(message.tabIds || null).then(
-      (summary) => sendResponse({ ok: true, ...summary }),
+    clipAllTabs(message.tabIds || null, { summarize: !!message.summarize, summaryPrompt: message.summaryPrompt || "" }).then(
+      (summary) => sendResponse({ ok: true, ...summary, items: (summary.items || []).map((it) => { const copy = { ...it }; delete copy.content; return copy; }) }),
       (e) => sendResponse({ ok: false, error: String((e && e.message) || e || "批量剪藏失败") }),
     );
     return true;
@@ -315,7 +315,7 @@ async function pickElementToDraft(tabId) {
  * 没有连接插件时全部跳过并提示（不落本地草稿，避免留一堆垃圾）。
  * 返回 { total, saved, skipped, failed, items:[{title,url,path,error,reason}] }。
  */
-async function clipAllTabs(tabIds) {
+async function clipAllTabs(tabIds, options = {}) {
   let tabs = Array.isArray(tabIds) ? tabIds.map((id) => ({ id })) : (await api.tabs.query({ currentWindow: true }));
   const summary = { total: 0, saved: 0, skipped: 0, failed: 0, items: [] };
   if (!tabs.length) throw new Error("当前窗口没有标签页");
@@ -353,7 +353,9 @@ async function clipAllTabs(tabIds) {
         open: false,
       });
       summary.saved += 1;
-      summary.items.push({ ok: true, title: page.title || tab.title || "", url: page.url || tab.url || "", path: (res && res.path) || "" });
+      const summaryItem = { ok: true, title: page.title || tab.title || "", url: page.url || tab.url || "", path: (res && res.path) || "", content: String(page.content || page.contentMarkdown || "").slice(0, 8000) };
+      summary.items.push(summaryItem);
+      try { await addClipHistory({ title: page.title || tab.title || "", url: page.url || tab.url || "", path: (res && res.path) || "", folder, excerpt: String(note.body || "").replace(/\s+/g, " ").slice(0, 100), updated: !!(res && res.updated) }); } catch { /* history is best-effort */ }
     } catch (e) {
       summary.failed += 1;
       summary.items.push({ ok: false, title: tab.title || "", url: tab.url || "", error: String((e && e.message) || e || "剪藏失败") });
@@ -362,7 +364,36 @@ async function clipAllTabs(tabIds) {
       }
     }
   }
+  // 批量剪藏 + AI 摘要一键流程：已连接插件且模型可用时，为成功后笔记各生成一份简短摘要，写入同目录的「批量摘要」笔记。
+  if (options && options.summarize) {
+    summary.summary = await summarizeClipBatch(summary.items, settings, options.summaryPrompt || "");
+  }
   return summary;
+}
+
+/** 为批量剪藏里成功的网页调用插件已配置的大模型生成摘要；失败不影响已保存的剪藏。 */
+async function summarizeClipBatch(items, settings, extraPrompt = "") {
+  const okItems = (items || []).filter((it) => it.ok && it.content);
+  if (!okItems.length) return { ok: false, skipped: true, reason: "没有可总结的剪藏" };
+  const parts = ["请根据下面每篇剪藏的内容各写 2-3 句中文摘要，再给整批一个不超过 3 条的要点总览。每篇用「### 标题」开头，末尾附来源链接。只根据材料，不编造。"];
+  if (extraPrompt) parts.push(String(extraPrompt).slice(0, 1000));
+  for (const [idx, it] of okItems.entries()) {
+    parts.push("", `#### 第 ${idx + 1} 篇：${it.title || "未命名"}`, `来源：${it.url || ""}`, String(it.content || "").slice(0, 3000));
+  }
+  try {
+    const res = await generateNote({ kind: "article", material: parts.join("\n"), title: "批量剪藏摘要", url: "", prompt: "请按上面要求为这批剪藏生成中文摘要。" });
+    const markdown = String((res && res.markdown) || "").trim();
+    if (!markdown) return { ok: false, reason: "模型没有返回摘要" };
+    const folder = settings.defaultFolder || "Clippings";
+    const clip = await sendClip({
+      title: "批量剪藏摘要", folder: `${folder}/批量摘要`, filename: `批量剪藏摘要-${new Date().toISOString().slice(0, 10)}.md`,
+      markdown: `# 批量剪藏摘要\n\n${markdown}\n`, sourceUrl: "vns://batch-summary", mode: "create", open: false,
+    });
+    if (clip && clip.path) { try { await addClipHistory({ title: "批量剪藏摘要", path: clip.path, url: "vns://batch-summary", folder: `${folder}/批量摘要`, excerpt: markdown.replace(/\s+/g, " ").slice(0, 90) }); } catch { /* ignore */ } }
+    return { ok: true, count: okItems.length, path: (clip && clip.path) || "" };
+  } catch (e) {
+    return { ok: false, reason: String((e && e.message) || e || "摘要生成失败") };
+  }
 }
 
 // Keep the event page warm briefly after install so menus are registered.

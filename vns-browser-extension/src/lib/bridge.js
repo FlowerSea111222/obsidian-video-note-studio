@@ -280,6 +280,36 @@ export async function enrichClippings(timeout = 120000) {
 }
 
 /**
+ * Preview which clippings the enrich would touch, without modifying anything.
+ * scope "current" limits to a single vault-relative path; "folder" mirrors the
+ * legacy Clippings folder pass (max 15 videos).
+ */
+export async function previewEnrichClippings({ scope = "folder", path = "" } = {}, timeout = 30000) {
+  return await authedRequest("/v1/enrich-preview", { method: "POST", body: { scope, path }, timeout });
+}
+
+/** Run the enrich pass limited to the previewed scope. */
+export async function runEnrichClippings({ scope = "folder", path = "" } = {}, timeout = 180000) {
+  return await authedRequest("/v1/enrich", { method: "POST", body: { scope, path }, timeout });
+}
+
+/** Save an annotation/highlight back into a note created earlier (self-contained block; same-anchor appends idempotently). */
+export async function appendAnnotation({ path = "", anchor = "", text = "", url = "", title = "", excerpt = "" } = {}, timeout = 20000) {
+  return await authedRequest("/v1/annotation", { method: "POST", body: { path, anchor, text, url, title, excerpt }, timeout });
+}
+
+/** List annotations stored in a note (path optional; omit for every markdown file in the vault, capped at 500). */
+export async function listAnnotations(path = "", timeout = 15000) {
+  const q = path ? `?path=${encodeURIComponent(path)}` : "";
+  return await authedRequest(`/v1/annotations${q}`, { method: "GET", timeout });
+}
+
+/** Check which clips the plugin still has on disk (for the history page). */
+export async function checkNotesExist(paths = [], timeout = 15000) {
+  return await authedRequest("/v1/notes-exist", { method: "POST", body: { paths: paths.slice(0, 200) }, timeout });
+}
+
+/**
  * 从 Markdown 里收集远程图片 URL（![](http…)），扩展侧下载成 base64（最多 40 张、每张 ≤ 2MB），
  * 随剪藏请求交给插件保存到库内 _附件/ 并改写链接。
  */
@@ -312,13 +342,55 @@ export async function collectClipImages(markdown, limit = 40) {
   return images;
 }
 
+/**
+ * Send a clip to the plugin. When "本地化图片" is enabled, images are collected on
+ * the extension side and embedded as base64. The bridge caps one request at 8 MB;
+ * if a clip with many/large images would exceed that, we drop the extra images
+ * (or all of them when still too large) and tell the user via the result instead
+ * of failing the whole clip.
+ */
+export const VNS_CLIP_BODY_LIMIT = 8 * 1024 * 1024;
+
+export function clipBodyBytes(text) {
+  // UTF-8 byte length without relying on TextEncoder for older contexts.
+  let bytes = 0;
+  for (const ch of String(text || "")) {
+    const cp = ch.codePointAt(0);
+    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
+
+export function planClipImages(markdown, images, limit = VNS_CLIP_BODY_LIMIT) {
+  // Estimate JSON request bytes as base64 payloads + metadata/body. The bridge counts raw UTF-8 body bytes,
+  // so base64 sizes are exact enough; keep some headroom for title/folder/sourceUrl/filename/image metadata.
+  const base = clipBodyBytes(JSON.stringify({ markdown: String(markdown || ""), title: "x".repeat(200), folder: "x".repeat(260), filename: "x".repeat(260), sourceUrl: "x".repeat(2048), mode: "overwrite", open: false, images: [] }));
+  const kept = [];
+  const skipped = [];
+  let used = base;
+  for (const img of images || []) {
+    const cost = clipBodyBytes(JSON.stringify({ url: img.url || "", filename: img.filename || "", mime: img.mime || "", base64: img.base64 || "" })) + 1;
+    if (used + cost <= limit) { kept.push(img); used += cost; } else skipped.push(img);
+  }
+  return { images: kept, skipped };
+}
+
 export async function sendClip(note) {
   const settings = await getSettings();
   let images = [];
+  let skippedImages = 0;
   if (settings.downloadImages && note && note.markdown) {
-    images = await collectClipImages(note.markdown);
+    const collected = await collectClipImages(note.markdown);
+    const plan = planClipImages(note.markdown, collected);
+    images = plan.images;
+    skippedImages = plan.skipped.length;
+    if (skippedImages && images.length === 0) {
+      // Even without images the clip is too large for one request: surface it clearly.
+      const err = new BridgeError(`剪藏内容过大（约 ${Math.round(clipBodyBytes(note.markdown) / 1024)} KB），本机插件单次最多接收 8 MB；请删减正文或关闭「本地化图片」后重试`, "TOO_LARGE");
+      throw err;
+    }
   }
-  return authedRequest("/v1/clips", {
+  const res = await authedRequest("/v1/clips", {
     method: "POST",
     body: {
       title: note.title || "",
@@ -331,8 +403,12 @@ export async function sendClip(note) {
       images,
     },
   });
+  if (res && typeof res === "object" && skippedImages) {
+    res.warning = `图片较多或较大：${skippedImages} 张未能随本次请求本地化（已跳过，不影响正文保存）`;
+    res.skippedImages = skippedImages;
+  }
+  return res;
 }
-
 export async function openNote(path) {
   return authedRequest("/v1/open", { method: "POST", body: { path } });
 }

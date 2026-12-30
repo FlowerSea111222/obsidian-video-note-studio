@@ -529,8 +529,26 @@ const VnsNoteIoDomain = {
   },
 
   async enrichClippings() {
+    try {
+      const r = await this.enrichClippingsPaths(null);
+      vnsNotice(r.updated ? `已补全 ${r.updated} 篇剪藏` : "没有需要补全的剪藏（或都没有字幕）", 6000);
+      return r;
+    } catch (e) {
+      vnsNotice("补全剪藏失败：" + String((e && e.message) || e), 6000);
+      throw e;
+    }
+  },
+
+  /** 按路径补全指定剪藏的时间戳（最多 15 篇）；paths 为空时自动选 contentRoot 内全部可用剪藏。 */
+  async enrichClippingsPaths(paths) {
     const folder = this.settings.contentRoot || this.settings.inboxFolder || "Clippings";
-    const files = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${folder}/`));
+    const all = this.app.vault.getMarkdownFiles();
+    const wanted = Array.isArray(paths) && paths.length ? new Set(paths.map((p) => String(p || "").trim())) : null;
+    const files = all.filter((f) => {
+      if (wanted) return wanted.has(f.path);
+      return f.path.startsWith(`${folder}/`);
+    });
+    const items = [];
     let done = 0;
     for (const f of files) {
       if (done >= 15) break;
@@ -543,13 +561,18 @@ const VnsNoteIoDomain = {
       if (!["bilibili", "youtube", "tiktok", "douyin"].includes(link.kind)) continue;
       link.url = m[1].trim();
       vnsNotice(`补全 ${f.basename}…`, 1500);
-      const transcript = await this.fetchTranscript(link);
-      if (!transcript.length) continue;
-      const section = ["", "## 时间戳", "", ...transcript.map(([t, s]) => `- [${fmtTime(t)}](${tsLink(link, t, "inapp")}) ${s}`), ""].join("\n");
-      await this.app.vault.process(f, (d) => `${d.trimEnd()}\n${section}`);
-      done += 1;
+      try {
+        const transcript = await this.fetchTranscript(link);
+        if (!transcript.length) { items.push({ path: f.path, ok: false, reason: "没有字幕 / 转录" }); continue; }
+        const section = ["", "## 时间戳", "", ...transcript.map(([t, s]) => `- [${fmtTime(t)}](${tsLink(link, t, "inapp")}) ${s}`), ""].join("\n");
+        await this.app.vault.process(f, (d) => `${d.trimEnd()}\n${section}`);
+        done += 1;
+        items.push({ path: f.path, ok: true });
+      } catch (e) {
+        items.push({ path: f.path, ok: false, reason: String((e && e.message) || e) });
+      }
     }
-    vnsNotice(done ? `已补全 ${done} 篇剪藏` : "没有需要补全的剪藏（或都没有字幕）", 6000);
+    return { updated: done, items };
   },
 
   /* ---------- 使用习惯 ---------- */

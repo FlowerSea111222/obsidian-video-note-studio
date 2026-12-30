@@ -17,7 +17,9 @@ import {
   cookieSummary,
   resolveCookieStoreId,
   isUsefulLoginCookie,
+  isTruncatedCookie,
   detectLoginState,
+  cookiePartitionKey,
 } from "../lib/cookies.js";
 import { getSettings, saveSettings } from "../lib/settings.js";
 import { getBridgeStatus, pairBridge, sendCookies, openNote } from "../lib/bridge.js";
@@ -314,11 +316,17 @@ async function clipAllTabs() {
   btn.textContent = "批量剪藏中…";
   setPageError("");
   try {
-    const res = await api.runtime.sendMessage({ type: "vns.clipAllTabs" });
+    const summarize = !!($("batchSummaryCheck") && $("batchSummaryCheck").checked);
+    const summaryPrompt = ($("batchSummaryPrompt") && $("batchSummaryPrompt").value.trim()) || "";
+    const res = await api.runtime.sendMessage({ type: "vns.clipAllTabs", summarize, summaryPrompt });
     if (!res || !res.ok) throw new Error((res && res.error) || "批量剪藏失败");
     const failed = (res.items || []).filter((it) => !it.ok);
     const msg = `批量剪藏完成：成功 ${res.saved} 篇${res.failed ? `，失败 ${res.failed} 个` : ""}${res.skipped ? `，跳过 ${res.skipped} 个受限页面` : ""}`;
     toast(msg);
+    if (res && res.summary) {
+      if (res.summary.ok) toast(`已生成批量摘要：${res.summary.path || ""}`);
+      else if (!res.summary.skipped) setPageError(`批量摘要失败：${res.summary.reason || ""}`);
+    }
     if (failed.length) setPageError(msg + `。失败示例：${failed[0].title || failed[0].url} — ${failed[0].error || ""}`);
     $("recentCard") && renderRecent();
   } catch (e) {
@@ -380,8 +388,11 @@ function updateSendState() {
   if (!state.capture) return;
   const selected = selectedCookies(state.capture.cookies, state.capture.selected);
   const btn = $("sendCookiesBtn");
-  btn.textContent = `发送 ${selected.length} 个 Cookie 到插件`;
-  btn.disabled = selected.length === 0 || !(state.bridge && state.bridge.connected);
+  const usable = selected.filter((c) => !isTruncatedCookie(c)).length;
+  btn.disabled = usable === 0 || !(state.bridge && state.bridge.connected);
+  btn.textContent = usable === selected.length
+    ? `发送 ${selected.length} 个 Cookie 到插件`
+    : `发送 ${usable} 个 Cookie 到插件（另有 ${selected.length - usable} 个超限已跳过）`;
   const connected = !!(state.bridge && state.bridge.connected);
   $("sendHint").textContent = connected
     ? `将发送到本机 Video Note Studio（端口 ${state.bridge.port}）。未勾选的 Cookie 不会发送。`
@@ -414,7 +425,8 @@ function renderCookieList() {
       row.className = `cookie-row${login ? "" : " other"}`;
       const cb = document.createElement("input");
       cb.type = "checkbox";
-      cb.checked = capture.selected.has(cookieKey(c));
+      cb.checked = capture.selected.has(cookieKey(c)) && !isTruncatedCookie(c);
+      cb.disabled = isTruncatedCookie(c);
       cb.dataset.index = String(index);
       cb.setAttribute("aria-label", `Cookie ${c.name}`);
       const main = document.createElement("span");
@@ -429,11 +441,19 @@ function renderCookieList() {
       bits.push(`到期 ${formatExpiry(c)}`);
       if (c.httpOnly) bits.push("HttpOnly");
       if (c.secure) bits.push("Secure");
+      const partKey = cookiePartitionKey(c);
+      if (partKey) bits.push("分区");
       meta.textContent = bits.join(" · ");
       main.append(nm, meta);
       const flags = document.createElement("span");
       flags.className = "cookie-flags";
-      if (login) {
+      if (isTruncatedCookie(c)) {
+        const f = document.createElement("span");
+        f.className = "cookie-flag warn";
+        f.textContent = "超长·跳过";
+        f.title = `值超过 ${String(c.value.length)} 字符上限（${32768}），不发送截断后的值`;
+        flags.appendChild(f);
+      } else if (login) {
         const f = document.createElement("span");
         f.className = "cookie-flag login";
         f.textContent = "登录";
@@ -463,17 +483,19 @@ function renderCookieList() {
   }
   if (stateNote) {
     if (loginState.loggedIn) {
-      stateNote.textContent = `命中核心登录 Cookie：${loginState.matched.slice(0, 6).join("、")}${loginState.matched.length > 6 ? " 等" : ""}。可以发送到插件。`;
+      stateNote.textContent = `命中核心登录 Cookie：${loginState.matched.slice(0, 6).join("、")}${loginState.matched.length > 6 ? " 等" : ""}。${loginState.expired && loginState.expired.length ? `另有已过期的：${loginState.expired.slice(0, 4).join("、")}，以实际网页为准。` : ""}可以发送到插件。`;
     } else if (loginState.missing.length) {
-      stateNote.textContent = `没有找到核心登录 Cookie，缺少：${loginState.missing.slice(0, 8).join("、")}${loginState.missing.length > 8 ? " 等" : ""}。请先在网页里登录该网站并刷新，然后重新抓取。`;
+      stateNote.textContent = `没有找到有效的核心登录 Cookie，缺少：${loginState.missing.slice(0, 8).join("、")}${loginState.missing.length > 8 ? " 等" : ""}${loginState.expired && loginState.expired.length ? `（已过期：${loginState.expired.slice(0, 6).join("、")}）` : ""}。请先在网页里登录该网站并刷新，然后重新抓取。`;
     } else {
       stateNote.textContent = "没有匹配到登录相关 Cookie；通用网站会按 session / token / sid / auth 等名称判断。请确认当前页面已登录。";
     }
     stateNote.className = `small ${loginState.loggedIn ? "ok-text" : "warn-text"}`;
   }
-  $("cookieListNote").textContent = capture.onlyLogin
+  const truncatedCount = full.filter(isTruncatedCookie).length;
+  const truncNote = truncatedCount > 0 ? `有 ${truncatedCount} 个 Cookie 的值超过 ${32768} 字符长度上限，已标为「超长·跳过」且不会发送（截断后的票据是无效值）；可改用「复制请求头」手动处理。` : "";
+  $("cookieListNote").textContent = `${capture.onlyLogin
     ? `${noiseNote}当前显示 ${usefulCount} 个登录 Cookie，已选中 ${selected.length} 个。取消勾选「只选登录相关」可查看其余 ${Math.max(0, full.length - usefulCount)} 个非登录 Cookie。`
-    : `${noiseNote}当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`;
+    : `${noiseNote}当前显示全部 ${full.length} 个 Cookie，已选中 ${selected.length} 个。`}${truncNote ? " " + truncNote : ""}`;
   updateSendState();
 }
 
@@ -522,6 +544,9 @@ async function capture() {
       allCookies: fullCookies,
       usefulCount: usefulCookies.length,
       noiseCount: res.noiseCount || 0,
+      truncated: !!res.truncated,
+      truncatedCount: res.truncatedCount || 0,
+      totalFound: res.totalFound || fullCookies.length,
       loginState: res.loginState || detectLoginState(fullCookies, state.site),
       domains: res.domains,
       site: state.site,
@@ -541,7 +566,7 @@ async function capture() {
 
 async function sendSelectedCookies() {
   if (!state.capture) return;
-  const selected = selectedCookies(state.capture.allCookies || state.capture.cookies, state.capture.selected);
+  const selected = selectedCookies(state.capture.allCookies || state.capture.cookies, state.capture.selected).filter((c) => !isTruncatedCookie(c));
   if (!selected.length) return;
   const btn = $("sendCookiesBtn");
   btn.disabled = true;

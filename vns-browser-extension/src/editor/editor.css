@@ -144,3 +144,7 @@ body { background: var(--bg); }
 .save-status.ok { color: var(--success); }
 .save-status.error { color: var(--danger); }
 .save-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+
+.annotate-panel { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.annotation-list { margin: 8px 0 0; padding-left: 18px; color: var(--text); }
+.annotation-list li { margin: 3px 0; }

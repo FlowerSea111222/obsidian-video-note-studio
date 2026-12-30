@@ -1,5 +1,5 @@
 import { api, openOptionsPage } from "../lib/browser.js";
-import { getSettings, getDraft, deleteDraft, addRecentClip, saveDraft } from "../lib/settings.js";
+import { getSettings, getDraft, deleteDraft, addRecentClip, addClipHistory, saveDraft } from "../lib/settings.js";
 import {
   allTemplates,
   pickTemplate,
@@ -12,7 +12,7 @@ import {
 } from "../lib/templates.js";
 import { siteForUrl } from "../lib/sites.js";
 import { renderMarkdownPreview } from "../lib/preview.js";
-import { getBridgeStatus, sendClip, generateNote, generateNoteFromUrl, getNoteConfig, enrichClippings } from "../lib/bridge.js";
+import { getBridgeStatus, sendClip, generateNote, generateNoteFromUrl, getNoteConfig, previewEnrichClippings, runEnrichClippings, appendAnnotation } from "../lib/bridge.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,6 +37,7 @@ const state = {
   bridge: null,
   draftSaved: false,
   aiBusy: false,
+  enrichPreviewed: null,
   noteConfig: null,
 };
 
@@ -260,13 +261,17 @@ async function aiAsk() {
   const material = String(state.bodyText || state.page.content || state.page.contentMarkdown || "").trim();
   if (!material) { toast("正文为空，先有内容再追问", "error"); return; }
   const btn = $("aiAskBtn");
+  const lengthInput = $("aiAskLength");
+  let maxLen = Number(lengthInput && lengthInput.value) || 200;
+  maxLen = Math.max(50, Math.min(4000, Math.round(maxLen)));
+  if (lengthInput) lengthInput.value = String(maxLen);
   state.aiBusy = true;
   btn.disabled = true;
   btn.textContent = "追问中…";
   setSaveStatus("正在让插件里的大模型回答追问…", "");
   try {
     const prompt = [
-      "请只根据给定材料回答下面的问题，结论先行，再给依据，简洁分点，不超过 200 字；材料里没有就直说没有。",
+      `请只根据给定材料回答下面的问题，结论先行，再给依据，简洁分点，不超过 ${maxLen} 字（"字"按中文/英文目标语言理解）；材料里没有就直说没有。`,
       "",
       "问题：" + question,
     ].join("\n");
@@ -303,7 +308,19 @@ async function aiAsk() {
   }
 }
 
-/** 把当前笔记交给模型翻译成英文（追加到正文末尾「## English」小节）。 */
+/** Target language labels and the heading used for the appended translation section. */
+export const TRANSLATE_TARGETS = {
+  English: { label: "英文", heading: "English" },
+  "简体中文": { label: "简体中文", heading: "中文译文" },
+  "日本語": { label: "日本語", heading: "日本語訳" },
+  "한국어": { label: "한국어", heading: "한국어 번역" },
+  "Français": { label: "法语", heading: "Français" },
+  Deutsch: { label: "德语", heading: "Deutsch" },
+  "Español": { label: "西班牙语", heading: "Español" },
+  "Русский": { label: "俄语", heading: "Русский" },
+};
+
+/** 把当前笔记交给模型翻译成所选目标语言（追加到正文末尾对应小节）。 */
 async function aiTranslate() {
   if (state.aiBusy) return;
   if (!state.bridge || !state.bridge.connected) {
@@ -312,13 +329,16 @@ async function aiTranslate() {
   }
   const material = String(state.bodyText || "").trim();
   if (!material) { toast("正文为空，先有内容再翻译", "error"); return; }
+  const targetValue = ($("aiTranslateLang") && $("aiTranslateLang").value) || "English";
+  const target = TRANSLATE_TARGETS[targetValue] || TRANSLATE_TARGETS.English;
   const btn = $("aiTranslateBtn");
   state.aiBusy = true;
   btn.disabled = true;
   btn.textContent = "翻译中…";
-  setSaveStatus("正在让插件里的大模型翻译笔记…", "");
+  setSaveStatus(`正在让插件里的大模型翻译笔记为${target.label}…`, "");
   try {
-    const prompt = "请把下面这段中文笔记翻译成自然、准确的英文 Markdown，保留原来的 ## 小节标题结构与时间戳，不要加解释，只输出译文。\n\n材料：";
+    const prompt = `请把下面这段笔记翻译成自然、准确的${target.label}（${targetValue}）Markdown，保留原来的 ## 小节标题结构与时间戳，不要加解释，只输出译文。\n\n材料：`;
+    setSaveStatus(`正在让插件里的大模型翻译笔记为${target.label}…`, "");
     const res = await generateNote({
       kind: state.page.kind === "video" ? "video" : "article",
       material,
@@ -328,12 +348,15 @@ async function aiTranslate() {
     });
     const translated = String((res && res.markdown) || "").trim();
     if (!translated) throw new Error("大模型没有返回内容");
-    state.bodyText = `${state.bodyText.trimEnd()}\n\n## English\n\n${translated}`;
+    const existingHeading = new RegExp("^##\\s+" + target.heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$", "m").test(state.bodyText);
+    state.bodyText = existingHeading
+      ? `${state.bodyText.trimEnd()}\n\n### ${target.label}译文（${new Date().toLocaleTimeString("zh-CN", { hour12: false })}）\n\n${translated}`
+      : `${state.bodyText.trimEnd()}\n\n## ${target.heading}\n\n${translated}`;
     state.bodyDirty = true;
     $("bodyInput").value = state.bodyText;
     updatePreview();
-    toast("英文译文已追加到正文");
-    setSaveStatus("已把英文译文追加到正文「## English」小节。", "ok");
+    toast(`${target.label}译文已追加到正文`);
+    setSaveStatus(`已把${target.label}译文追加到正文「## ${target.heading}」小节。`, "ok");
   } catch (e) {
     const msg = String((e && e.message) || e || "翻译失败");
     setSaveStatus(msg, "error");
@@ -345,29 +368,215 @@ async function aiTranslate() {
   }
 }
 
-/** 让插件补全 Clippings 目录里视频剪藏的「## 时间戳」小节（最多 15 篇）。 */
-async function enrichFromEditor() {
+/** 让插件补全剪藏时间戳：先在面板里预览，再按用户选择的范围执行。 */
+function closeEnrichPanel() {
+  const panel = $("enrichPanel");
+  if (!panel) return;
+  panel.hidden = true;
+  const run = $("enrichRunBtn");
+  if (run) run.disabled = true;
+  state.enrichPreviewed = null;
+}
+
+function selectedEnrichScope() {
+  const cur = $("enrichScopeCurrent");
+  return cur && cur.checked ? "current" : "folder";
+}
+
+function currentNotePath() {
+  return String(state.notePath || (state.draft && state.draft.note && state.draft.note.path) || "").trim();
+}
+
+function renderEnrichPreview(data) {
+  const list = $("enrichPreviewList");
+  if (!list) return;
+  list.textContent = "";
+  const summary = document.createElement("p");
+  summary.className = "note";
+  const items = (data && data.items) || [];
+  summary.textContent = items.length
+    ? `将处理 ${items.length} 篇剪藏${data.skipped ? `（另有 ${data.skipped} 篇跳过）` : ""}`
+    : (data && data.reason) || "没有可补全时间戳的剪藏";
+  list.appendChild(summary);
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "enrich-row";
+    const name = item && (item.title || item.name || item.path);
+    if (name) { const strong = document.createElement("strong"); strong.textContent = String(name); row.appendChild(strong); }
+    if (item && item.path) { const small = document.createElement("small"); small.textContent = String(item.path); row.appendChild(small); }
+    list.appendChild(row);
+  }
+}
+
+async function previewEnrich() {
   if (!state.bridge || !state.bridge.connected) {
     toast("请先连接 Video Note Studio 插件", "error");
     return;
   }
-  const btn = $("enrichBtn");
+  const scope = selectedEnrichScope();
+  const path = scope === "current" ? currentNotePath() : "";
+  const panel = $("enrichPanel");
+  const run = $("enrichRunBtn");
+  const btn = $("enrichPreviewBtn");
+  if (!panel) return;
+  panel.hidden = false;
+  if (scope === "current" && !path) {
+    if (run) run.disabled = true;
+    if ($("enrichPreviewList")) $("enrichPreviewList").textContent = "当前笔记尚未保存，不能用于补全；请先保存或改选整个 Clippings 目录。";
+    return;
+  }
   btn.disabled = true;
-  btn.textContent = "补全中…";
-  setSaveStatus("正在让插件补全 Clippings 里的视频剪藏时间戳…", "");
+  setSaveStatus("正在检查可补全的剪藏…", "");
   try {
-    const res = await enrichClippings();
-    const msg = (res && res.message) || "已补全 Clippings 目录里的视频剪藏时间戳";
+    const res = await previewEnrichClippings({ scope, path });
+    state.enrichPreviewed = { scope, path, data: res };
+    renderEnrichPreview(res);
+    const n = res && res.count != null ? res.count : ((res && res.items && res.items.length) || 0);
+    if (run) run.disabled = !n;
+    setSaveStatus(n ? `预览完成：将处理 ${n} 篇剪藏，确认后点「执行」` : "没有可补全时间戳的剪藏", "");
+  } catch (e) {
+    const msg = String((e && e.message) || e || "预览失败");
+    setSaveStatus(msg, "error");
+    toast(msg, "error");
+    if (run) run.disabled = true;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function runEnrich() {
+  const p = state.enrichPreviewed;
+  const run = $("enrichRunBtn");
+  if (!p) { toast("请先预览要补全的剪藏", "error"); return; }
+  if (!run || run.disabled) return;
+  run.disabled = true;
+  const label = run.textContent;
+  run.textContent = "补全中…";
+  setSaveStatus("正在让插件补全剪藏时间戳…", "");
+  try {
+    const res = await runEnrichClippings({ scope: p.scope, path: p.path });
+    const msg = (res && res.message) || "已补全剪藏时间戳";
     setSaveStatus(msg, "ok");
     toast(msg);
+    closeEnrichPanel();
   } catch (e) {
     const msg = String((e && e.message) || e || "补全失败");
     setSaveStatus(msg, "error");
     toast(msg, "error");
+    run.disabled = false;
   } finally {
-    btn.disabled = false;
-    btn.textContent = "补全剪藏时间戳";
+    run.textContent = label;
   }
+}
+
+/** 「补全剪藏时间戳」按钮：展开面板，默认选当前笔记。 */
+function enrichFromEditor() {
+  if (!state.bridge || !state.bridge.connected) {
+    toast("请先连接 Video Note Studio 插件", "error");
+    return;
+  }
+  const panel = $("enrichPanel");
+  if (!panel) return;
+  panel.hidden = false;
+  const cur = $("enrichScopeCurrent");
+  if (cur) cur.checked = true;
+  const run = $("enrichRunBtn");
+  if (run) run.disabled = true;
+  state.enrichPreviewed = null;
+  const list = $("enrichPreviewList");
+  if (list) list.textContent = "先选择范围，再点「刷新预览」查看将处理的笔记；确认后才执行。";
+  const preview = $("enrichPreviewBtn");
+  if (preview) preview.focus();
+}
+
+/** 页面批注：未保存/未连接时先暂存在扩展本地，保存后同步写回。 */
+const PENDING_ANNOTATIONS_KEY = "vns.pendingAnnotations";
+const pageAnnotation = () => globalThis.vnsAnnotation;
+
+async function takePendingAnnotations(notePath) {
+  try {
+    const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
+    const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
+    return notePath ? list.filter((item) => item && item.path === notePath) : list.slice();
+  } catch { return []; }
+}
+
+async function dropPendingAnnotation(entry) {
+  try {
+    const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
+    const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
+    await api.storage.local.set({ [PENDING_ANNOTATIONS_KEY]: list.filter((item) => item !== entry) });
+  } catch { /* ignore */ }
+}
+
+function annotationStatus(message) {
+  const el = $("annotationStatus");
+  if (el) el.textContent = String(message || "");
+}
+
+function renderAnnotationsFromBody() {
+  const list = $("annotationList");
+  if (!list) return;
+  const items = pageAnnotation().listAnnotations(state.bodyText);
+  list.textContent = "";
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.textContent = `[${item.anchor}] ${item.text.slice(0, 120)}`;
+    list.appendChild(li);
+  }
+  annotationStatus(items.length ? `正文里有 ${items.length} 条批注` : "还没有批注");
+}
+
+/** 写入批注：先更新正文草稿（立即可见），已保存且已连接时同步写入 Obsidian；否则暂存等保存。 */
+async function addAnnotation(sourceText = "", presetText = "") {
+  const textInput = $("annotationInput");
+  const text = String(presetText || (textInput && textInput.value) || "").trim();
+  if (!text) { toast("先写批注内容", "error"); annotationStatus("批注内容不能为空"); return; }
+  const an = pageAnnotation();
+  const anchorInput = $("annotationAnchorInput");
+  const anchor = String((anchorInput && anchorInput.value) || "").trim() || an.anchorFor(sourceText || text, (state.page && (state.page.url || state.page.pageUrl)) || "", Date.now());
+  const url = (state.page && (state.page.url || state.page.pageUrl)) || "";
+  const title = (state.page && state.page.title) || "";
+  const quote = an.excerpt(sourceText);
+  const path = state.notePath || (state.draft && state.draft.note && state.draft.note.path) || "";
+  const out = an.appendAnnotation(state.bodyText, { anchor, text, sourceText: quote, url, title, path, ts: new Date().toISOString() });
+  state.bodyText = out.markdown;
+  state.bodyDirty = true;
+  $("bodyInput").value = state.bodyText;
+  updatePreview();
+  renderAnnotationsFromBody();
+  scheduleDraftSave();
+  if (state.bridge && state.bridge.connected && path) {
+    try {
+      const res = await appendAnnotation({ path, anchor, text, url, title, excerpt: quote });
+      if (res && res.ok) {
+        annotationStatus(`批注已写入笔记：${res.path || path}（锚点 ${anchor}）`);
+        toast("批注已写入笔记");
+        if (textInput) textInput.value = "";
+        return;
+      }
+    } catch (e) {
+      const msg = String((e && e.message) || e || "写入失败");
+      annotationStatus("写入 Obsidian 失败：" + msg + "（正文已更新，保存笔记时可再试）");
+      toast("批注写入失败，正文已保留", "error");
+      if (textInput) textInput.value = "";
+      return;
+    }
+  }
+  try {
+    const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
+    const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
+    list.push({ path: path || "", anchor, text, url, title, excerpt: quote, ts: Date.now() });
+    await api.storage.local.set({ [PENDING_ANNOTATIONS_KEY]: list.slice(-100) });
+  } catch { /* ignore */ }
+  annotationStatus(`批注已加到正文（锚点 ${anchor}）；保存笔记并连接插件后写回 Obsidian`);
+  if (textInput) textInput.value = "";
+}
+
+function annotateSelection() {
+  const selected = String((state.page && (state.page.selection || state.page.selectionMarkdown)) || "").trim();
+  if (!selected) { toast("这篇剪藏里没有页面选区；先在网页上选中文字再点扩展", "error"); annotationStatus("没有选区可批注"); return; }
+  addAnnotation(selected);
 }
 
 function composeNote() {
@@ -604,14 +813,44 @@ async function saveNote() {
       open: state.settings.openAfterSave !== false,
     });
     const path = (res && res.path) || `${note.folder}/${note.filename}`;
+    state.notePath = path;
     setSaveStatus(`已保存：${path}${res && res.updated ? "（已更新）" : ""}`, "ok");
-    await addRecentClip(state.settings, { title: note.title, path, url: note.sourceUrl });
+    await addRecentClip(state.settings, {
+      title: note.title,
+      path,
+      url: note.sourceUrl,
+      folder: note.folder,
+      updated: !!(res && res.updated),
+      excerpt: String(note.body || "").replace(/\s+/g, " ").slice(0, 90),
+    });
+    try { await addClipHistory({ title: note.title, path, url: note.sourceUrl, folder: note.folder, excerpt: String(note.body || "").replace(/\s+/g, " ").slice(0, 90), updated: !!(res && res.updated) }); } catch { /* history is best-effort */ }
     state.settings = await getSettings();
     if (state.draft && state.draft.id) {
       deleteDraft(state.draft.id).catch(() => {});
       state.draftSaved = true;
     }
-    toast("已保存到 Obsidian");
+    if (res && res.warning) toast(res.warning, "warn");
+    else toast("已保存到 Obsidian");
+    const pending = await takePendingAnnotations(state.notePath || "");
+    if (pending.length) {
+      try {
+        let written = 0;
+        for (const item of pending) {
+          try {
+            const out = await appendAnnotation({
+              path: item.path || path,
+              anchor: item.anchor || "",
+              text: item.text || "",
+              url: item.url || note.sourceUrl || "",
+              title: note.title || item.title || "",
+              excerpt: item.excerpt || "",
+            });
+            if (out && out.ok) { await dropPendingAnnotation(item); written += 1; }
+          } catch { /* keep pending annotation for next save */ }
+        }
+        if (written) toast(`已把 ${written} 条批注写回保存的笔记`);
+      } catch { /* keep pending annotation for next save */ }
+    }
   } catch (e) {
     const msg = String((e && e.message) || e || "保存失败");
     setSaveStatus(msg, "error");
@@ -775,7 +1014,21 @@ function bindEvents() {
   $("aiAskBtn").addEventListener("click", aiAsk);
   $("aiTranslateBtn").addEventListener("click", aiTranslate);
   $("enrichBtn").addEventListener("click", enrichFromEditor);
+  $("enrichPreviewBtn").addEventListener("click", previewEnrich);
+  $("enrichRunBtn").addEventListener("click", runEnrich);
+  $("enrichCloseBtn").addEventListener("click", closeEnrichPanel);
+  for (const radio of document.querySelectorAll('input[name="enrichScope"]')) {
+    radio.addEventListener("change", () => {
+      state.enrichPreviewed = null;
+      $("enrichRunBtn").disabled = true;
+      $("enrichPreviewList").textContent = "";
+      setSaveStatus("范围已更改，请重新点「预览」。", "");
+    });
+  }
   $("saveBtn").addEventListener("click", saveNote);
+  $("annotationSaveBtn").addEventListener("click", () => addAnnotation(""));
+  $("annotationSelectionBtn").addEventListener("click", annotateSelection);
+  $("annotationInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addAnnotation(""); } });
   $("copyBtn").addEventListener("click", copyMarkdown);
   $("downloadBtn").addEventListener("click", downloadMarkdown);
   $("obsidianBtn").addEventListener("click", openInObsidian);
@@ -846,6 +1099,10 @@ async function init() {
   bindEvents();
   renderBridge();
   show($("editorMain"), true);
+  renderAnnotationsFromBody();
+  takePendingAnnotations(state.notePath || "").then((list) => {
+    if (list.length) annotationStatus(`还有 ${list.length} 条批注等待写回 Obsidian（保存笔记时自动写入）`);
+  }).catch(() => {});
   setSaveStatus(restored
     ? "已恢复上次未保存的编辑内容（自动保存的草稿）。"
     : (state.settings.openAfterSave !== false

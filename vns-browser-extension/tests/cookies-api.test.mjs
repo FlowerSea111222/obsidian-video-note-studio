@@ -50,5 +50,5 @@ test("readSiteCookies passes storeId and scopes cookies to the site", async () =
   assert.equal(res.loginCount, 1);
   const selected = defaultSelectedKeys(res.cookies, site, true);
   assert.equal(selected.size, 1);
-  assert.equal(toCookieHeader(res.cookies.filter((c) => selected.has(`${c.name}\u0000${c.domain}\u0000${c.path}`))), "sessionid=secret");
+  assert.equal(toCookieHeader(res.cookies.filter((c) => selected.has(`${c.name}\u0000${c.domain}\u0000${c.path}\u0000`))), "sessionid=secret");
 });

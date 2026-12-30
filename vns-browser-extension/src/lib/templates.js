@@ -174,6 +174,14 @@ function applyFilter(value, expr) {
     case "suffix": return args[0] ? s + args[0] : s;
     case "strip": return s.replace(/[#>*_`~\-[\]()]/g, " ").replace(/\s+/g, " ").trim();
     case "urlencode": return encodeURIComponent(s);
+    case "regex": {
+      // regex:pattern,replacement 或 regex:/pattern/flags,replacement；非法表达式回退为原样。
+      if (args.length < 2) return s;
+      const pat = args[0];
+      const repl = args.slice(1).join(",");
+      const m = pat.match(/^\/(.*)\/([a-z]*)$/);
+      try { return s.replace(m ? new RegExp(m[1], m[2]) : new RegExp(pat, "g"), repl); } catch { return s; }
+    }
     default: return s;
   }
 }
@@ -198,11 +206,77 @@ function resolveVariable(name, context) {
   return v == null ? "" : String(v);
 }
 
+/** Evaluate one conditional block expression: comparisons == != > < >= <= contains with && / || / !. */
+function evalCondition(expr, context) {
+  const raw = String(expr || "").trim();
+  if (!raw) return false;
+  for (const piece of raw.split("||")) {
+    let ok = true;
+    for (const atom of piece.split("&&")) {
+      if (!evalAtom(atom, context)) { ok = false; break; }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+function evalAtom(atom, context) {
+  const s = atom.trim();
+  if (/^!/.test(s)) return !evalAtom(s.slice(1), context);
+  const cmp = s.match(/^(.*?)\s+(==|!=|>=|<=|>|<|contains)\s+(.*)$/);
+  if (cmp) {
+    const left = parseOperand(cmp[1], context);
+    const right = parseOperand(cmp[3], context);
+    switch (cmp[2]) {
+      case "==": return String(left) === String(right);
+      case "!=": return String(left) !== String(right);
+      case "contains": return String(left).includes(String(right));
+      default: {
+        const a = Number(left);
+        const b = Number(right);
+        return cmp[2] === ">" ? a > b : cmp[2] === "<" ? a < b : cmp[2] === ">=" ? a >= b : a <= b;
+      }
+    }
+  }
+  const val = parseOperand(s, context);
+  return !(val === "" || val === "false" || val === "0");
+}
+
+function parseOperand(raw, context) {
+  const s = raw.trim();
+  const q = s.match(/^(['"])(.*)\1$/);
+  if (q) return q[2];
+  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  let value = resolveVariable(s, context);
+  if (!value && s.includes("|")) {
+    const parts = s.split("|").map((x) => x.trim());
+    value = resolveVariable(parts[0], context);
+    for (const f of parts.slice(1)) value = applyFilter(value, f);
+  }
+  return value;
+}
+
+/** Conditional blocks: {{#if expr}}...{{else}}...{{/if}} and {{#unless expr}}...{{/unless}} (innermost first). */
+function applyConditionals(text, context) {
+  let out = String(text);
+  const block = /\{\{#(if|unless)\s+([^}]+)\}\}([\s\S]*?)\{\{\/(if|unless)\}\}/;
+  for (let guard = 0; guard < 200; guard += 1) {
+    const m = out.match(block);
+    if (!m) break;
+    const pass = m[1] === "unless" ? !evalCondition(m[2], context) : evalCondition(m[2], context);
+    const parts = m[3].split(/\{\{else\}\}/);
+    const chosen = pass ? parts[0] : (parts[1] == null ? "" : parts[1]);
+    out = out.slice(0, m.index) + chosen + out.slice(m.index + m[0].length);
+  }
+  return out;
+}
+
 export function renderString(template, context) {
-  return String(template == null ? "" : template).replace(FILTER_RE, (_, expr) => {
+  return applyConditionals(String(template == null ? "" : template), context).replace(FILTER_RE, (_, expr) => {
     const parts = [];
     let cur = "";
     let quote = "";
+    let inRegex = false;
     for (let i = 0; i < expr.length; i += 1) {
       const ch = expr[i];
       if (quote) {
@@ -215,7 +289,10 @@ export function renderString(template, context) {
         cur += ch;
         continue;
       }
-      if (ch === "|") {
+      // Inside a regex argument /.../ (after "regex:"), a pipe is part of the pattern, not a filter separator.
+      if (ch === "/" && /regex\s*:\s*$/.test(cur)) inRegex = !inRegex;
+      if (ch === "\\" && inRegex) { cur += ch; if (i + 1 < expr.length) { cur += expr[i + 1]; i += 1; } continue; }
+      if (ch === "|" && !inRegex) {
         parts.push(cur.trim());
         cur = "";
       } else {
@@ -301,6 +378,8 @@ export function findTemplate(templates, id) {
 
 export function pickTemplate(templates, url, preferredId = "", pageType = "") {
   const list = templates && templates.length ? templates : BUILTIN_TEMPLATES;
+  const domainHit = pickDomainTemplate(list, url);
+  if (domainHit) return domainHit;
   const preferred = preferredId ? list.find((t) => t.id === preferredId) : null;
   // A user-selected default wins only when it matches this URL (or its type);
   // otherwise fall through to automatic matching so a "video" default does not
@@ -328,6 +407,27 @@ export function pickTemplate(templates, url, preferredId = "", pageType = "") {
     if (templateMatches(t, url)) return t;
   }
   return list.find((t) => t.id === "article") || list[0];
+}
+
+/** 按域名覆盖模板：template.domains 形如 ["zhihu.com", "*.mp.weixin.qq.com"]，命中时优先于内置/默认模板。 */
+export function templateDomainMatches(template, url) {
+  const domains = Array.isArray(template && template.domains) ? template.domains : [];
+  if (!domains.length) return false;
+  let host = "";
+  try { host = new URL(String(url || "")).hostname.toLowerCase(); } catch { return false; }
+  return domains.some((d) => {
+    const want = String(d || "").trim().toLowerCase();
+    if (!want) return false;
+    if (want.startsWith("*.")) { const base = want.slice(2); return host === base || host.endsWith("." + base); }
+    return host === want || host.endsWith("." + want);
+  });
+}
+
+/** 域名覆盖优先（与模板选择、pageType 无关），没有命中则返回 null。 */
+export function pickDomainTemplate(templates, url) {
+  const list = templates && templates.length ? templates : BUILTIN_TEMPLATES;
+  for (const t of list) if (templateDomainMatches(t, url)) return t;
+  return null;
 }
 
 export function sanitizeFilename(name, fallback = "未命名剪藏") {
@@ -489,6 +589,7 @@ export function newTemplate(partial = {}) {
     name: partial.name || "自定义模板",
     description: partial.description || "",
     match: Array.isArray(partial.match) ? partial.match : String(partial.match || "").split(/\n+/).map((s) => s.trim()).filter(Boolean),
+    domains: Array.isArray(partial.domains) ? partial.domains.map((d) => String(d).trim().toLowerCase()).filter(Boolean) : String(partial.domains || "").split(/\n+/).map((s) => s.trim().toLowerCase()).filter(Boolean),
     folder: partial.folder || "Clippings",
     noteName: partial.noteName || "{{title}}",
     properties: Array.isArray(partial.properties) ? partial.properties : [],
