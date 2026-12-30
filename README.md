@@ -290,7 +290,7 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.13.6` |
+| 版本 | `1.13.7` |
 | 必需分发文件 | 4270 KB（`main.js` 833 KB + `styles.css` 91 KB + `pdfjs.pack` 3.27 MB） |
 | 含可选文件的完整分发 | 4.45 MB（另含 `hls.light.min.js`） |
 | 设置项 | 114 个 |
@@ -299,6 +299,13 @@ MIT
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.13.7（2026-12-30）当前源码构建发布：重建 1.13.6 的 v2 产物、修复推送保护
+
+- **重建完整 1.13.6 产物**：仓库存档的 1.13.6 Release 资产是更早的构建（`main.js` 880,320 字节 / `styles.css` 93,107 字节），与仓库 `main` 的源码不一致；本次用当前源码重新构建并发布 **`main.js` 853,499 字节 / `styles.css` 93,208 字节**，ASR 桥改为 gzip 压缩内嵌（约 15.6 KB，原 45.6 KB），`src/main.js` 拆出 73/88 系列模块与 `src/lib` 纯函数。
+- **修正推送工具**：`tools/push-github.mjs` 的 SKIP_RE 之前因转义问题没有真正生效，扩展已跟踪产物和误入的 `.alma-snapshots` 会被当作新增内容；本次改为 `new RegExp(String.raw\`…\`)`，`.gitignore` 里的 `vns-browser-extension/dist/` 与 `.alma-snapshots/` 不再进入提交。
+- **浏览器扩展源码同步进仓库**：`vns-browser-extension/` 为 1.1.0 源代码（eslint 配置、桥接/设置测试、兼容回退）随本次一起推送；`dist/` 构建产物被 `.gitignore` 忽略，不再作为源码提交。
+- 无新增功能与界面变化；Obsidian 社区插件发布入口保持 1.13.x 系列。
 
 ### 1.13.6（2026-12-29）社区审核修复：补全 eslint 指令说明、清理低风险警告
 
