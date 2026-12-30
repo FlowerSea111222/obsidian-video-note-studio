@@ -1,6 +1,6 @@
 // 用 GitHub API 建 tag + Release，并上传 Obsidian 需要的三个文件（外加 PDF 引擎包）。
 // 用法：node tools/release-github.mjs
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,6 +13,10 @@ const TOKEN = auth.token;
 const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
 const manifest = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8"));
 const version = manifest.version;
+const pkgRoot = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+if (pkgRoot.version !== version) throw new Error(`package.json ${pkgRoot.version} 与 manifest.json ${version} 不一致`);
+const extPkg = JSON.parse(readFileSync(join(ROOT, "vns-browser-extension", "package.json"), "utf8"));
+const releaseVersion = version + "-ext-" + extPkg.version;
 
 async function api(url, init = {}) {
   const full = url.startsWith("http") ? url : `${API}${url}`;
@@ -140,25 +144,25 @@ await waitForCI(commitSha);
 
 // 1) tag（幂等）
 try {
-  await api("/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/tags/${version}`, sha: commitSha }) });
-  console.log(`tag ${version} -> ${commitSha.slice(0, 8)}`);
+  await api("/git/refs", { method: "POST", body: JSON.stringify({ ref: `refs/tags/${releaseVersion}`, sha: commitSha }) });
+  console.log(`tag ${releaseVersion} -> ${commitSha.slice(0, 8)}`);
 } catch (e) {
   if (!/422|already exists/i.test(e.message)) throw e;
-  console.log(`tag ${version} 已存在`);
+  console.log(`tag ${releaseVersion} 已存在`);
 }
 
 // 2) release（幂等）
 let release;
 try {
-  release = await api(`/releases/tags/${version}`);
-  console.log(`Release ${version} 已存在 (#${release.id})`);
+  release = await api(`/releases/tags/${releaseVersion}`);
+  console.log(`Release ${releaseVersion} 已存在 (#${release.id})`);
 } catch (e) {
   if (!/404/.test(e.message)) throw e;
   release = await api("/releases", {
     method: "POST",
-    body: JSON.stringify({ tag_name: version, target_commitish: "main", name: version, body, draft: false, prerelease: false }),
+    body: JSON.stringify({ tag_name: releaseVersion, target_commitish: "main", name: releaseVersion, body, draft: false, prerelease: false }),
   });
-  console.log(`Release ${version} 已创建 (#${release.id})`);
+  console.log(`Release ${releaseVersion} 已创建 (#${release.id})`);
 }
 
 // 3) 资产上传（已存在同名资产则跳过）
@@ -169,18 +173,29 @@ const ASSETS = [
   ["manifest.json", "application/json"],
   ["styles.css", "text/css"],
 ];
+const extDist = join(ROOT, "vns-browser-extension", "dist");
+for (const [outName, fn] of [
+  ["vns-extension-chrome-" + extPkg.version + ".zip", "vns-browser-extension-chrome-" + extPkg.version + ".zip"],
+  ["vns-extension-firefox-" + extPkg.version + ".zip", "vns-browser-extension-firefox-" + extPkg.version + ".zip"],
+  ["vns-extension-source-" + extPkg.version + ".zip", "vns-browser-extension-source-" + extPkg.version + ".zip"],
+]) {
+  const f = join(extDist, fn);
+  if (existsSync(f)) ASSETS.push([outName, "application/zip", f]);
+}
 const existing = new Set((release.assets || []).map((a) => a.name));
-for (const [name, type] of ASSETS) {
-  if (existing.has(name)) { console.log(`  跳过 ${name}（已存在）`); continue; }
-  const path = join(ROOT, name);
+for (const asset of ASSETS) {
+  const outName = asset.length > 2 ? asset[0] : asset[0];
+  const type = asset[1];
+  if (existing.has(outName)) { console.log(`  跳过 ${outName}（已存在）`); continue; }
+  const path = asset.length > 2 ? asset[2] : join(ROOT, outName);
   const size = statSync(path).size;
   const buf = readFileSync(path);
-  const uploaded = await api(`https://uploads.github.com/repos/${OWNER}/${REPO}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`, {
+  const uploaded = await api(`https://uploads.github.com/repos/${OWNER}/${REPO}/releases/${release.id}/assets?name=${encodeURIComponent(outName)}`, {
     method: "POST",
     headers: { "Content-Type": type, "Content-Length": String(buf.length) },
     body: buf,
   });
-  console.log(`  上传 ${name} (${size} bytes) -> ${uploaded.browser_download_url || "ok"}`);
+  console.log(`  上传 ${outName} (${size} bytes) -> ${uploaded.browser_download_url || "ok"}`);
 }
 
-console.log(`\nRelease: https://github.com/${OWNER}/${REPO}/releases/tag/${version}`);
+console.log(`\nRelease: https://github.com/${OWNER}/${REPO}/releases/tag/${releaseVersion}`);
