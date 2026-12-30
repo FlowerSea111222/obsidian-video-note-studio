@@ -14,6 +14,7 @@ const pkg = JSON.parse(await readFile(path.join(ROOT, "package.json"), "utf8"));
 const ENTRIES = [
   { entry: "background/index.js", out: "background.js" },
   { entry: "popup/popup.js", out: "popup/popup.js" },
+  { entry: "editor/annotation.js", out: "editor/annotation.js" },
   { entry: "editor/editor.js", out: "editor/editor.js" },
   { entry: "options/options.js", out: "options/options.js" },
   { entry: "content/extractor.js", out: "content/extractor.js" },

@@ -491,7 +491,7 @@ function enrichFromEditor() {
 
 /** 页面批注：未保存/未连接时先暂存在扩展本地，保存后同步写回。 */
 const PENDING_ANNOTATIONS_KEY = "vns.pendingAnnotations";
-const pageAnnotation = () => globalThis.vnsAnnotation;
+const pageAnnotation = () => globalThis.vnsAnnotation || window.vnsAnnotation;
 
 async function takePendingAnnotations(notePath) {
   try {
