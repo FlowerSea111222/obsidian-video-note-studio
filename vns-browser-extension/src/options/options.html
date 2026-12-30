@@ -193,6 +193,23 @@
             <label class="check"><input id="preferLoginCookiesCheck" type="checkbox"><span>抓取 Cookie 时默认只勾选登录相关项（你仍可手动勾选其他项）</span></label>
             <label class="check"><input id="downloadImagesCheck" type="checkbox"><span>剪藏时把正文图片下载到库内 _附件 并改写本地链接（需要插件连接）</span></label>
           </div>
+          <div class="field" style="margin-top:14px">
+            <label for="highlightModeSelect">网页高亮写入方式</label>
+            <select id="highlightModeSelect" class="input">
+              <option value="append">追加到正文末尾（默认）</option>
+              <option value="replace">只保留高亮片段</option>
+              <option value="off">不写入高亮</option>
+            </select>
+            <p class="card-sub" style="margin:4px 0 0">高亮是扩展在网页上保存（黄色底纹）的片段，剪藏时可按此方式附到笔记</p>
+          </div>
+          <div class="field">
+            <label for="readerFontSizeSelect">阅读模式字号</label>
+            <select id="readerFontSizeSelect" class="input">
+              <option value="sm">小</option>
+              <option value="md">中（默认）</option>
+              <option value="lg">大</option>
+            </select>
+          </div>
           <div class="row" style="margin-top:14px">
             <button id="saveClipSettingsBtn" class="btn primary" type="button">保存偏好</button>
           </div>
@@ -239,6 +256,7 @@
           </div>
           <div class="row wrap" style="gap:6px;margin-top:10px">
             <button id="exportAllBtn" class="btn primary small" type="button">导出设置 JSON</button>
+            <button id="syncNowBtn" class="btn small" type="button" title="Chrome/Firefox 账号登录后可跨设备同步模板与偏好（不含令牌/Cookie/历史）">同步到账号（跨设备）</button>
             <input id="importAllFile" type="file" accept="application/json,.json" class="hidden">
             <label for="importAllFile" class="btn small">导入设置 JSON</label>
           </div>

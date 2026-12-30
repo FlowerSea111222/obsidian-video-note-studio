@@ -1,0 +1,9 @@
+{
+  "extName": { "message": "Video Note Studio Clipper & Login Helper" },
+  "extDesc": { "message": "Capture website login cookies and clip web pages into notes for Video Note Studio. Data stays on your device." },
+  "readerMode": { "message": "Reader mode" },
+  "readerExit": { "message": "Exit reader" },
+  "readerFont": { "message": "Text size" },
+  "saveNote": { "message": "Save to Obsidian" },
+  "options": { "message": "Options" }
+}

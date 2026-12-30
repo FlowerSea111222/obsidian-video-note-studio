@@ -79,9 +79,11 @@ const {
   checkNotesExist,
   getPluginStatus,
 } = await import("../src/lib/bridge.js");
+const { __resetSettingsCacheForTests: resetSettingsCache } = await import("../src/lib/settings.js");
 
 function reset() {
   store.clear();
+  if (resetSettingsCache) resetSettingsCache();
   calls.length = 0;
   permissions.requested.length = 0;
   permissions.contains.length = 0;

@@ -28,7 +28,10 @@ async function addDir(zip, dir, rel = "") {
       await addDir(zip, full, inner);
     } else if (entry.isFile()) {
       if (SKIP_FILES.has(entry.name)) continue;
+      // Keep the source archive lean: packaged QA screenshots/results and temp logs are not needed to rebuild.
+      if (/^(qa-.*\.(png|json|log)|e2e-.*\.(png|log)|.*\.tmp|.*\.log)$/i.test(inner)) continue;
       if (inner.startsWith("store/") && /\.(png|jpg|jpeg)$/i.test(inner)) continue;
+      if (inner.startsWith("docs/") && /\.(png|jpg|jpeg)$/i.test(inner)) continue;
       zip.addFile(inner, await readFile(full));
     }
   }

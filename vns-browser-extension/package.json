@@ -1,6 +1,6 @@
 {
   "name": "vns-browser-extension",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "description": "Video Note Studio companion browser extension: login-cookie capture with explicit confirmation, plus Obsidian Web Clipper-style web clipping.",
@@ -10,7 +10,10 @@
     "test": "npm run lint && node --test tests/*.test.mjs",
     "lint:firefox": "web-ext lint --source-dir dist/firefox",
     "package": "node scripts/build.mjs && node scripts/package.mjs && node scripts/package-source.mjs",
-    "icons": "python scripts/make_icons.py"
+    "icons": "python scripts/make_icons.py",
+    "verify": "npm run lint && node --test tests/*.test.mjs && node scripts/e2e.mjs && npm run lint:firefox && npm run check:sizes",
+    "check:sizes": "node scripts/check-sizes.mjs",
+    "e2e": "node scripts/e2e.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

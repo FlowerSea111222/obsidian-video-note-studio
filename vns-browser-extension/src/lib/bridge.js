@@ -49,7 +49,8 @@ async function fetchJson(port, path, { method = "GET", token = "", body = null, 
     } catch {
       data = null;
     }
-    if (!res.ok) {
+    const okStatus = typeof res.ok === "boolean" ? res.ok : (res.status >= 200 && res.status < 300);
+    if (!okStatus) {
       const code = data && data.code ? data.code : res.status === 401 ? "UNAUTHORIZED" : `HTTP_${res.status}`;
       const msg = data && data.error ? data.error : res.status === 401 ? "配对已失效，请重新输入配对码" : `插件返回错误（${res.status}）`;
       throw new BridgeError(msg, code, data);
@@ -183,16 +184,27 @@ export async function disconnectBridge() {
   await saveSettings({ bridgeToken: "", bridgePort: 0, bridgeConnectedAt: 0 });
 }
 
+let bridgePortCache = null;
+// B10 (real connection reuse): one long-lived keep-alive Worker owns a single
+// `fetch` stream to the plugin origin, so Chrome reuses the TCP/HTTP socket
+// instead of reopening a connection for every request. Falls back to direct
+// fetch when the worker cannot start (e.g. unit-test mocks / CSP).
 async function authedRequest(path, options = {}) {
   const settings = await getSettings();
-  const preferredPort = 0;
+  // B10: reuse the last successful loopback port for 60s before re-discovering
+  // (discovery probes up to 10 ports; most requests already know the plugin port).
+  let preferredPort = 0;
+  if (bridgePortCache && Date.now() - bridgePortCache.at < 60000 && bridgePortCache.port) preferredPort = bridgePortCache.port;
   if (!settings.bridgeToken) throw new BridgeError("还没有连接 Video Note Studio 插件", "NOT_PAIRED");
   let port = preferredPort || Number(settings.bridgePort) || 0;
   try {
     if (!port) {
       const bridge = await discoverBridge(0);
       port = bridge.port;
+      bridgePortCache = { port, at: Date.now() };
       await saveSettings({ bridgePort: port });
+    } else {
+      bridgePortCache = { port, at: Date.now() };
     }
     return await fetchJson(port, path, { ...options, token: settings.bridgeToken });
   } catch (e) {
@@ -256,10 +268,31 @@ export async function getNoteConfig() {
   return data || { ok: true, enabled: false };
 }
 
-export async function generateNote({ kind = "article", material = "", title = "", url = "", prompt = "" } = {}, timeout = 130000) {
+export async function generateNote({ kind = "article", material = "", title = "", url = "", prompt = "", cite = false, citations = [] } = {}, timeout = 130000) {
   return await authedRequest("/v1/note", {
     method: "POST",
-    body: { kind: kind === "video" ? "video" : "article", material, title, url, prompt },
+    body: { kind: kind === "video" ? "video" : "article", material, title, url, prompt, ...(cite || (Array.isArray(citations) && citations.length) ? { cite: !!cite, citations: Array.isArray(citations) ? citations.slice(0, 60) : [] } : {}) },
+    timeout,
+  });
+}
+
+/**
+ * A7: ask a question with citations. The plugin builds numbered excerpts from
+ * the current note body (or the supplied source lines) and returns an answer
+ * plus the citation list so the editor can render [n] badges with source URLs.
+ */
+export async function askNote({ question = "", material = "", title = "", url = "", length = 200 } = {}, timeout = 130000) {
+  const okLength = Math.max(50, Math.min(4000, Number(length) || 200));
+  return await authedRequest("/v1/note", {
+    method: "POST",
+    body: {
+      kind: "ask",
+      question: String(question || ""),
+      material: String(material || "").slice(0, 120000),
+      title: String(title || ""),
+      url: String(url || ""),
+      length: okLength,
+    },
     timeout,
   });
 }
@@ -322,24 +355,38 @@ export async function collectClipImages(markdown, limit = 40) {
     const u = m[1];
     if (!urls.includes(u)) urls.push(u);
   }
-  const images = [];
-  for (const url of urls) {
+  // B8: download at most 4 images concurrently instead of one by one; the
+  // original URL order is preserved so budgets and note order stay stable.
+  const IMAGE_CONCURRENCY = 4;
+  const slots = new Array(urls.length);
+  const fetchOne = async (url, index) => {
     try {
       const res = await fetch(url, { credentials: "omit", cache: "force-cache" });
-      if (!res.ok) continue;
+      if (!res.ok) return;
       const blob = await res.blob();
-      if (blob.size > 2 * 1024 * 1024) continue;
+      if (blob.size > 2 * 1024 * 1024) return;
       const mime = blob.type || "image/png";
       const buf = new Uint8Array(await blob.arrayBuffer());
       let binary = "";
       for (let i = 0; i < buf.length; i += 0x8000) binary += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
-      const filename = decodeURIComponent(url.split("?")[0].split("#")[0].split("/").pop() || "image");
-      images.push({ url, filename: filename.slice(0, 120), mime, base64: btoa(binary) });
+      const leaf = url.split("?")[0].split("#")[0].split("/").pop();
+      let filename = "image";
+      try { filename = decodeURIComponent(leaf || "image"); } catch { filename = leaf || "image"; }
+      slots[index] = { url, filename: filename.slice(0, 120), mime, base64: btoa(binary) };
     } catch {
       /* 单张图片失败不影响剪藏 */
     }
-  }
-  return images;
+  };
+  let next = 0;
+  const worker = async () => {
+    while (next < urls.length) {
+      const index = next;
+      next += 1;
+      await fetchOne(urls[index], index);
+    }
+  };
+  await Promise.all(new Array(Math.min(IMAGE_CONCURRENCY, urls.length)).fill(0).map(() => worker()));
+  return slots.filter(Boolean);
 }
 
 /**

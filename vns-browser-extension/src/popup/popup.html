@@ -85,6 +85,12 @@
           <label class="check small" style="display:inline-flex;gap:6px;align-items:center"><input id="batchSummaryCheck" type="checkbox"><span>同时让 AI 生成摘要</span></label>
           <input id="batchSummaryPrompt" class="input small grow" type="text" placeholder="可选：补充摘要要求" style="font-size:12px;height:30px" autocomplete="off">
         </div>
+        <div id="hlSummary" class="hl-summary hidden">
+          <span class="hl-summary-label">本页高亮</span>
+          <b id="hlSummaryCount">0</b>
+          <span id="hlSummaryPreview" class="hl-summary-preview"></span>
+          <button id="hlClearBtn" class="btn ghost small" type="button" title="清空本页高亮">清空</button>
+        </div>
         <div id="pageError" class="alert danger hidden" style="margin-top:10px"><span class="alert-icon">!</span><span id="pageErrorText"></span></div>
       </section>
 

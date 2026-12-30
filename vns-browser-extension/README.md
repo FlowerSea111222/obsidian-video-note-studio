@@ -13,6 +13,22 @@
 ![网页剪藏](store/screenshots/02-one-click-clip.png)
 ![剪藏编辑器](store/screenshots/03-clip-editor.png)
 
+## 1.3.0 新增
+
+三批功能/性能/结构优化全部落地（A1–A14 功能、B1–B10 性能、C1–C9 工程结构）：
+
+- **网页高亮**：选中文字后按 `Ctrl+Alt+H` 保存高亮（黄色底纹，支持 `Ctrl+Alt+L` 查看本页列表、写想法、删除、清空）；popup 显示本页高亮数量与预览，可一键清空；高亮会随剪藏写入笔记（可选追加 / 仅高亮 / 不写入三档）。
+- **阅读模式**：编辑器顶部「阅读模式」沉浸只读预览，三档字号（A− / A+ / 默认字号），Esc 或「退出阅读」关闭；字号偏好持久化。
+- **模板增强**：条件块 `{{#if}}/{{#unless}}/{{else}}/{{/if}}`、正则过滤器 `regex:/pattern/flags|replacement`、按域名覆盖模板（`tplDomains`），模板可试渲染校验。
+- **批量剪藏队列**：窗口内多标签页排队剪藏，同时最多 2 个任务（BATCH_CONCURRENCY）、进度持久化；popup 轮询显示进度，可「停止批量剪藏」（vns.clip.all.cancel）、失败项可单项重试（vns.clip.all.retry）；可同时让 AI 生成批量摘要。
+- **带引用 AI 笔记与追问**：模型回答中出现来源编号 `[1]`，编辑器在文末追加「## 引用」/「## 追问」来源链接；插件端 `/v1/note` 接受 `kind:"ask"` 与 `cite:true`，返回 `citations`（id/label/url）。
+- **网页批注**：剪藏后可在编辑器对选中文字加批注并写回 Obsidian（`/v1/annotation`，带稳定锚点与来源回链）；未连接时暂存本地，保存后同步。
+- **剪藏历史与设置备份**：最近 100 条剪藏记录可搜索（防抖），模板与偏好可导出/导入 JSON；凭据/令牌永不导出。
+- **同步到账号**：模板与偏好可经浏览器账号同步（storage.sync，不含令牌 / Cookie / 历史）；也可手动导出 JSON 换机器导入。
+- **性能**：编辑器预览 150ms 尾随防抖、保存前强制刷新；提取器元素噪声判定 WeakMap 缓存；popup 并行加载探测与页面检测；设置读取内存缓存；模板变量表达式解析缓存；图片回填最多 4 并发按序写回；插件连接端口缓存 60s 复用，减少每次请求的端口探测。
+- **i18n**：`src/_locales/{zh_CN,en}/messages.json` 双语消息目录，UI 支持 `data-i18n` 标记与运行时 `t()/applyI18n()`。
+- **工程结构**：`src/background/batch.js`（批量队列，依赖注入可单测）、`src/editor/reader.js`（阅读模式）独立模块；新增 `scripts/check-sizes.mjs` 体积与源码行数门禁；`npm run verify` 一键跑 lint / 单测 / E2E / Firefox lint / 体积门禁。
+
 ## 功能
 
 ### 登录 Cookie

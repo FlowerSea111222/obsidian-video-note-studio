@@ -257,6 +257,27 @@ function renderCookieIntro() {
   }
 }
 
+/** A1: show how many highlights this page has and provide a one-click clear. */
+async function renderHighlightsSummary() {
+  const box = $("hlSummary");
+  if (!box) return;
+  const tab = state.tab;
+  if (!tab || tab.id == null || isRestrictedUrl(tab.url)) {
+    show(box, false);
+    return;
+  }
+  try {
+    const res = await api.runtime.sendMessage({ type: "vns.highlights.list", pageUrl: tab.url || "" });
+    const list = Array.isArray(res && res.list) ? res.list : [];
+    if (!list.length) { show(box, false); return; }
+    $("hlSummaryCount").textContent = String(list.length);
+    $("hlSummaryPreview").textContent = list.slice(0, 2).map((h) => (h.text || "").slice(0, 40)).join(" · ") + (list.length > 2 ? " …" : "");
+    show(box, true);
+  } catch {
+    show(box, false);
+  }
+}
+
 async function renderPage() {
   const tab = state.tab;
   if (!tab || tab.id == null) {
@@ -318,10 +339,45 @@ async function clipAllTabs() {
   try {
     const summarize = !!($("batchSummaryCheck") && $("batchSummaryCheck").checked);
     const summaryPrompt = ($("batchSummaryPrompt") && $("batchSummaryPrompt").value.trim()) || "";
-    const res = await api.runtime.sendMessage({ type: "vns.clipAllTabs", summarize, summaryPrompt });
-    if (!res || !res.ok) throw new Error((res && res.error) || "批量剪藏失败");
-    const failed = (res.items || []).filter((it) => !it.ok);
-    const msg = `批量剪藏完成：成功 ${res.saved} 篇${res.failed ? `，失败 ${res.failed} 个` : ""}${res.skipped ? `，跳过 ${res.skipped} 个受限页面` : ""}`;
+    // B9/A6: the background runs a concurrent queue (2 workers, per-job cancel/retry)
+    // and persists progress; we poll its state until the batch finishes. A
+    // stop button cancels the remaining jobs.
+    const started = await api.runtime.sendMessage({ type: "vns.clip.all", async: true, summarize, summaryPrompt });
+    if (!started || started.ok === false) throw new Error((started && started.error) || "批量剪藏失败");
+    const hash = started.id || "";
+    if (hash) {
+      btn.textContent = "停止批量剪藏";
+      btn.disabled = false;
+      btn.dataset.cancelling = "0";
+      const onStop = async () => {
+        if (btn.dataset.cancelling === "1") return;
+        btn.dataset.cancelling = "1";
+        btn.textContent = "正在取消…";
+        await api.runtime.sendMessage({ type: "vns.clip.all.cancel", jobId: "" });
+      };
+      btn.addEventListener("click", onStop, { once: true });
+    }
+    let res = null;
+    const startedAt = Date.now();
+    for (;;) {
+      const state = await api.runtime.sendMessage({ type: "vns.clip.all.state" });
+      if (state && state.id === hash && state.state && state.state !== "running" && state.state !== "queued") {
+        res = state;
+        break;
+      }
+      if (hash && (!state || state.id !== hash)) {
+        // queue settled without a matching id (e.g. finished between polls)
+        res = state && state.id === hash ? state : { total: 0, saved: 0, failed: 0, skipped: 0, items: [], state: "done", _hash: hash };
+        break;
+      }
+      if (Date.now() - startedAt > 10 * 60 * 1000) throw new Error("批量剪藏超时，请查看选项页中的进度");
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    if (!res || (res.ok === false)) throw new Error((res && res.error) || "批量剪藏失败");
+    // Queue items carry state "saved" | "failed" | "cancelled" (not ok:boolean).
+    const failed = (res.items || []).filter((it) => it.state === "failed");
+    const prefix = res.state === "cancelled" ? "批量剪藏已取消" : "批量剪藏完成";
+    const msg = `${prefix}：成功 ${res.saved} 篇${res.failed ? `，失败 ${res.failed} 个` : ""}${res.skipped ? `，跳过 ${res.skipped} 个受限页面` : ""}`;
     toast(msg);
     if (res && res.summary) {
       if (res.summary.ok) toast(`已生成批量摘要：${res.summary.path || ""}`);
@@ -703,6 +759,13 @@ function bindEvents() {
   $("clipSelectionBtn").addEventListener("click", () => clip(true));
   $("clipAllTabsBtn").addEventListener("click", clipAllTabs);
   $("pickElementBtn").addEventListener("click", pickElement);
+  $("hlClearBtn") && $("hlClearBtn").addEventListener("click", async () => {
+    if (!state.tab || state.tab.id == null) return;
+    const tab = await getTab(state.tab.id);
+    await api.runtime.sendMessage({ type: "vns.highlights.clear", pageUrl: (tab && tab.url) || "" });
+    toast("本页高亮已清空");
+    renderHighlightsSummary();
+  });
   $("cookieBtn").addEventListener("click", () => {
     $("cookiePanel").scrollIntoView({ block: "start" });
     if (!state.capture) $("captureBtn").focus();
@@ -769,8 +832,9 @@ async function init() {
   $("versionText").textContent = api.runtime.getManifest().version;
   renderSupport();
   bindEvents();
-  await renderBridge();
-  await renderPage();
+  // B5: bridge probing and page/selection detection are independent; run them
+  // concurrently so the popup does not wait for one before starting the other.
+  await Promise.all([renderBridge(), renderPage()]);
   if (state.view === "cookies") {
     if (!(state.bridge && state.bridge.connected)) {
       show($("connectionPanel"), true);

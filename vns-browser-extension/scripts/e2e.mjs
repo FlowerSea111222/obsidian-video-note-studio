@@ -251,6 +251,9 @@ try {
   await editor.waitForLoadState("domcontentloaded");
   await editor.setViewportSize({ width: 1280, height: 800 });
   await waitForText(editor, "保存位置", 10000);
+  // The draft is loaded asynchronously right after the first paint; wait until
+  // the page content actually lands in the preview (independent of machine speed).
+  await waitForText(editor, "第一段正文", 10000);
   assert.match(await editor.locator("#pageTitle").innerText(), /把网页变成笔记/);
   assert.match(await editor.locator("#preview").innerText(), /第一段正文/);
   assert.match(await editor.locator("#sourcePreview").innerText(), /source: "http:\/\/127\.0\.0\.1/);
@@ -260,6 +263,18 @@ try {
   assert.match(await editor.locator("#sourcePreview").innerText(), /tags:/);
   await editor.locator("#sourceToggle").uncheck();
   await editor.screenshot({ path: path.join(OUT, "editor.png") });
+  // A14 Reader: open, check content/source hint, change font size (persisted), then Esc to close.
+  await editor.click("#readerModeBtn");
+  await waitForText(editor, "第一段正文", 5000);
+  assert.equal(await editor.locator("#readerMode").evaluate((el) => el.classList.contains("hidden")), false, "reader overlay is visible");
+  assert.match(await editor.locator("#readerArticle").innerText(), /第一段正文/);
+  assert.ok((await editor.locator("#readerSourceHint").innerText()).length > 0, "reader hint has note name");
+  await editor.click("#readerFontUp");
+  await editor.waitForTimeout(200);
+  assert.ok(await editor.locator("#readerMode").evaluate((el) => el.classList.contains("font-lg")), "font size class changes to lg");
+  await editor.keyboard.press("Escape");
+  await editor.waitForTimeout(150);
+  assert.equal(await editor.locator("#readerMode").evaluate((el) => el.classList.contains("hidden")), true, "reader leaves on Esc");
   await editor.click("#saveBtn");
   await waitForText(editor, "已保存：", 10000);
   const savedPath = [...vaultFiles.keys()][0];
@@ -350,6 +365,7 @@ try {
   console.log("[e2e] options saved");
 
   console.log("PASS E2E：连接 / Cookie 抓取确认发送 / 页面剪藏 / 选区剪藏 / 选项保存");
+
 } finally {
   await context.close();
   await bridge.stop();

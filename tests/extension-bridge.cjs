@@ -362,6 +362,21 @@ async function req(port, method, p, { token = "", body = null, headers = {} } = 
   assert.ok(clipWithImg.content.includes("_附件/a.png"), "图片链接改写为库内 _附件");
   assert.ok(vaultFiles.has("Clippings/_附件/a.png"), "图片已保存到 _附件");
 
+  // A7: 追问（kind=ask）与带引用笔记（cite=true）
+  const askOut = await noteBridge._generateNote({ kind: "ask", material: "第一段给出结论。\n第二段补充依据。", question: "结论是什么？", title: "文章", url: "https://example.com/post", length: 150 });
+  assert.equal(askOut.kind, "ask");
+  assert.equal(askOut.answer, askOut.markdown);
+  assert.ok(Array.isArray(askOut.citations) && askOut.citations.length === 2, "ask returns 2 citations");
+  assert.equal(askOut.citations[0].id, 1);
+  assert.ok(askOut.citations[0].label.includes("第一段"));
+  assert.equal(askOut.citations[0].url, "https://example.com/post");
+  assert.ok(seenRequests[seenRequests.length - 1].body.messages[1].content.includes("[1]"), "prompt material numbered");
+  assert.ok(seenRequests[seenRequests.length - 1].body.messages[1].content.includes("问题：结论是什么？"), "question included");
+  await assert.rejects(() => noteBridge._generateNote({ kind: "ask", material: "x", question: "  " }), (e) => e.code === "EMPTY_QUESTION");
+  const citeOut = await noteBridge._generateNote({ kind: "article", material: "第一段……\n第二段……", cite: true, title: "文章" });
+  assert.ok(Array.isArray(citeOut.citations) && citeOut.citations.length >= 2, "cite returns citations");
+  assert.ok(!("answer" in citeOut), "non-ask has no answer field");
+
   // Regenerating pairing invalidates the old token.
   const oldCode = settings.extensionPairingCode;
   const oldToken = settings.extensionBridgeToken;

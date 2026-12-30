@@ -1,5 +1,5 @@
 import { api } from "../lib/browser.js";
-import { getSettings, saveSettings, getClipHistory, clearClipHistory, filterClipHistory, exportSettingsSnapshot, importSettingsSnapshot } from "../lib/settings.js";
+import { getSettings, saveSettings, getClipHistory, clearClipHistory, filterClipHistory, exportSettingsSnapshot, importSettingsSnapshot, pullSyncSnapshot } from "../lib/settings.js";
 import {
   allTemplates,
   newTemplate,
@@ -147,8 +147,7 @@ async function pair() {
   try {
     // pairBridge requests localhost permission first, inside this click gesture.
     await pairBridge(code);
-    state.settings = await getSettings();
-    input.value = "";
+      state.settings = await getSettings();   input.value = "";
     await renderConnection();
     toast("已连接 Video Note Studio");
   } catch (e) {
@@ -406,6 +405,8 @@ function renderClipSettings() {
   $("includeHighlightsCheck").checked = state.settings.includeHighlights !== false;
   $("preferLoginCookiesCheck").checked = state.settings.preferLoginCookies !== false;
   $("downloadImagesCheck").checked = !!state.settings.downloadImages;
+  if ($("highlightModeSelect")) $("highlightModeSelect").value = state.settings.highlightMode || "append";
+  if ($("readerFontSizeSelect")) $("readerFontSizeSelect").value = state.settings.readerFontSize || "md";
 }
 
 async function saveClipSettings() {
@@ -417,6 +418,8 @@ async function saveClipSettings() {
     includeHighlights: !!$("includeHighlightsCheck").checked,
     preferLoginCookies: !!$("preferLoginCookiesCheck").checked,
     downloadImages: !!$("downloadImagesCheck").checked,
+    ...($("highlightModeSelect") ? { highlightMode: $("highlightModeSelect").value } : {}),
+    ...($("readerFontSizeSelect") ? { readerFontSize: $("readerFontSizeSelect").value } : {}),
   });
   renderClipSettings();
   toast("偏好已保存");
@@ -589,13 +592,26 @@ function bindEvents() {
   for (const btn of document.querySelectorAll(".nav-item")) {
     btn.addEventListener("click", () => switchSection(btn.dataset.section));
   }
-  $("historySearchInput").addEventListener("input", () => renderHistoryList(filterClipHistory(historyCache, $("historySearchInput").value)));
+  // B4: searching a 100-entry history on every keystroke re-renders the whole
+  // list; debounce 120ms so fast typing only renders once it pauses.
+  let historySearchTimer = 0;
+  $("historySearchInput").addEventListener("input", () => {
+    clearTimeout(historySearchTimer);
+    historySearchTimer = setTimeout(() => {
+      historySearchTimer = 0;
+      renderHistoryList(filterClipHistory(historyCache, $("historySearchInput").value));
+    }, 120);
+  });
   $("historyRefreshBtn").addEventListener("click", renderHistory);
   $("historyClearBtn").addEventListener("click", async () => {
     if (!window.confirm("清空剪藏历史？只删除扩展里的标题/路径/网址/摘要记录，不会删除 Obsidian 里的笔记。")) return;
     await clearClipHistory(); historyCache = []; renderHistory(); toast("剪藏历史已清空");
   });
   $("exportAllBtn").addEventListener("click", exportAllSettings);
+  if ($("syncNowBtn")) $("syncNowBtn").addEventListener("click", async () => {
+    state.settings = await saveSettings({});
+    toast("已把模板与偏好同步到浏览器账号");
+  });
   $("importAllFile").addEventListener("change", (e) => { const f = e.target.files && e.target.files[0]; if (f) importAllSettings(f); e.target.value = ""; });
   $("reconnectBtn").addEventListener("click", renderConnection);
   $("disconnectBtn").addEventListener("click", disconnect);
@@ -634,6 +650,9 @@ function bindEvents() {
 }
 
 async function init() {
+  state.settings = await getSettings();
+  // A12: pull a synced snapshot on a fresh device (no-op when local templates exist).
+  await pullSyncSnapshot();
   state.settings = await getSettings();
   const version = api.runtime.getManifest().version;
   $("versionBadge").textContent = `v${version}`;

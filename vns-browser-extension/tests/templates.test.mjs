@@ -16,6 +16,7 @@ import {
   newTemplate,
   cloneTemplate,
   templateDomainMatches,
+  compileTemplate,
 } from "../src/lib/templates.js";
 
 const NOW = new Date("2026-12-22T10:30:00");
@@ -216,3 +217,11 @@ test("domain overrides take priority over patterns and page type", () => {
   assert.equal(templateDomainMatches({domains:["weixin.qq.com"]}, "https://qq.com/a"), false);
 });
 
+
+
+test("B7: compileTemplate returns a reusable renderer identical to renderString", () => {
+  const ctx = buildContext(page(), { __now: NOW });
+  const compiled = compileTemplate("{{title}} / {{author|upper}} / {{#if tags}}{{tags}}{{else}}none{{/if}}");
+  assert.equal(compiled.render(ctx), renderString("{{title}} / {{author|upper}} / {{#if tags}}{{tags}}{{else}}none{{/if}}", ctx));
+  assert.equal(compiled.render(ctx), compiled.render(ctx), "repeated renders stay stable");
+});

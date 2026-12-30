@@ -54,15 +54,22 @@ const {
   filterClipHistory,
   exportSettingsSnapshot,
   importSettingsSnapshot,
+  __resetSettingsCacheForTests,
 } = await import("../src/lib/settings.js");
 
-/** Write a raw value under the settings key, bypassing saveSettings. */
+/** Write a raw value under the settings key, bypassing saveSettings and
+ *  storage.onChanged (simulates storage written by another context or a
+ *  previous version before this page's cache existed). */
 function seed(value) {
   store.set(STORAGE_KEYS.settings, value);
 }
 
+function invalidate() {
+  __resetSettingsCacheForTests();
+}
+
 test("empty storage returns the defaults without sharing mutable references", async () => {
-  store.clear();
+  store.clear(); invalidate();
   const s = await getSettings();
   assert.equal(s.schema, SETTINGS_SCHEMA);
   assert.equal(s.defaultFolder, "Clippings");
@@ -82,7 +89,7 @@ test("empty storage returns the defaults without sharing mutable references", as
 });
 
 test("saveSettings merges a patch onto the defaults and persists the result", async () => {
-  store.clear();
+  store.clear(); invalidate();
   const saved = await saveSettings({ defaultFolder: "笔记/剪藏", saveMode: "append" });
   assert.equal(saved.defaultFolder, "笔记/剪藏");
   assert.equal(saved.saveMode, "append");
@@ -94,7 +101,7 @@ test("saveSettings merges a patch onto the defaults and persists the result", as
 });
 
 test("saveSettings ignores a malformed patch instead of wiping the record", async () => {
-  store.clear();
+  store.clear(); invalidate();
   await saveSettings({ defaultFolder: "Notes" });
   const after = await saveSettings(null);
   assert.equal(after.defaultFolder, "Notes");
@@ -102,7 +109,7 @@ test("saveSettings ignores a malformed patch instead of wiping the record", asyn
 });
 
 test("resetSettings removes the stored record and returns fresh defaults", async () => {
-  store.clear();
+  store.clear(); invalidate();
   await saveSettings({ onboardingSeen: true });
   assert.equal(store.has(STORAGE_KEYS.settings), true);
   const reset = await resetSettings();
@@ -111,7 +118,7 @@ test("resetSettings removes the stored record and returns fresh defaults", async
 });
 
 test("legacy records without a schema migrate to the current schema and keep unknown keys", async () => {
-  store.clear();
+  store.clear(); invalidate();
   // Written by an older build: no `schema` field, plus a pluginSync block the
   // options page added that is not part of DEFAULT_SETTINGS.
   seed({ defaultFolder: "Legacy", pluginSync: { folder: "Legacy", extraFrontmatter: "", autoTags: true } });
@@ -130,7 +137,7 @@ test("a newer schema number written by a future version is preserved", () => {
 });
 
 test("invalid field types fall back to defaults", async () => {
-  store.clear();
+  store.clear(); invalidate();
   seed({
     schema: "not-a-number",
     bridgeToken: 42,
@@ -169,7 +176,7 @@ test("invalid field types fall back to defaults", async () => {
 });
 
 test("valid values survive normalization, including false booleans and port bounds", async () => {
-  store.clear();
+  store.clear(); invalidate();
   const tpl = { id: "my-tpl", name: "我的模板" };
   seed({
     schema: 1,
@@ -212,7 +219,7 @@ test("valid values survive normalization, including false booleans and port boun
 
 test("garbage stored records yield defaults instead of throwing", async () => {
   for (const bad of [null, [], "oops", 42, true]) {
-    store.clear();
+    store.clear(); invalidate();
     seed(bad);
     const s = await getSettings();
     assert.equal(s.schema, SETTINGS_SCHEMA);
@@ -224,7 +231,7 @@ test("garbage stored records yield defaults instead of throwing", async () => {
 });
 
 test("onSettingsChanged only reacts to local settings changes and normalizes the new value", () => {
-  store.clear();
+  store.clear(); invalidate();
   const seen = [];
   const off = onSettingsChanged((s) => seen.push(s));
   assert.equal(listeners.length, 1);
@@ -244,7 +251,7 @@ test("onSettingsChanged only reacts to local settings changes and normalizes the
 });
 
 test("drafts can be saved, read back and deleted", async () => {
-  store.clear();
+  store.clear(); invalidate();
   const saved = await saveDraft({ title: "草稿", markdown: "# 草稿" });
   assert.ok(saved.id);
   assert.ok(saved.createdAt > 0);
@@ -257,7 +264,7 @@ test("drafts can be saved, read back and deleted", async () => {
 });
 
 test("cleanupDrafts removes only expired drafts", async () => {
-  store.clear();
+  store.clear(); invalidate();
   const hour = 60 * 60 * 1000;
   store.set(`${STORAGE_KEYS.draftPrefix}old`, { id: "old", createdAt: Date.now() - 48 * hour });
   store.set(`${STORAGE_KEYS.draftPrefix}fresh`, { id: "fresh", createdAt: Date.now() });
@@ -272,7 +279,7 @@ test("cleanupDrafts removes only expired drafts", async () => {
 });
 
 test("addRecentClip puts the newest clip first, replaces the same path and caps the list", async () => {
-  store.clear();
+  store.clear(); invalidate();
   let s = await addRecentClip(await getSettings(), { title: "A", path: "A.md", url: "https://a" });
   assert.equal(s.recentClips.length, 1);
   assert.equal(s.recentClips[0].title, "A");

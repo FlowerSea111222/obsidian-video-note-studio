@@ -18,6 +18,7 @@ const ENTRIES = [
   { entry: "editor/editor.js", out: "editor/editor.js" },
   { entry: "options/options.js", out: "options/options.js" },
   { entry: "content/extractor.js", out: "content/extractor.js" },
+  { entry: "content/highlighter.js", out: "content/highlighter.js" },
 ];
 
 const STATIC_FILES = [
@@ -34,6 +35,13 @@ const STATIC_FILES = [
   "assets/icon128.png",
   "assets/icon256.png",
 ];
+
+// A13: locale message catalogs ship as-is (Chrome Firefox both read _locales/).
+const LOCALE_FILES = [
+  "_locales/zh_CN/messages.json",
+  "_locales/en/messages.json",
+];
+for (const rel of LOCALE_FILES) STATIC_FILES.push(rel);
 
 const BROWSERS = {
   chrome: {

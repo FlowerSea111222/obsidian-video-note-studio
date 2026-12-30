@@ -1,5 +1,7 @@
 import { api, openOptionsPage } from "../lib/browser.js";
-import { getSettings, getDraft, deleteDraft, addRecentClip, addClipHistory, saveDraft } from "../lib/settings.js";
+import { applyI18n } from "../lib/i18n.js";
+import { createReader } from "./reader.js";
+import { getSettings, getDraft, deleteDraft, addRecentClip, addClipHistory, saveDraft, saveSettings } from "../lib/settings.js";
 import {
   allTemplates,
   pickTemplate,
@@ -12,7 +14,7 @@ import {
 } from "../lib/templates.js";
 import { siteForUrl } from "../lib/sites.js";
 import { renderMarkdownPreview } from "../lib/preview.js";
-import { getBridgeStatus, sendClip, generateNote, generateNoteFromUrl, getNoteConfig, previewEnrichClippings, runEnrichClippings, appendAnnotation } from "../lib/bridge.js";
+import { getBridgeStatus, sendClip, generateNote, generateNoteFromUrl, askNote, getNoteConfig, previewEnrichClippings, runEnrichClippings, appendAnnotation } from "../lib/bridge.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,6 +39,7 @@ const state = {
   bridge: null,
   draftSaved: false,
   aiBusy: false,
+  readerOpen: false,
   enrichPreviewed: null,
   noteConfig: null,
 };
@@ -193,16 +196,16 @@ async function aiGenerate() {
     if (kind === "video" && pageUrl) {
       try {
         setSaveStatus("正在让插件读取视频字幕 / 转录并生成笔记…", "");
-        res = await generateNoteFromUrl({ url: pageUrl, title: state.page.title || "" });
+        res = await generateNoteFromUrl({ url: pageUrl, title: state.page.title || "", cite: true });
       } catch (e) {
         if (e && (e.code === "UNSUPPORTED_URL" || e.code === "NO_TRANSCRIPT" || e.code === "EMPTY_TRANSCRIPT")) {
-          res = await generateNote({ kind, material, title: state.page.title || "", url: pageUrl });
+          res = await generateNote({ kind, material, title: state.page.title || "", url: pageUrl, cite: true });
         } else {
           throw e;
         }
       }
     } else {
-      res = await generateNote({ kind, material, title: state.page.title || "", url: pageUrl });
+      res = await generateNote({ kind, material, title: state.page.title || "", url: pageUrl, cite: true });
     }
     const markdown = String((res && res.markdown) || "").trim();
     if (!markdown) throw new Error("大模型没有返回内容");
@@ -223,11 +226,17 @@ async function aiGenerate() {
       parts.push(`## ${name}`, "", text, "");
     }
     const body = parts.length ? parts.join("\n").trim() : markdown;
+    // A7: cite=true asks the plugin to attach numbered source markers; keep
+    // its citation block if present so the note carries traceable links.
+    const citations = Array.isArray(res && res.citations) ? res.citations : [];
+    const bodyWithCites = citations.length
+      ? `${body}\n\n## 引用\n\n${citations.map((c) => `- [${c.id}] ${c.label || c.title || ""}${c.url ? ` — ${c.url}` : ""}`).join("\n")}`
+      : body;
     // 插件生成的正文整体包在 auto 标记里，扩展这边保持同样的结构。
     const cfg = state.noteConfig;
     const start = cfg && cfg.autoBlock && cfg.autoBlock.start;
     const end = cfg && cfg.autoBlock && cfg.autoBlock.end;
-    state.bodyText = start && end ? `${start}\n${body}\n${end}` : body;
+    state.bodyText = start && end ? `${start}\n${bodyWithCites}\n${end}` : bodyWithCites;
     state.bodyDirty = true;
     $("bodyInput").value = state.bodyText;
     updatePreview();
@@ -270,22 +279,19 @@ async function aiAsk() {
   btn.textContent = "追问中…";
   setSaveStatus("正在让插件里的大模型回答追问…", "");
   try {
-    const prompt = [
-      `请只根据给定材料回答下面的问题，结论先行，再给依据，简洁分点，不超过 ${maxLen} 字（"字"按中文/英文目标语言理解）；材料里没有就直说没有。`,
-      "",
-      "问题：" + question,
-    ].join("\n");
-    const res = await generateNote({
-      kind: state.page.kind === "video" ? "video" : "article",
+    const res = await askNote({
+      question,
       material,
       title: state.page.title || "",
       url: state.page.url || state.page.pageUrl || "",
-      prompt,
+      length: maxLen,
     });
-    const answer = String((res && res.markdown) || "").trim();
+    const answer = String((res && res.markdown) || (res && res.answer) || "").trim();
     if (!answer) throw new Error("大模型没有返回内容");
-    // 回答放到「## 追问」小节里（没有就追加），保持正文结构清晰。
-    const section = `## 追问\n\n- 问：${question}\n- 答：${answer.replace(/\n+/g, " ")}`;
+    // 回答放到「## 追问」小节里（没有就追加），保持正文结构清晰。回答前带 [n] 引用编号与出处。
+    const cites = Array.isArray(res && res.citations) ? res.citations : [];
+    const answerLine = answer.replace(/\n+/g, " ");
+    const section = `## 追问\n\n- 问：${question}\n- 答：${answerLine}${cites.length ? "\n\n  " + cites.map((c) => `[${c.id}] ${c.label || c.title || ""}`).join(" ") : ""}`;
     if (/^##\s*追问\s*$/m.test(state.bodyText)) {
       state.bodyText = `${state.bodyText}\n\n- 问：${question}\n- 答：${answer.replace(/\n+/g, " ")}`;
     } else {
@@ -581,6 +587,23 @@ function annotateSelection() {
 
 function composeNote() {
   const ctx = getContext();
+  // A2: highlightMode = append (default) | replace (only highlights) | off (no highlights).
+  const mode = (state.settings && state.settings.highlightMode) || "append";
+  let bodyOverride = state.bodyText;
+  let includeHighlights = state.includeHighlights;
+  if (state.includeHighlights && state.page && (mode === "replace" || mode === "off")) {
+    const list = Array.isArray(state.page.highlightList) ? state.page.highlightList : [];
+    if (mode === "replace" && list.length) {
+      // Replace the body with the saved highlights only.
+      bodyOverride = list.map((h) => {
+        const text = String(h.text || "").replace(/\n+/g, " ").trim();
+        return "- ==" + text + "==" + (h.note ? " — " + h.note : "");
+      }).join("\n");
+      includeHighlights = false;
+    } else if (mode === "off") {
+      includeHighlights = false;
+    }
+  }
   return buildNote({
     template: state.template,
     context: ctx,
@@ -588,9 +611,9 @@ function composeNote() {
     tags: state.tags,
     folder: state.folder,
     noteName: state.noteName,
-    bodyOverride: state.bodyText,
+    bodyOverride,
     bodyDirty: true,
-    includeHighlights: state.includeHighlights,
+    includeHighlights,
     extraFrontmatter: (state.settings && state.settings.pluginSync && state.settings.pluginSync.extraFrontmatter) || "",
   });
 }
@@ -711,7 +734,7 @@ function renderOptions() {
   $("highlightsCheck").disabled = state.selectionOnly;
 }
 
-function updatePreview() {
+function renderPreviewNow() {
   const note = composeNote();
   // Parse the escaped preview into DOM nodes instead of assigning innerHTML.
   const parsed = new DOMParser().parseFromString(renderMarkdownPreview(note.markdown), "text/html");
@@ -722,6 +745,30 @@ function updatePreview() {
   const useSource = $("sourceToggle").checked;
   show($("preview"), !useSource);
   show($("sourcePreview"), useSource);
+}
+
+// B1: keep typing at 60fps — parse the preview at most ~150ms after the last
+// keystroke (and skip while the tab is hidden). saveNote calls flushPreview()
+// first so the saved result never lags behind the textarea.
+let previewTimer = 0;
+function updatePreview(immediate = false) {
+  if (immediate) {
+    if (previewTimer) { clearTimeout(previewTimer); previewTimer = 0; }
+    renderPreviewNow();
+    return;
+  }
+  if (document.hidden) { renderPreviewNow(); return; }
+  // Trailing debounce: keep resetting on every keystroke, render once the
+  // typing pauses (or immediately when flushPreview()/saveNote() runs).
+  if (previewTimer) clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    previewTimer = 0;
+    renderPreviewNow();
+  }, 150);
+}
+function flushPreview() {
+  if (previewTimer) { clearTimeout(previewTimer); previewTimer = 0; }
+  renderPreviewNow();
 }
 
 function refreshAll() {
@@ -799,6 +846,7 @@ function refreshAiUi() {
 
 async function saveNote() {
   if (state.saving) return;
+  flushPreview();
   const note = composeNote();
   if (!String(note.body || "").trim()) {
     setSaveStatus("正文是空的，先写点内容再保存。", "error");
@@ -948,6 +996,8 @@ async function closeSelf() {
 }
 
 function bindEvents() {
+  const helpBtn = $("helpBtn");
+  if (helpBtn) helpBtn.addEventListener("click", () => { const p = $("helpPanel"); if (p) p.classList.toggle("hidden"); });
   $("optionsBtn").addEventListener("click", () => openOptionsPage());
   $("statusBtn").addEventListener("click", () => openOptionsPage());
   $("closeErrorBtn").addEventListener("click", closeSelf);
@@ -1096,6 +1146,9 @@ async function init() {
   renderOptions();
   $("bodyInput").value = state.bodyText;
   updatePreview();
+  applyI18n();
+  const reader = createReader({ $, state, renderMarkdownPreview, composeNote, saveSettings });
+  reader.bindReader();
   bindEvents();
   renderBridge();
   show($("editorMain"), true);

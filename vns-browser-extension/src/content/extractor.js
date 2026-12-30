@@ -114,10 +114,18 @@ function cleanClone(root, title) {
 /** 更完整的正文节点打分（Reader 风格）：段落文本/标点、链接密度惩罚、class/id 语义加减分，返回最优元素。 */
 function pickContentRoot() {
   const candidates = new Map();
+  // Cache noise verdicts in a WeakMap: the scoring pass calls isNoise() per
+  // paragraph for parent AND grandparent, so the same element was previously
+  // re-evaluated (getAttribute × 1-2) many times on large documents.
+  const noiseCache = new WeakMap();
   const isNoise = (el) => {
+    const cached = noiseCache.get(el);
+    if (cached !== undefined) return cached;
     const tag = el.tagName;
     const role = (el.getAttribute("role") || "").toLowerCase();
-    return tag === "NAV" || tag === "HEADER" || tag === "FOOTER" || tag === "ASIDE" || tag === "FORM" || role === "navigation" || role === "banner" || role === "complementary" || role === "contentinfo";
+    const verdict = tag === "NAV" || tag === "HEADER" || tag === "FOOTER" || tag === "ASIDE" || tag === "FORM" || role === "navigation" || role === "banner" || role === "complementary" || role === "contentinfo";
+    noiseCache.set(el, verdict);
+    return verdict;
   };
   const addScore = (el, delta) => { if (!el || el === document.body || el === document.documentElement) return; const prev = candidates.get(el) || 0; candidates.set(el, prev + delta); };
   for (const el of document.querySelectorAll("p, pre, blockquote, li, td, dd, h2, h3")) {

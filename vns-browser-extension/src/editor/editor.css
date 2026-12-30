@@ -148,3 +148,45 @@ body { background: var(--bg); }
 .annotate-panel { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
 .annotation-list { margin: 8px 0 0; padding-left: 18px; color: var(--text); }
 .annotation-list li { margin: 3px 0; }
+
+/* --------------------------------------------------------------------- */
+/* A14: 阅读模式（Reader）：沉浸式只读预览，字号三档，Esc 退出 */
+.reader-mode {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 97%, var(--accent) 3%);
+  overflow: hidden;
+}
+.reader-mode.hidden { display: none; }
+.reader-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.reader-scroll {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 28px 20px 80px;
+}
+.reader-article {
+  max-width: 760px;
+  margin: 0 auto;
+  font-size: 17px;
+  line-height: 1.7;
+  font-family: var(--serif, Georgia, "Noto Serif SC", serif);
+}
+.reader-article h1, .reader-article h2, .reader-article h3 { font-family: var(--font, system-ui, sans-serif); letter-spacing: -0.01em; }
+.reader-article p { max-width: 68ch; }
+.reader-mode.font-sm .reader-article { font-size: 14.5px; }
+.reader-mode.font-md .reader-article { font-size: 17px; }
+.reader-mode.font-lg .reader-article { font-size: 20px; }
+.reader-mode.font-lg .reader-article h2 { font-size: 1.5em; }

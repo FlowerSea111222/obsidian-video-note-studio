@@ -33,6 +33,9 @@ export const DEFAULT_SETTINGS = {
   // Recent clips metadata
   recentClips: [],
   onboardingSeen: false,
+  // Highlights / reader
+  highlightMode: "append", // append ==highlight== into body | replace body with highlights | off
+  readerFontSize: "md", // sm | md | lg
 };
 
 // Current settings schema version. Older records (written before the field
@@ -92,22 +95,64 @@ export function normalizeSettings(stored) {
     : [];
   next.recentClips = Array.isArray(next.recentClips) ? next.recentClips.filter(isPlainObject).slice(0, 12) : [];
   next.onboardingSeen = flag(next.onboardingSeen, DEFAULT_SETTINGS.onboardingSeen);
+  next.highlightMode = ["append", "replace", "off"].includes(next.highlightMode) ? next.highlightMode : DEFAULT_SETTINGS.highlightMode;
+  next.readerFontSize = ["sm", "md", "lg"].includes(next.readerFontSize) ? next.readerFontSize : DEFAULT_SETTINGS.readerFontSize;
   return next;
 }
 
+// 同一页面上下文内的内存缓存：每次输入/渲染不再重复读 storage + normalize。
+// storage.onChanged 会同步失效（包括其他上下文写入），因此不会读到过期数据。
+let settingsCache = null;
+// 测试钩子：清掉进程内缓存（生产代码不调用）。
+export function __resetSettingsCacheForTests() { settingsCache = null; }
+
+
 export async function getSettings() {
+  if (settingsCache) return settingsCache;
   const raw = await api.storage.local.get(STORAGE_KEYS.settings);
-  return normalizeSettings(raw ? raw[STORAGE_KEYS.settings] : null);
+  settingsCache = normalizeSettings(raw ? raw[STORAGE_KEYS.settings] : null);
+  return settingsCache;
+}
+
+const SYNC_KEY = "vns.settings.sync";
+/** A12: mirror the non-secret, syncable subset (templates + preferences) to
+ *  storage.sync so Chrome/Firefox profile sync carries it across devices. */
+async function pushSyncSnapshot() {
+  try {
+    if (!api.storage || !api.storage.sync) return;
+    const snap = await exportSettingsSnapshot(false);
+    await api.storage.sync.set({ [SYNC_KEY]: snap });
+  } catch { /* sync is optional (quota / not signed in) */ }
+}
+
+/** A12: pull the synced snapshot on startup (only fills when local has no
+ *  custom templates yet, so a local import is never clobbered). */
+export async function pullSyncSnapshot() {
+  try {
+    if (!api.storage || !api.storage.sync) return false;
+    const raw = await api.storage.sync.get(SYNC_KEY);
+    const snap = raw && raw[SYNC_KEY];
+    if (!snap || typeof snap !== "object") return false;
+    const current = await getSettings();
+    const localHasCustom = Array.isArray(current.customTemplates) && current.customTemplates.length > 0;
+    if (localHasCustom) return false;
+    await importSettingsSnapshot(snap);
+    return true;
+  } catch { return false; }
 }
 
 export async function saveSettings(patch) {
   const current = await getSettings();
   const next = normalizeSettings({ ...current, ...(isPlainObject(patch) ? patch : {}) });
+  settingsCache = next;
   await api.storage.local.set({ [STORAGE_KEYS.settings]: next });
+  // A12: mirror to storage.sync; failures are silent (sync is optional).
+  if (typeof api.storage.sync !== "undefined") pushSyncSnapshot().catch(() => {});
   return next;
 }
 
 export async function resetSettings() {
+  settingsCache = { ...DEFAULT_SETTINGS };
   await api.storage.local.remove(STORAGE_KEYS.settings);
   return { ...DEFAULT_SETTINGS };
 }
@@ -115,6 +160,7 @@ export async function resetSettings() {
 export function onSettingsChanged(callback) {
   const listener = (changes, area) => {
     if (area !== "local" || !changes[STORAGE_KEYS.settings]) return;
+    settingsCache = null;
     callback(normalizeSettings(changes[STORAGE_KEYS.settings].newValue));
   };
   api.storage.onChanged.addListener(listener);
@@ -210,6 +256,7 @@ export async function exportSettingsSnapshot(includeHistory = false) {
       defaultTemplateId: s.defaultTemplateId, defaultFolder: s.defaultFolder, saveMode: s.saveMode,
       openAfterSave: s.openAfterSave, includeHighlights: s.includeHighlights, downloadImages: s.downloadImages,
       preferLoginCookies: s.preferLoginCookies, customTemplates: s.customTemplates, onboardingSeen: s.onboardingSeen,
+      highlightMode: s.highlightMode, readerFontSize: s.readerFontSize,
     },
   };
   if (includeHistory) snap.clipHistory = await getClipHistory();
@@ -225,6 +272,9 @@ export async function importSettingsSnapshot(snapshot) {
     if (typeof raw[k] === typeof DEFAULT_SETTINGS[k]) patch[k] = raw[k];
   }
   if (SAVE_MODES.includes(raw.saveMode)) patch.saveMode = raw.saveMode;
+  for (const k of ["highlightMode", "readerFontSize"]) {
+    if (typeof raw[k] === "string" && raw[k] !== DEFAULT_SETTINGS[k]) patch[k] = raw[k];
+  }
   if (Array.isArray(raw.customTemplates)) {
     patch.customTemplates = raw.customTemplates.filter((t) => t && typeof t === "object" && typeof t.name === "string").slice(0, 60).map((t) => ({ ...t, builtin: false }));
   }

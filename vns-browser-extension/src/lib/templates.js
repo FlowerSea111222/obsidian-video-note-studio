@@ -271,35 +271,48 @@ function applyConditionals(text, context) {
   return out;
 }
 
-export function renderString(template, context) {
-  return applyConditionals(String(template == null ? "" : template), context).replace(FILTER_RE, (_, expr) => {
-    const parts = [];
-    let cur = "";
-    let quote = "";
-    let inRegex = false;
-    for (let i = 0; i < expr.length; i += 1) {
-      const ch = expr[i];
-      if (quote) {
-        cur += ch;
-        if (ch === quote) quote = "";
-        continue;
-      }
-      if (ch === '"' || ch === "'") {
-        quote = ch;
-        cur += ch;
-        continue;
-      }
-      // Inside a regex argument /.../ (after "regex:"), a pipe is part of the pattern, not a filter separator.
-      if (ch === "/" && /regex\s*:\s*$/.test(cur)) inRegex = !inRegex;
-      if (ch === "\\" && inRegex) { cur += ch; if (i + 1 < expr.length) { cur += expr[i + 1]; i += 1; } continue; }
-      if (ch === "|" && !inRegex) {
-        parts.push(cur.trim());
-        cur = "";
-      } else {
-        cur += ch;
-      }
+export /* B7: template compile cache. The {{var|filter}} expression is parsed once per
+ * template string and cached (bounded), so repeated renders skip the scanner. */
+const templateCache = new Map();
+const TEMPLATE_CACHE_MAX = 256;
+
+function parseVariableExpr(expr) {
+  const cached = templateCache.get(expr);
+  if (cached) return cached;
+  const parts = [];
+  let cur = "";
+  let quote = "";
+  let inRegex = false;
+  for (let i = 0; i < expr.length; i += 1) {
+    const ch = expr[i];
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = "";
+      continue;
     }
-    parts.push(cur.trim());
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === "/" && /regex\s*:\s*$/.test(cur)) inRegex = !inRegex;
+    if (ch === "\\" && inRegex) { cur += ch; if (i + 1 < expr.length) { cur += expr[i + 1]; i += 1; } continue; }
+    if (ch === "|" && !inRegex) {
+      parts.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  parts.push(cur.trim());
+  if (templateCache.size >= TEMPLATE_CACHE_MAX) templateCache.clear();
+  templateCache.set(expr, parts);
+  return parts;
+}
+
+function renderStringInner(template, context) {
+  return applyConditionals(String(template == null ? "" : template), context).replace(FILTER_RE, (_, expr) => {
+    const parts = parseVariableExpr(expr);
     let value = resolveVariable(parts[0], context);
     for (const filter of parts.slice(1)) {
       if (filter) value = applyFilter(value, filter);
@@ -307,6 +320,17 @@ export function renderString(template, context) {
     return value;
   });
 }
+
+export function renderString(template, context) {
+  return renderStringInner(template, context);
+}
+
+export function compileTemplate(template) {
+  const text = String(template == null ? "" : template);
+  return { raw: text, render: (ctx) => renderStringInner(text, ctx) };
+}
+
+
 
 export function buildContext(page, extras = {}) {
   const url = String(page.url || page.pageUrl || "");
@@ -331,6 +355,8 @@ export function buildContext(page, extras = {}) {
     selection: page.selection || "",
     selectionMarkdown: page.selectionMarkdown || "",
     highlights: page.highlights || page.selectionMarkdown || "",
+    highlightCount: String(Array.isArray(page.highlightList) ? page.highlightList.length : 0),
+    hasHighlights: Array.isArray(page.highlightList) ? (page.highlightList.length > 0 ? "true" : "") : (page.highlights ? "true" : ""),
     tags: "",
     date: formatDate(now, "YYYY-MM-DD"),
     time: formatDate(now, "HH:mm"),

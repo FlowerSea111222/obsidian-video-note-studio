@@ -765,10 +765,18 @@ class VnsExtensionBridge {
     };
   }
 
-  /** 调插件自己的大模型接口，生成一篇视频/文章笔记（返回模型输出的 Markdown）。 */
+  /** 调插件自己的大模型接口，生成笔记 / 追问回答（返回模型输出的 Markdown）。
+   *  body.kind === "ask" 或 body.cite 时走 A7：把材料切成带编号 [n] 的片段，返回 citations。 */
   async _generateNote(body) {
+    const isAsk = !!(body && body.kind === "ask");
     const kind = body && body.kind === "video" ? "video" : "article";
+    const question = String((body && body.question) || "").trim();
     const material = String((body && body.material) || "").trim();
+    if (isAsk && !question) {
+      const err = new Error("没有要追问的问题");
+      err.code = "EMPTY_QUESTION";
+      throw err;
+    }
     if (!material) {
       const err = new Error("没有可交给模型的页面内容");
       err.code = "EMPTY_MATERIAL";
@@ -784,26 +792,49 @@ class VnsExtensionBridge {
       err.code = "NO_LLM";
       throw err;
     }
-    const defaultPrompt = kind === "video"
-      ? String(typeof DEFAULT_PROMPT_DEEP_TS !== "undefined" ? DEFAULT_PROMPT_DEEP_TS : "")
-      : String(typeof DEFAULT_PROMPT_DEEP_ARTICLE !== "undefined" ? DEFAULT_PROMPT_DEEP_ARTICLE : "");
-    const system = String(typeof SYSTEM_NOTE !== "undefined" && SYSTEM_NOTE ? SYSTEM_NOTE : "");
+    const wantCite = !!(body && body.cite) || isAsk;
+    let citations = [];
+    const capMaterial = material.slice(0, 120000);
+    let materialForPrompt = capMaterial;
+    if (wantCite) {
+      const lines = capMaterial.split(/\r?\n+/).map((l) => l.trim()).filter((l) => l.length >= 2);
+      const maxChunks = isAsk ? 36 : 60;
+      citations = lines.slice(0, maxChunks).map((line, i) => ({
+        id: i + 1,
+        label: line.replace(/\s+/g, " ").slice(0, 120),
+        url: url || "",
+      }));
+      if (citations.length) {
+        const header = isAsk
+          ? "以下为带编号的原文片段，请用 [编号] 标注每条结论依据："
+          : "材料（带编号，生成时可在小节后标注 [编号] 引用）：";
+        materialForPrompt = header + "\n" + citations.map((c) => "[" + c.id + "] " + c.label + (c.url ? "\n来源：" + c.url : "")).join("\n");
+      }
+    }
+    const askLimit = Math.max(50, Math.min(4000, Number((body && body.length) || 200)));
+    const askPrompt = "请只根据给定材料回答下面的问题，结论先行，再给依据，简洁分点，不超过 " + askLimit + " 字；回答中请在相关句子后用 [编号] 标注引用来源（编号必须来自材料片段）；材料里没有就直说没有。";
+    const defaultPrompt = isAsk
+      ? askPrompt
+      : kind === "video"
+        ? String(typeof DEFAULT_PROMPT_DEEP_TS !== "undefined" ? DEFAULT_PROMPT_DEEP_TS : "")
+        : String(typeof DEFAULT_PROMPT_DEEP_ARTICLE !== "undefined" ? DEFAULT_PROMPT_DEEP_ARTICLE : "");
+    const system = isAsk
+      ? "你是严谨的阅读助手，回答只依据材料，引用编号须对应给定片段。"
+      : String(typeof SYSTEM_NOTE !== "undefined" && SYSTEM_NOTE ? SYSTEM_NOTE : "");
     const prompt = String((body && body.prompt) || defaultPrompt || "");
     if (!prompt) {
       const err = new Error("没有笔记提示词模板");
       err.code = "NO_PROMPT";
       throw err;
     }
-    const user = [
-      `标题：${title || "（无）"}`,
-      `来源：${url || "（无）"}`,
-      "",
-      prompt,
-      "",
-      "---",
-      "材料：",
-      material.slice(0, 120000),
-    ].join("\n");
+    const userLines = ["标题：" + (title || "（无）"), "来源：" + (url || "（无）"), "", prompt, ""];
+    if (isAsk) { userLines.push("问题：" + question, ""); }
+    userLines.push("---", "材料：", materialForPrompt);
+    if (wantCite && citations.length && !isAsk) {
+      userLines.push("", "请在正文里用 [编号] 标注引用来源，并在末尾用「## 引用」列出所用编号。");
+    }
+    const user = userLines.join("\n");
+
     const headers = { "Content-Type": "application/json", Accept: "application/json" };
     if (!useMagpie && s.llmApiKey) headers.Authorization = `Bearer ${s.llmApiKey}`;
     const model = String(s.noteModel || (useMagpie ? s.magpieModel : s.llmModel) || "").trim();
@@ -853,7 +884,11 @@ class VnsExtensionBridge {
       err.status = 502;
       throw err;
     }
-    return { ok: true, kind, model, markdown: text.trim() };
+
+    const out = { ok: true, kind: isAsk ? "ask" : kind, model, markdown: text.trim() };
+    if (wantCite && citations.length) out.citations = citations;
+    if (isAsk) out.answer = text.trim();
+    return out;
   }
 
   _statusPayload() {
