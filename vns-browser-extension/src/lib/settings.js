@@ -35,15 +35,74 @@ export const DEFAULT_SETTINGS = {
   onboardingSeen: false,
 };
 
+// Current settings schema version. Older records (written before the field
+// existed, or with a non-numeric value) are treated as schema 0 and upgraded by
+// filling in missing fields and repairing invalid ones.
+export const SETTINGS_SCHEMA = DEFAULT_SETTINGS.schema;
+const SAVE_MODES = ["create", "overwrite", "append"];
+
+function isPlainObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function text(value, fallback) {
+  return typeof value === "string" ? value : fallback;
+}
+
+function flag(value, fallback) {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function counter(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function portNumber(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 && n <= 65535 ? n : 0;
+}
+
+/**
+ * Merge a stored settings record onto DEFAULT_SETTINGS, keeping unknown keys
+ * (e.g. pluginSync written by the options page) but validating every known
+ * field. Never throws: anything that is not a plain object yields defaults.
+ */
+export function normalizeSettings(stored) {
+  const src = isPlainObject(stored) ? stored : {};
+  const next = { ...DEFAULT_SETTINGS, ...src };
+  const schema = Number(src.schema);
+  // Missing/legacy schema (0, "abc", undefined) → upgrade to current; a newer
+  // schema number written by a future version is kept as-is.
+  next.schema = Number.isInteger(schema) && schema >= 1 ? schema : SETTINGS_SCHEMA;
+  next.bridgeToken = text(next.bridgeToken, "");
+  next.bridgePort = portNumber(next.bridgePort);
+  next.bridgeConnectedAt = counter(next.bridgeConnectedAt, 0);
+  next.bridgeClientId = text(next.bridgeClientId, "");
+  next.defaultTemplateId = text(next.defaultTemplateId, "");
+  next.defaultFolder = text(next.defaultFolder, "").trim() || DEFAULT_SETTINGS.defaultFolder;
+  next.saveMode = SAVE_MODES.includes(next.saveMode) ? next.saveMode : DEFAULT_SETTINGS.saveMode;
+  next.openAfterSave = flag(next.openAfterSave, DEFAULT_SETTINGS.openAfterSave);
+  next.includeHighlights = flag(next.includeHighlights, DEFAULT_SETTINGS.includeHighlights);
+  next.downloadImages = flag(next.downloadImages, DEFAULT_SETTINGS.downloadImages);
+  next.preferLoginCookies = flag(next.preferLoginCookies, DEFAULT_SETTINGS.preferLoginCookies);
+  next.lastCookieCapture = isPlainObject(next.lastCookieCapture) ? next.lastCookieCapture : null;
+  next.customTemplates = Array.isArray(next.customTemplates)
+    ? next.customTemplates.filter((t) => isPlainObject(t) && typeof t.id === "string" && t.id)
+    : [];
+  next.recentClips = Array.isArray(next.recentClips) ? next.recentClips.filter(isPlainObject).slice(0, 12) : [];
+  next.onboardingSeen = flag(next.onboardingSeen, DEFAULT_SETTINGS.onboardingSeen);
+  return next;
+}
+
 export async function getSettings() {
   const raw = await api.storage.local.get(STORAGE_KEYS.settings);
-  const stored = raw && raw[STORAGE_KEYS.settings] ? raw[STORAGE_KEYS.settings] : {};
-  return { ...DEFAULT_SETTINGS, ...stored };
+  return normalizeSettings(raw ? raw[STORAGE_KEYS.settings] : null);
 }
 
 export async function saveSettings(patch) {
   const current = await getSettings();
-  const next = { ...current, ...patch };
+  const next = normalizeSettings({ ...current, ...(isPlainObject(patch) ? patch : {}) });
   await api.storage.local.set({ [STORAGE_KEYS.settings]: next });
   return next;
 }
@@ -56,7 +115,7 @@ export async function resetSettings() {
 export function onSettingsChanged(callback) {
   const listener = (changes, area) => {
     if (area !== "local" || !changes[STORAGE_KEYS.settings]) return;
-    callback({ ...DEFAULT_SETTINGS, ...(changes[STORAGE_KEYS.settings].newValue || {}) });
+    callback(normalizeSettings(changes[STORAGE_KEYS.settings].newValue));
   };
   api.storage.onChanged.addListener(listener);
   return () => api.storage.onChanged.removeListener(listener);

@@ -45,12 +45,16 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `src/main.js` | **源码**（可读，13700+ 行）。界面层都在这里改 |
+| `src/main.js` | **源码入口**：插件生命周期、命令、全局接线（约 1 千行）；界面层与领域方法拆在 `src/modules/` |
+| `src/modules/*.js` | 按文件名排序拼在 `src/main.js` 前，**共享同一作用域**。`88-domain-*.js` = VideoNoteStudio 原型方法、`73-player-view-*.js` = VideoPlayerView 原型方法、`40+` 弹窗、`50-82` 界面模块；`05-prompts-data.js` / `05-asr-bridge-data.js` 是生成文件不要手改（详见 `AGENTS.md` §1） |
+| `src/lib/*.js` | 独立纯函数库（`module.exports`，进 `tsc --checkJs` 类型检查） |
+| `src/asr.js` / `src/visual.js` / `src/douyin-page.js` | 三个 mixin 工厂，靠 `SUBSYS_TOOLS` 注入依赖（`npm run check:mixin` 校验） |
 | `main.js` | 构建产物（esbuild 压缩，**不要手改**） |
 | `src/styles.css` | **样式源码**，手写维护；根目录 `styles.css` 是构建产物（不要手改） |
-| `build.mjs` | `src/main.js` → `main.js`（压缩）、`src/styles.css` → `styles.css`（压缩），同时产出 `pdfjs.pack` |
+| `build.mjs` | 拼模块 → esbuild 压缩 `main.js`、压缩 `styles.css`，生成 PDF 文件清单并外置 `pdfjs.pack` |
 | `deploy.mjs` | 同步到 vault（`node deploy.mjs` / `--check`） |
-| `tests/` | `npm test` = 单元（130）+ 代理（15）+ 产物加载 + 设置页渲染 |
+| `tests/` | `npm test`：契约（`tests/run.cjs` 356）+ 冒烟 + 行为（`tests/behavior*.cjs` 216）+ 代理 / 抽帧 / 产物加载 / 设置页渲染、行为与视觉快照 + `lint:ui` + 生成物校验 + `check:mixin` + `check-dead-decls` |
+| `AGENTS.md` | 开发约定：源码结构、mixin 注入、测试布局、构建命令 |
 | `DESIGN-SYSTEM.md` | 本文件。**改 UI 前先读，改完记得回来更新** |
 
 **标准流程**

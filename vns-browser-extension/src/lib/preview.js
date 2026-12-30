@@ -6,7 +6,8 @@
 
 export function escapeHtml(text) {
   return String(text == null ? "" : text)
-    .replace(/\u0000/g, "")
+    .replaceAll("\u0000", "")
+    .replaceAll("\uE000", "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -25,7 +26,7 @@ function inline(text) {
   const stash = [];
   const hold = (html) => {
     stash.push(html);
-    return `\u0000${stash.length - 1}\u0000`;
+    return `\uE000${stash.length - 1}\uE000`;
   };
   // Inline code first, so its content is not formatted.
   s = s.replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`));
@@ -49,7 +50,7 @@ function inline(text) {
   s = s.replace(/==([^=]+)==/g, '<mark>$1</mark>');
   s = s.replace(/\\([\\`*_[\]<>#|~.-])/g, (_, ch) => hold(escapeHtml(ch)));
   // Restore placeholders last.
-  s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => stash[Number(i)] || "");
+  s = s.replace(/\uE000(\d+)\uE000/g, (_, i) => stash[Number(i)] || "");
   return s;
 }
 

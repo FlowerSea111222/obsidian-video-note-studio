@@ -1,4 +1,4 @@
-﻿/* 杂项弹窗：语音模型/本地视频/文件选择/时间输入/B站登录/抖音抓取（纯搬迁） */
+/* 杂项弹窗：语音模型/本地视频/文件选择/时间输入/B站登录/抖音抓取（纯搬迁） */
 
 class VoiceModelSetupModal extends VnsModalBase {
   constructor(app, plugin, opts) {

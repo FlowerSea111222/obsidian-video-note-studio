@@ -238,7 +238,8 @@ select.input { appearance: auto; }
 .spin {
   width: 14px;
   height: 14px;
-  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border: 2px solid transparent;
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor;
   border-radius: 50%;
   animation: vns-spin 0.7s linear infinite;

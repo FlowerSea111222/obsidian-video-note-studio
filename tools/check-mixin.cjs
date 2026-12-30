@@ -28,8 +28,14 @@ for (const m of mainSrc.matchAll(/^const\s*\{([^}]+)\}\s*=/gm)) {
 }
 
 // mixin 里用到的标识符
+// 先去掉属性访问（如 kit.sleep / obj?.foo）和注释：它们不是自由变量，不该算依赖
+const codeOnly = mixinSrc
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/\/\/[^\n]*/g, "")
+  .replace(/\?\.\s*[A-Za-z_$][\w$]*/g, "?.")
+  .replace(/\.\s*[A-Za-z_$][\w$]*/g, ".");
 const used = new Set();
-for (const m of mixinSrc.matchAll(/\b([A-Za-z_$][\w$]*)\b/g)) used.add(m[1]);
+for (const m of codeOnly.matchAll(/\b([A-Za-z_$][\w$]*)\b/g)) used.add(m[1]);
 
 // mixin 自己声明的（参数、局部 const/let、方法名）
 const local = new Set(toolboxKeys);

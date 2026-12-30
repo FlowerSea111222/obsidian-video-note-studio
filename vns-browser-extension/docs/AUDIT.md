@@ -1,4 +1,4 @@
-﻿# 代码排查与同类实现对比（2026-12-22）
+# 代码排查与同类实现对比（2026-12-22）
 
 范围：`vns-browser-extension/` 全部扩展代码，以及插件端 `src/modules/72-extension-bridge.js`、相关设置与集成代码。  
 方法：逐文件静态审查、权限/数据流核对、单元测试与 Chromium E2E、真实 Obsidian 插件联调，并对照 GitHub 上两个成熟实现。

@@ -118,7 +118,7 @@ test("buildNote writes frontmatter, tags, body and highlights", () => {
   assert.match(note.markdown, /title: "测试文章"/);
   assert.match(note.markdown, /source: "https:\/\/example\.com\/a\?b=1"/);
   assert.match(note.markdown, /author: "张三"/);
-  assert.match(note.markdown, /tags:\n  - "AI"\n  - "视频笔记"/);
+  assert.match(note.markdown, /tags:\n {2}- "AI"\n {2}- "视频笔记"/);
   assert.ok(!note.markdown.includes("created:"), "插件生成的笔记没有 created 属性");
   assert.match(note.markdown, /## 高亮\n\n> \*\*选中\*\*内容/);
   assert.equal(note.folder, "Clippings");

@@ -1,4 +1,4 @@
-﻿const fs = require("fs"), path = require("path"), crypto = require("crypto"), os = require("os");
+const fs = require("fs"), path = require("path"), crypto = require("crypto"), os = require("os");
 const ROOT = process.cwd();
 const auth = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".dsh", ".dsh-github-connect", "auth.json"), "utf8"));
 const OWNER = "FlowerSea111222", REPO = "obsidian-video-note-studio", APPLY = process.argv.includes("--apply");

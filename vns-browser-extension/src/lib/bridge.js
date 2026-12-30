@@ -104,13 +104,16 @@ export async function hasLocalhostPermission() {
 export async function getBridgeStatus(settingsOverride = null) {
   const settings = settingsOverride || (await getSettings());
   const preferredPort = 0;
-  let bridge = null;
+  let bridge;
   try {
     bridge = await discoverBridge(preferredPort || settings.bridgePort || 0);
   } catch (e) {
     return { connected: false, paired: !!settings.bridgeToken, bridge: null, error: e.code || "BRIDGE_NOT_FOUND" };
   }
-  if (!preferredPort) await saveSettings({ bridgePort: bridge.port });
+  // Only persist the discovered port when it actually changed: rewriting the
+  // same settings on every status check fires storage.onChanged listeners
+  // (the editor re-renders its bridge pill on each one) for no benefit.
+  if (!preferredPort && Number(settings.bridgePort) !== bridge.port) await saveSettings({ bridgePort: bridge.port });
   if (!settings.bridgeToken) {
     return { connected: false, paired: false, bridge: bridge.info, port: bridge.port };
   }
@@ -243,7 +246,7 @@ export async function sendCookies(site, cookies, pageUrl = "") {
  */
 export async function getNoteConfig() {
   const settings = await getSettings();
-  let bridge = null;
+  let bridge;
   try {
     bridge = await discoverBridge(settings.bridgePort || 0);
   } catch (e) {

@@ -8,7 +8,9 @@ body { background: var(--bg); }
   position: sticky;
   top: 0;
   z-index: 20;
+  background: var(--bg);
   background: color-mix(in srgb, var(--bg) 88%, transparent);
+  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
@@ -133,7 +135,9 @@ body { background: var(--bg); }
   flex-wrap: wrap;
   padding: 10px 14px;
   box-shadow: var(--shadow);
+  background: var(--surface);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
 .save-status { min-width: 180px; flex: 1 1 220px; }

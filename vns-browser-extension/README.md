@@ -171,7 +171,7 @@ vns-browser-extension/
 │  ├─ editor/                   # 剪藏编辑器
 │  ├─ options/                  # 设置页
 │  └─ ui/theme.css              # 共享主题
-├─ tests/                       # Node 单元测试（47 项）
+├─ tests/                       # Node 单元测试（85 项：模板 / 剪藏 / Cookie / 桥接 / 设置）
 ├─ scripts/                     # 构建、打包、E2E、截图、图标
 ├─ store/                       # 商店文案、隐私、截图、promo tile
 ├─ dist/                        # 构建产物与 zip（npm run package 生成）
@@ -181,7 +181,8 @@ vns-browser-extension/
 ## 开发与测试
 
 ```bash
-npm test                 # 47 项单元测试（Node test runner）
+npm test                 # 先 eslint 再跑 85 项单元测试（Node test runner）
+npm run lint             # eslint：src/ + scripts/ + tests/（recommended + no-undef + no-unused-vars）
 npm run build            # 构建 dist/chrome 与 dist/firefox
 npm run lint:firefox     # web-ext lint（0 error / 0 warning）
 npm run package          # 构建并生成商店 zip

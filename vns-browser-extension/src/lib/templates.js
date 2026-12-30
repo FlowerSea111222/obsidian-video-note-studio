@@ -172,7 +172,7 @@ function applyFilter(value, expr) {
     case "replace": return args.length >= 2 ? s.split(args[0]).join(args[1]) : s;
     case "prefix": return args[0] ? args[0] + s : s;
     case "suffix": return args[0] ? s + args[0] : s;
-    case "strip": return s.replace(/[#>*_`~\-\[\]()]/g, " ").replace(/\s+/g, " ").trim();
+    case "strip": return s.replace(/[#>*_`~\-[\]()]/g, " ").replace(/\s+/g, " ").trim();
     case "urlencode": return encodeURIComponent(s);
     default: return s;
   }
@@ -332,7 +332,7 @@ export function pickTemplate(templates, url, preferredId = "", pageType = "") {
 
 export function sanitizeFilename(name, fallback = "未命名剪藏") {
   let s = String(name == null ? "" : name)
-    .replace(/[\\/:*?"<>|#^\[\]\u0000-\u001f]/g, " ")
+    .replace(/[\\/:*?"<>|#^[\]\p{Cc}]/gu, " ")
     .replace(/\s+/g, " ")
     .replace(/^[.\s]+|[.\s]+$/g, "")
     .slice(0, 120)
@@ -345,7 +345,7 @@ export function sanitizeFolder(folder, fallback = "Clippings") {
   const raw = String(folder == null ? "" : folder).replace(/\\/g, "/");
   const segs = [];
   for (const part of raw.split("/")) {
-    const s = part.replace(/[:*?"<>|#^\[\]\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
+    const s = part.replace(/[:*?"<>|#^[\]\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim();
     if (!s || s === "." || s === "..") continue;
     segs.push(s.slice(0, 80));
   }

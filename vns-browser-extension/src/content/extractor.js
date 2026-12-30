@@ -166,7 +166,7 @@ function selectionInfo() {
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return { text: "", markdown: "" };
   const text = String(sel.toString() || "").replace(/\s+/g, " ").trim().slice(0, MAX_SELECTION_CHARS);
   if (!text) return { text: "", markdown: "" };
-  let markdown = "";
+  let markdown;
   try {
     const range = sel.getRangeAt(0);
     const holder = document.createElement("div");
@@ -261,7 +261,7 @@ function extractPage(options = {}) {
   const language = document.documentElement.lang || navigator.language || "";
   const selection = selectionInfo();
 
-  let content = "";
+  let content;
   let usedSelection = false;
   if (options.selectionOnly && selection.markdown) {
     content = selection.markdown;
@@ -304,7 +304,7 @@ function extractPage(options = {}) {
     wordCount,
     readingMinutes,
     kind: detectPageKind(ld, canonical),
-    excerpt: (description || content.replace(/[#>*_`\-\[\]]/g, "").replace(/\s+/g, " ").trim()).slice(0, 240),
+    excerpt: (description || content.replace(/[#>*_`\-[\]]/g, "").replace(/\s+/g, " ").trim()).slice(0, 240),
     extractedAt: new Date().toISOString(),
   };
 }
@@ -344,12 +344,12 @@ function pickElement() {
       e.stopPropagation();
       const el = current || e.target;
       cleanup();
-      let markdown = "";
+      let markdown;
       let title = "";
       try {
         markdown = htmlToMarkdown(el, { baseUrl: document.baseURI });
         title = (el.querySelector && el.querySelector("h1,h2,h3")) ? String(el.querySelector("h1,h2,h3").textContent || "").trim() : "";
-      } catch (err) { markdown = ""; }
+      } catch { markdown = ""; }
       resolve({ markdown: String(markdown || "").trim(), title: title.slice(0, 200), tag: el && el.tagName ? el.tagName.toLowerCase() : "" });
     };
     const onKey = (e) => {

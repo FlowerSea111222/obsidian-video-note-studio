@@ -103,7 +103,9 @@ try {
 
 /* ---------- 4.5 行为测试规模守卫：防止「只加契约、不加行为」回退 ---------- */
 {
-  const behaviorSrc = fs.readFileSync(path.join(ROOT, "tests", "behavior.cjs"), "utf8");
+  // 行为用例已按领域拆到 behavior*.cjs（入口 behavior.cjs 只 require），计数把同组文件都算上
+  const behaviorFiles = fs.readdirSync(path.join(ROOT, "tests")).filter((f) => /^behavior[\w-]*\.cjs$/.test(f) && f !== "behavior-harness.cjs");
+  const behaviorSrc = behaviorFiles.map((f) => fs.readFileSync(path.join(ROOT, "tests", f), "utf8")).join("\n");
   const behaviorCount = (behaviorSrc.match(/^it(?:Async)?\(/gm) || []).length;
   const contractSrc = fs.readFileSync(path.join(ROOT, "tests", "run.cjs"), "utf8");
   const contractCount = (contractSrc.match(/^\s{2,4}ok\(/gm) || []).length;

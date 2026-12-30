@@ -6,14 +6,18 @@
   "description": "Video Note Studio companion browser extension: login-cookie capture with explicit confirmation, plus Obsidian Web Clipper-style web clipping.",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "lint": "eslint src scripts tests eslint.config.mjs",
+    "test": "npm run lint && node --test tests/*.test.mjs",
     "lint:firefox": "web-ext lint --source-dir dist/firefox",
     "package": "node scripts/build.mjs && node scripts/package.mjs && node scripts/package-source.mjs",
     "icons": "python scripts/make_icons.py"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "adm-zip": "^0.6.1",
     "esbuild": "^0.25.0",
+    "eslint": "^10.17.0",
+    "globals": "^16.5.0",
     "linkedom": "^0.18.5",
     "playwright-core": "^1.66.1",
     "web-ext": "^8.6.0"

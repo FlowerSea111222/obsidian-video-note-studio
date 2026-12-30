@@ -46,6 +46,33 @@ const {
   pad2, splitSummary, splitSections, fmtTime, slug, fmValue,
   dedupeSubtitleRows, cleanSubtitleLine, headingOf, favCapHint,
 } = require("./lib/text.js");
+// 正文抽取 / HTML 解码 / 实体转义（从 10-utils、11-utils-small 抽出，纳入 tsc）：lib/html-text.js
+const {
+  decodeEnt, htmlToText, extractArticleMeta, extractMainText, absUrl, extractMainHtml,
+  escapeHtml, escapeHtmlText, MAIN_SELECTORS, JUNK_SELECTOR,
+} = require("./lib/html-text.js");
+// 平台链接识别 / 归一化 / 网盘与外链：lib/links.js
+const {
+  extractUrl, platformOf, detectLink, netdiskSite, netdiskShare, youtubePlaylistFromText,
+  embedFor, tsLink, seekUrl, mimeForPath, douyinTitleFromDesc, douyinIdOf, rewriteHlsPlaylist, safeExternalUrl, isRealPlayUrl,
+} = require("./lib/links.js");
+// 术语表纠错：lib/glossary.js
+const { glossaryTerms, editDistance, isAdjacentSwap, fitGlossary, correctTranscriptTerms } = require("./lib/glossary.js");
+// 喂给模型的素材预算与挑选：lib/material.js
+const {
+  noteMaxTokens, materialBlocks, scoreMaterialBlock, pickStructuredBlocks, pickUniformBlocks,
+  collapseRepeats, budgetMaterial, noteTemperature, cheapModel,
+} = require("./lib/material.js");
+// 收藏列表与笔记面板解析：lib/favs.js
+const {
+  filterFavItems, pickNoteSection, parseStampRows, panelDataFromNote, favCountLabel,
+  panelPruneCount, pruneFavCacheSources, transcriptSearchParts, transcriptRowAt,
+} = require("./lib/favs.js");
+// 播放器进度 / 倍速 / 音量显示：lib/progress.js
+const {
+  progressLabel, progressPercent, clockLabel, seekPercent, qualityItemText, progressSeed, progressView,
+  progressReset, playerMsgText, PLAY_RATES, nextPlayRate, rateText, clampVolume, clampSeek, muteIconName,
+} = require("./lib/progress.js");
 // 笔记自动标签（模型「## 标签」小节的清洗；不再生成平台标签）：纯函数，见 lib/tags.js
 const { normalizeTags } = require("./lib/tags.js");
 // 知识库检索（切词 / 切块 / 排序 / 摘要高亮）：纯函数，见 lib/kb.js

@@ -12,7 +12,6 @@ import { chromium } from "playwright-core";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdtemp, cp, readFile, writeFile, rm, mkdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -270,7 +269,7 @@ try {
   assert.match(saved, /title: "把网页变成笔记/);
   assert.match(saved, /source: "http:\/\/127\.0\.0\.1/);
   assert.match(saved, /author: "测试作者"/);
-  assert.match(saved, /tags:\n  - "E2E"\n  - "剪藏测试"/);
+  assert.match(saved, /tags:\n {2}- "E2E"\n {2}- "剪藏测试"/);
   assert.match(saved, /第一段正文/);
   assert.match(saved, /```js\nconst clip = await sendClip\(note\);\n```/);
   assert.ok(!saved.includes("站点导航"));

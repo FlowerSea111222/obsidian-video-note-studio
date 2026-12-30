@@ -1567,7 +1567,7 @@ select.vns-fav-filter {
   margin: var(--vns-space-3) 0 var(--vns-space-2);
   padding: 0 14px;
   font-size: var(--vns-fs-small);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-medium, 500);
   color: var(--text-normal);
   line-height: 1.5;
 }
@@ -2133,7 +2133,7 @@ select.vns-model-select option { text-align: center; }
 .vns-webfav-desc { color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.6; margin: 0 0 10px; }
 .vns-webfav-login { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .vns-webfav-login-state { font-size: var(--font-ui-smaller); color: var(--text-muted); }
-.vns-webfav-login-state.is-on { color: var(--text-success, var(--text-normal)); }
+.vns-webfav-login-state.is-on { color: var(--text-success, var(--vns-ok)); }
 .vns-webfav-input {
   width: 100%; min-height: 88px; resize: vertical; margin-bottom: 8px;
   font-size: var(--font-ui-small); line-height: 1.5;
@@ -2498,7 +2498,7 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 .vns-secret-state {
   margin-top: var(--vns-space-2);
   font-size: var(--font-ui-smaller);
-  color: var(--text-success);
+  color: var(--text-success, var(--vns-ok));
 }
 .vns-secret-state.is-empty { color: var(--text-muted); }
 
@@ -2515,7 +2515,7 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 }
 .vns-token-usage-table td:first-child,
 .vns-token-usage-table th:first-child { text-align: left; }
-.vns-token-usage-table th { color: var(--text-muted); font-weight: var(--font-medium); }
+.vns-token-usage-table th { color: var(--text-muted); font-weight: var(--font-medium, 500); }
 .vns-token-usage-table tr:last-child th { color: var(--text-normal); border-bottom: none; }
 
 /* ---------- 阅读视图：只显示正文 ---------- */
@@ -2826,7 +2826,7 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
    --font-interface（400）走，按钮看起来明显更粗更"另类"。归一到界面字体 + medium 字重 */
 .vns-settings .vns-platform-fold .setting-item button {
   font-family: var(--font-interface);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-medium, 500);
   font-size: var(--font-ui-small);
 }
 /* 说明文字避免孤字折行：窄列里「…重新抓/取」「…等半/天」这种单字尾行很难看，
@@ -2860,7 +2860,7 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 .vns-mset-input { width: 100%; }
 .vns-mset-tip { font-size: 0.82em; color: var(--text-faint); margin-bottom: 8px; }
 .vns-mset-status { min-height: 1.4em; font-size: 0.86em; margin: 4px 0 10px; }
-.vns-mset-status.is-ok { color: var(--text-success); }
+.vns-mset-status.is-ok { color: var(--text-success, var(--vns-ok)); }
 .vns-mset-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
 /* 预览弹窗 */
@@ -2870,7 +2870,7 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 .vns-preview-shot img { width: 100%; display: block; }
 .vns-preview-title { margin: 2px 0 8px; font-size: 1.05em; line-height: 1.4; }
 .vns-preview-meta { color: var(--text-muted); font-size: 0.86em; margin-bottom: 6px; }
-.vns-preview-done { color: var(--text-success); font-size: 0.85em; margin-bottom: 10px; }
+.vns-preview-done { color: var(--text-success, var(--vns-ok)); font-size: 0.85em; margin-bottom: 10px; }
 .vns-preview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .vns-preview-tip { color: var(--text-faint); font-size: 0.8em; }
 
@@ -2991,12 +2991,12 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-health-row {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 6px 10px; border-radius: 6px;
-  background: var(--background-secondary); border-left: 3px solid var(--text-warning);
+  background: var(--background-secondary); border-left: 3px solid var(--text-warning, var(--vns-warn));
   font-size: var(--font-ui-smaller);
 }
 .vns-health-dot {
   width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto;
-  background: var(--text-warning);
+  background: var(--text-warning, var(--vns-warn));
 }
 .vns-health-label { font-weight: 600; }
 .vns-health-title { color: var(--text-normal); }
@@ -3023,7 +3023,7 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
   border-radius: var(--vns-radius-m);
   background: var(--background-primary);
   color: var(--text-normal);
-  box-shadow: var(--shadow-l);
+  box-shadow: var(--shadow-l, var(--vns-shadow-2));
 }
 .vns-timestamp-dialog h3 { margin-top: 0; }
 .vns-setting-note.is-error { color: var(--text-error); }
@@ -3057,7 +3057,7 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-root:fullscreen .vns-ctl-timestamp { display: inline-flex; }
 @container (max-width: 680px) {
   .vns-root.vns-side-open:not(.vns-reader) > :is(.vns-toolbar,.vns-stage-wrap,.vns-actionbar,.vns-summary,.vns-player-status) { margin-right: 0; }
-  .vns-transcript { box-shadow: var(--shadow-s); }
+  .vns-transcript { box-shadow: var(--shadow-s, var(--vns-shadow-1)); }
 }
 
 /* ════════════════════════════════════════════════
@@ -3138,9 +3138,10 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-wb-modal { width: min(640px, 92vw); max-width: min(640px, 92vw); }
 .vns-wb-modal .modal-content { overflow-y: auto; max-height: 82vh; }
 .vns-wb { display: flex; flex-direction: column; gap: var(--vns-space-3); min-width: 0; font-family: var(--font-interface); }
-/* 卡片 = 设置页的「设置项组」：原生 --setting-items-*（桌面端边框宽度为 0，只有底色与圆角） */
+/* 卡片 = 设置页的「设置项组」：原生 --setting-items-* 只在 1.15+ 存在，且 1.15 把边框宽度设为 0；
+   固定 1px 边框（与 §28 设置项卡片一致），老版本没有这些变量时靠 var() 兜底 */
 .vns-wb-card, .vns-wb-list {
-  border: var(--setting-items-border-width, 1px) solid var(--setting-items-border-color, var(--vns-border));
+  border: 1px solid var(--setting-items-border-color, var(--vns-border));
   border-radius: var(--setting-items-radius, var(--vns-radius-l));
   background: var(--setting-items-background, var(--background-primary-alt));
 }
@@ -3177,7 +3178,7 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vns-wb button.vns-wb-entry:hover { background-color: var(--background-modifier-hover); }
 .vns-wb button.vns-wb-entry:focus-visible { outline: 2px solid var(--vns-accent); outline-offset: -2px; }
 .vns-wb-entry-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.vns-wb-entry-title { font-weight: var(--font-medium); font-size: var(--vns-fs-small); line-height: var(--line-height-tight, 1.3); }
+.vns-wb-entry-title { font-weight: var(--font-medium, 500); font-size: var(--vns-fs-small); line-height: var(--line-height-tight, 1.3); }
 .vns-wb-entry-desc { color: var(--text-muted); font-size: var(--vns-fs-smaller); line-height: 1.5; }
 .vns-wb-entry-chevron {
   flex: none; display: inline-flex; align-items: center; color: var(--text-faint);

@@ -1,4 +1,4 @@
-import { api, openOptionsPage, isRestrictedUrl } from "../lib/browser.js";
+import { api, openOptionsPage } from "../lib/browser.js";
 import { getSettings, getDraft, deleteDraft, addRecentClip, saveDraft } from "../lib/settings.js";
 import {
   allTemplates,
@@ -529,7 +529,7 @@ async function renderBridge() {
   let status;
   try {
     status = await getBridgeStatus(state.settings);
-  } catch (e) {
+  } catch {
     status = { connected: false, paired: false, bridge: null };
   }
   state.bridge = status;

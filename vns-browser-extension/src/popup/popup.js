@@ -4,7 +4,6 @@ import {
   siteForUrl,
   siteDisplayLabel,
   cookieDomainsFor,
-  isLoginCookieName,
 } from "../lib/sites.js";
 import {
   requestSitePermissions,
@@ -375,10 +374,6 @@ async function clip(selectionOnly) {
   } finally {
     setClipBusy(false);
   }
-}
-
-function captureKeyList() {
-  return state.capture ? state.capture.cookies : [];
 }
 
 function updateSendState() {

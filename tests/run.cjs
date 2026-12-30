@@ -52,7 +52,8 @@ function ok(name, cond, extra) {
   // 源码现在可以 require("./log.js") 这类同目录模块：build.mjs 会把它们 bundle 进产物。
   // 这里改为“相对 require 必须真的存在”，防止写错路径后只在加载时才炸。
   const relIds = [...new Set([...src.matchAll(/require\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g)].map((m) => m[1]))];
-  const missingRel = relIds.filter((id) => !fs.existsSync(path.join(ROOT, "src", id)));
+  // src/lib/*.js 里的 require("./text.js") 是相对 src/lib 的，两种根都试一次
+  const missingRel = relIds.filter((id) => !fs.existsSync(path.join(ROOT, "src", id)) && !fs.existsSync(path.join(ROOT, "src", "lib", id)));
   ok("[契约·结构] A1b 源码里的相对 require 都能找到文件", missingRel.length === 0, missingRel.join(","));
 
   const allowed = new Set(["obsidian", "electron", "fs", "path", "os", "child_process", "zlib", "https", "http", "crypto", "url", "util", "stream"]);
@@ -62,11 +63,14 @@ function ok(name, cond, extra) {
   ok("[契约·结构] A2 产物只依赖 obsidian/electron 与内置模块", badArt.length === 0, badArt.join(","));
   ok("[契约·结构] A2b 源码的外部依赖同样在白名单内", badSrc.length === 0, badSrc.join(","));
 
-  ok("[契约·桥接] A3 内嵌 asr_bridge.py 可解码且是 python 脚本", (() => {
+  ok("[契约·桥接] A3 内嵌 asr_bridge.py（gzip+base64）可解压且是 python 脚本", (() => {
     const b64m = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/);
-    const py = b64m ? Buffer.from(b64m[1], "base64").toString("utf8") : "";
+    const py = (() => {
+      if (!b64m) return "";
+      try { return require("zlib").gunzipSync(Buffer.from(b64m[1], "base64")).toString("utf8"); } catch (e) { return ""; }
+    })();
     return /^#!.*python3/.test(py) && py.length > 8000;
-  })(), `len=${(() => { const b = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/); return b ? Buffer.from(b[1], "base64").toString("utf8").length : 0; })()}`);
+  })(), `len=${(() => { const b = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/); try { return b ? require("zlib").gunzipSync(Buffer.from(b[1], "base64")).toString("utf8").length : 0; } catch (e) { return 0; } })()}`);
   ok("[契约·产物] A3b 产物里保留了内嵌脚本内容", (() => {
     const b64m = src.match(/const ASR_BRIDGE_B64 = "([A-Za-z0-9+/=]+)"/);
     return !!(b64m && artifact.includes(b64m[1].slice(0, 60)));
@@ -187,12 +191,14 @@ function sliceFromText(text, name) {
   return "";
 }
 const voiceBlock = (() => {
-  const marker = "  /* ---------- 语音模型下载 / 环境准备 ---------- */";
-  const i = src.indexOf(marker);
-  const mainPart = i < 0 ? "" : src.slice(i, (() => {
-    const j = src.indexOf("\n  /* ----------", i + marker.length);
-    return j < 0 ? undefined : j;
-  })());
+  // 语音模型 / 环境相关方法已拆到 src/modules/88-domain-env.js，按名字取方法体拼给测试替身 T
+  const ENV_SRC = (() => { try { return fs.readFileSync(path.join(ROOT, "src", "modules", "88-domain-env.js"), "utf8").replace(/\r\n/g, "\n"); } catch (e) { return ""; } })();
+  const mainPart = [
+    "resolveBridgePath", "ensureBridgeFile", "modelRootDir", "localModelDir", "localModelDirReady",
+    "hfCacheRoots", "hfCachedModel", "modelDirBytes", "hfModelFiles", "downloadFileStream",
+    "prepareVoiceModel", "ytDlpCmd", "checkAsrDeps", "collectEnvStatus", "checkDependencies",
+    "_maybeSelfCheckDeps", "repairPdfjs",
+  ].map((n) => sliceFromText(ENV_SRC, n)).filter(Boolean).join("\n");
   const fromAsr = ["installAsrDeps", "installAsrPackages", "asrVenv", "asrPythonCandidates", "installOcrDeps", "pythonCandidates", "testBridge"]
     .map((n) => sliceFromText(ASR_SRC, n)).filter(Boolean).join("\n");
   return `${mainPart}\n${fromAsr}`;

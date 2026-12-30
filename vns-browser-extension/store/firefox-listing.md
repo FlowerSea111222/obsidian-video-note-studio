@@ -1,4 +1,4 @@
-﻿# Firefox Add-ons（AMO）上架文案
+# Firefox Add-ons（AMO）上架文案
 
 ## 基本信息
 

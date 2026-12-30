@@ -24,3 +24,9 @@ pdfjs/
 # Python 字节码缓存（跑 asr_bridge.py 时会生成）
 __pycache__/
 *.pyc
+
+# Alma 本地快照对象（工作区版本历史，机器本地生成，不入库）
+.alma-snapshots/
+
+# 排查用临时文件
+.tmp-*

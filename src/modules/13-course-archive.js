@@ -122,8 +122,7 @@ function transcriptVtt(rows) {
   return "WEBVTT\n\n" + cues.map(([start, text, end], i) => {
     const next = cues[i + 1]?.[0];
     const finish = end > start ? end : next > start ? next : start + 3;
-    const safeText = String(text).trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-      .replace(/\r?\n\s*\r?\n/g, "\n");
+    const safeText = escapeHtmlText(String(text).trim()).replace(/\r?\n\s*\r?\n/g, "\n");
     return `${stamp(start)} --> ${stamp(finish)}\n${safeText}\n`;
   }).join("\n");
 }

@@ -6,7 +6,14 @@ const path = require("path");
 const ROOT = path.resolve(__dirname, "..");
 const MOD_DIR = path.join(ROOT, "src", "modules");
 // 抽到 src/*.js 的 mixin / 库在构建时会被打包进产物，做内容断言的测试也要读到
-const EXTRA_FILES = ["src/douyin-page.js", "src/asr.js", "src/visual.js", "src/log.js", "src/lib/text.js"];
+const EXTRA_FILES = ["src/douyin-page.js", "src/asr.js", "src/visual.js", "src/log.js"];
+
+/** src/lib/*.js：纯函数库（text / html-text / links / glossary / material / favs / progress …）都算源码 */
+function libFiles() {
+  const dir = path.join(ROOT, "src", "lib");
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort().map((f) => "src/lib/" + f);
+}
 
 function moduleFiles() {
   if (!fs.existsSync(MOD_DIR)) return [];
@@ -25,16 +32,16 @@ function readLogicalSource() {
 /** 全部源码（modules → main → mixin / lib），内容断言用一种口径，避免搬家误报 */
 function readAllSource() {
   const { src } = readLogicalSource();
-  const extras = EXTRA_FILES
+  const extras = EXTRA_FILES.concat(libFiles())
     .filter((f) => fs.existsSync(path.join(ROOT, f)))
     .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"));
   return [src].concat(extras).join("\n");
 }
 
-/** 契约测试用：modules + main + douyin-page（抖音页面方法搬走后内容断言仍要能命中） */
+/** 契约测试用：modules + main + douyin-page + lib（纯函数库搬走后内容断言仍要能命中） */
 function readContractSource() {
   const { src } = readLogicalSource();
-  const extra = ["src/douyin-page.js"]
+  const extra = ["src/douyin-page.js"].concat(libFiles())
     .filter((f) => fs.existsSync(path.join(ROOT, f)))
     .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8").replace(/\r\n/g, "\n"));
   return [src].concat(extra).join("\n");

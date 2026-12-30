@@ -10,7 +10,9 @@
   - 模块内**不要写 `module.exports`**（除 `src/lib/*.js` 这种被 `require` 的独立库和 `src/asr.js`/`visual.js`/`douyin-page.js` 工厂 mixin）。
   - 两个模块之间**不能有同名顶层 `const`/`let`/`function`/`class`**（`const` 重名会直接 `SyntaxError`）。新增/重命名前先全局搜一下。
   - 模块文件名前缀决定加载顺序：`00-*` 常量/依赖 → `10-*`/`11-*` 纯工具 → `12-*`/`13-*`/`15-*`/`20-*` 领域纯函数 → `40+` 弹窗 → `50-82` 界面与功能模块 → `90-*` 失败清单。
-- 新增**纯函数**优先放 `src/lib/*.js`（自带 `module.exports`，被 `00a-imports.js` 或 mixin `require`）或 `src/modules/10-utils.js` / `11-utils-small.js`（无 `this.` 的工具，会被 `tests/behavior.cjs` 经 `__internals` 直接调用）。
+- 新增**纯函数**优先放 `src/lib/*.js`（自带 `module.exports`，被 `00a-imports.js` 或 mixin `require`，进 `tsc --checkJs` 类型检查）：`text.js` / `html-text.js` / `links.js` / `glossary.js` / `material.js` / `favs.js` / `progress.js` / `kb.js` / `concepts.js` / `queue.js` / `watch.js` / `cloud-asr.js` / `tags.js` / `frames.js`；仍留在 `src/modules/10-utils.js` / `11-utils-small.js` 里的函数也满足「无 `this.` 纯工具」，会被 `tests/behavior.cjs` 经 `__internals` 直接调用。
+- 大类的领域方法拆在独立模块：`src/modules/88-domain-*.js`（`VideoNoteStudio` 的原型方法）、`src/modules/73-player-view-*.js`（`VideoPlayerView` 的原型方法），由 `src/main.js` 末尾 `Object.assign(...prototype, ...)` 统一挂回；方法体内仍可用共享作用域和 `this`，改完照常跑 build/test。原有 `83-domain-*` ~ `87-domain-*` 同理。
+- 顶层声明不能「声明后没人引用」：`node tools/check-dead-decls.cjs`（已接入 `npm test`）会在整个仓库找不到第二个引用时报错。
 - 生成文件不要手改：`src/modules/05-prompts-data.js`（来自 `prompts/*.md`，`scripts/gen-prompts.mjs`）、`src/modules/05-asr-bridge-data.js`（来自 `asr_bridge.py`，`scripts/gen-asr.mjs`）、根目录的 `main.js` / `styles.css` / `pdfjs.pack`。
 
 ## 2. 三个 mixin 与 `SUBSYS_TOOLS`（漏注入 = 运行时 ReferenceError）
@@ -21,17 +23,17 @@
 - 修复或新增 mixin 方法时，如果用到 `main.js` / `modules/*.js` 里的顶层名字：
   1. 在 `SUBSYS_TOOLS` 里加上它；
   2. 在对应 mixin 顶部的 `const { ... } = h;` 解构里加上它；
-  3. 跑 `npm run check:mixin` 和 `node scripts/check-subsys.cjs`（`npm test` 会跑 check-subsys）。
+  3. 跑 `npm run check:mixin` 和 `node scripts/check-subsys.cjs`（`npm test` 两个都会跑）。
 - 历史坑：`rewriteHlsPlaylist`、`isRealPlayUrl` 曾只进了 `SUBSYS_TOOLS` 没在 mixin 里解构，`eslint` 的 `no-undef` 现在会兜底报错。
 
 ## 3. 测试布局与「按模块文件名读取」的断言
 
-- `npm test` 串跑：`tests/run.cjs`（356 条契约，正则/结构断言）→ `scripts/check-subsys.cjs` → `tests/smoke.cjs` → `tests/behavior.cjs`（216 条真调用）→ `network.cjs` → `frames.cjs` → `proxy.cjs` → `dist-load.cjs` → `settings-render.cjs` → `tests/visual.cjs`（设置页静态 HTML 快照回归）→ `settings-behavior.cjs` → `buildnote.cjs` → `extension-bridge.cjs` → `confirm-modal.cjs` → `lint:ui` → `gen-readme-facts --check` → `gen-asr --check`。
+- `npm test` 串跑：`tests/run.cjs`（356 条契约，正则/结构断言）→ `scripts/check-subsys.cjs` → `tests/smoke.cjs` → `tests/behavior.cjs`（216 条真调用）→ `network.cjs` → `frames.cjs` → `proxy.cjs` → `dist-load.cjs` → `settings-render.cjs` → `tests/visual.cjs`（设置页静态 HTML 快照回归）→ `settings-behavior.cjs` → `buildnote.cjs` → `extension-bridge.cjs` → `confirm-modal.cjs` → `lint:ui` → `gen-readme-facts --check` → `gen-asr --check` → `check:mixin` → `tools/check-dead-decls.cjs`。
 - 工具：`tests/logical-src.cjs` 提供 `readLogicalSource()`（modules+main）、`readAllSource()`（再加 `douyin-page/asr/visual/log/lib/text`）、`readContractSource()`（modules+main+douyin-page）、`sliceClass(src, name)`；新测试统一走它，不要自己再拼源码。
 - **重要**：`tests/run.cjs` 有十几处直接 `readFileSync("src/modules/60-settings-sync.js")` 这类**按文件名**读取的断言（`00-constants.js`、`00a-imports.js`、`50-gallery.js`、`60-settings-sync.js`、`70-more.js`、`70-player-favs.js`、`71-fav-modals.js`、`78-kb.js`、`79-queue.js`、`90-failures.js`、`05-prompts-data.js`）。**移动/重命名/拆分这些模块文件时，同步改这些断言**（`tests/extension-bridge.cjs` 直接读 `72-extension-bridge.js` 同理）。
-- 行为测试优先写进 `tests/behavior.cjs`（真调函数）；`run.cjs` 头部约定：新测试不要再往 `run.cjs` 加源码正则。纯源码字符串断言有棘轮上限（`tests/smoke.cjs`：不超过 160 条），只许变少。已迁走的第一批：`BROWSER_UA`、`looksLikeLoginWall`、`LOCAL_OPEN_EXT`、`DEFAULT_SETTINGS.readerMode` / `promptDeepArticle`（原 S1/S3/S9/S15/M1 的正则部分）。
+- 行为测试优先写进 `tests/behavior.cjs`（真调函数）；它只是入口，用例按领域拆在 `tests/behavior-pure.cjs` / `behavior-notes.cjs` / `behavior-kb.cjs`，共享的 `it/itAsync/eq/has` 在 `tests/behavior-harness.cjs`（新增领域文件记得在入口按顺序 `require`，并只解构本文件用到的名字，ESLint 对 tests 开了 `no-unused-vars`）。`run.cjs` 头部约定：新测试不要再往 `run.cjs` 加源码正则。纯源码字符串断言有棘轮上限（`tests/smoke.cjs`：不超过 160 条），只许变少。已迁走的第一批：`BROWSER_UA`、`looksLikeLoginWall`、`LOCAL_OPEN_EXT`、`DEFAULT_SETTINGS.readerMode` / `promptDeepArticle`（原 S1/S3/S9/S15/M1 的正则部分）。
 - 设置页渲染桩在 `tests/settings-harness.cjs`（`settings-render.cjs` 与 `tests/visual.cjs` 共用）。视觉回归基线是 `tests/visual/settings.snapshot.html`（magpie 开/关两种渲染结果）；有意改设置页结构/文案后运行 `npm run visual:update` 更新并一起提交。
-- `tests/behavior.cjs` 依赖 `src/main.js` 末尾 `module.exports.__internals = { ... }` 导出的内部函数；新增可测试纯函数记得加进这个清单。
+- `tests/behavior-harness.cjs`（`tests/behavior.cjs` 各领域文件共用）依赖 `src/main.js` 末尾 `module.exports.__internals = { ... }` 导出的内部函数；新增可测试纯函数记得加进这个清单。
 
 ## 4. 构建与验证命令
 

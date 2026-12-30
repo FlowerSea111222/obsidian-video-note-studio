@@ -34,12 +34,12 @@ async function api(path, init = {}) {
 }
 
 // .gitignore 里声明的构建产物 / 运行时产物，不进仓库
-const SKIP_DIRS = new Set(["node_modules", ".git", "_refs", "_test", "pdfjs", ".vns", ".dsh-pilot", "__pycache__"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", "_refs", "_test", "pdfjs", ".vns", ".dsh-pilot", "__pycache__", ".alma-snapshots"]);
 // 根目录的 main.js / pdfjs.pack 是**分发产物**，要随发版同步到仓库根（社区目录要求根目录与版本一致；
 // 它们不在 .gitignore 里，但历史上被跳过过——现在显式允许）。只跳过 pdfjs-bundle.b64（中间文件）与 .p-pdf 临时脚本。
 const SKIP_ROOT = new Set(["pdfjs-bundle.b64"]);
 // .tmp- 是本地临时脚本（抓包 / 一次性验证），不进仓库
-const SKIP_RE = /(\.bak(-|$)|\.log$|\.DS_Store$|^\.smoke|\.p-pdf|^\.tmp-|^tools\/(verify-|diag-))/;
+const SKIP_RE = /(\.bak(-|$)|\.log$|\.DS_Store$|^\.smoke|\.p-pdf|^\.tmp-|^tools\/(verify-|diag-)|^vns-browser-extension\/dist\/)/;
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {

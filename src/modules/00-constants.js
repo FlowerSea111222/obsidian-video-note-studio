@@ -1,6 +1,5 @@
 /* 只含字面量的常量表（自动搬出；若引用后文未定义会由 dist-load 测试当场发现） */
 
-
 const READER_SHADOW_CSS = [
   ":host { display: block; }",
   ".vns-doc-host { color: var(--text-normal); font-size: var(--vns-reader-font, 15px); line-height: 1.85; font-family: var(--font-text); word-break: break-word; }",
@@ -198,10 +197,3 @@ const HABIT_LABELS = {
   "jump-timestamp": "点时间戳跳转",
 };
 
-const JUNK_SELECTOR = [
-  "script", "style", "noscript", "iframe", "form", "nav", "header", "footer", "aside", "svg", "button",
-  "[class*=comment]", "[id*=comment]", "[class*=related]", "[class*=recommend]", "[class*=sidebar]",
-  "[class*=share]", "[class*=advert]", "[class*=reward]", "[class*=subscribe]", "[class*=breadcrumb]",
-  "[class*=toolbar]", "[class*=pagination]", "[class*=pager]", "[class*=footer]", "[class*=header]",
-  "[class*=copyright]", "[class*=follow]", "[class*=qrcode]", "[class*=app-download]",
-].join(",");

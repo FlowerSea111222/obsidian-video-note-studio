@@ -1,8 +1,7 @@
 import { api } from "../lib/browser.js";
-import { getSettings, saveSettings, resetSettings } from "../lib/settings.js";
+import { getSettings, saveSettings } from "../lib/settings.js";
 import {
   allTemplates,
-  findTemplate,
   newTemplate,
   cloneTemplate,
   parsePropertiesText,
@@ -12,7 +11,6 @@ import {
   getBridgeStatus,
   pairBridge,
   disconnectBridge,
-  hasLocalhostPermission,
   getNoteConfig,
 } from "../lib/bridge.js";
 
@@ -61,7 +59,6 @@ async function renderConnection() {
   const card = $("connStatus");
   const title = $("connTitle");
   const sub = $("connSub");
-  const dot = $("connDot");
   title.textContent = "检测中…";
   sub.textContent = "正在查找本机插件";
   card.className = "card conn-status";
@@ -87,7 +84,7 @@ async function renderConnection() {
     const ck = info.cookies || {};
     $("detailCookies").textContent = `${ck.sites || 0} 个站点 / ${ck.total || 0} 个 Cookie`;
     // 插件里配置的大模型状态：扩展的「AI 生成笔记」就是调用它
-    let cfg = null;
+    let cfg;
     try {
       cfg = await getNoteConfig();
     } catch {
@@ -111,7 +108,7 @@ async function renderConnection() {
       const prev = state.settings.pluginSync || {};
       if (prev.folder !== synced.folder || prev.extraFrontmatter !== synced.extraFrontmatter || prev.autoTags !== synced.autoTags) {
         state.settings = await saveSettings({ pluginSync: synced });
-        try { renderClipSettings(); } catch (e) { /* ignore */ }
+        try { renderClipSettings(); } catch { /* ignore */ }
         $("pluginSyncInfo").textContent = `已同步插件设置：默认目录「${synced.folder}」${synced.extraFrontmatter ? "，自定义 Frontmatter " + synced.extraFrontmatter.split(/\r?\n/).filter(Boolean).length + " 行" : ""}`;
       }
     }
@@ -424,7 +421,7 @@ async function saveClipSettings() {
 async function renderOrigins() {
   const wrap = $("grantedOrigins");
   wrap.textContent = "";
-  let origins = [];
+  let origins;
   try {
     const perms = await api.permissions.getAll();
     origins = (perms && perms.origins ? perms.origins : []).filter((o) => /^https?:\/\//i.test(o));
@@ -458,7 +455,7 @@ async function revokeSitePermissions() {
     await api.permissions.remove({ origins });
     await renderOrigins();
     toast("已撤销站点权限");
-  } catch (e) {
+  } catch {
     toast("撤销失败", "error");
   }
 }

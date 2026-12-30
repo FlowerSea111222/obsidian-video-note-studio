@@ -5,9 +5,8 @@
  * permission prompt and the confirmation UI happen in the same user gesture.
  */
 import { api, isRestrictedUrl, getActiveTab, getTab } from "../lib/browser.js";
-import { cleanupDrafts, saveDraft, deleteDraft, getSettings, STORAGE_KEYS } from "../lib/settings.js";
+import { cleanupDrafts, saveDraft, deleteDraft, getSettings } from "../lib/settings.js";
 import { allTemplates, pickTemplate, buildContext, renderString, renderBody, buildNote, sanitizeFilename } from "../lib/templates.js";
-import { siteForUrl } from "../lib/sites.js";
 import { sendClip } from "../lib/bridge.js";
 
 const MENU = {
@@ -333,7 +332,6 @@ async function clipAllTabs(tabIds) {
     summary.total += 1;
     try {
       const page = await runExtractor(tab.id, { selectionOnly: false });
-      const site = siteForUrl(page.url || tab.url || "");
       const templates = allTemplates(settings.customTemplates);
       const template = pickTemplate(templates, page.url || tab.url || "", settings.defaultTemplateId, page.kind || "");
       const context = buildContext(page);

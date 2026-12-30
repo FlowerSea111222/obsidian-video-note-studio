@@ -37,7 +37,7 @@ function absUrl(raw, base) {
 export function escapeMarkdownText(text) {
   return String(text == null ? "" : text)
     .replace(/\\/g, "\\\\")
-    .replace(/([`*_[\]<>#~+\-])/g, "\\$1");
+    .replace(/([`*_[\]<>#~+-])/g, "\\$1");
 }
 
 function escapeTableCell(text) {
@@ -92,7 +92,6 @@ function isHidden(el) {
 export function htmlToMarkdown(root, options = {}) {
   if (!root) return "";
   const base = options.baseUrl || root.baseURI || root.ownerDocument?.baseURI || "";
-  const doc = root.ownerDocument || (root.nodeType === 9 ? root : null);
 
   function children(node, ctx, skipLists = false) {
     let out = "";
