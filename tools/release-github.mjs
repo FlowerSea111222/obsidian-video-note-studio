@@ -182,20 +182,36 @@ for (const [outName, fn] of [
   const f = join(extDist, fn);
   if (existsSync(f)) ASSETS.push([outName, "application/zip", f]);
 }
-const existing = new Set((release.assets || []).map((a) => a.name));
+const existing = new Map((release.assets || []).map((a) => [a.name, a]));
+const replaceAssets = argv.includes("--replace-assets");
 for (const asset of ASSETS) {
   const outName = asset.length > 2 ? asset[0] : asset[0];
   const type = asset[1];
-  if (existing.has(outName)) { console.log(`  跳过 ${outName}（已存在）`); continue; }
   const path = asset.length > 2 ? asset[2] : join(ROOT, outName);
   const size = statSync(path).size;
   const buf = readFileSync(path);
+  const old = existing.get(outName);
+  if (old) {
+    if (!replaceAssets) { console.log(`  跳过 ${outName}（已存在）`); continue; }
+    // Rebuilding the same version: replace the old asset so Obsidian installs
+    // the exact bytes that match the pushed source (re-upload after delete).
+    if (old.size === size) {
+      try {
+        const oldRes = await fetch(old.browser_download_url, { redirect: "follow" });
+        if (oldRes.ok && Buffer.compare(Buffer.from(await oldRes.arrayBuffer()), buf) === 0) {
+          console.log(`  跳过 ${outName}（内容一致）`);
+          continue;
+        }
+      } catch { /* fall through to replace */ }
+    }
+    await api(`/releases/assets/${old.id}`, { method: "DELETE" });
+  }
   const uploaded = await api(`https://uploads.github.com/repos/${OWNER}/${REPO}/releases/${release.id}/assets?name=${encodeURIComponent(outName)}`, {
     method: "POST",
     headers: { "Content-Type": type, "Content-Length": String(buf.length) },
     body: buf,
   });
-  console.log(`  上传 ${outName} (${size} bytes) -> ${uploaded.browser_download_url || "ok"}`);
+  console.log(`  ${old ? "替换" : "上传"} ${outName} (${size} bytes) -> ${uploaded.browser_download_url || "ok"}`);
 }
 
 console.log(`\nRelease: https://github.com/${OWNER}/${REPO}/releases/tag/${releaseVersion}`);
