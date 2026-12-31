@@ -183,22 +183,32 @@ async function disconnect() {
 // SSE live push on the options page: live status (session / settings sync) is
 // refreshed over the stream instead of a polling timer; closed on unload.
 function syncEvents(status) {
-  if (state.events && (!status || !status.connected || state.eventsPort !== status.port)) {
-    try { state.events.close(); } catch { /* ignore */ }
-    state.events = null;
-    state.eventsPort = 0;
+  if (state.events) {
+    if (!status || !status.connected || state.eventsPort !== status.port) {
+      try { state.events.close(); } catch { /* ignore */ }
+      state.events = null;
+      state.eventsPort = 0;
+    }
+    if (state.events) return;
   }
-  if (!status || !status.connected || !state.settings || !state.settings.bridgeToken || state.events) return;
-  const stream = subscribeBridgeEvents(status.port, state.settings.bridgeToken, (type) => {
+  if (!status || !status.connected || !state.settings || !state.settings.bridgeToken) return;
+  const port = status.port;
+  const stream = subscribeBridgeEvents(port, state.settings.bridgeToken, (type) => {
     if (type === "revoked") {
       state.settings = { ...(state.settings || {}), bridgeToken: "" };
+      if (state.events) { try { state.events.close(); } catch { /* ignore */ } }
       state.events = null;
+      state.eventsPort = 0;
     }
-    if (type === "settings-changed" || type === "paired" || type === "revoked") renderConnection();
+    if (type === "settings-changed" || type === "paired" || type === "revoked") {
+      // renderConnection() → syncEvents(): keep the open stream, never open a second one.
+      renderConnection().then(() => syncEvents(state.bridge)).catch(() => {});
+    }
     else if (type === "clip-saved") toast("剪藏已保存");
   });
+  if (!stream) return;
   state.events = stream;
-  state.eventsPort = stream ? status.port : 0;
+  state.eventsPort = port;
 }
 
 function templateBadges(t) {
