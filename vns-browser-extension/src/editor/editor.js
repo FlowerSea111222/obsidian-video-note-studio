@@ -499,13 +499,17 @@ function enrichFromEditor() {
 const PENDING_ANNOTATIONS_KEY = "vns.pendingAnnotations";
 const pageAnnotation = () => globalThis.vnsAnnotation || window.vnsAnnotation;
 
-async function takePendingAnnotations(notePath) {
+async function takePendingAnnotations(notePath, draftKey = "") {
   try {
     const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
     const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
-    return notePath ? list.filter((item) => item && item.path === notePath) : list.slice();
+    return list.filter((item) => item && (
+      (draftKey && item.draftKey && item.draftKey === draftKey) ||
+      (notePath && item.path === notePath)
+    ));
   } catch { return []; }
 }
+
 
 async function dropPendingAnnotation(entry) {
   try {
@@ -544,7 +548,8 @@ async function addAnnotation(sourceText = "", presetText = "") {
   const url = (state.page && (state.page.url || state.page.pageUrl)) || "";
   const title = (state.page && state.page.title) || "";
   const quote = an.excerpt(sourceText);
-  const path = state.notePath || (state.draft && state.draft.note && state.draft.note.path) || "";
+  const path = currentNotePath();
+  const draftKey = state.draft && state.draft.id ? String(state.draft.id) : "";
   const out = an.appendAnnotation(state.bodyText, { anchor, text, sourceText: quote, url, title, path, ts: new Date().toISOString() });
   state.bodyText = out.markdown;
   state.bodyDirty = true;
@@ -552,31 +557,34 @@ async function addAnnotation(sourceText = "", presetText = "") {
   updatePreview();
   renderAnnotationsFromBody();
   scheduleDraftSave();
-  if (state.bridge && state.bridge.connected && path) {
+  const bridgeOk = !!(state.bridge && state.bridge.connected);
+  let directOk = false;
+  if (bridgeOk && path) {
     try {
       const res = await appendAnnotation({ path, anchor, text, url, title, excerpt: quote });
       if (res && res.ok) {
+        directOk = true;
         annotationStatus(`批注已写入笔记：${res.path || path}（锚点 ${anchor}）`);
         toast("批注已写入笔记");
-        if (textInput) textInput.value = "";
-        return;
       }
     } catch (e) {
       const msg = String((e && e.message) || e || "写入失败");
       annotationStatus("写入 Obsidian 失败：" + msg + "（正文已更新，保存笔记时可再试）");
       toast("批注写入失败，正文已保留", "error");
-      if (textInput) textInput.value = "";
-      return;
     }
   }
-  try {
-    const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
-    const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
-    list.push({ path: path || "", anchor, text, url, title, excerpt: quote, ts: Date.now() });
-    await api.storage.local.set({ [PENDING_ANNOTATIONS_KEY]: list.slice(-100) });
-  } catch { /* ignore */ }
-  annotationStatus(`批注已加到正文（锚点 ${anchor}）；保存笔记并连接插件后写回 Obsidian`);
+  if (!directOk) {
+    try {
+      const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
+      const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
+      list.push({ path: path || "", draftKey, anchor, text, url, title, excerpt: quote, ts: Date.now() });
+      await api.storage.local.set({ [PENDING_ANNOTATIONS_KEY]: list.slice(-100) });
+    } catch { /* ignore */ }
+    if (bridgeOk) annotationStatus("批注写入失败，正文已保留（保存笔记时可再试）");
+    else annotationStatus(`批注已加到正文（锚点 ${anchor}）；保存笔记并连接插件后写回 Obsidian`);
+  }
   if (textInput) textInput.value = "";
+
 }
 
 function annotateSelection() {
@@ -879,24 +887,26 @@ async function saveNote() {
     }
     if (res && res.warning) toast(res.warning, "warn");
     else toast("已保存到 Obsidian");
-    const pending = await takePendingAnnotations(state.notePath || "");
-    if (pending.length) {
+    const annotation = globalThis.vnsAnnotation || window.vnsAnnotation;
+    const draftKey = state.draft && state.draft.id ? String(state.draft.id) : "";
+    const pending = await takePendingAnnotations(path || "", draftKey);
+    for (const item of pending) {
       try {
-        let written = 0;
-        for (const item of pending) {
-          try {
-            const out = await appendAnnotation({
-              path: item.path || path,
-              anchor: item.anchor || "",
-              text: item.text || "",
-              url: item.url || note.sourceUrl || "",
-              title: note.title || item.title || "",
-              excerpt: item.excerpt || "",
-            });
-            if (out && out.ok) { await dropPendingAnnotation(item); written += 1; }
-          } catch { /* keep pending annotation for next save */ }
+        if (item.draftKey && (!state.draft || String(state.draft.id) !== item.draftKey)) { await dropPendingAnnotation(item); continue; }
+        // The clip body is the single source of annotation text. Only explicitly unbound edits need a separate write here.
+        if (item.anchor && annotation && annotation.listAnnotations(state.bodyText).some((b) => b.anchor === item.anchor)) {
+          if (item.draftKey === draftKey) await dropPendingAnnotation(item);
+          continue;
         }
-        if (written) toast(`已把 ${written} 条批注写回保存的笔记`);
+        const out = await appendAnnotation({
+          path: path || item.path || "",
+          anchor: item.anchor || "",
+          text: item.text || "",
+          url: item.url || note.sourceUrl || "",
+          title: note.title || item.title || "",
+          excerpt: item.excerpt || "",
+        });
+        if (out && out.ok) await dropPendingAnnotation(item);
       } catch { /* keep pending annotation for next save */ }
     }
   } catch (e) {
@@ -1153,7 +1163,7 @@ async function init() {
   renderBridge();
   show($("editorMain"), true);
   renderAnnotationsFromBody();
-  takePendingAnnotations(state.notePath || "").then((list) => {
+  takePendingAnnotations(currentNotePath(), state.draft && state.draft.id ? String(state.draft.id) : "").then((list) => {
     if (list.length) annotationStatus(`还有 ${list.length} 条批注等待写回 Obsidian（保存笔记时自动写入）`);
   }).catch(() => {});
   setSaveStatus(restored
