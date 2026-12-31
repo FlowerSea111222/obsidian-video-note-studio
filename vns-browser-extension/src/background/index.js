@@ -440,7 +440,7 @@ async function clipAllTabs(tabIds, options = {}) {
 
 /** 为批量剪藏里成功的网页调用插件已配置的大模型生成摘要；失败不影响已保存的剪藏。 */
 async function summarizeClipBatch(items, settings, extraPrompt = "") {
-  const okItems = (items || []).filter((it) => it.ok && it.content);
+  const okItems = (items || []).filter((it) => (it.ok === true || it.state === "saved") && it.content);
   if (!okItems.length) return { ok: false, skipped: true, reason: "没有可总结的剪藏" };
   const parts = ["请根据下面每篇剪藏的内容各写 2-3 句中文摘要，再给整批一个不超过 3 条的要点总览。每篇用「### 标题」开头，末尾附来源链接。只根据材料，不编造。"];
   if (extraPrompt) parts.push(String(extraPrompt).slice(0, 1000));

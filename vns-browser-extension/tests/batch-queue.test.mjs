@@ -87,3 +87,15 @@ test("batch queue: rejects when no bridge token or no eligible tabs", async () =
   const ok = makeQueue({ isRestrictedUrl: () => true });
   await assert.rejects(ok.queue.startBatchJobs(["a"]), /没有可剪藏的普通网页标签/);
 });
+
+test("batch queue: saved snapshot items carry ok:true so the summary dependency receives them", async () => {
+  let seen = null;
+  const { queue } = makeQueue({
+    summarizeClipBatch: async (items) => { seen = items; return { ok: true, count: items.length }; },
+  });
+  const result = await queue.startBatchJobs(["a"], { summarize: true });
+  assert.ok(seen && seen.length === 1, "summary receives the completed item");
+  assert.equal(seen[0].state, "saved");
+  assert.equal(seen[0].ok, true);
+  assert.equal(result.summary.ok, true);
+});

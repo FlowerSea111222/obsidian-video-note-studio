@@ -148,7 +148,7 @@ export function createBatchQueue(deps) {
       batch.failed = jobs.filter((j) => j.state === "failed").length;
       batch.state = entry.cancelled || jobs.some((j) => j.state === "cancelled") ? "cancelled" : "done";
       batch.updatedAt = Date.now();
-      batch.items = jobs.map((j) => ({ id: j.id, tabId: j.tabId, title: j.title, url: j.url, state: j.state, error: j.error || "", path: j.path || "", attempts: j.attempts || 0, content: j.content || "" }));
+      batch.items = jobs.map((j) => ({ id: j.id, tabId: j.tabId, title: j.title, url: j.url, state: j.state, ok: j.state === "saved", error: j.error || "", path: j.path || "", attempts: j.attempts || 0, content: j.content || "" }));
       if (batch.summarize && batch.state === "done") {
         try { batch.summary = await summarizeClipBatch(batch.items, settings, batch.summaryPrompt || ""); }
         catch (e) { batch.summary = { ok: false, reason: String((e && e.message) || e || "批量摘要失败") }; }

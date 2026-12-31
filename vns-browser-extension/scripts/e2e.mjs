@@ -263,6 +263,16 @@ try {
   assert.match(await editor.locator("#preview").innerText(), /第一段正文/);
   assert.match(await editor.locator("#sourcePreview").innerText(), /source: "http:\/\/127\.0\.0\.1/);
   assert.match(await editor.locator("#sourcePreview").innerText(), /title: "把网页变成笔记/);
+  // A1/A8/A3/A5: page highlight storage (as the content script writes it) and an annotation from the editor.
+  await editor.evaluate(async (url) => {
+    const key = "vns.highlights." + url;
+    await chrome.storage.local.set({ [key]: [{ id: "e2e-hl-1", text: "第一段正文", quote: "第一段正文", color: "yellow", note: "测试想法", url, title: "把网页变成笔记", createdAt: Date.now() }] });
+  }, pageUrl);
+  await editor.fill("#annotationInput", "E2E 第一条批注");
+  await editor.click("#annotationSaveBtn");
+  await waitForText(editor, "E2E 第一条批注", 8000);
+  assert.ok((await editor.locator("#annotationList").innerText()).includes("E2E 第一条批注"), "annotation appears in editor list");
+  assert.match(await editor.locator("#bodyInput").inputValue(), /E2E 第一条批注/, "annotation written into body draft");
   await editor.fill("#tagsInput", "E2E, 剪藏测试");
   await editor.locator("#sourceToggle").check();
   assert.match(await editor.locator("#sourcePreview").innerText(), /tags:/);
@@ -295,6 +305,8 @@ try {
   assert.ok(!saved.includes("站点导航"));
   assert.ok(!saved.includes("侧栏推荐"));
   assert.ok(openedNotes.includes(savedPath), "note should be opened in Obsidian");
+  assert.match(saved, /E2E 第一条批注/, "annotation is persisted in the saved note");
+  assert.match(saved, /vns:annotation:start/, "annotation block markers are present");
   console.log("[e2e] clip saved", savedPath);
   await editor.screenshot({ path: path.join(OUT, "editor-saved.png") });
   await editor.close();
@@ -386,4 +398,3 @@ try {
   await rm(profile, { recursive: true, force: true });
   await rm(extDir, { recursive: true, force: true });
 }
-
