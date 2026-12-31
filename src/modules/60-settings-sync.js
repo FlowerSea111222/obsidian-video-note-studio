@@ -997,6 +997,7 @@ display() {
       .addToggle((t) => t.setValue(extStatus.enabled === true).onChange(async (v) => {
         s.extensionBridgeEnabled = v;
         await this.plugin.saveSettings();
+        try { if (this.plugin._extensionBridge && typeof this.plugin._extensionBridge.notifySettingsChanged === "function") this.plugin._extensionBridge.notifySettingsChanged(); } catch (e) { /* ignore */ }
         try { if (this.plugin._extensionBridge && typeof this.plugin._extensionBridge.restart === "function") await this.plugin._extensionBridge.restart(); } catch (e) { /* ignore */ }
         afterLogin();
       }));
@@ -1013,7 +1014,7 @@ display() {
         if (!window.confirm("重新生成配对码会让已连接的浏览器扩展立即失效，需要重新配对。继续？")) return;
         try {
           if (!this.plugin._extensionBridge || typeof this.plugin._extensionBridge.regeneratePairing !== "function") throw new Error("桥接尚未启动");
-          await this.plugin._extensionBridge.regeneratePairing();
+        await this.plugin._extensionBridge.regeneratePairing();
           vnsNotice("配对码已重新生成；请在浏览器扩展里重新输入新配对码", 8000);
           afterLogin();
         } catch (e) { vnsNotice(`重新生成失败：${(e && e.message) || e}`, 8000); }
