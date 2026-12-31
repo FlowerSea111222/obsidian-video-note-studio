@@ -540,12 +540,14 @@ class VnsExtensionBridge {
       };
       try { await this.plugin.saveSettings(); } catch (e) { /* session info is optional */ }
       console.debug("[vns] 浏览器扩展配对成功");
-      this.emit("paired", { client: this._clientPayload() });
       this._sendJson(res, 200, {
         ok: true,
         token: this.plugin.settings.extensionBridgeToken,
         status: this._statusPayload(),
       });
+      // Notify already-paired clients after the response is written; the new
+      // client gets its session info in the pair response status.
+      this.emit("paired", { client: this._clientPayload() });
       return;
     }
     if (path.startsWith("/v1/") && !this._authorized(req)) {

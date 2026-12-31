@@ -13,6 +13,7 @@ import {
   pairBridge,
   disconnectBridge,
   getNoteConfig,
+  subscribeBridgeEvents,
 } from "../lib/bridge.js";
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,8 @@ const state = {
   editingId: null,
   editingTemplate: null,
   section: "connection",
+  events: null,
+  eventsPort: 0,
 };
 
 function toast(message, type = "ok") {
@@ -154,8 +157,10 @@ async function pair() {
   try {
     // pairBridge requests localhost permission first, inside this click gesture.
     await pairBridge(code);
-      state.settings = await getSettings();   input.value = "";
+    state.settings = await getSettings();
+    input.value = "";
     await renderConnection();
+    syncEvents(state.bridge);
     toast("已连接 Video Note Studio");
   } catch (e) {
     $("pairErrorText").textContent = String((e && e.message) || e || "连接失败");
@@ -170,8 +175,30 @@ async function pair() {
 async function disconnect() {
   await disconnectBridge();
   state.settings = await getSettings();
+  if (state.events) { try { state.events.close(); } catch { /* ignore */ } state.events = null; state.eventsPort = 0; }
   await renderConnection();
   toast("已断开连接");
+}
+
+// SSE live push on the options page: live status (session / settings sync) is
+// refreshed over the stream instead of a polling timer; closed on unload.
+function syncEvents(status) {
+  if (state.events && (!status || !status.connected || state.eventsPort !== status.port)) {
+    try { state.events.close(); } catch { /* ignore */ }
+    state.events = null;
+    state.eventsPort = 0;
+  }
+  if (!status || !status.connected || !state.settings || !state.settings.bridgeToken || state.events) return;
+  const stream = subscribeBridgeEvents(status.port, state.settings.bridgeToken, (type) => {
+    if (type === "revoked") {
+      state.settings = { ...(state.settings || {}), bridgeToken: "" };
+      state.events = null;
+    }
+    if (type === "settings-changed" || type === "paired" || type === "revoked") renderConnection();
+    else if (type === "clip-saved") toast("剪藏已保存");
+  });
+  state.events = stream;
+  state.eventsPort = stream ? status.port : 0;
 }
 
 function templateBadges(t) {
@@ -674,6 +701,10 @@ async function init() {
   await renderConnection();
   renderOrigins();
   applyI18n();
+  syncEvents(state.bridge);
+  window.addEventListener("beforeunload", () => {
+    if (state.events) { try { state.events.close(); } catch { /* ignore */ } }
+  });
 }
 
 init().catch((e) => {

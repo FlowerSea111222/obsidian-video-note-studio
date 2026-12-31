@@ -371,6 +371,10 @@ try {
   await options.click('[data-section="privacy"]');
   await options.waitForTimeout(250);
   await options.screenshot({ path: path.join(OUT, "options-privacy.png") });
+  // SSE live push: plugin announces settings-changed and options refreshes status.
+  assert.ok((await options.locator("#connStatus").innerText()).includes("已连接"), "options connected before live refresh");
+  bridge.notifySettingsChanged();
+  await options.waitForFunction(() => document.querySelector("#connTitle").textContent.includes("Video Note Studio"), null, { timeout: 8000 });
   console.log("[e2e] options saved");
 
   console.log("PASS E2E：连接 / Cookie 抓取确认发送 / 页面剪藏 / 选区剪藏 / 选项保存");
@@ -382,5 +386,4 @@ try {
   await rm(profile, { recursive: true, force: true });
   await rm(extDir, { recursive: true, force: true });
 }
-
 
