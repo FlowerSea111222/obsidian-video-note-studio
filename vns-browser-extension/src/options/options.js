@@ -1,4 +1,5 @@
 import { api } from "../lib/browser.js";
+import { applyI18n } from "../lib/i18n.js";
 import { getSettings, saveSettings, getClipHistory, clearClipHistory, filterClipHistory, exportSettingsSnapshot, importSettingsSnapshot, pullSyncSnapshot } from "../lib/settings.js";
 import {
   allTemplates,
@@ -79,6 +80,12 @@ async function renderConnection() {
     show($("connDetails"), true);
     show($("disconnectBtn"), true);
     const info = status.status || {};
+    const cli = info.client;
+    const fallback = state.settings && state.settings.bridgeClient;
+    const shown = cli && cli.name ? cli : fallback;
+    $("detailClient").textContent = shown && shown.name
+      ? `${shown.name}${shown.version ? " v" + shown.version : ""}${shown.pairedAt ? " · " + new Date(Number(shown.pairedAt)).toLocaleString() : ""}`
+      : "—";
     $("detailVersion").textContent = info.version || "—";
     $("detailPort").textContent = String(status.port || "—");
     $("detailVault").textContent = info.vault || "—";
@@ -666,6 +673,7 @@ async function init() {
   renderClipSettings();
   await renderConnection();
   renderOrigins();
+  applyI18n();
 }
 
 init().catch((e) => {

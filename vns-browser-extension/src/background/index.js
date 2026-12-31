@@ -468,6 +468,7 @@ const batchQueue = createBatchQueue({
   api, BATCH_STATE_KEY, getSettings, getTab, isRestrictedUrl, runExtractor, queryHighlights,
   allTemplates, pickTemplate, buildContext, renderString, renderBody, buildNote, sanitizeFilename,
   sendClip, addClipHistory, summarizeClipBatch, notify,
+  newId: () => crypto.randomUUID(),
 });
 const BATCH_CONCURRENCY = batchQueue.BATCH_CONCURRENCY;
 const startBatchJobs = batchQueue.startBatchJobs;

@@ -1,9 +1,29 @@
 {
-  "extName": { "message": "Video Note Studio 剪藏与登录助手" },
-  "extDesc": { "message": "为 Video Note Studio 抓取网页登录 Cookie，并把网页剪藏成笔记。数据只在本机流转。" },
-  "readerMode": { "message": "阅读模式" },
-  "readerExit": { "message": "退出阅读" },
-  "readerFont": { "message": "字号" },
-  "saveNote": { "message": "保存到 Obsidian" },
-  "options": { "message": "设置" }
+  "extName": {
+    "message": "Video Note Studio 剪藏与登录助手"
+  },
+  "extDesc": {
+    "message": "为 Video Note Studio 抓取网页登录 Cookie，并把网页剪藏成笔记。数据只在本机流转。"
+  },
+  "readerMode": {
+    "message": "阅读模式"
+  },
+  "readerExit": {
+    "message": "退出阅读"
+  },
+  "readerFont": {
+    "message": "字号"
+  },
+  "saveNote": {
+    "message": "保存到 Obsidian"
+  },
+  "options": {
+    "message": "设置"
+  },
+  "sessionConnected": {
+    "message": "已连接"
+  },
+  "sessionClient": {
+    "message": "当前配对会话"
+  }
 }

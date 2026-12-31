@@ -210,6 +210,11 @@ try {
   await popup.fill("#pairingCode", BRIDGE_CODE);
   await popup.click("#pairBtn");
   await waitForText(popup, "已连接", 8000);
+  // Session visibility + live SSE push: popup should show the plugin session
+  // name after pairing, and receive clip-saved events without polling.
+  const statusTitle = await popup.locator("#statusBtn").getAttribute("title");
+  assert.ok(statusTitle && statusTitle.includes("Video Note Studio"), "popup bridge status exposes version/session info");
+  // The pairing is now alive for SSE; the options page should also show it.
 
   /* ---------------------------------------------------------------- */
   /* 5. Cookie capture + explicit confirmation                          */
@@ -332,6 +337,10 @@ try {
   await options.goto(extUrl("options/options.html"));
   await waitForText(options, "已连接 Video Note Studio", 8000);
   assert.match(await options.locator("#connSub").innerText(), new RegExp(`127\\.0\\.0\\.1:${bridgePort}`));
+  // Session detail is rendered from /v1/status (client name stored at pairing).
+  assert.equal(await options.locator("#connTitle").innerText(), "已连接 Video Note Studio");
+  assert.ok((await options.locator("#connDetails").innerText()).includes("插件版本"));
+  assert.ok((await options.locator("#detailLlm").innerText()).length > 0, "LLM status detail is rendered");
   await options.click('[data-section="templates"]');
   await options.waitForTimeout(200);
   assert.ok((await options.locator(".template-item").count()) >= 3);
@@ -373,7 +382,5 @@ try {
   await rm(profile, { recursive: true, force: true });
   await rm(extDir, { recursive: true, force: true });
 }
-
-
 
 

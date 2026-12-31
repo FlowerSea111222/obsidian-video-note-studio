@@ -66,7 +66,7 @@
 - 无远程代码；`content_security_policy.extension_pages` 限制为 `script-src 'self'; object-src 'self'`。
 - 扩展不申请 `tabs` / `history` / `bookmarks` / `webRequest` / `management` 等权限。
 - 完整测试需要 Obsidian 插件；仅验证扩展本身时，可用「复制 Markdown / 下载 .md」验证剪藏，用「复制请求头」验证 Cookie 抓取。插件可从 GitHub 安装。
-- 源码构建：`npm install && npm run build`（Node 18+；esbuild 仅用于把 `src/` 打成 IIFE，不压缩、不混淆）。`npm test` 运行 47 项单元测试；`npm run lint:firefox` 通过 `web-ext lint`（0 error / 0 warning）。
+- 源码构建：`npm install && npm run build`（Node 18+；esbuild 仅用于把 `src/` 打成 IIFE，不压缩、不混淆）。`npm test` 运行 117 项单元测试；`npm run lint:firefox` 通过 `web-ext lint`（0 error / 0 warning）。
 - 本版本已在 Edge Chromium 上通过端到端测试（配对、Cookie 确认发送、剪藏保存、选区剪藏、选项保存），并与运行中的 Obsidian 插件完成真实联调；Firefox 运行时未在本次环境中实机验证，但已通过 AMO linter。
 
 ## 素材

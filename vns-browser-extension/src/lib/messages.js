@@ -25,14 +25,6 @@ export const MSG = Object.freeze({
   HL_PICKER: "vns.highlights.picker",
   HL_PASTE: "vns.highlights.paste",
   IMAGE_CANDIDATES: "vns.images.candidates",
-  IMAGE_COPY: "vns.images.copy",
-  LINK_COPY: "vns.links.copy",
-  COMMANDS_LIST: "vns.commands.list",
-  BRIDGE_STATUS: "vns.bridge.status",
-  BRIDGE_PAIR: "vns.bridge.pair",
-  BRIDGE_DISCONNECT: "vns.bridge.disconnect",
-  PING: "vns.ping",
-  POPPY_RESULT: "vns.popup.result",
 });
 
 /** All known message types as a Set, used by tests and diagnostics. */

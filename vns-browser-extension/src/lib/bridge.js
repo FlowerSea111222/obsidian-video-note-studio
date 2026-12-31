@@ -123,6 +123,8 @@ export async function getBridgeStatus(settingsOverride = null) {
     return { connected: true, paired: true, bridge: bridge.info, port: bridge.port, status };
   } catch (e) {
     if (e.code === "UNAUTHORIZED") {
+      // 插件已重新配对或桥接令牌被撤销：清掉本机旧令牌，避免继续发失效请求。
+      await saveSettings({ bridgeToken: "", bridgeConnectedAt: 0, bridgeClient: null }).catch(() => {});
       return { connected: false, paired: false, bridge: bridge.info, port: bridge.port, error: "UNAUTHORIZED" };
     }
     return { connected: false, paired: !!settings.bridgeToken, bridge: bridge.info, port: bridge.port, error: e.code || "ERROR" };
@@ -176,12 +178,61 @@ export async function pairBridge(code) {
     bridgePort: preferredPort || bridge.port,
     bridgeConnectedAt: Date.now(),
     bridgeClientId: api.runtime.id,
+    bridgeClient: (data.status && data.status.client) || null,
   });
   return { token: data.token, port: bridge.port, bridge: bridge.info, status: data.status || null };
 }
 
 export async function disconnectBridge() {
-  await saveSettings({ bridgeToken: "", bridgePort: 0, bridgeConnectedAt: 0 });
+  await saveSettings({ bridgeToken: "", bridgePort: 0, bridgeConnectedAt: 0, bridgeClient: null });
+}
+
+// SSE live push (paired extensions): the plugin emits paired / clip-saved /
+// annotation-written / settings-changed events. The browser EventSource is
+// used where available; callers fall back to polling when it is missing.
+// The plugin's SSE endpoint requires the Bearer header: native EventSource
+// cannot attach headers, so the stream is read with fetch() + ReadableStream.
+// Returns a handle { close() } or null when streaming is unsupported.
+export function subscribeBridgeEvents(port, token, onEvent = () => {}) {
+  if (typeof fetch !== "function" || typeof AbortController !== "function" || !port || !token) return null;
+  const controller = new AbortController();
+  let source;
+  (async () => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/v1/events`, {
+        headers: { Accept: "text/event-stream", Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        credentials: "omit",
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) return;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        let cut;
+        while ((cut = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, cut);
+          buf = buf.slice(cut + 2);
+          let type = "message";
+          let data = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) type = line.slice(6).trim();
+            else if (line.startsWith("data:")) data += line.slice(5).trim();
+          }
+          if (!data) continue;
+          let parsed = null;
+          try { parsed = JSON.parse(data); } catch { parsed = data; }
+          try { onEvent(type, parsed); } catch { /* listener errors must not kill the stream */ }
+        }
+      }
+    } catch { /* aborted or plugin restarted: caller falls back to polling */ }
+  })();
+  source = { close() { controller.abort(); } };
+  return source;
 }
 
 let bridgePortCache = null;

@@ -5,7 +5,7 @@
 ## 0. 提交前检查
 
 - [ ] 版本号已更新：`vns-browser-extension/package.json` 的 `version`（构建时写入两个 manifest）。
-- [ ] `npm test` 全部通过（当前 95 项）。
+- [ ] `npm test` 全部通过（当前 117 项）。
 - [ ] `npm run build` 成功。
 - [ ] `npm run lint:firefox`：0 error / 0 warning。
 - [ ] `npm run package` 生成：

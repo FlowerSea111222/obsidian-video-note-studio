@@ -250,6 +250,9 @@ class VnsExtensionBridge {
     this.port = 0;
     this._starting = null;
     this._pairFailures = new Map();
+    // Live push to paired extensions (SSE) + visible session info.
+    this._events = new Set();
+    this._eventSeq = 0;
   }
 
   get enabled() {
@@ -322,6 +325,7 @@ class VnsExtensionBridge {
     const server = this.server;
     this.server = null;
     this.port = 0;
+    this._stopEvents();
     if (!server) return;
     try { server.closeAllConnections && server.closeAllConnections(); } catch (e) { /* ignore */ }
     await new Promise((resolve) => {
@@ -360,8 +364,10 @@ class VnsExtensionBridge {
     const s = this.plugin.settings;
     s.extensionPairingCode = vnsExtNewPairingCode();
     s.extensionBridgeToken = crypto.randomBytes(32).toString("hex");
+    s.extensionBridgeClient = null;
     await this.plugin.saveSettings();
     this._pairFailures.clear();
+    this.emit("revoked", { reason: "regenerated" });
     return s.extensionPairingCode;
   }
 
@@ -393,6 +399,36 @@ class VnsExtensionBridge {
     const m = header.match(/^Bearer\s+(.+)$/i);
     if (!m) return false;
     return vnsExtSafeEqual(m[1].trim(), token);
+  }
+
+  /** Look up the paired client metadata (stored on the settings while paired). */
+  _clientPayload() {
+    const s = this.plugin.settings || {};
+    const c = s.extensionBridgeClient;
+    if (!c || typeof c !== "object" || !c.name) return null;
+    return {
+      id: String(c.id || "").slice(0, 120),
+      name: String(c.name || "").slice(0, 120),
+      version: String(c.version || "").slice(0, 40),
+      pairedAt: Number(c.pairedAt) || 0,
+    };
+  }
+
+  /** Push an event to every open SSE stream. Never throws; no-op without listeners. */
+  emit(event, data) {
+    this._eventSeq += 1;
+    const frame = `event: ${String(event || "message")}\nid: ${this._eventSeq}\ndata: ${JSON.stringify(data == null ? {} : data)}\n\n`;
+    for (const res of this._events) {
+      try { res.write(frame); } catch (e) { this._events.delete(res); }
+    }
+    return this._eventSeq;
+  }
+
+  _stopEvents() {
+    for (const res of this._events) {
+      try { res.end(); } catch (e) { /* ignore */ }
+    }
+    this._events.clear();
   }
 
   _pairAllowed(ip) {
@@ -496,7 +532,15 @@ class VnsExtensionBridge {
         return;
       }
       this._pairFailures.delete(ip);
+      this.plugin.settings.extensionBridgeClient = {
+        id: String((body.client && body.client.id) || "").slice(0, 120),
+        name: String((body.client && body.client.name) || "浏览器扩展").slice(0, 120),
+        version: String((body.client && body.client.version) || "").slice(0, 40),
+        pairedAt: Date.now(),
+      };
+      try { await this.plugin.saveSettings(); } catch (e) { /* session info is optional */ }
       console.debug("[vns] 浏览器扩展配对成功");
+      this.emit("paired", { client: this._clientPayload() });
       this._sendJson(res, 200, {
         ok: true,
         token: this.plugin.settings.extensionBridgeToken,
@@ -510,6 +554,20 @@ class VnsExtensionBridge {
     }
     if (path === "/v1/status" && method === "GET") {
       this._sendJson(res, 200, this._statusPayload());
+      return;
+    }
+    // SSE: live push to paired extensions. Polling GET endpoints stay available.
+    if (path === "/v1/events" && method === "GET") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
+      res.write(`event: hello\nid: ${this._eventSeq}\ndata: ${JSON.stringify({ client: this._clientPayload() })}\n\n`);
+      this._events.add(res);
+      const ping = setInterval(() => { try { res.write(": ping\n\n"); } catch (e) { /* closed */ } }, 20000);
+      req.on("close", () => { clearInterval(ping); this._events.delete(res); });
       return;
     }
     if (path === "/v1/cookies" && method === "GET") {
@@ -539,6 +597,7 @@ class VnsExtensionBridge {
       try {
         const result = await this._saveClip(body);
         this._sendJson(res, 200, result);
+        this.emit("clip-saved", { path: result && result.path, created: !!(result && result.created), updated: !!(result && result.updated) });
       } catch (e) {
         this._sendJson(res, e.status || 400, { error: e.message || "保存剪藏失败", code: e.code || "BAD_REQUEST" });
       }
@@ -581,7 +640,9 @@ class VnsExtensionBridge {
         return;
       }
       try {
-        this._sendJson(res, 200, await this._appendAnnotation(body));
+        const result = await this._appendAnnotation(body);
+        this._sendJson(res, 200, result);
+        this.emit("annotation-written", { path: result && result.path, anchor: result && result.anchor });
       } catch (e) {
         this._sendJson(res, e.status || 400, { error: e.message || "写入批注失败", code: e.code || "BAD_REQUEST" });
       }
@@ -902,6 +963,7 @@ class VnsExtensionBridge {
       version: String((this.plugin.manifest && this.plugin.manifest.version) || ""),
       vault: String((this.plugin.app && this.plugin.app.vault && this.plugin.app.vault.getName && this.plugin.app.vault.getName()) || ""),
       cookies: { sites: Object.keys(map).length, total },
+      client: this._clientPayload(),
       pairingRequired: true,
     };
   }
@@ -1202,6 +1264,11 @@ class VnsExtensionBridge {
     const out = vnsExtAppendAnnotation(old, block, { anchor, ts, text, url, title, excerpt });
     await vault.modify(f, out.markdown);
     return { ok: true, path: p, anchor, appended: out.appended, ts };
+  }
+
+  /** Notify paired extensions that settings changed (e.g. after saving plugin settings). */
+  notifySettingsChanged() {
+    this.emit("settings-changed", {});
   }
 
   _listAnnotations(wantPath) {

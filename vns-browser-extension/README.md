@@ -27,6 +27,8 @@
 - **同步到账号**：模板与偏好可经浏览器账号同步（storage.sync，不含令牌 / Cookie / 历史）；也可手动导出 JSON 换机器导入。
 - **性能**：编辑器预览 150ms 尾随防抖、保存前强制刷新；提取器元素噪声判定 WeakMap 缓存；popup 并行加载探测与页面检测；设置读取内存缓存；模板变量表达式解析缓存；图片回填最多 4 并发按序写回；插件连接端口缓存 60s 复用，减少每次请求的端口探测。
 - **i18n**：`src/_locales/{zh_CN,en}/messages.json` 双语消息目录，UI 支持 `data-i18n` 标记与运行时 `t()/applyI18n()`。
+- **桥接协同（1.3.0 后续优化）**：本机桥接新增 SSE 实时推送（`GET /v1/events`，Bearer 令牌鉴权，断开即资源回收），配对成功后 `GET /v1/status` 返回当前扩展会话（名称/版本/配对时间）并展示在 popup 与选项页的连接详情里；令牌被插件重新生成时自动清除本地失效令牌并提示重连；popup / editor 关闭页面时关闭 SSE 连接，编辑器不会因后台设置同步覆盖保存状态。
+- **稳定性修复**：批量队列取消令牌（`vns.clip.all.cancel` 可真正终止当前批）、高亮 SPA 路由切换（pushState/hashchange 监听 + 会话 storage 同步）与图片选择器即时渲染、批注待写回队列改用稳定 key 去重与清理；新增 highlight-locator / pending-annotations / batch-queue / bridge-events 单测。
 - **工程结构**：`src/background/batch.js`（批量队列，依赖注入可单测）、`src/editor/reader.js`（阅读模式）独立模块；新增 `scripts/check-sizes.mjs` 体积与源码行数门禁；`npm run verify` 一键跑 lint / 单测 / E2E / Firefox lint / 体积门禁。
 
 ## 功能
@@ -94,7 +96,7 @@ npm run build
 
 1. 打开 `about:debugging#/runtime/this-firefox`。
 2. 点击「临时载入附加组件」，选择 `dist/firefox/manifest.json`。
-3. 正式安装请使用 `dist/vns-browser-extension-firefox-1.0.1.zip` 上传 AMO，或使用 `web-ext run`。
+3. 正式安装请使用 `dist/vns-browser-extension-firefox-1.3.0.zip` 上传 AMO，或使用 `web-ext run`。
 
 > Firefox 包已通过 `web-ext lint`（0 error / 0 warning）。本仓库的自动化 E2E 在 Edge Chromium 上运行；Firefox 运行时未在本次环境中实机验证。
 
@@ -187,7 +189,7 @@ vns-browser-extension/
 │  ├─ editor/                   # 剪藏编辑器
 │  ├─ options/                  # 设置页
 │  └─ ui/theme.css              # 共享主题
-├─ tests/                       # Node 单元测试（85 项：模板 / 剪藏 / Cookie / 桥接 / 设置）
+├─ tests/                       # Node 单元测试（117 项：模板 / 剪藏 / Cookie / 桥接 / 设置）
 ├─ scripts/                     # 构建、打包、E2E、截图、图标
 ├─ store/                       # 商店文案、隐私、截图、promo tile
 ├─ dist/                        # 构建产物与 zip（npm run package 生成）
@@ -197,7 +199,7 @@ vns-browser-extension/
 ## 开发与测试
 
 ```bash
-npm test                 # 先 eslint 再跑 85 项单元测试（Node test runner）
+npm test                 # 先 eslint 再跑 117 项单元测试（Node test runner）
 npm run lint             # eslint：src/ + scripts/ + tests/（recommended + no-undef + no-unused-vars）
 npm run build            # 构建 dist/chrome 与 dist/firefox
 npm run lint:firefox     # web-ext lint（0 error / 0 warning）
@@ -217,8 +219,8 @@ node scripts/e2e-real.mjs
 
 ## 上架商店
 
-- Chrome Web Store / Edge Add-ons：上传 `dist/vns-browser-extension-chrome-1.0.1.zip`。
-- Firefox AMO：上传 `dist/vns-browser-extension-firefox-1.0.1.zip`（已通过 `web-ext lint`）。
+- Chrome Web Store / Edge Add-ons：上传 `dist/vns-browser-extension-chrome-1.3.0.zip`。
+- Firefox AMO：上传 `dist/vns-browser-extension-firefox-1.3.0.zip`（已通过 `web-ext lint`）。
 - 商店文案、权限理由、隐私披露与提交清单见 [store/](store/)。
 
 扩展已准备好可提交的包与素材，但**尚未代替你注册开发者账号或提交审核**；提交前需要：

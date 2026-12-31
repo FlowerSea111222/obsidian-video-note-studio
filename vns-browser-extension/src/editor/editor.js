@@ -14,7 +14,7 @@ import {
 } from "../lib/templates.js";
 import { siteForUrl } from "../lib/sites.js";
 import { renderMarkdownPreview } from "../lib/preview.js";
-import { getBridgeStatus, sendClip, generateNote, generateNoteFromUrl, askNote, getNoteConfig, previewEnrichClippings, runEnrichClippings, appendAnnotation } from "../lib/bridge.js";
+import { getBridgeStatus, sendClip, generateNote, generateNoteFromUrl, askNote, getNoteConfig, previewEnrichClippings, runEnrichClippings, appendAnnotation, subscribeBridgeEvents } from "../lib/bridge.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -499,26 +499,39 @@ function enrichFromEditor() {
 const PENDING_ANNOTATIONS_KEY = "vns.pendingAnnotations";
 const pageAnnotation = () => globalThis.vnsAnnotation || window.vnsAnnotation;
 
-async function takePendingAnnotations(notePath, draftKey = "") {
+const pendingNs = globalThis.vnsPendingAnnotations || window.vnsPendingAnnotations;
+
+async function readPendingAnnotations() {
   try {
     const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
-    const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
-    return list.filter((item) => item && (
-      (draftKey && item.draftKey && item.draftKey === draftKey) ||
-      (notePath && item.path === notePath)
-    ));
+    return stored ? pendingNs.normalizeList(stored[PENDING_ANNOTATIONS_KEY]) : [];
   } catch { return []; }
 }
-
-
-async function dropPendingAnnotation(entry) {
+async function writePendingAnnotations(list) {
   try {
-    const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
-    const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
-    await api.storage.local.set({ [PENDING_ANNOTATIONS_KEY]: list.filter((item) => item !== entry) });
+    await api.storage.local.set({ [PENDING_ANNOTATIONS_KEY]: pendingNs.normalizeList(list) });
   } catch { /* ignore */ }
 }
-
+async function takePendingAnnotations(notePath, draftKey = "") {
+  const list = await readPendingAnnotations();
+  return list.filter((item) => pendingNs.matchesPending(item, notePath, draftKey));
+}
+async function dropPendingAnnotation(entry) {
+  const list = await readPendingAnnotations();
+  await writePendingAnnotations(pendingNs.removePending(list, entry));
+}
+function pendingText(count) { return count > 0 ? `还有 ${count} 条批注等待写回 Obsidian（保存笔记时自动写入）` : ""; }
+function setPendingAnnotationCount(count) {
+  const el = document.getElementById("pendingAnnotationCount");
+  if (el) el.textContent = pendingText(count);
+  if (count > 0) annotationStatus(pendingText(count));
+}
+async function prunePendingAnnotations() {
+  const list = await readPendingAnnotations();
+  if (!list.length) { setPendingAnnotationCount(0); return; }
+  const mine = await takePendingAnnotations(currentNotePath(), state.draft && state.draft.id ? String(state.draft.id) : "");
+  setPendingAnnotationCount(mine.length);
+}
 function annotationStatus(message) {
   const el = $("annotationStatus");
   if (el) el.textContent = String(message || "");
@@ -577,8 +590,7 @@ async function addAnnotation(sourceText = "", presetText = "") {
     try {
       const stored = await api.storage.local.get(PENDING_ANNOTATIONS_KEY);
       const list = stored && Array.isArray(stored[PENDING_ANNOTATIONS_KEY]) ? stored[PENDING_ANNOTATIONS_KEY] : [];
-      list.push({ path: path || "", draftKey, anchor, text, url, title, excerpt: quote, ts: Date.now() });
-      await api.storage.local.set({ [PENDING_ANNOTATIONS_KEY]: list.slice(-100) });
+      await writePendingAnnotations(pendingNs.pushPending(list, { path: path || "", draftKey, anchor, text, url, title, excerpt: quote, ts: Date.now() }));
     } catch { /* ignore */ }
     if (bridgeOk) annotationStatus("批注写入失败，正文已保留（保存笔记时可再试）");
     else annotationStatus(`批注已加到正文（锚点 ${anchor}）；保存笔记并连接插件后写回 Obsidian`);
@@ -800,7 +812,8 @@ async function renderBridge() {
   if (status.connected) {
     text.textContent = "已连接";
     pill.className = "status-pill ok";
-    pill.title = `已连接 Video Note Studio（端口 ${status.port}）`;
+    const who = status.status && status.status.client && status.status.client.name ? ` · 会话：${status.status.client.name}` : "";
+    pill.title = `已连接 Video Note Studio（端口 ${status.port}${who}）`;
   } else {
     text.textContent = status.bridge ? "未配对" : "插件未运行";
     pill.className = "status-pill warn";
@@ -889,17 +902,20 @@ async function saveNote() {
     else toast("已保存到 Obsidian");
     const annotation = globalThis.vnsAnnotation || window.vnsAnnotation;
     const draftKey = state.draft && state.draft.id ? String(state.draft.id) : "";
-    const pending = await takePendingAnnotations(path || "", draftKey);
+    const savedNotePath = path || "";
+    const pending = await takePendingAnnotations(savedNotePath, draftKey);
     for (const item of pending) {
       try {
         if (item.draftKey && (!state.draft || String(state.draft.id) !== item.draftKey)) { await dropPendingAnnotation(item); continue; }
-        // The clip body is the single source of annotation text. Only explicitly unbound edits need a separate write here.
-        if (item.anchor && annotation && annotation.listAnnotations(state.bodyText).some((b) => b.anchor === item.anchor)) {
-          if (item.draftKey === draftKey) await dropPendingAnnotation(item);
+        const attached = !!(item.anchor && annotation && annotation.listAnnotations(state.bodyText).some((b) => b.anchor === item.anchor));
+        if (attached) {
+          // The clip body already carries this annotation block; merely clear
+          // the pending entry (no second write through the bridge).
+          await dropPendingAnnotation(item);
           continue;
         }
         const out = await appendAnnotation({
-          path: path || item.path || "",
+          path: savedNotePath || item.path || "",
           anchor: item.anchor || "",
           text: item.text || "",
           url: item.url || note.sourceUrl || "",
@@ -909,6 +925,8 @@ async function saveNote() {
         if (out && out.ok) await dropPendingAnnotation(item);
       } catch { /* keep pending annotation for next save */ }
     }
+    const remain = await takePendingAnnotations(savedNotePath, draftKey);
+    setPendingAnnotationCount(remain.length);
   } catch (e) {
     const msg = String((e && e.message) || e || "保存失败");
     setSaveStatus(msg, "error");
@@ -1161,11 +1179,23 @@ async function init() {
   reader.bindReader();
   bindEvents();
   renderBridge();
+  const bridgeEvents = subscribeBridgeEvents(state.settings ? state.settings.bridgePort : 0, state.settings ? state.settings.bridgeToken : "", (type) => {
+    if (type === "settings-changed" || type === "paired") {
+      getSettings().then((next) => {
+        state.settings = next;
+        state.templates = allTemplates(next.customTemplates);
+        setSaveStatus("插件设置已更新，已重新载入。", "");
+      }).catch(() => {});
+    } else if (type === "annotation-written") {
+      setSaveStatus("批注已写入笔记。", "");
+    } else if (type === "revoked") {
+      setSaveStatus("插件已重新配对，请在浏览器扩展里重新连接。", "error");
+    }
+  });
+  window.addEventListener("beforeunload", () => { if (bridgeEvents) bridgeEvents.close(); });
   show($("editorMain"), true);
   renderAnnotationsFromBody();
-  takePendingAnnotations(currentNotePath(), state.draft && state.draft.id ? String(state.draft.id) : "").then((list) => {
-    if (list.length) annotationStatus(`还有 ${list.length} 条批注等待写回 Obsidian（保存笔记时自动写入）`);
-  }).catch(() => {});
+  prunePendingAnnotations();
   setSaveStatus(restored
     ? "已恢复上次未保存的编辑内容（自动保存的草稿）。"
     : (state.settings.openAfterSave !== false

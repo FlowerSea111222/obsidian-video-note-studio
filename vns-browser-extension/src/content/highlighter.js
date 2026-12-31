@@ -9,6 +9,8 @@
  *      Highlight API (falls back to the same API-less doubled range guard)
  *
  * Everything is stored locally: runtimeApi.storage.local "vns.highlights.<pageKey>".
+ * Text highlights are located through vnsHighlightLocator (flat page text +
+ * saved surroundings), so repeated quotes do not snap to the first match.
  */
 (function initHighlighter() {
   "use strict";
@@ -16,11 +18,76 @@
   const runtimeNs = globalThis.vnsHighlights;
   const runtimeApi = (typeof browser !== "undefined" && browser && browser.runtime) ? browser : chrome;
 
-  const PAGE_KEY = runtimeNs.pageKeyForUrl(location.href);
-  const STORAGE_KEY = runtimeNs.storageKeyForUrl(PAGE_KEY);
+  const locator = globalThis.vnsHighlightLocator;
+  let PAGE_KEY = runtimeNs.pageKeyForUrl(location.href);
+  let STORAGE_KEY = runtimeNs.storageKeyForUrl(PAGE_KEY);
   let highlights = [];
   let pickerActive = false;
   let barColor = "yellow";
+
+  // Cached DOM→flat-text map: text nodes joined with "\n" (same format used by
+  // the extractor). Rebuilt whenever the page DOM changes under us.
+  let pageDoc = { nodes: [], starts: [], ends: [], text: "" };
+  function collectPageText() {
+    const nodes = [];
+    const starts = [];
+    const ends = [];
+    let pos = 0;
+    if (document.body) {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => {
+          const p = n.parentNode;
+          if (!p || !p.nodeName) return NodeFilter.FILTER_REJECT;
+          const tag = p.nodeName;
+          if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || tag === "TEMPLATE") return NodeFilter.FILTER_REJECT;
+          return n.nodeValue && n.nodeValue.length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+        },
+      });
+      let n = null;
+      while ((n = walker.nextNode())) {
+        const v = n.nodeValue || "";
+        nodes.push(n);
+        starts.push(pos);
+        pos += v.length;
+        ends.push(pos);
+        pos += 1; // the "\n" separator between segments
+      }
+    }
+    pageDoc = { nodes, starts, ends, text: runtimeNs.flattenSegments ? runtimeNs.flattenSegments(nodes.map((x) => x.nodeValue || "")).text : "" };
+    return pageDoc;
+  }
+  function flatOffsetOfRange(sel) {
+    if (!sel || !sel.rangeCount) return null;
+    const range = sel.getRangeAt(0);
+    const startNode = range.startContainer;
+    const endNode = range.endContainer;
+    if (!startNode || startNode.nodeType !== 3 || !endNode || endNode.nodeType !== 3) return { start: null, end: null };
+    const si = pageDoc.nodes.indexOf(startNode);
+    const ei = pageDoc.nodes.indexOf(endNode);
+    if (si < 0 || ei < 0) return { start: null, end: null };
+    return { start: pageDoc.starts[si] + range.startOffset, end: pageDoc.starts[ei] + range.endOffset };
+  }
+  function paintFlatRange(group, start, end) {
+    if (!pageDoc.nodes.length) collectPageText();
+    let painted = false;
+    for (let i = 0; i < pageDoc.nodes.length; i++) {
+      const ns = pageDoc.starts[i];
+      const ne = pageDoc.ends[i];
+      if (ne <= start || ns >= end) continue;
+      const node = pageDoc.nodes[i];
+      const from = Math.max(start, ns) - ns;
+      const to = Math.min(end, ne) - ns;
+      if (to <= from) continue;
+      try {
+        const r = document.createRange();
+        r.setStart(node, from);
+        r.setEnd(node, to);
+        group.add(r);
+        painted = true;
+      } catch { /* ignore DOM races */ }
+    }
+    return painted;
+  }
 
   const STYLE_ID = "vns-highlighter-style";
   function installStyle() {
@@ -72,38 +139,34 @@
   }
   function renderHighlights() {
     clearRenderedHighlights();
+    for (const old of document.querySelectorAll(".vns-hl-img-marked")) old.classList.remove("vns-hl-img-marked");
     if (!highlights.length || !supportsCssHighlights()) return;
     const groups = {};
     for (const c of runtimeNs.HIGHLIGHT_COLORS) groups[c] = new window.Highlight();
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => {
-        const p = n.parentNode;
-        if (!p || !p.nodeName) return NodeFilter.FILTER_REJECT;
-        const tag = p.nodeName;
-        if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT") return NodeFilter.FILTER_REJECT;
-        return n.nodeValue && n.nodeValue.length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-      },
-    });
-    const textNodes = [];
-    let n = null;
-    while ((n = walker.nextNode())) textNodes.push(n);
+    collectPageText();
     for (const h of highlights) {
-      const needle = h.text.replace(/\n+/g, " ").trim();
-      if (!needle || needle.length > 600) continue;
       const group = groups[h.color] || groups.yellow;
-      for (const node of textNodes) {
-        const idx = node.nodeValue.indexOf(needle);
-        if (idx < 0) continue;
-        const r = document.createRange();
-        r.setStart(node, idx);
-        r.setEnd(node, idx + needle.length);
-        group.add(r);
-        break;
+      const hit = locator.locateInText(pageDoc.text, h);
+      // Image highlights carry an http quote instead of text; they are rendered
+      // by the picker hint / image outline, not by a text range.
+      if (!hit) {
+        const img = h.quote && /^https?:/i.test(h.quote) ? findImageBySrc(h.quote) : null;
+        if (img) img.classList.add("vns-hl-img-marked");
+        continue;
       }
+      paintFlatRange(group, hit.start, hit.end);
     }
     try {
       for (const c of runtimeNs.HIGHLIGHT_COLORS) if (groups[c].size > 0) CSS.highlights.set(CSS_PRIORITY[c], groups[c]);
     } catch { /* ignore DOM races */ }
+  }
+  function findImageBySrc(src) {
+    if (!src || !document.body) return null;
+    const imgs = document.body.getElementsByTagName("img");
+    for (const img of imgs) {
+      if (img.currentSrc === src || img.src === src || img.getAttribute("src") === src) return img;
+    }
+    return null;
   }
 
   // -------- storage --------
@@ -181,14 +244,20 @@
     if (!text) return null;
     let quote = "";
     try { quote = buildContext(text, sel.getRangeAt(0)); } catch { quote = ""; }
-    return { text, quote };
+    let pageContext = "";
+    try {
+      collectPageText();
+      const off = flatOffsetOfRange(sel);
+      if (off && Number.isFinite(off.start) && off.end > off.start) pageContext = locator.buildPageContext(pageDoc.text, off.start, off.end);
+    } catch { pageContext = ""; }
+    return { text, quote, pageContext };
   }
 
   async function saveSelection() {
     const info = currentSelectionInfo();
     if (!info) { hideBar(); return null; }
     const rec = {
-      text: info.text, quote: info.quote, color: barColor, note: "",
+      text: info.text, quote: info.quote, pageContext: info.pageContext, color: barColor, note: "",
       url: location.href, title: runtimeNs.cleanText(document.title || "", 300), createdAt: Date.now(),
     };
     highlights = runtimeNs.addHighlight(highlights, rec);
@@ -262,16 +331,15 @@
   // -------- list panel for highlights on this page --------
   function scrollToHighlight(h) {
     try {
-      const needle = h.text.replace(/\n+/g, " ").trim().slice(0, 80);
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      let n = null;
-      while ((n = walker.nextNode())) {
-        if (n.nodeValue && n.nodeValue.includes(needle)) {
-          const el = n.parentNode;
-          if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
-          break;
-        }
+      collectPageText();
+      const hit = locator.locateInText(pageDoc.text, h);
+      if (!hit) return;
+      let targetNode = null;
+      for (let i = 0; i < pageDoc.nodes.length; i++) {
+        if (pageDoc.ends[i] > hit.start) { targetNode = pageDoc.nodes[i]; break; }
       }
+      const el = targetNode && targetNode.parentNode;
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
     } catch { /* ignore */ }
   }
   function toggleListPanel() {
@@ -394,6 +462,7 @@
         const rec = runtimeNs.addHighlight(highlights, { text: "[图片] " + (img.alt || document.title || "图片"), quote: src, color: barColor, note: "", url: location.href, title: document.title || "" });
           highlights = rec;
           await persist();
+          renderHighlights();
           flashSaved(img.alt || "图片");
         } else flashSaved("这张图片没有可用的 http(s) 地址");
         return;
@@ -435,10 +504,12 @@
       document.addEventListener("mouseup", onSelectionEnd, true);
       document.addEventListener("keydown", onKeyDown, true);
       document.addEventListener("mousedown", onOutside, true);
+      installSpaSync();
     } else {
       document.removeEventListener("mouseup", onSelectionEnd, true);
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("mousedown", onOutside, true);
+      uninstallSpaSync();
       stopPicker();
       hideBar();
     }
@@ -460,7 +531,13 @@
   }
 
   async function addHighlightFromMessage(msg) {
-    highlights = runtimeNs.addHighlight(highlights, { ...msg, url: location.href, title: document.title || "", createdAt: Date.now() });
+    let extra = {};
+    try {
+      collectPageText();
+      const hit = locator.locateInText(pageDoc.text, { text: (msg && msg.text) || "" });
+      if (hit) extra = { pageContext: locator.buildPageContext(pageDoc.text, hit.start, hit.end) };
+    } catch { extra = {}; }
+    highlights = runtimeNs.addHighlight(highlights, { ...msg, ...extra, url: location.href, title: document.title || "", createdAt: Date.now() });
     await persist();
     renderHighlights();
     return highlights;
@@ -495,6 +572,76 @@
     sendResponse({ ok: false, error: "unknown op" });
     return false;
   }
+  // --- SPA route sync (A3/B2) -------------------------------------------
+  // Client-side routers change location.href without reloading the script, so
+  // PAGE_KEY must follow the SPA and the active state must be re-read from
+  // session storage (keeps "on" while navigating inside the same site).
+  function syncPageKey() {
+    const next = runtimeNs.pageKeyForUrl(location.href);
+    if (next === PAGE_KEY) return false;
+    PAGE_KEY = next;
+    STORAGE_KEY = runtimeNs.storageKeyForUrl(PAGE_KEY);
+    return true;
+  }
+  async function onRouteChange() {
+    if (!syncPageKey()) return;
+    highlights = [];
+    clearRenderedHighlights();
+    pageDoc = { nodes: [], starts: [], ends: [], text: "" };
+    hideBar();
+    const panel = document.getElementById("vns-hl-list"); if (panel) panel.remove();
+    let wanted = false;
+    try {
+      const raw = await runtimeApi.storage.session.get(["vns.hlActive:" + PAGE_KEY]);
+      wanted = !!(raw && raw["vns.hlActive:" + PAGE_KEY]);
+    } catch { wanted = active(); }
+    if (wanted) {
+      installStyle();
+      await loadHighlights();
+      setActive(true);
+    } else {
+      setActive(false);
+    }
+  }
+  let routeHooked = false;
+  let routePollTimer = 0;
+  let routeActiveListener = null;
+  let lastRouteHref = location.href;
+  function checkRoutePoll() {
+    if (location.href !== lastRouteHref) {
+      lastRouteHref = location.href;
+      onRouteChange();
+    }
+  }
+  async function installSpaSync() {
+    if (routeHooked) { syncPageKey(); return; }
+    routeHooked = true;
+    window.addEventListener("popstate", onRouteChange);
+    window.addEventListener("hashchange", onRouteChange);
+    if (!routePollTimer) routePollTimer = window.setInterval(checkRoutePoll, 400);
+    if (runtimeApi.storage && runtimeApi.storage.session && runtimeApi.storage.session.onChanged) {
+      routeActiveListener = (changes) => {
+        if (changes && Object.prototype.hasOwnProperty.call(changes, "vns.hlActive:" + PAGE_KEY)) {
+          const next = !!(changes["vns.hlActive:" + PAGE_KEY].newValue);
+          if (next !== active()) setActive(next);
+        }
+      };
+      runtimeApi.storage.session.onChanged.addListener(routeActiveListener);
+    }
+  }
+  function uninstallSpaSync() {
+    if (!routeHooked) return;
+    routeHooked = false;
+    window.removeEventListener("popstate", onRouteChange);
+    window.removeEventListener("hashchange", onRouteChange);
+    if (routeActiveListener && runtimeApi.storage && runtimeApi.storage.session && runtimeApi.storage.session.onChanged) {
+      runtimeApi.storage.session.onChanged.removeListener(routeActiveListener);
+      routeActiveListener = null;
+    }
+    if (routePollTimer) { clearInterval(routePollTimer); routePollTimer = 0; }
+  }
+  // Keep PAGE_KEY physically updated before routing listeners read it.
+  syncPageKey();
   window.__VNS_HIGHLIGHTER__ = {
     pageKey: PAGE_KEY,
     read: loadHighlights,

@@ -22,7 +22,7 @@ import {
   cookiePartitionKey,
 } from "../lib/cookies.js";
 import { getSettings, saveSettings } from "../lib/settings.js";
-import { getBridgeStatus, pairBridge, sendCookies, openNote } from "../lib/bridge.js";
+import { getBridgeStatus, pairBridge, sendCookies, openNote, subscribeBridgeEvents } from "../lib/bridge.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -33,6 +33,8 @@ const state = {
   selection: "",
   view: "main",
   bridge: null,
+  events: null,
+  eventsPort: 0,
   capture: null,
   loading: false,
   result: null,
@@ -108,7 +110,8 @@ async function renderBridge() {
   if (status.connected) {
     text.textContent = "已连接";
     pill.className = "status-pill ok";
-    pill.title = `已连接 Video Note Studio（端口 ${status.port}${status.status && status.status.version ? ` · v${status.status.version}` : ""}）`;
+    const who = status.status && status.status.client && status.status.client.name ? ` · 会话：${status.status.client.name}` : "";
+    pill.title = `已连接 Video Note Studio（端口 ${status.port}${status.status && status.status.version ? ` · v${status.status.version}` : ""}${who}）`;
     show($("connectionPanel"), false);
   } else {
     text.textContent = status.bridge ? (status.paired ? "连接失效" : "未配对") : "插件未运行";
@@ -125,6 +128,24 @@ async function renderBridge() {
   }
   renderRecent();
   updateSendState();
+  syncBridgeEvents(status);
+}
+
+// Live push instead of periodic polling: one SSE stream per popup, re-opened
+// only when the port/token changes; closed with the popup so it cannot leak.
+function syncBridgeEvents(status) {
+  if (state.events && (!status.connected || state.eventsPort !== status.port)) {
+    try { state.events.close(); } catch { /* already closed */ }
+    state.events = null;
+    state.eventsPort = 0;
+  }
+  if (!status.connected || !state.settings || !state.settings.bridgeToken || state.events) return;
+  const stream = subscribeBridgeEvents(status.port, state.settings.bridgeToken, (type) => {
+    if (type === "revoked") { state.events = null; renderBridge(); return; }
+    if (type === "clip-saved") renderRecent();
+  });
+  state.events = stream;
+  state.eventsPort = stream ? status.port : 0;
 }
 
 function renderSupport() {
@@ -835,6 +856,9 @@ async function init() {
   // B5: bridge probing and page/selection detection are independent; run them
   // concurrently so the popup does not wait for one before starting the other.
   await Promise.all([renderBridge(), renderPage()]);
+  window.addEventListener("beforeunload", () => {
+    if (state.events) { try { state.events.close(); } catch { /* already closed */ } }
+  });
   if (state.view === "cookies") {
     if (!(state.bridge && state.bridge.connected)) {
       show($("connectionPanel"), true);

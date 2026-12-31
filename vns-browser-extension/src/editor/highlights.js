@@ -61,6 +61,9 @@
       id: String(raw.id || "").trim() || "h-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
       text,
       quote: cleanText(raw.quote, MAX_CONTEXT),
+      // Optional snippet of surrounding page text used by the highlighter to
+      // disambiguate repeated quotes when painting marks.
+      ...(typeof raw.pageContext === "string" ? { pageContext: raw.pageContext.slice(0, 400) } : {}),
       start: Number.isFinite(Number(raw.start)) && Number(raw.start) >= 0 ? Math.round(Number(raw.start)) : null,
       end: Number.isFinite(Number(raw.end)) && Number(raw.end) >= 0 ? Math.round(Number(raw.end)) : null,
       color: HIGHLIGHT_COLORS.includes(raw.color) ? raw.color : "yellow",

@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS = {
   bridgePort: 0,
   bridgeConnectedAt: 0,
   bridgeClientId: "",
+  bridgeClient: null, // session info shown by the plugin (name/version/pairedAt); never a credential
   // Clipping
   defaultTemplateId: "",
   defaultFolder: "Clippings",
@@ -82,6 +83,9 @@ export function normalizeSettings(stored) {
   next.bridgePort = portNumber(next.bridgePort);
   next.bridgeConnectedAt = counter(next.bridgeConnectedAt, 0);
   next.bridgeClientId = text(next.bridgeClientId, "");
+  next.bridgeClient = isPlainObject(next.bridgeClient)
+    ? { id: text(next.bridgeClient.id, "").slice(0, 120), name: text(next.bridgeClient.name, "").slice(0, 120), version: text(next.bridgeClient.version, "").slice(0, 40), pairedAt: counter(next.bridgeClient.pairedAt, 0) }
+    : null;
   next.defaultTemplateId = text(next.defaultTemplateId, "");
   next.defaultFolder = text(next.defaultFolder, "").trim() || DEFAULT_SETTINGS.defaultFolder;
   next.saveMode = SAVE_MODES.includes(next.saveMode) ? next.saveMode : DEFAULT_SETTINGS.saveMode;

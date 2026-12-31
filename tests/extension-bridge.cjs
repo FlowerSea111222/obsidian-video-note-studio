@@ -21,6 +21,12 @@ const vaultFiles = new Map();
 const opened = [];
 const vault = {
   getName: () => "测试库",
+  getMarkdownFiles() {
+    return [...vaultFiles.values()].filter((f) => f.extension === "md");
+  },
+  async cachedRead(file) {
+    return file.content;
+  },
   getAbstractFileByPath(p) {
     if (vaultFiles.has(p)) return vaultFiles.get(p);
     if ([...vaultFiles.keys()].some((k) => k.startsWith(`${p}/`))) return { path: p, children: [] };
@@ -141,12 +147,12 @@ async function req(port, method, p, { token = "", body = null, headers = {} } = 
   assert.equal(r.data.code, "BAD_PAIRING_CODE");
 
   // Correct pairing code (case / hyphen insensitive).
-  r = await req(port, "POST", "/v1/pair", { body: { code: settings.extensionPairingCode.toLowerCase().replace("-", "") } });
+  r = await req(port, "POST", "/v1/pair", { body: { code: settings.extensionPairingCode.toLowerCase().replace("-", ""), client: { name: "自动化测试扩展", version: "9.9.9", id: "test-ext" } } });
   assert.equal(r.status, 200);
   const token = r.data.token;
   assert.equal(token, settings.extensionBridgeToken);
   assert.equal(r.data.status.vault, "测试库");
-  assert.ok(!JSON.stringify(r.data).includes(token) || r.data.token === token, "token only returned on pair");
+  assert.ok(!JSON.stringify(r.data.status).includes(token), "token is not echoed in status payload");
 
   // Auth required.
   r = await req(port, "GET", "/v1/status");
@@ -376,6 +382,49 @@ async function req(port, method, p, { token = "", body = null, headers = {} } = 
   const citeOut = await noteBridge._generateNote({ kind: "article", material: "第一段……\n第二段……", cite: true, title: "文章" });
   assert.ok(Array.isArray(citeOut.citations) && citeOut.citations.length >= 2, "cite returns citations");
   assert.ok(!("answer" in citeOut), "non-ask has no answer field");
+
+  // Live push (SSE): paired clients get hello + clip/annotation events.
+  const sseCtl = new AbortController();
+  const sseRes = await fetch(`http://127.0.0.1:${port}/v1/events`, { headers: { Origin: ORIGIN, Authorization: `Bearer ${token}` }, signal: sseCtl.signal });
+  assert.equal(sseRes.status, 200);
+  assert.ok(String(sseRes.headers.get("content-type")).includes("text/event-stream"));
+  const reader = sseRes.body.getReader();
+  const decoder = new TextDecoder();
+  let sseBuf = "";
+  const readUntil = async (needle) => {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      if (sseBuf.includes(needle)) return true;
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+    }
+    return sseBuf.includes(needle);
+  };
+  assert.ok(await readUntil("event: hello"), "SSE hello frame arrives on connect");
+  const sseClip = await req(port, "POST", "/v1/clips", { token, body: { markdown: "# 实时推送测试\n", folder: "Clippings", filename: "sse", open: false } });
+  assert.equal(sseClip.status, 200);
+  assert.ok(await readUntil("event: clip-saved"), "SSE emits clip-saved after a clip is saved");
+  assert.ok(sseBuf.includes('"path":"Clippings/sse.md"'), "SSE clip-saved carries the saved path");
+  // Annotation route: creates a block, ignores an exact repeat, but keeps independent notes.
+  const annBody = { path: "Clippings/sse.md", anchor: "anchor-sse", text: "批注正文", url: "https://example.com/a", title: "测试", excerpt: "引用" };
+  const ann1 = await req(port, "POST", "/v1/annotation", { token, body: annBody });
+  assert.equal(ann1.status, 200);
+  assert.equal(ann1.data.appended, "new");
+  assert.ok(await readUntil("event: annotation-written"));
+  const ann2 = await req(port, "POST", "/v1/annotation", { token, body: annBody });
+  assert.equal(ann2.status, 200);
+  assert.equal(ann2.data.appended, "same-block");
+  const annList = await req(port, "GET", "/v1/annotations?path=Clippings/sse.md", { token });
+  assert.equal(annList.status, 200);
+  assert.ok(annList.data.items.some((it) => it.anchor === "anchor-sse"), "annotation is listed");
+  const ann3 = await req(port, "POST", "/v1/annotation", { token, body: { ...annBody, text: "第二条批注" } });
+  assert.equal(ann3.status, 200);
+  assert.equal(ann3.data.appended, "same-block");
+  assert.ok(vaultFiles.get("Clippings/sse.md").content.includes("第二条批注"));
+  const sseStat = await req(port, "GET", "/v1/status", { token });
+  assert.equal(sseStat.data.client.name, "自动化测试扩展");
+  sseCtl.abort();
 
   // Regenerating pairing invalidates the old token.
   const oldCode = settings.extensionPairingCode;
