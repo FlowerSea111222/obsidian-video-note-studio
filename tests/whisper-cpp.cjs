@@ -82,7 +82,7 @@ eq([norm.engine, norm.count, norm.lowconf, norm.device, norm.ok, norm.vad, norm.
   // 换成本机真实存在的程序路径（测试环境可能有本机 whisper-cli）；此时只扫模型
   inst2.settings.whisperCppExe = process.execPath;
   const errAtNode = inst2.whisperCppConfigError();
-  ok("只填程序路径时模型留空不再一律报模型缺失（自动检索；本机无模型才会提示未找到）", errAtNode === "" || /GGML 模型|模型文件|模型路径/.test(errAtNode) || /程序/.test(errAtNode) ? !/还没有填写 GGML 模型文件路径/.test(errAtNode) : false);
+  ok("只填程序路径时模型留空不再一律报模型缺失（自动检索；本机无模型才会提示未找到）", !/GGML 模型文件路径|GGML 模型路径|找不到 GGML 模型文件/.test(errAtNode));
   // 手动填写模型路径优先于自动检索到的路径
   const inst3 = p.makeInstance(); inst3.saveSettings = async () => {};
   inst3.settings.localWhisperEngine = "whisper.cpp";
