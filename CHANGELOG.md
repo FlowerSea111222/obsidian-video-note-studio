@@ -3,6 +3,13 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.13.12（2027-01-01）修复 whisper.cpp 自动识别：留空/相对路径可直接工作
+
+- 修复留空程序路径时误把 `undefined` 当作文本显式路径的问题：程序路径留空会优先使用上次自动识别到的 `whisper-cli`（`whisperCppExeAuto`），否则现场递归查找本机 `~/.vns/whisper-cpp`（含 `bin/.../Release`）、PATH 与常见安装目录，自动选用真实 `whisper-cli.exe`。
+- 「查找本机模型」按钮也会同步记录自动找到的程序路径；状态检查与转写沿用同一个解析结果，不再出现“程序找不到/退出码 1”的误报。
+- 相对路径（如 `.\\bin\\whisper-cli.exe`）按当前目录解析、带引号自动去引号、只填 `whisper-cli` 或留空回退 PATH 的行为保持不变。
+- whisper-cpp 行为测试增至 25 条，覆盖自动识别程序路径、无本机安装时明确报程序路径、缺引擎脚本时不崩溃且返回空；`npm test` / lint / typecheck 全绿。
+
 ### 1.13.11（2027-01-01）whisper.cpp 自动检索本地 GGML 模型，修复程序路径识别
 
 - 修复 whisper.cpp 程序路径识别：相对路径（如 `.\\bin\\whisper-cli.exe`）按当前目录解析，带引号的路径自动去引号，裸命令名（如 `whisper-cli`）与留空交给 PATH；设置说明同步更新。

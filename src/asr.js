@@ -1058,17 +1058,22 @@ module.exports = function build(h) {
     try {
       const home = nodeOs && typeof nodeOs.homedir === "function" ? nodeOs.homedir() : "";
       const base = home ? nodePath.join(home, ".vns", "whisper-cpp") : "";
+      // 只认官方 whisper-cli（首选）与旧名 main；遍历时把 whisper-cli 排在前
       const names = process.platform === "win32" ? ["whisper-cli.exe", "main.exe"] : ["whisper-cli", "main"];
+      let mainFallback = "";
       const walk = (dir, depth) => {
         if (depth > 4) return;
         let ents; try { ents = nodeFs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
         for (const ent of ents) {
           const full = nodePath.join(dir, ent.name);
           if (ent.isDirectory()) { if (!/^(tmp|models|models\..*|\.git)$/i.test(ent.name)) walk(full, depth + 1); continue; }
-          if (names.includes(ent.name.toLowerCase())) push(full);
+          const low = String(ent.name).toLowerCase();
+          if (low === names[0]) push(full);
+          else if (names.length > 1 && low === names[1] && !out.length && !mainFallback) mainFallback = full;
         }
       };
       if (base) walk(base, 0);
+      if (!out.length && mainFallback) out.push(mainFallback);
     } catch (e) { /* ignore */ }
     const pathEnv = String((typeof process !== "undefined" && process.env && process.env.PATH) || "");
     for (const dir of pathEnv.split(nodePath.delimiter)) {
@@ -1081,8 +1086,16 @@ module.exports = function build(h) {
 
   /** 把 whisper.cpp 程序路径解析成可执行路径：留空 → PATH 中的默认名；相对路径 → 按当前工作目录解析；裸命令名 → 交给 PATH */
   whisperCppResolveExe(raw) {
-    const manual = String(raw == null ? this.settings.whisperCppExe : raw || "").trim().replace(/^["']|["']$/g, "");
-    if (!manual) return WHISPER_CPP_DEFAULT_EXE; // 留空：交给 PATH 里的 whisper-cli
+    const input = (raw == null ? this.settings.whisperCppExe : raw) || "";
+    const manual = String(input).trim().replace(/^["']|["']$/g, "");
+    if (!manual) {
+      try {
+        const auto = String(this.settings.whisperCppExeAuto || "").trim().replace(/^["']|["']$/g, "");
+        if (auto && nodeFs.existsSync(auto)) return auto;
+        const found = this.whisperCppFindExes ? this.whisperCppFindExes() : [];
+        if (found && found[0]) return found[0];
+      } catch (e) { /* ignore */ }
+    }
     let cwd = "";
     try { cwd = process.cwd(); } catch (e) { /* ignore */ }
     return whisperCppResolveExePath(manual, { cwd, defaultExe: WHISPER_CPP_DEFAULT_EXE, pathApi: nodePath, path: nodePath });
@@ -1138,28 +1151,26 @@ module.exports = function build(h) {
 
   whisperCppConfigError() {
     const exeInput = String(this.settings.whisperCppExe || "").trim().replace(/^["']|["']$/g, "");
-    const exeRaw = this.whisperCppResolveExe();
-    // 留空：自动检索本机 whisper-cli；找到就继续校验模型，找不到再提示手动填写
-    if (!exeInput) {
+    const isAbs = (p) => nodePath.isAbsolute(p);
+    // 程序路径：手填优先；留空时自动检索本机 whisper-cli（PATH、~/.vns/whisper-cpp 的 Release 等）
+    let exeRaw;
+    if (exeInput) {
+      exeRaw = this.whisperCppResolveExe();
+      if (isAbs(exeRaw) && !nodeFs.existsSync(exeRaw)) return `找不到 whisper.cpp 程序：${exeRaw}（请检查「程序路径」）`;
+    } else {
       const found = this.whisperCppFindExes ? this.whisperCppFindExes() : [];
-      if (!found.length || !exeRaw || !nodeFs.existsSync(exeRaw)) return "还没有填写 whisper.cpp 程序路径（例如 whisper-cli.exe；留空不填写不会自动执行，请填写 whisper-cli.exe 的完整路径或只填 whisper-cli 使用 PATH）";
+      if (!found || !found.length) return "还没有填写 whisper.cpp 程序路径（例如 whisper-cli.exe；留空时自动检索本机 ~/.vns/whisper-cpp、PATH 与常见安装目录，找不到请手动填写完整路径）";
+      exeRaw = found[0];
+      this.settings.whisperCppExeAuto = exeRaw; // 记住本次自动找到的程序，后续状态检查/转写沿用
     }
-    // 没手填模型时允许自动检索（用上次自动检测到的路径或此刻扫本机），不再直接报错
+    // 模型路径：手填优先；留空时先用上次自动检索到的路径（文件仍在），否则现场扫本机
     let model = whisperCppModel(this.settings);
     if (!model) {
       let cached = String((this.settings && this.settings.whisperCppModelAuto) || "").trim().replace(/^["']|["']$/g, "");
       try { if (cached && !(nodeFs.existsSync(cached) && whisperCppModelLooksValid(cached))) cached = ""; } catch (e) { cached = ""; }
       if (!cached) { const list = this.whisperCppFindModels(); cached = (list && list[0]) || ""; }
-      if (typeof this.whisperCppAutoDetectModels === "function" && !cached) {
-        // 异步入口（设置页/体检/转录）会先把检索结果写进 whisperCppModelAuto；这里再同步扫一次兜底
-        const list2 = this.whisperCppFindModels();
-        cached = (list2 && list2[0]) || "";
-      }
       model = cached;
     }
-    if (!exeRaw) return "还没有填写 whisper.cpp 程序路径（例如 whisper-cli.exe；可填 whisper-cli 使用 PATH）";
-    const isAbs = (p) => nodePath.isAbsolute(p);
-    if (isAbs(exeRaw) && !nodeFs.existsSync(exeRaw)) return `找不到 whisper.cpp 程序：${exeRaw}（请检查「程序路径」）`;
     if (!model) return "还没有找到本机 GGML 模型文件：请点设置页「查找本机模型」自动检索，或手动填写模型路径（例如 ggml-small.bin）";
     if (!nodeFs.existsSync(model)) return `找不到 GGML 模型文件：${model}（请检查「GGML 模型路径」）`;
     let st;
@@ -1223,8 +1234,11 @@ module.exports = function build(h) {
       return [];
     }
     const python = this.cloudAsrPython();
-    const engineScript = nodeFs.existsSync(nodePath.join(nodePath.dirname(this.ensureBridgeFile() || this.bridgePath), "whisper_cpp_engine.py")) ? nodePath.join(nodePath.dirname(this.ensureBridgeFile() || this.bridgePath), "whisper_cpp_engine.py") : "";
-    if (!engineScript || !nodeFs.existsSync(engineScript)) {
+    let bridgeFile;
+    let engineScript = "";
+    try { bridgeFile = this.ensureBridgeFile() || this.bridgePath || ""; } catch (e) { bridgeFile = ""; }
+    try { if (bridgeFile) { const candidate = nodePath.join(nodePath.dirname(bridgeFile), "whisper_cpp_engine.py"); if (nodeFs.existsSync(candidate)) engineScript = candidate; } } catch (e) { engineScript = ""; }
+    if (!engineScript) {
       const msg = "找不到 whisper_cpp_engine.py（请重新部署插件）";
       this.settings.lastAsrError = msg; await this.saveSettings().catch(() => {}); if (!quiet) vnsNotice(msg, 10000); return [];
     }

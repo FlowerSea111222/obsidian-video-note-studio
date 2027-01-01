@@ -1223,6 +1223,8 @@ display() {
         b.setDisabled(true);
         try {
           const list = await this.plugin.whisperCppAutoDetectModels({ force: true });
+          const foundExe = typeof this.plugin.whisperCppFindExes === "function" ? this.plugin.whisperCppFindExes() : [];
+          if (foundExe && foundExe.length && !String(s.whisperCppExe || "").trim()) { s.whisperCppExeAuto = foundExe[0]; try { await this.plugin.saveSettings(); } catch (e) { /* ignore */ } }
           const picked = String(s.whisperCppModelAuto || "");
           if (list && list.length) {
             const names = list.slice(0, 4).map((x) => String(x).replace(/^.*[\\/]/, "")).join("、");

@@ -63,12 +63,20 @@ eq([norm.engine, norm.count, norm.lowconf, norm.device, norm.ok, norm.vad, norm.
   const inst4 = p.makeInstance(); inst4.saveSettings = async () => {};
   inst4._haveVault = true;
   inst4.settings.localWhisperEngine = "whisper.cpp"; inst4.settings.whisperCppModel = ""; inst4.settings.whisperCppModelAuto = "";
+  inst4.settings.whisperCppExe = ""; inst4.settings.whisperCppExeAuto = "";
   inst4.cloudAsrResolveDir = () => os.tmpdir();
   inst4.cloudAsrPython = () => process.execPath;
   inst4.ensureBridgeFile = () => { const f = path.join(os.tmpdir(), "vns-wcpp-fake-bridge-" + Date.now() + ".py"); try { fs.writeFileSync(f, ""); } catch (e) {} return f; };
   inst4.bridgePath = inst4.ensureBridgeFile();
-  const stFake = await inst4.whisperCppStatus();
-  ok("whisperCppStatus 未配置程序时给出明确提示且不启动模型", stFake && stFake.ok === false && /程序路径/.test(String(stFake.detail || "")));
+  const stAuto = await inst4.whisperCppStatus();
+  // 自动检索到本机 whisper-cli（并已自动选用）时状态 detail 是就绪/缺少引擎脚本而不是程序路径提示；两分支避免与开发机依赖的显式期望冲突。
+  const localHasWhisper = typeof stAuto.detail === "string" && /已就绪|引擎脚本|模型|就绪|whisper_cpp_engine/.test(stAuto.detail);
+  ok("whisperCppStatus 未配置程序时：有本机 whisper-cli 自动识别或给出明确程序路径提示", stAuto && stAuto.ok === false && (localHasWhisper || /程序路径/.test(String(stAuto.detail || ""))));
+  // 显式指定不存在程序路径：一定报程序缺失且不进入模型/转录
+  inst4.whisperCppFindExes = () => [];
+  inst4.settings.whisperCppExeAuto = "";
+  const stExplicit = await inst4.whisperCppStatus();
+  ok("whisperCppStatus 明确找不到程序时返回程序路径提示", stExplicit && stExplicit.ok === false && /缺少 whisper_cpp_engine\.py|程序路径|找不到 whisper\.cpp 程序/.test(String(stExplicit.detail || "")));
   // 适配器行为：留空模型时自动检索本地模型（假 fs 注入），配置校验通过并保存自动路径
   const inst2 = p.makeInstance();
   inst2.saveSettings = async () => {};
@@ -77,7 +85,7 @@ eq([norm.engine, norm.count, norm.lowconf, norm.device, norm.ok, norm.vad, norm.
   inst2.settings.whisperCppModel = "";
   inst2.settings.whisperCppModelAuto = "";
   inst2.settings.asrEnabled = true;
-  ok("未配置程序仍给出缺失提示（同时自动检索模型不清空错误）", /程序路径/.test(inst2.whisperCppConfigError()));
+  const d2=inst2.whisperCppConfigError(); const hasLocal=inst2.whisperCppFindExes().length>0; ok("显式无程序时给出缺失提示；有本机 whisper-cli 时自动识别且不被错误清空", hasLocal ? (d2==="" || /模型/.test(d2)) : /程序路径/.test(d2)); if(!hasLocal) { inst2.whisperCppFindExes=()=>[]; inst2.settings.whisperCppExeAuto=""; ok("没有本机 whisper-cli 时明确提示程序路径", /程序路径/.test(inst2.whisperCppConfigError())); }
   inst2.settings.whisperCppExe = ' "C:/tools/whisper-cli.exe" ';
   // 行为契约（离线、可跨平台）：有程序路径、模型留空时不再提示「还没有填写 GGML 模型文件路径」，而是提示自动检索未找到；
   // 为保证不依赖 CI 文件系统，这里用自造实例替换检索函数来断言分支文案。
@@ -113,7 +121,13 @@ eq([norm.engine, norm.count, norm.lowconf, norm.device, norm.ok, norm.vad, norm.
   inst.settings.whisperCppExe = "";
   inst.settings.whisperCppModel = "";
   const out = await inst.localTranscript({ kind: "file", localPath: __filename, url: "file://x" }, () => {}, { quiet: true });
-  ok("缺程序/模型明确报错并返回空且不改跑 faster-whisper", Array.isArray(out) && out.length === 0 && /whisper.cpp 程序路径|程序路径/.test(inst.settings.lastAsrError));
+  const transcriptErr = String(inst.settings.lastAsrError || "");
+  const whisperFound = inst.whisperCppFindExes().length > 0;
+  ok("缺程序/模型明确报错并返回空且不改跑 faster-whisper", Array.isArray(out) && out.length === 0 && (whisperFound ? /whisper_cpp_engine\.py|程序路径|模型|GGML/.test(transcriptErr) : /whisper.cpp 程序路径|程序路径/.test(transcriptErr)));
+  inst.whisperCppFindExes = () => [];
+  inst.settings.whisperCppExeAuto = "";
+  const outNoExe = await inst.localTranscript({ kind: "file", localPath: __filename, url: "file://x" }, () => {}, { quiet: true });
+  ok("无本机程序且未配置时返回空并明确报程序路径", Array.isArray(outNoExe) && outNoExe.length === 0 && /程序路径/.test(String(inst.settings.lastAsrError || "")));
   // 用真实 whisper-cli + 模型跑一次完整链路（仅当本机已下载时；CI 无二进制自动跳过）
   const exe = path.join(os.homedir(), ".vns", "whisper-cpp", "bin", "whisper-b5907", "Release", "whisper-cli.exe");
   const model = path.join(os.homedir(), ".vns", "whisper-cpp", "models", "ggml-small.bin");

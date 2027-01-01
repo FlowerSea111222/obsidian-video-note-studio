@@ -65,6 +65,7 @@ const DEFAULT_SETTINGS = {
   whisperCppExe: "",
   whisperCppModel: "",
   whisperCppModelAuto: "", // 上次自动检索到的本地 GGML 模型路径（不手填时用它）
+  whisperCppExeAuto: "",   // 上次自动检索到的 whisper-cli 路径（程序路径留空时用它）
   whisperCppLanguage: "",
   whisperCppMetal: false,
   whisperCppThreads: 0,
