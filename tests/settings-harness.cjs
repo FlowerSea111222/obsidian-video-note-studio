@@ -139,7 +139,7 @@ function promptTpl(name) {
 
 const factory = new Function(
   "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "document", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
-  "setVnsTooltip", "setElStyle", "CLOUD_ASR_SILICONFLOW_MODELS", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText",
+  "setVnsTooltip", "setElStyle", "CLOUD_ASR_SILICONFLOW_MODELS", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText", "WHISPER_CPP_DEFAULT_LANGS", "whisperCppMetalSupported",
   `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
 var renderEnvPanel = renderEnvPanel;
@@ -158,7 +158,7 @@ const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModa
     host.createDiv({ cls: "vns-env-status", text: "stub 检测中…" });
     if (foldContent) for (const build of Object.values(foldContent)) build(card);
   }), vnsLogStub, renderDocStub, shortcutHelpers.PLAYER_SHORTCUT_ACTIONS, shortcutHelpers.playerShortcutText, shortcutHelpers.playerShortcutLabel, shortcutHelpers.playerShortcutWithCode, shortcutHelpers.playerShortcutClear, shortcutHelpers.playerMouseText, shortcutHelpers.playerMouseWithGesture, shortcutHelpers.playerMouseClear, shortcutHelpers.createMouseClickRecognizer, shortcutHelpers.PLAYER_MOUSE_DBL_MS,
-  (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); }, (el, prop, value) => { if (el && el.style) el.style[prop] = value; }, require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText);
+  (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); }, (el, prop, value) => { if (el && el.style) el.style[prop] = value; }, require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText, require("../src/lib/whisper-cpp.js").WHISPER_CPP_DEFAULT_LANGS, require("../src/lib/whisper-cpp.js").whisperCppMetalSupported);
 
 
 /** 用给定开关渲染一次设置页，返回 tab 与本次渲染中创建的全部 Setting 行（供结构断言 / 视觉快照复用） */

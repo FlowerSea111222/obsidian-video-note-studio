@@ -2,7 +2,7 @@
 
 > Turn videos, web pages, PDFs and books into searchable, timestamped Obsidian notes.
 
-A draggable native player pane plus an automatic note pipeline: paste a link once and watch while writing. Platform subtitles, local Whisper / optional cloud speech recognition and local OCR pick up where the previous step stops, producing timestamped outlines, key concepts and transcripts. **One note per link** — regenerating replaces only the plugin's auto section and never touches anything you wrote by hand.
+A draggable native player pane plus an automatic note pipeline: paste a link once and watch while writing. Platform subtitles, local faster-whisper / whisper.cpp / optional cloud speech recognition and local OCR pick up where the previous step stops, producing timestamped outlines, key concepts and transcripts. **One note per link** — regenerating replaces only the plugin's auto section and never touches anything you wrote by hand.
 
 ### Highlights
 

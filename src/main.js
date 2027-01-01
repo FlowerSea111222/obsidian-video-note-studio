@@ -913,6 +913,8 @@ const SUBSYS_TOOLS = {
   // 云端识别（issue #14）常量：asr.js 适配器也会用到（漏了会 ReferenceError）
   CLOUD_ASR_RETRIES, CLOUD_ASR_CONCURRENCY, CLOUD_ASR_SILICONFLOW_CHUNK_SEC, CLOUD_ASR_SILICONFLOW_MAX_SEC, CLOUD_ASR_DOUBAO_MAX_SEC, CLOUD_ASR_DOUBAO_CHUNK_SEC, CLOUD_ASR_MAX_BODY_BYTES, CLOUD_DOUBAO_OK, CLOUD_DOUBAO_SILENT, CLOUD_DOUBAO_FLASH_MODEL,
   cloudAsrError, cloudAsrErrorText, cloudAsrHttpError, cloudAsrMessageOf, cloudAsrTidyText, cloudAsrParseSilences, cloudAsrSiliconflowBody, cloudAsrParseSiliconflow, cloudAsrDoubaoBody, cloudAsrDoubaoUrl, cloudAsrDoubaoHeaders, cloudAsrParseDoubao, cloudAsrNetworkError, cloudAsrPlanChunks, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit,
+  // whisper.cpp 本地引擎（邮件建议）：mixin 注入纯函数配置/解析器
+  whisperCppEngine, WHISPER_CPP_ENGINE, WHISPER_CPP_DEFAULT_EXE, WHISPER_CPP_DEFAULT_LANGS, whisperCppExe, whisperCppModel, whisperCppLang, whisperCppMetalSupported, whisperCppMetalWanted, whisperCppModelLooksValid, whisperCppNormalizeResponse, whisperCppParseJson,
   externalProcessEnv,
   resolveExecutableBin,
   runProcess, runProcessBinary, mapLimit, chat,
@@ -1008,6 +1010,8 @@ module.exports.__internals = {
   kbTextHash, kbVecEncode, kbVecDecode, kbCosine, kbSemanticRank, kbHybridMerge, kbPruneVectorItems,
   // 云端语音识别（issue #14）：纯函数库 + 前缀判断（行为测试直接调）
   cloudAsrLib,
+  // whisper.cpp 本地引擎（邮件建议）：配置与解析纯函数
+  whisperCppLib,
 };
 
 // 诊断日志模块本身也暴露出去，行为测试可以直接验证环形缓冲

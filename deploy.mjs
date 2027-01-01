@@ -26,7 +26,7 @@ const manifest = JSON.parse(readFileSync(join(HERE, 'manifest.json'), 'utf8'));
 const PLUGIN_ID = manifest.id || 'video-note-studio';
 const TARGET = join(VAULT, '.obsidian', 'plugins', PLUGIN_ID);
 
-const FILES = ['manifest.json', 'main.js', 'styles.css', 'asr_bridge.py', 'hls.light.min.js'];
+const FILES = ['manifest.json', 'main.js', 'styles.css', 'asr_bridge.py', 'whisper_cpp_engine.py', 'hls.light.min.js'];
 // pdf.js 引擎包（可选）：带上它，本机第一次开 PDF 就不用联网下载
 if (existsSync(join(HERE, 'pdfjs.pack'))) FILES.push('pdfjs.pack');
 

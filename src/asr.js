@@ -38,7 +38,8 @@ module.exports = function build(h) {
     cloudAsrError, cloudAsrErrorText, cloudAsrHttpError, cloudAsrNetworkError,
     cloudAsrMessageOf, cloudAsrSiliconflowBody, cloudAsrDoubaoBody, cloudAsrDoubaoUrl, cloudAsrDoubaoHeaders,
     cloudAsrTidyText, cloudAsrParseSiliconflow, cloudAsrParseDoubao,
-    cloudAsrPlanChunks, cloudAsrParseSilences, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit
+    cloudAsrPlanChunks, cloudAsrParseSilences, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit,
+    whisperCppEngine, WHISPER_CPP_ENGINE, WHISPER_CPP_DEFAULT_EXE, whisperCppExe, whisperCppModel, whisperCppLang, whisperCppMetalSupported, whisperCppMetalWanted, whisperCppModelLooksValid, whisperCppNormalizeResponse, whisperCppParseJson
   } = h;
   const { requestUrl, swallow } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
@@ -419,6 +420,11 @@ module.exports = function build(h) {
     }
     const viaWorker = await this.asrWorkerCall(workerReq, 30 * 60 * 1000, { workerLost: true });
     const device = workerReq.device === "mps" && viaWorker?.workerLost ? "cpu" : workerReq.device;
+    // whisper.cpp 本地引擎（用户可在「语音识别引擎」选择）：独立路由，不经过 faster-whisper worker/脚本。
+    // 关键：失败必须直接报错并返回 []，绝不悄悄回退到 faster-whisper；默认仍是 faster-whisper。
+    if (whisperCppEngine(this.settings) === WHISPER_CPP_ENGINE) {
+      return await this.whisperCppTranscript(link, onProgress, opts, { workerReq, workDir, hasFile, script, embeddedSource, viaWorker, lastErr });
+    }
     if (viaWorker?.workerLost) {
       console.debug("[vns] 常驻转录 worker 已退出或超时，改用一次性进程", device);
     } else if (viaWorker && !viaWorker.error) {
@@ -1043,6 +1049,146 @@ module.exports = function build(h) {
       return [];
     }
   },
+  /* ==================== whisper.cpp 本地引擎（邮件建议）==================== */
+  /** 解析 whisper.cpp 可执行文件与 GGML 模型文件，返回可读错误；不启动进程。 */
+  whisperCppConfigError() {
+    const exeRaw = String(this.settings.whisperCppExe || "").trim().replace(/^["']|["']$/g, "");
+    const model = whisperCppModel(this.settings);
+    if (!exeRaw) return "还没有填写 whisper.cpp 程序路径（例如 whisper-cli.exe；可填 whisper-cli 使用 PATH）";
+    const isAbs = (p) => nodePath.isAbsolute(p);
+    if (isAbs(exeRaw) && !nodeFs.existsSync(exeRaw)) return `找不到 whisper.cpp 程序：${exeRaw}（请检查「程序路径」）`;
+    if (!model) return "还没有填写 GGML 模型文件路径（例如 ggml-small.bin）";
+    if (!nodeFs.existsSync(model)) return `找不到 GGML 模型文件：${model}（请检查「GGML 模型路径」）`;
+    let st;
+    try { st = nodeFs.statSync(model); } catch (e) { return `读不到 GGML 模型文件：${model}`; }
+    if (!st.isFile()) return `GGML 模型路径不是文件：${model}`;
+    if (st.size < 1024 * 1024) return `GGML 模型文件太小（${st.size} 字节），不像 whisper.cpp 模型：${model}`;
+    if (!whisperCppModelLooksValid(model)) return `模型文件名不像 GGML/whisper 权重：${model}（应类似 ggml-small.bin）`;
+    return "";
+  },
+
+  /** 按当前引擎配置检查 whisper.cpp（用于设置页/环境体检；不加载模型、不转录） */
+  async whisperCppStatus(opts) {
+    const err = this.whisperCppConfigError();
+    if (err) return { ok: false, detail: err };
+    const exeRaw = String(this.settings.whisperCppExe || "").trim().replace(/^["']|["']$/g, "") || WHISPER_CPP_DEFAULT_EXE;
+    const model = whisperCppModel(this.settings);
+    const cwd = nodeOs.tmpdir();
+    try {
+      const bridge = this.ensureBridgeFile() || this.bridgePath;
+      const script = nodePath.join(nodePath.dirname(bridge), "whisper_cpp_engine.py");
+      if (!bridge || !nodeFs.existsSync(script)) return { ok: false, detail: "缺少 whisper_cpp_engine.py（请重新部署插件）" };
+      const out = await runProcess(this.cloudAsrPython(), [script, "--probe", "--exe", exeRaw, "--model", model], cwd, 15000);
+      const j = whisperCppParseJson(Buffer.isBuffer(out) ? out.toString("utf8") : String(out || ""));
+      if (!j || !j.ok) {
+        const why = (j && ((j.exe && j.exe.error) || (j.model && j.model.error))) || "whisper.cpp 环境检查失败";
+        return { ok: false, detail: why };
+      }
+      return { ok: true, detail: `whisper.cpp 已就绪（${(j.exe && j.exe.path) || exeRaw}）` };
+    } catch (e) {
+      return { ok: false, detail: `whisper.cpp 检查失败：${(e && e.message) || e}` };
+    }
+  },
+
+  /**
+   * whisper.cpp 本地转录：先经 asr_bridge.py 取音频/抽 16k 单声道 WAV，再交给 whisper_cpp_engine.py 调 whisper-cli。
+   * 失败一律写入 lastAsrError 并返回 []，不回退 faster-whisper。被 localTranscript 在 faster-whisper 分支之前调用。
+   */
+  async whisperCppTranscript(link, onProgress, opts, pre) {
+    const quiet = !!(opts && opts.quiet);
+    const report = (stage) => { try { if (typeof onProgress === "function") onProgress({ stage }); } catch (e) { /* ignore */ } };
+    this.settings.lastAsrError = "";
+    const bad = this.whisperCppConfigError();
+    if (bad) {
+      this.settings.lastAsrError = bad;
+      try { await this.saveSettings(); } catch (e) { /* ignore */ }
+      if (!quiet) vnsNotice(bad, 12000);
+      return [];
+    }
+    let dir;
+    try {
+      dir = nodePath.join(this.cloudAsrResolveDir(), "wcpp_" + Date.now().toString(36) + "_" + Math.random().toString(16).slice(2, 6));
+      nodeFs.mkdirSync(dir, { recursive: true });
+    } catch (e) {
+      const msg = `无法创建 whisper.cpp 临时目录：${(e && e.message) || e}`;
+      this.settings.lastAsrError = msg;
+      try { await this.saveSettings(); } catch (e2) { /* ignore */ }
+      if (!quiet) vnsNotice(msg, 10000);
+      return [];
+    }
+    const python = this.cloudAsrPython();
+    const engineScript = nodeFs.existsSync(nodePath.join(nodePath.dirname(this.ensureBridgeFile() || this.bridgePath), "whisper_cpp_engine.py")) ? nodePath.join(nodePath.dirname(this.ensureBridgeFile() || this.bridgePath), "whisper_cpp_engine.py") : "";
+    if (!engineScript || !nodeFs.existsSync(engineScript)) {
+      const msg = "找不到 whisper_cpp_engine.py（请重新部署插件）";
+      this.settings.lastAsrError = msg; await this.saveSettings().catch(() => {}); if (!quiet) vnsNotice(msg, 10000); return [];
+    }
+    let wav;
+    try {
+      report("正在准备音频（提取 16k WAV）…");
+      // 裸音频文件（本地 file / direct）直接用 asr_bridge 的 --download 取本地路径；其他链接走桥接下载。
+      let src = "";
+      const kit = this.cloudAsrKit() || {};
+      if (link && link.kind === "file" && link.localPath && nodeFs.existsSync(link.localPath)) src = String(link.localPath);
+      else if (link && link._vnsSourcePath && nodeFs.existsSync(link._vnsSourcePath)) src = String(link._vnsSourcePath);
+      else if (kit && typeof kit.download === "function") { const p = await kit.download(link, dir, report); if (p) src = String(p); }
+      if (!src) src = await this.cloudAsrPrepareAudio(link, dir, report);
+      if (!src || !nodeFs.existsSync(src)) throw new Error("没有拿到音频文件");
+      report("正在转码成 whisper.cpp 需要的 16k 单声道 WAV…");
+      // cloudAsrNormalizeAudio：纯 JS 对 16k 单声道 16-bit WAV 直通，其余用 ffmpeg 转码
+      const norm = await this.cloudAsrNormalizeAudio(src, dir);
+      wav = String((norm && norm.wav) || "");
+      if (!wav || !nodeFs.existsSync(wav)) {
+        // 直通不给文件时，复制/转码到临时 WAV 再交给 whisper.cpp
+        wav = nodePath.join(dir, "source.wav");
+        // 已经是 16k 单声道 16-bit 的裸 WAV 直接复制；其它容器/采样率必须经 ffmpeg（cloudAsrNormalizeAudio 已尝试）。
+        const copy = await runProcess(python, ["-c", "import shutil,sys; shutil.copyfile(sys.argv[1], sys.argv[2])", src, wav], dir, 60000).catch(() => null);
+        if (!copy) throw new Error("无法准备 whisper.cpp 需要的 16kHz 单声道 WAV 音频：请确认已安装 ffmpeg");
+      }
+    } catch (e) {
+      const msg = `whisper.cpp 准备音频失败：${(e && e.message) || e}`;
+      this.settings.lastAsrError = msg;
+      try { await this.saveSettings(); } catch (e2) { /* ignore */ }
+      if (!quiet) vnsNotice(msg, 12000);
+      console.debug("[vns] whisper.cpp 准备音频失败", msg);
+      return [];
+    }
+    let payload;
+    try {
+      report("正在用 whisper.cpp 转写（本机运行，不上传音频）…");
+      const exe = whisperCppExe(this.settings);
+      const model = whisperCppModel(this.settings);
+      const lang = whisperCppLang(this.settings) || "auto";
+      const threads = Math.max(1, Math.min(16, Number(this.settings.whisperCppThreads) || 0));
+      const args = [engineScript, "--transcribe", "--exe", exe, "--wav", wav, "--model", model, "--language", lang, "--timeout", "1800"];
+      if (threads) args.push("--threads", String(threads));
+      const out = await runProcess(python, args, dir, 31 * 60 * 1000).catch((e) => { throw e; });
+      const textOut = Buffer.isBuffer(out) ? out.toString("utf8") : String(out || "");
+      const j = whisperCppParseJson(textOut);
+      if (!j || j.ok === false) throw new Error((j && (j.error || j.stderr)) || "whisper.cpp 没有返回识别结果");
+      if (j.error) throw new Error(j.error);
+      payload = whisperCppNormalizeResponse(j, { model, device: whisperCppMetalSupported(process.platform, process.arch) && whisperCppMetalWanted(this.settings) ? "metal" : "cpu", prompt: false });
+    } catch (e) {
+      const raw = (e && e.message) || String(e || "whisper.cpp 运行失败");
+      const msg = /whisper\.cpp/.test(raw) ? raw : `whisper.cpp 转写失败：${raw}`;
+      this.settings.lastAsrError = msg;
+      try { await this.saveSettings(); } catch (e2) { /* ignore */ }
+      if (!quiet) vnsNotice(msg, 12000);
+      console.debug("[vns] whisper.cpp 转写失败", msg);
+      return [];
+    }
+    try {
+      const got = await this.finishAsrPayload(payload, link, onProgress, quiet);
+      try { nodeFs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+      return got;
+    } catch (e) {
+      const msg = `whisper.cpp 结果处理失败：${(e && e.message) || e}`;
+      this.settings.lastAsrError = msg;
+      try { await this.saveSettings(); } catch (e2) { /* ignore */ }
+      if (!quiet) vnsNotice(msg, 12000);
+      return [];
+    }
+  },
+
   /** 逐字稿校对：只修同音错字与专有名词；行号对不上就整批保留原文 */
   async proofreadTranscript(segs, onProgress) {
     const model = String(this.settings.asrProofreadModel || "").trim() || undefined;

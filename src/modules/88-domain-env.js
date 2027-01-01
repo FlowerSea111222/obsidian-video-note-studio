@@ -47,6 +47,7 @@ const VnsEnvDomain = {
         fs.writeFileSync(p, embedded, "utf8");
         console.debug("[vns] asr_bridge.py 已同步到内嵌版本（旧副本被替换）");
       }
+      try { if (typeof WHISPER_CPP_ENGINE_B64 === "string" && WHISPER_CPP_ENGINE_B64) { const sidecar = nodePath.join(nodePath.dirname(p), "whisper_cpp_engine.py"); const wsrc = require("zlib").gunzipSync(Buffer.from(WHISPER_CPP_ENGINE_B64, "base64")).toString("utf8"); let wcur = ""; try { wcur = fs.readFileSync(sidecar, "utf8"); } catch (e3) { wcur = ""; } if (wcur !== wsrc) { fs.writeFileSync(sidecar, wsrc, "utf8"); console.debug("[vns] whisper_cpp_engine.py 已同步到内嵌版本"); } } } catch (e2) { console.debug("[vns] 同步 whisper_cpp_engine.py 失败", e2); }
       return p;
     } catch (e) {
       console.debug("[vns] 同步 asr_bridge.py 失败", e);
@@ -359,6 +360,12 @@ const VnsEnvDomain = {
       st ? depText(st.fasterWhisper) : "未检测（点「重新检测」）", { desc: "本地转录引擎（Python 包）", action: "installDeps" });
     push("opencc", "opencc（简繁统一）", !!(st && st.opencc),
       st ? depText(st.opencc) : "未检测", { desc: "简繁统一（Python 包）", action: "installDeps" });
+    // 2a-2) whisper.cpp 本地引擎（邮件建议）：检查程序与 GGML 模型，缺一则提示
+    let wcpp = { ok: false, detail: "" };
+    try { wcpp = await this.whisperCppStatus(); } catch (e) { wcpp = { ok: false, detail: "whisper.cpp 检查失败" }; }
+    push("whisper.cpp", "whisper.cpp 本地转录", wcpp.ok, wcpp.detail || "未配置",
+      { desc: "本机转写：whisper-cli + GGML 模型", action: "whisperCpp" });
+
 
     // 2b) 本地 OCR（rapidocr）：画面文字与字幕 OCR 都走它，0 token
     let ocrOk = false;

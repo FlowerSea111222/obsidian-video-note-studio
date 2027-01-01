@@ -3,6 +3,13 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.13.9（2027-01-01）whisper.cpp 本地转录引擎（可选，与 faster-whisper 并存）
+
+- 设置 → 转录与环境 → 语音识别引擎新增「whisper.cpp 本地转录」：可填写本机 `whisper-cli` 路径、GGML 模型路径（`ggml-small.bin` / `ggml-large-v3.bin` 等）、转录语言（自动 / 中文 / English 等），Apple Silicon 可选 Metal 加速；默认仍是本地 faster-whisper，云端硅基流动 / 豆包保持不变。
+- whisper.cpp 走独立的 `whisper_cpp_engine.py` 调用本机 CLI，保留逐段识别、时间戳回填、简繁统一与校对链路；失败只写入明确错误并返回空结果，绝不悄悄回退到 faster-whisper 或替用户联网下载模型。
+- 插件构建时同时内嵌 `asr_bridge.py` 与 `whisper_cpp_engine.py`；`ensureBridgeFile()` 会把两个脚本同步到桥接目录，无需手动复制。环境体检与「检测 whisper.cpp」按钮可校验程序、GGML 模型及版本。
+- 新增离线/真实 CLI 行为测试（`tests/whisper-cpp.cjs`），`npm test` 一并运行；CI 环境无本机二进制时仅跳过真实转写用例，离线配置、解析与失败路径仍全部覆盖。
+
 ### 1.13.8（2026-12-30）扩展 1.2.0 配套：本机桥接批注/补全范围/8MB 图片预算、扩展剪藏历史与模板增强
 
 - **带引用笔记与追问（配套扩展 1.3.0）**：`/v1/note` 接受 `kind:"ask"` 与 `cite:true`，材料切为带编号片段，返回 `citations[{id,label,url}]`；扩展在文末生成「## 引用 / ## 追问」的真实来源链接。

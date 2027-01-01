@@ -1,4 +1,4 @@
-<!-- magpie=true · 99 个设置项 -->
+<!-- magpie=true · 105 个设置项 -->
 <div>
   <div class="vns-set-head">
     <div class="vns-set-head-row">
@@ -160,15 +160,7 @@
         </h3>
       </div>
       <div class="vns-set-group" data-sec="asr">
-        <div class="setting-item" name="语音识别引擎" desc="本地 Whisper 完全在本机转写；云端识别更快但需要自备 API Key"><dropdown value="local" /></div>
-        <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
-        <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
-        <div class="setting-item" name="硅基流动识别模型" desc="推荐 Qwen/Qwen3-ASR-1.7B（整段返回，没有服务端时间时按静音切块并推算时间，不如 Whisper 准）；FunAudioLLM/SenseVoiceSmall 等可选"><dropdown value="" /></div>
-        <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
-        <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
-        <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
-        <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
-        <div class="setting-item" name="云端识别说明" desc="云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。"></div>
+        <div class="setting-item" name="语音识别引擎" desc="本地可选用 faster-whisper 或 whisper.cpp；云端识别更快但需要自备 API Key，并会把音频上传到第三方"><dropdown value="local" /></div>
         <div class="setting-item" name="读画面最多几帧" desc="按画面变化抽帧，6–60；越多覆盖越全、越慢"><text value="" placeholder="24" /></div>
         <div class="setting-item" name="字幕转写抽帧间隔（秒）" desc="画面里烧着字幕时每多少秒抽一帧（0.6–4，默认 1.2）；越小覆盖越全、越慢"><text value="1.2" placeholder="1.2" /></div>
         <div class="setting-item" name="测试本地转录"></div>
@@ -199,6 +191,30 @@
         </details>
         <div class="vns-set-group-desc">选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。
         </div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>whisper.cpp 本地转录
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="asr">
+            <div class="setting-item" name="whisper.cpp 程序路径" desc="例如 C:\Tools\whisper-b5907\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空用 PATH 里的 whisper-cli；也可只填 whisper-cli"><text value="" placeholder="whisper-cli" /></div>
+            <div class="setting-item" name="GGML 模型路径" desc="例如 C:\Models\ggml-small.bin 或 ggml-large-v3.bin；需与 faster-whisper 模型分开指定，不会自动下载"><text value="" placeholder="ggml-small.bin" /></div>
+            <div class="setting-item" name="whisper.cpp 转录语言" desc="自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立"><dropdown value="" /></div>
+            <div class="setting-item" name="whisper.cpp 线程数" desc="1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU"><text value="0" placeholder="0" /></div>
+            <div class="setting-item" name="Apple Metal 加速（仅 Apple Silicon）" desc="macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper"><toggle value="false" /></div>
+            <div class="setting-item" name="whisper.cpp 状态" desc="选好后点「检测 whisper.cpp」；未通过检查时不会开始转录，也不会回退 faster-whisper"></div>
+            <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
+            <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
+            <div class="setting-item" name="硅基流动识别模型" desc="推荐 Qwen/Qwen3-ASR-1.7B（整段返回，没有服务端时间时按静音切块并推算时间，不如 Whisper 准）；FunAudioLLM/SenseVoiceSmall 等可选"><dropdown value="" /></div>
+            <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
+            <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
+            <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
+            <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
+            <div class="setting-item" name="云端识别说明" desc="云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。"></div>
+            <div class="vns-set-group-desc">选择「whisper.cpp」后显示；全部在本机转写，不上传音频。默认引擎仍是 faster-whisper。
+            </div>
+          </div>
+        </details>
         <details class="vns-set-fold">
           <summary class="vns-set-fold-toggle">
             <span>校对细节
@@ -320,7 +336,7 @@
   </div>
 </div>
 
-<!-- magpie=false · 100 个设置项 -->
+<!-- magpie=false · 106 个设置项 -->
 <div>
   <div class="vns-set-head">
     <div class="vns-set-head-row">
@@ -482,15 +498,7 @@
         </h3>
       </div>
       <div class="vns-set-group" data-sec="asr">
-        <div class="setting-item" name="语音识别引擎" desc="本地 Whisper 完全在本机转写；云端识别更快但需要自备 API Key"><dropdown value="local" /></div>
-        <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
-        <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
-        <div class="setting-item" name="硅基流动识别模型" desc="推荐 Qwen/Qwen3-ASR-1.7B（整段返回，没有服务端时间时按静音切块并推算时间，不如 Whisper 准）；FunAudioLLM/SenseVoiceSmall 等可选"><dropdown value="" /></div>
-        <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
-        <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
-        <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
-        <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
-        <div class="setting-item" name="云端识别说明" desc="云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。"></div>
+        <div class="setting-item" name="语音识别引擎" desc="本地可选用 faster-whisper 或 whisper.cpp；云端识别更快但需要自备 API Key，并会把音频上传到第三方"><dropdown value="local" /></div>
         <div class="setting-item" name="读画面最多几帧" desc="按画面变化抽帧，6–60；越多覆盖越全、越慢"><text value="" placeholder="24" /></div>
         <div class="setting-item" name="字幕转写抽帧间隔（秒）" desc="画面里烧着字幕时每多少秒抽一帧（0.6–4，默认 1.2）；越小覆盖越全、越慢"><text value="1.2" placeholder="1.2" /></div>
         <div class="setting-item" name="测试本地转录"></div>
@@ -521,6 +529,30 @@
         </details>
         <div class="vns-set-group-desc">选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。
         </div>
+        <details class="vns-set-fold">
+          <summary class="vns-set-fold-toggle">
+            <span>whisper.cpp 本地转录
+            </span>
+          </summary>
+          <div class="vns-set-fold-body" data-sec="asr">
+            <div class="setting-item" name="whisper.cpp 程序路径" desc="例如 C:\Tools\whisper-b5907\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空用 PATH 里的 whisper-cli；也可只填 whisper-cli"><text value="" placeholder="whisper-cli" /></div>
+            <div class="setting-item" name="GGML 模型路径" desc="例如 C:\Models\ggml-small.bin 或 ggml-large-v3.bin；需与 faster-whisper 模型分开指定，不会自动下载"><text value="" placeholder="ggml-small.bin" /></div>
+            <div class="setting-item" name="whisper.cpp 转录语言" desc="自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立"><dropdown value="" /></div>
+            <div class="setting-item" name="whisper.cpp 线程数" desc="1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU"><text value="0" placeholder="0" /></div>
+            <div class="setting-item" name="Apple Metal 加速（仅 Apple Silicon）" desc="macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper"><toggle value="false" /></div>
+            <div class="setting-item" name="whisper.cpp 状态" desc="选好后点「检测 whisper.cpp」；未通过检查时不会开始转录，也不会回退 faster-whisper"></div>
+            <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
+            <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
+            <div class="setting-item" name="硅基流动识别模型" desc="推荐 Qwen/Qwen3-ASR-1.7B（整段返回，没有服务端时间时按静音切块并推算时间，不如 Whisper 准）；FunAudioLLM/SenseVoiceSmall 等可选"><dropdown value="" /></div>
+            <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
+            <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
+            <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
+            <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
+            <div class="setting-item" name="云端识别说明" desc="云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。"></div>
+            <div class="vns-set-group-desc">选择「whisper.cpp」后显示；全部在本机转写，不上传音频。默认引擎仍是 faster-whisper。
+            </div>
+          </div>
+        </details>
         <details class="vns-set-fold">
           <summary class="vns-set-fold-toggle">
             <span>校对细节

@@ -1198,20 +1198,52 @@ display() {
     renderEnvPanel(this.plugin, asrGroup, foldContent);
     // ---------- 云端语音识别（issue #14）：默认走本地 Whisper；选云端后才上传音频到第三方 ----------
     sub("asr", "云端语音识别", "选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。");
-    const cloudEngine = new Setting(sec("asr")).setName("语音识别引擎")
-      .setDesc("本地 Whisper 完全在本机转写；云端识别更快但需要自备 API Key")
+    const engineSetting = new Setting(sec("asr")).setName("语音识别引擎")
+      .setDesc("本地可选用 faster-whisper 或 whisper.cpp；云端识别更快但需要自备 API Key，并会把音频上传到第三方")
       .addDropdown((d) => {
-        for (const [value, label] of [["local", "本地 Whisper（默认）"], ["cloud", "云端识别（上传音频到第三方）"]]) d.addOption(value, label);
-        d.setValue(s.cloudAsrEngine === "cloud" ? "cloud" : "local").onChange(async (v) => {
+        for (const [value, label] of [["local", "本地 Whisper · faster-whisper（默认）"], ["whisper.cpp", "本地 Whisper · whisper.cpp"], ["cloud", "云端识别（上传音频到第三方）"]]) d.addOption(value, label);
+        d.setValue(s.cloudAsrEngine === "cloud" ? "cloud" : (s.localWhisperEngine === "whisper.cpp" ? "whisper.cpp" : "local")).onChange(async (v) => {
           if (v === "cloud" && s.cloudAsrConsent !== true) {
             const ok = await this.plugin.confirmCloudAsrUpload();
-            if (!ok) { try { d.setValue("local"); } catch (e) { /* ignore */ } paintCloud(); return; }
+            if (!ok) { try { d.setValue(s.localWhisperEngine === "whisper.cpp" ? "whisper.cpp" : "local"); } catch (e) { /* ignore */ } paintCloud(); return; }
           }
           s.cloudAsrEngine = v === "cloud" ? "cloud" : "local";
+          s.localWhisperEngine = v === "whisper.cpp" ? "whisper.cpp" : "faster-whisper";
           await this.plugin.saveSettings();
           paintCloud();
         });
       });
+    // whisper.cpp 独立配置（邮件建议）：默认折叠，选择 whisper.cpp 本地引擎时展开四行（程序、GGML、语言、Metal）
+    const wcppSub = sub("asr", "whisper.cpp 本地转录", "选择「whisper.cpp」后显示；全部在本机转写，不上传音频。默认引擎仍是 faster-whisper。", { fold: true });
+    const wcppExe = text("asr", "whisper.cpp 程序路径", "whisperCppExe", "例如 C:\\Tools\\whisper-b5907\\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空用 PATH 里的 whisper-cli；也可只填 whisper-cli", "whisper-cli");
+    const wcppModel = text("asr", "GGML 模型路径", "whisperCppModel", "例如 C:\\Models\\ggml-small.bin 或 ggml-large-v3.bin；需与 faster-whisper 模型分开指定，不会自动下载", "ggml-small.bin");
+    const wcppLang = new Setting(sec("asr")).setName("whisper.cpp 转录语言")
+      .setDesc("自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立")
+      .addDropdown((d) => {
+        for (const [value, label] of WHISPER_CPP_DEFAULT_LANGS) d.addOption(value, label);
+        d.setValue(String(s.whisperCppLanguage || ""));
+        d.onChange(async (v) => { s.whisperCppLanguage = v || ""; await this.plugin.saveSettings(); });
+      });
+    const wcppThreads = new Setting(sec("asr")).setName("whisper.cpp 线程数")
+      .setDesc("1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU")
+      .addText((t) => t.setPlaceholder("0").setValue(String(s.whisperCppThreads || 0))
+        .onChange((v) => { s.whisperCppThreads = Math.max(0, Math.min(16, Number(v) || 0)); this.scheduleSave(); }));
+    const wcppMetal = new Setting(sec("asr")).setName("Apple Metal 加速（仅 Apple Silicon）")
+      .setDesc("macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper")
+      .addToggle((t) => t.setValue(!!s.whisperCppMetal).onChange(async (v) => { s.whisperCppMetal = !!v; await this.plugin.saveSettings(); }));
+    const wcppHint = new Setting(sec("asr")).setName("whisper.cpp 状态")
+      .setDesc("选好后点「检测 whisper.cpp」；未通过检查时不会开始转录，也不会回退 faster-whisper")
+      .addButton((b) => b.setButtonText("检测 whisper.cpp").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const res = await this.plugin.whisperCppStatus();
+          wcppHint.setDesc(res.detail || (res.ok ? "whisper.cpp 已就绪" : "whisper.cpp 检查失败"));
+          vnsNotice(res.detail || "whisper.cpp 已就绪", res.ok ? 5000 : 12000);
+        } catch (e) { vnsNotice(`检测失败：${(e && e.message) || e}`, 10000); }
+        finally { b.setDisabled(false); }
+      }));
+    const wcppRows = [wcppExe, wcppModel, wcppLang, wcppThreads, wcppMetal, wcppHint];
+
     const cloudProvider = selectSetting("asr", "云端识别厂商", "cloudAsrProvider",
       "硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间",
       [["siliconflow", "硅基流动"], ["doubao", "豆包语音（录音文件识别极速版）"], ["openai", "OpenAI 兼容（自定义地址）· 暂未实现"]]);
@@ -1230,10 +1262,14 @@ display() {
       "仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音", "");
     const cloudHint = new Setting(sec("asr")).setName("云端识别说明")
       .setDesc("云端识别失败会直接报出原因，不会悄悄改跑本地 Whisper；切回「本地 Whisper」即恢复本机转录。");
-    const cloudRows = [cloudEngine, cloudProvider, cloudSiliconflowUrl, cloudSiliconflowModel, cloudDoubaoUrl, cloudOpenaiUrl, cloudHint];
+    const cloudRows = [cloudProvider, cloudSiliconflowUrl, cloudSiliconflowModel, cloudDoubaoUrl, cloudOpenaiUrl, cloudHint];
     const paintCloud = () => {
       const cloud = s.cloudAsrEngine === "cloud";
+      const wcpp = !cloud && s.localWhisperEngine === "whisper.cpp";
       const p = s.cloudAsrProvider || "siliconflow";
+      if (wcppSub && wcppSub.foldEl) { try { wcppSub.foldEl.open = wcpp; } catch (e) { /* ignore */ } }
+      for (const st of wcppRows) { try { rowEl(st).toggleClass("is-off", !wcpp); } catch (e) { /* ignore */ } }
+      try { rowEl(wcppMetal).toggleClass("is-off", !(wcpp && whisperCppMetalSupported(process.platform, process.arch))); } catch (e) { /* ignore */ }
       for (const st of cloudRows) { try { rowEl(st).toggleClass("is-off", !cloud); } catch (e) { /* ignore */ } }
       for (const st of [cloudSiliconflowUrl, cloudSiliconflowModel]) { try { rowEl(st).toggleClass("is-off", !(cloud && p === "siliconflow")); } catch (e) { /* ignore */ } }
       try { rowEl(cloudDoubaoUrl).toggleClass("is-off", !(cloud && p === "doubao")); } catch (e) { /* ignore */ }

@@ -89,6 +89,11 @@ const { conceptNormKey, conceptSafeName, conceptCleanTerm, parseConceptLine, ext
 const { QUEUE_DELAY_SEC, QUEUE_BILI_DELAY_SEC, SUBTITLE_GEN_ENABLED, queueDelayMs, queueKey, queueNormalizeState, queueStats, queueResumable, queueRetryable, queueJitterDelay } = require("./lib/queue.js");
 const { WATCH_DEFAULT_EXTS, WATCH_MEDIA_RE, WATCH_RETRY_BACKOFF_MS, WATCH_MAX_FAILS, watchExtRe, watchMediaName, watchFileSig, watchRetryPlan, watchPickNew, watchPruneState } = require("./lib/watch.js");
 // 云端语音识别（issue #14）：硅基流动 / 豆包极速版的协议、错误分类与静音切块纯函数，见 lib/cloud-asr.js
+const whisperCppLib = require("./lib/whisper-cpp.js");
+const {
+  WHISPER_CPP_ENGINE, WHISPER_CPP_DEFAULT_EXE, WHISPER_CPP_DEFAULT_LANGS,
+  whisperCppEngine, whisperCppExe, whisperCppModel, whisperCppLang, whisperCppMetalSupported, whisperCppMetalWanted, whisperCppModelLooksValid, whisperCppNormalizeResponse, whisperCppParseJson
+} = whisperCppLib;
 const cloudAsrLib = require("./lib/cloud-asr.js");
 const {
   CLOUD_ASR_ENGINES, CLOUD_ASR_PROVIDERS, CLOUD_ASR_DEFAULTS, CLOUD_ASR_SECRET_FIELDS,

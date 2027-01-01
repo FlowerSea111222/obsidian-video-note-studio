@@ -77,6 +77,7 @@ B站 CDN 不给 `Referer` 就 403，而 `<video>` 的请求带不了请求头，
 | 概念词条（知识图谱） | 工作台「概念词条」或命令 `生成概念词条（知识图谱）`：把各视频笔记「关键概念」按术语汇总成 `_meta/概念/<术语>.md` 并生成 `_meta/概念索引.md`；按笔记 mtime:size 增量重读，术语消失后旧词条保留并在索引底部单列 |
 | B站收藏夹 → 笔记 | 工作台「我的收藏」→ B站 或命令 `B站收藏夹：打开选片界面`：读账号的收藏夹列表与分页内容，封面墙选片、搜索排序、多选批量生成；**播放用同一个原生播放器**；笔记只有单层目录：有具体收藏夹名 → 库根目录同名文件夹，默认收藏夹 / 未分类 → `Clippings`（不再套「B站收藏 / 账号 / 收藏笔记目录」） |
 | PDF 阅读（可选中复制） | 播放器里填磁盘 PDF 路径（或「本地文件」选中 PDF）：内置 pdf.js 渲染，拖选文字即浮出「复制」气泡，也可 `Ctrl+C`、`复制本页`、`复制全文` |
+| whisper.cpp 本地转录（可选） | 设置 → 转录与环境 → 语音识别引擎选「whisper.cpp 本地转录」：填本机 `whisper-cli` 路径、GGML 模型路径（如 `ggml-small.bin` / `ggml-large-v3.bin`）与语言（自动/中文/English 等）；Apple Silicon 可开 Metal；逐段识别带时间戳回填。默认仍是 faster-whisper；失败只报错不静默回退 |
 | 本地转录 | 无字幕时用本机 Whisper（可选 GPU + large-v3），设置里可一键装 Python 依赖、下载模型；支持热词表与转录后校对 |
 | 云端转录（可选） | 设置 → 转录与环境 → 云端语音识别 可选**硅基流动**（OpenAI 兼容 `/audio/transcriptions`，默认 `Qwen/Qwen3-ASR-1.7B`，有服务端时间就用；只返回整段文字时按静音切块约 20 秒并推算时间）或**豆包语音**（录音文件识别极速版，`/auc/bigmodel/recognize/flash`，服务端返回逐句毫秒时间）；自备 API Key，经 `safeStorage` 独立加密，与 LLM Key 互不影响；首次切换会提示音频将上传第三方；默认仍是本地 Whisper，云端失败会明确报错、**不会悄悄改跑本地**；OpenAI 兼容自定义地址仅预留入口 |
 | AI 深度笔记 | 生成 概要 / 要点（带时间戳）/ 关键概念 / 金句，长视频分段提炼不截断；模型可单独指定，同一视频重复生成直接复用缓存 |
@@ -290,15 +291,22 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.13.8` |
-| 必需分发文件 | 4281 KB（`main.js` 845 KB + `styles.css` 91 KB + `pdfjs.pack` 3.27 MB） |
-| 含可选文件的完整分发 | 4.46 MB（另含 `hls.light.min.js`） |
-| 设置项 | 114 个 |
+| 版本 | `1.13.9` |
+| 必需分发文件 | 4299 KB（`main.js` 862 KB + `styles.css` 91 KB + `pdfjs.pack` 3.27 MB） |
+| 含可选文件的完整分发 | 4.48 MB（另含 `hls.light.min.js`） |
+| 设置项 | 120 个 |
 | 命令面板条目 | 39 条 |
-| 测试套件 | 19 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
+| 测试套件 | 20 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.13.9（2027-01-01）whisper.cpp 本地转录引擎（可选，与 faster-whisper 并存）
+
+- 设置 → 转录与环境 → 语音识别引擎新增「whisper.cpp 本地转录」：可填写本机 `whisper-cli` 路径、GGML 模型路径（`ggml-small.bin` / `ggml-large-v3.bin` 等）、转录语言（自动 / 中文 / English 等），Apple Silicon 可选 Metal 加速；默认仍是本地 faster-whisper，云端硅基流动 / 豆包保持不变。
+- whisper.cpp 走独立的 `whisper_cpp_engine.py` 调用本机 CLI，保留逐段识别、时间戳回填、简繁统一与校对链路；失败只写入明确错误并返回空结果，绝不悄悄回退到 faster-whisper 或替用户联网下载模型。
+- 插件构建时同时内嵌 `asr_bridge.py` 与 `whisper_cpp_engine.py`；`ensureBridgeFile()` 会把两个脚本同步到桥接目录，无需手动复制。环境体检与「检测 whisper.cpp」按钮可校验程序、GGML 模型及版本。
+- 新增离线/真实 CLI 行为测试（`tests/whisper-cpp.cjs`），`npm test` 一并运行；CI 环境无本机二进制时仅跳过真实转写用例，离线配置、解析与失败路径仍全部覆盖。
 
 ### 1.13.8（2026-12-30）扩展 1.2.0 配套：桥接批注 / 补全范围 / 图片预算与模板增强
 

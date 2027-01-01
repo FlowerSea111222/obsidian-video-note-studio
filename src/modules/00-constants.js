@@ -60,6 +60,13 @@ const DEFAULT_SETTINGS = {
   termFix: true,   // 转录后按术语表做本地纠错（只改差一两个字的写法，不花 token）
   asrWorker: true,  // 常驻转录进程：模型只加载一次（占 2–3 GB 显存，空闲 10 分钟自动退出）
   // 云端语音识别（issue #14）：默认仍走本地 Whisper；选云端后音频会上传第三方
+  // whisper.cpp 本地引擎（邮件建议）：默认 faster-whisper，不影响老用户；语言独立于 faster-whisper
+  localWhisperEngine: "faster-whisper", // faster-whisper（默认）| whisper.cpp
+  whisperCppExe: "",
+  whisperCppModel: "",
+  whisperCppLanguage: "",
+  whisperCppMetal: false,
+  whisperCppThreads: 0,
   cloudAsrEngine: "local",       // local = 本地 Whisper；cloud = 云端识别
   cloudAsrConsent: false,        // 首次切到云端时确认过「音频将上传到第三方」才置真
   cloudAsrProvider: "siliconflow", // siliconflow = 硅基流动；doubao = 豆包语音（录音文件识别极速版）；openai 仅预留入口
