@@ -1150,12 +1150,17 @@ module.exports = function build(h) {
       let cached = String((this.settings && this.settings.whisperCppModelAuto) || "").trim().replace(/^["']|["']$/g, "");
       try { if (cached && !(nodeFs.existsSync(cached) && whisperCppModelLooksValid(cached))) cached = ""; } catch (e) { cached = ""; }
       if (!cached) { const list = this.whisperCppFindModels(); cached = (list && list[0]) || ""; }
+      if (typeof this.whisperCppAutoDetectModels === "function" && !cached) {
+        // 异步入口（设置页/体检/转录）会先把检索结果写进 whisperCppModelAuto；这里再同步扫一次兜底
+        const list2 = this.whisperCppFindModels();
+        cached = (list2 && list2[0]) || "";
+      }
       model = cached;
     }
     if (!exeRaw) return "还没有填写 whisper.cpp 程序路径（例如 whisper-cli.exe；可填 whisper-cli 使用 PATH）";
     const isAbs = (p) => nodePath.isAbsolute(p);
     if (isAbs(exeRaw) && !nodeFs.existsSync(exeRaw)) return `找不到 whisper.cpp 程序：${exeRaw}（请检查「程序路径」）`;
-    if (!model) return "还没有填写 GGML 模型文件路径（例如 ggml-small.bin）";
+    if (!model) return "还没有找到本机 GGML 模型文件：请点设置页「查找本机模型」自动检索，或手动填写模型路径（例如 ggml-small.bin）";
     if (!nodeFs.existsSync(model)) return `找不到 GGML 模型文件：${model}（请检查「GGML 模型路径」）`;
     let st;
     try { st = nodeFs.statSync(model); } catch (e) { return `读不到 GGML 模型文件：${model}`; }

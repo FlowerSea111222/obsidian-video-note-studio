@@ -79,14 +79,23 @@ eq([norm.engine, norm.count, norm.lowconf, norm.device, norm.ok, norm.vad, norm.
   inst2.settings.asrEnabled = true;
   ok("未配置程序仍给出缺失提示（同时自动检索模型不清空错误）", /程序路径/.test(inst2.whisperCppConfigError()));
   inst2.settings.whisperCppExe = ' "C:/tools/whisper-cli.exe" ';
-  // 换成本机真实存在的程序路径（测试环境可能有本机 whisper-cli）；此时只扫模型
-  inst2.settings.whisperCppExe = process.execPath;
-  inst2.settings.whisperCppModel = "";
-  inst2.settings.whisperCppModelAuto = "";
-  const errAtNode = inst2.whisperCppConfigError();
-  // 行为契约：有程序路径、模型留空时，配置校验不应要求用户手动填写模型（CI 无本机模型时也必须通过）
-  const missingModelText = typeof errAtNode === "string" && /还没有填写 GGML 模型文件路径|找不到 GGML 模型文件/.test(errAtNode);
-  ok("只填程序路径时模型留空不视为配置失败（自动检索；无本机模型时允许提示未找到）", !missingModelText || /没有找到 GGML 模型|自动检索|留空/.test(errAtNode) || errAtNode === "");
+  // 行为契约（离线、可跨平台）：有程序路径、模型留空时不再提示「还没有填写 GGML 模型文件路径」，而是提示自动检索未找到；
+  // 为保证不依赖 CI 文件系统，这里用自造实例替换检索函数来断言分支文案。
+  const instAuto = p.makeInstance(); instAuto.saveSettings = async () => {};
+  instAuto.settings.localWhisperEngine = "whisper.cpp";
+  instAuto.settings.whisperCppExe = process.execPath;
+  instAuto.settings.whisperCppModel = ""; instAuto.settings.whisperCppModelAuto = "";
+  instAuto.whisperCppFindModels = () => [];
+  const errNoModels = instAuto.whisperCppConfigError();
+  ok("只填程序路径、模型留空且本机无模型时提示自动检索未找到（不强制手填）", /GGML 模型/.test(errNoModels) && /自动检索|查找本机模型/.test(errNoModels) && !/还没有填写 GGML 模型文件路径/.test(errNoModels));
+  const fakeModelDir = fs.mkdtempSync(path.join(os.tmpdir(), "vns-wcpp-model-"));
+  const fakeModel = path.join(fakeModelDir, "ggml-small.bin");
+  fs.writeFileSync(fakeModel, Buffer.alloc(2 * 1024 * 1024));
+  instAuto.whisperCppFindModels = () => [fakeModel];
+  instAuto.settings.whisperCppModelAuto = fakeModel;
+  const errWithAuto = instAuto.whisperCppConfigError();
+  ok("自动检索到合法模型路径后通过配置校验", errWithAuto === "");
+  try { fs.rmSync(fakeModelDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   // 手动填写模型路径优先于自动检索到的路径
   const inst3 = p.makeInstance(); inst3.saveSettings = async () => {};
   inst3.settings.localWhisperEngine = "whisper.cpp";
