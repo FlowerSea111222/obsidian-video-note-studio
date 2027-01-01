@@ -1463,6 +1463,12 @@ display() {
       text: "这个插件是边用边改出来的：遇到 bug、想要新功能、或者哪里别扭，欢迎发邮件。附上「哪个视频 / 点了什么 / 报什么错（截图更好）」会定位得快很多。不知道说什么？点「写邮件（附使用习惯分析）」，插件会按你的操作统计让模型提炼一段使用建议写进邮件，并生成一份习惯分析 md（在弹出的资源管理器里把它拖进邮件附件即可）。",
     });
     const fbActions = fbCard.createDiv({ cls: "vns-feedback-actions" });
+    const REPO_URL = "https://github.com/FlowerSea111222/obsidian-video-note-studio";
+    const fbStar = fbActions.createEl("button", { cls: "mod-cta", text: "去 GitHub 点 Star" });
+    fbStar.setAttribute("aria-label", "在浏览器中打开 GitHub 仓库（方便点 Star）");
+    fbStar.onclick = () => {
+      if (!openExternalSafe(REPO_URL)) vnsNotice(`打开浏览器失败，仓库地址：${REPO_URL}`, 8000);
+    };
     const fbCopy = fbActions.createEl("button", { cls: "mod-cta", text: "复制邮箱" });
     fbCopy.onclick = async () => {
       const ok = await copyTextToClipboard(FEEDBACK_MAIL);

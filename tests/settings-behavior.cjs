@@ -780,6 +780,18 @@ itAsync("播放器快捷键：改鼠标双击只绑双击；Esc 取消并恢复"
   delete settings.playerKeys; delete settings.playerMouse;
 });
 
+it("支持与反馈：GitHub 点 Star 按键存在，点击调用外部浏览器打开仓库页", () => {
+  const h = require("./settings-harness.cjs");
+  const { tab } = h.renderSettingsTab();
+  h.openedExternal.length = 0;
+  let star = null; const walk = (n) => { if (!n) return; if (n.tagName === "button" && n.text === "去 GitHub 点 Star") star = n; (n.children || []).forEach(walk); };
+  walk(tab.containerEl);
+  assert.ok(star, "应渲染出「去 GitHub 点 Star」按键");
+  star.onclick();
+  assert.strictEqual(h.openedExternal.length, 1, "点击应打开一次外部浏览器");
+  assert.ok(/^https:\/\/github\.com\/[^/]+\/obsidian-video-note-studio$/.test(h.openedExternal[0]), `仓库地址应指向 obsidian-video-note-studio，实际：${h.openedExternal[0]}`);
+});
+
 /* ---------------- 跑异步 ---------------- */
 (async () => {
   for (const j of asyncJobs) {

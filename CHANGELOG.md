@@ -3,6 +3,10 @@
 > Video Note Studio 的版本历史。README 只保留最近几个版本，完整条目在本文件。
 > 每个版本的条目与发布时 README 所写一致，未改写。
 
+### 1.13.10（2027-01-01）设置页「支持与反馈」新增 GitHub 仓库直达按钮
+
+- 支持与反馈卡片的操作行新增「去 GitHub 点 Star」按钮，使用系统浏览器打开仓库页，并新增设置页行为测试验证按键渲染与跳转地址。
+
 ### 1.13.9（2027-01-01）whisper.cpp 本地转录引擎（可选，与 faster-whisper 并存）
 
 - 设置 → 转录与环境 → 语音识别引擎新增「whisper.cpp 本地转录」：可填写本机 `whisper-cli` 路径、GGML 模型路径（`ggml-small.bin` / `ggml-large-v3.bin` 等）、转录语言（自动 / 中文 / English 等），Apple Silicon 可选 Metal 加速；默认仍是本地 faster-whisper，云端硅基流动 / 豆包保持不变。
