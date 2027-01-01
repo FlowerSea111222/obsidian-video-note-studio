@@ -92,7 +92,7 @@ const { WATCH_DEFAULT_EXTS, WATCH_MEDIA_RE, WATCH_RETRY_BACKOFF_MS, WATCH_MAX_FA
 const whisperCppLib = require("./lib/whisper-cpp.js");
 const {
   WHISPER_CPP_ENGINE, WHISPER_CPP_DEFAULT_EXE, WHISPER_CPP_DEFAULT_LANGS,
-  whisperCppEngine, whisperCppExe, whisperCppModel, whisperCppLang, whisperCppMetalSupported, whisperCppMetalWanted, whisperCppModelLooksValid, whisperCppNormalizeResponse, whisperCppParseJson
+  whisperCppEngine, whisperCppExe, whisperCppModel, whisperCppLang, whisperCppMetalSupported, whisperCppMetalWanted, whisperCppModelLooksValid, whisperCppFindLocalModels, whisperCppResolveExePath, whisperCppNormalizeResponse, whisperCppParseJson
 } = whisperCppLib;
 const cloudAsrLib = require("./lib/cloud-asr.js");
 const {

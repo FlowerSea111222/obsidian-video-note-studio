@@ -39,7 +39,7 @@ module.exports = function build(h) {
     cloudAsrMessageOf, cloudAsrSiliconflowBody, cloudAsrDoubaoBody, cloudAsrDoubaoUrl, cloudAsrDoubaoHeaders,
     cloudAsrTidyText, cloudAsrParseSiliconflow, cloudAsrParseDoubao,
     cloudAsrPlanChunks, cloudAsrParseSilences, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit,
-    whisperCppEngine, WHISPER_CPP_ENGINE, WHISPER_CPP_DEFAULT_EXE, whisperCppExe, whisperCppModel, whisperCppLang, whisperCppMetalSupported, whisperCppMetalWanted, whisperCppModelLooksValid, whisperCppNormalizeResponse, whisperCppParseJson
+    whisperCppEngine, WHISPER_CPP_ENGINE, WHISPER_CPP_DEFAULT_EXE, whisperCppModel, whisperCppLang, whisperCppMetalSupported, whisperCppMetalWanted, whisperCppModelLooksValid, whisperCppFindLocalModels, whisperCppResolveExePath, whisperCppNormalizeResponse, whisperCppParseJson
   } = h;
   const { requestUrl, swallow } = h;
   void runProcessBinary; void mapLimit; void cleanSubtitleLine; void dedupeSubtitleRows;
@@ -1051,9 +1051,107 @@ module.exports = function build(h) {
   },
   /* ==================== whisper.cpp 本地引擎（邮件建议）==================== */
   /** 解析 whisper.cpp 可执行文件与 GGML 模型文件，返回可读错误；不启动进程。 */
+  /** 自动检索本机 whisper.cpp 可执行文件（只读，不启动）：~/.vns/whisper-cpp 下递归找 whisper-cli(.exe)，再看 PATH 候选 */
+  whisperCppFindExes() {
+    const out = [];
+    const push = (p) => { const v = String(p || "").trim(); if (v && !out.includes(v) && nodeFs.existsSync(v)) out.push(v); };
+    try {
+      const home = nodeOs && typeof nodeOs.homedir === "function" ? nodeOs.homedir() : "";
+      const base = home ? nodePath.join(home, ".vns", "whisper-cpp") : "";
+      const names = process.platform === "win32" ? ["whisper-cli.exe", "main.exe"] : ["whisper-cli", "main"];
+      const walk = (dir, depth) => {
+        if (depth > 4) return;
+        let ents; try { ents = nodeFs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+        for (const ent of ents) {
+          const full = nodePath.join(dir, ent.name);
+          if (ent.isDirectory()) { if (!/^(tmp|models|models\..*|\.git)$/i.test(ent.name)) walk(full, depth + 1); continue; }
+          if (names.includes(ent.name.toLowerCase())) push(full);
+        }
+      };
+      if (base) walk(base, 0);
+    } catch (e) { /* ignore */ }
+    const pathEnv = String((typeof process !== "undefined" && process.env && process.env.PATH) || "");
+    for (const dir of pathEnv.split(nodePath.delimiter)) {
+      if (!dir) continue;
+      for (const n of (process.platform === "win32" ? ["whisper-cli.exe", "whisper-cli.cmd"] : ["whisper-cli"])) push(nodePath.join(dir, n));
+    }
+    for (const p of ["/usr/local/bin/whisper-cli", "/opt/homebrew/bin/whisper-cli", "/usr/bin/whisper-cli"]) push(p);
+    return out;
+  },
+
+  /** 把 whisper.cpp 程序路径解析成可执行路径：留空 → PATH 中的默认名；相对路径 → 按当前工作目录解析；裸命令名 → 交给 PATH */
+  whisperCppResolveExe(raw) {
+    const manual = String(raw == null ? this.settings.whisperCppExe : raw || "").trim().replace(/^["']|["']$/g, "");
+    if (!manual) return WHISPER_CPP_DEFAULT_EXE; // 留空：交给 PATH 里的 whisper-cli
+    let cwd = "";
+    try { cwd = process.cwd(); } catch (e) { /* ignore */ }
+    return whisperCppResolveExePath(manual, { cwd, defaultExe: WHISPER_CPP_DEFAULT_EXE, pathApi: nodePath, path: nodePath });
+  },
+
+  /** 本地 GGML 模型自动检索：只看本机已有文件，不联网、不下载；返回按匹配度排序的路径列表 */
+  whisperCppFindModels() {
+    const fs = nodeFs;
+    const path = nodePath;
+    if (!fs || !path) return [];
+    const home = nodeOs && typeof nodeOs.homedir === "function" ? nodeOs.homedir() : "";
+    let modelDir = "";
+    try { modelDir = this.modelRootDir ? this.modelRootDir() : ""; } catch (e) { /* ignore */ }
+    let cwd = "";
+    try { cwd = process.cwd(); } catch (e) { /* ignore */ }
+    try {
+      return whisperCppFindLocalModels({
+        fs, path, home, modelDir, cwd,
+        env: process.env || {},
+        platform: process.platform,
+        preferModel: String((this.settings && this.settings.asrModel) || "small").trim(),
+      });
+    } catch (e) {
+      console.debug("[vns] whisper.cpp 模型自动检索失败", e);
+      return [];
+    }
+  },
+
+  /** 把本地目录里找到的模型路径记到内存，随后写进 settings.whisperCppModelAuto 并保存 */
+  async whisperCppAutoDetectModels(opts) {
+    const force = !!(opts && opts.force);
+    if (!force && Array.isArray(this._wcppModelsCache)) return this._wcppModelsCache;
+    const list = this.whisperCppFindModels();
+    this._wcppModelsCache = list;
+    const first = list[0] || "";
+    if (first && this.settings && this.settings.whisperCppModelAuto !== first) {
+      this.settings.whisperCppModelAuto = first;
+      try { await this.saveSettings(); } catch (e) { /* ignore */ }
+    }
+    return list;
+  },
+
+  /** 转录/体检实际使用的 GGML 模型路径：手填优先；没填时用上次自动检索到的（若文件还在）；还没检索过就先扫一遍 */
+  async resolveWhisperCppModelPath() {
+    const manual = whisperCppModel(this.settings);
+    if (manual) return manual;
+    const cached = String((this.settings && this.settings.whisperCppModelAuto) || "").trim().replace(/^["']|["']$/g, "");
+    try { if (cached && nodeFs.existsSync(cached) && whisperCppModelLooksValid(cached)) return cached; } catch (e) { /* ignore */ }
+    // 手填没有、自动路径也失效：重新扫本机（只读、不下载），有就记住第一个
+    const list = await this.whisperCppAutoDetectModels({ force: true }).catch(() => []);
+    return (list && list[0]) || "";
+  },
+
   whisperCppConfigError() {
-    const exeRaw = String(this.settings.whisperCppExe || "").trim().replace(/^["']|["']$/g, "");
-    const model = whisperCppModel(this.settings);
+    const exeInput = String(this.settings.whisperCppExe || "").trim().replace(/^["']|["']$/g, "");
+    const exeRaw = this.whisperCppResolveExe();
+    // 留空：自动检索本机 whisper-cli；找到就继续校验模型，找不到再提示手动填写
+    if (!exeInput) {
+      const found = this.whisperCppFindExes ? this.whisperCppFindExes() : [];
+      if (!found.length || !exeRaw || !nodeFs.existsSync(exeRaw)) return "还没有填写 whisper.cpp 程序路径（例如 whisper-cli.exe；留空不填写不会自动执行，请填写 whisper-cli.exe 的完整路径或只填 whisper-cli 使用 PATH）";
+    }
+    // 没手填模型时允许自动检索（用上次自动检测到的路径或此刻扫本机），不再直接报错
+    let model = whisperCppModel(this.settings);
+    if (!model) {
+      let cached = String((this.settings && this.settings.whisperCppModelAuto) || "").trim().replace(/^["']|["']$/g, "");
+      try { if (cached && !(nodeFs.existsSync(cached) && whisperCppModelLooksValid(cached))) cached = ""; } catch (e) { cached = ""; }
+      if (!cached) { const list = this.whisperCppFindModels(); cached = (list && list[0]) || ""; }
+      model = cached;
+    }
     if (!exeRaw) return "还没有填写 whisper.cpp 程序路径（例如 whisper-cli.exe；可填 whisper-cli 使用 PATH）";
     const isAbs = (p) => nodePath.isAbsolute(p);
     if (isAbs(exeRaw) && !nodeFs.existsSync(exeRaw)) return `找不到 whisper.cpp 程序：${exeRaw}（请检查「程序路径」）`;
@@ -1069,10 +1167,13 @@ module.exports = function build(h) {
 
   /** 按当前引擎配置检查 whisper.cpp（用于设置页/环境体检；不加载模型、不转录） */
   async whisperCppStatus(opts) {
+    // 先把本机已有的 GGML 模型记下来（只读扫描，不联网），再校验/探测
+    await this.whisperCppAutoDetectModels().catch(() => []);
     const err = this.whisperCppConfigError();
     if (err) return { ok: false, detail: err };
-    const exeRaw = String(this.settings.whisperCppExe || "").trim().replace(/^["']|["']$/g, "") || WHISPER_CPP_DEFAULT_EXE;
-    const model = whisperCppModel(this.settings);
+    const exeRaw = this.whisperCppResolveExe();
+    const model = await this.resolveWhisperCppModelPath();
+    if (!model) return { ok: false, detail: "还没有找到 GGML 模型文件（可点「查找本机模型」自动检索，或手动填写路径）" };
     const cwd = nodeOs.tmpdir();
     try {
       const bridge = this.ensureBridgeFile() || this.bridgePath;
@@ -1155,8 +1256,8 @@ module.exports = function build(h) {
     let payload;
     try {
       report("正在用 whisper.cpp 转写（本机运行，不上传音频）…");
-      const exe = whisperCppExe(this.settings);
-      const model = whisperCppModel(this.settings);
+      const exe = this.whisperCppResolveExe();
+      const model = await this.resolveWhisperCppModelPath();
       const lang = whisperCppLang(this.settings) || "auto";
       const threads = Math.max(1, Math.min(16, Number(this.settings.whisperCppThreads) || 0));
       const args = [engineScript, "--transcribe", "--exe", exe, "--wav", wav, "--model", model, "--language", lang, "--timeout", "1800"];

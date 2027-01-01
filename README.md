@@ -291,15 +291,22 @@ MIT
 
 | 事实 | 数值 |
 |---|---|
-| 版本 | `1.13.10` |
-| 必需分发文件 | 4299 KB（`main.js` 862 KB + `styles.css` 91 KB + `pdfjs.pack` 3.27 MB） |
-| 含可选文件的完整分发 | 4.48 MB（另含 `hls.light.min.js`） |
-| 设置项 | 120 个 |
+| 版本 | `1.13.11` |
+| 必需分发文件 | 4306 KB（`main.js` 869 KB + `styles.css` 91 KB + `pdfjs.pack` 3.27 MB） |
+| 含可选文件的完整分发 | 4.49 MB（另含 `hls.light.min.js`） |
+| 设置项 | 121 个 |
 | 命令面板条目 | 39 条 |
 | 测试套件 | 20 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |
 <!-- vns:facts:end -->
 
 ## 更新日志
+
+### 1.13.11（2027-01-01）whisper.cpp 自动检索本地 GGML 模型，修复程序路径识别
+
+- 修复 whisper.cpp 程序路径识别：相对路径（如 `.\\bin\\whisper-cli.exe`）按当前目录解析，带引号的路径自动去引号，裸命令名（如 `whisper-cli`）与留空交给 PATH；设置说明同步更新。
+- 本地 GGML 模型自动检索（只读，不联网、不下载）：优先扫描 `~/.vns/whisper-cpp/models`、`~/.vns/whisper-cpp`、`~/.vns/models`、模型存放目录、`~/Downloads`、`~/Desktop`、`~/Documents` 及 macOS / Linux 的 Homebrew 等常见目录（最多三层），按与 faster-whisper 模型名的匹配度、体积大小与路径长度排序。
+- 「GGML 模型路径」留空时不再一律报错：先使用上次自动检索到的路径（若文件仍在），否则现场扫描本机并记住第一个结果；手填路径始终优先。设置页新增「自动检索本地模型」按钮与「查找本机模型」即时结果，可一键填入并持久化到 `whisperCppModelAuto`。
+- 行为测试新增程序路径解析、自动检索（纯函数与适配器配置校验）等用例，`npm test` 全量通过。
 
 ### 1.13.10（2027-01-01）设置页「支持与反馈」新增 GitHub 仓库直达按钮
 

@@ -64,6 +64,7 @@ const DEFAULT_SETTINGS = {
   localWhisperEngine: "faster-whisper", // faster-whisper（默认）| whisper.cpp
   whisperCppExe: "",
   whisperCppModel: "",
+  whisperCppModelAuto: "", // 上次自动检索到的本地 GGML 模型路径（不手填时用它）
   whisperCppLanguage: "",
   whisperCppMetal: false,
   whisperCppThreads: 0,

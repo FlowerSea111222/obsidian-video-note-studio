@@ -1215,8 +1215,26 @@ display() {
       });
     // whisper.cpp 独立配置（邮件建议）：默认折叠，选择 whisper.cpp 本地引擎时展开四行（程序、GGML、语言、Metal）
     const wcppSub = sub("asr", "whisper.cpp 本地转录", "选择「whisper.cpp」后显示；全部在本机转写，不上传音频。默认引擎仍是 faster-whisper。", { fold: true });
-    const wcppExe = text("asr", "whisper.cpp 程序路径", "whisperCppExe", "例如 C:\\Tools\\whisper-b5907\\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空用 PATH 里的 whisper-cli；也可只填 whisper-cli", "whisper-cli");
-    const wcppModel = text("asr", "GGML 模型路径", "whisperCppModel", "例如 C:\\Models\\ggml-small.bin 或 ggml-large-v3.bin；需与 faster-whisper 模型分开指定，不会自动下载", "ggml-small.bin");
+    const wcppExe = text("asr", "whisper.cpp 程序路径", "whisperCppExe", "例如 C:\\Tools\\whisper-b5907\\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空时自动识别：PATH 里的 whisper-cli、本机 ~/.vns/whisper-cpp 下的 whisper-cli、/usr/local/bin、Homebrew 等；也可只填 whisper-cli", "whisper-cli（留空自动识别）");
+    const wcppModel = text("asr", "GGML 模型路径", "whisperCppModel", "例如 C:\\Models\\ggml-small.bin 或 ggml-large-v3.bin；留空时自动检索本机已有模型（~/.vns/whisper-cpp/models、~/Downloads 等），不会自动下载", "ggml-small.bin（留空自动检索）");
+    const wcmpFind = new Setting(sec("asr")).setName("自动检索本地模型")
+      .setDesc("扫描本机已有的 GGML / whisper.cpp 模型（只读，不联网、不下载），自动选用匹配的模型；也可点下方「检测 whisper.cpp」验证")
+      .addButton((b) => b.setButtonText("查找本机模型").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const list = await this.plugin.whisperCppAutoDetectModels({ force: true });
+          const picked = String(s.whisperCppModelAuto || "");
+          if (list && list.length) {
+            const names = list.slice(0, 4).map((x) => String(x).replace(/^.*[\\/]/, "")).join("、");
+            wcmpFind.setDesc(`找到 ${list.length} 个本地模型：${names}${list.length > 4 ? " 等" : ""}；当前自动选用 ${picked.replace(/^.*[\\/]/, "")}`);
+            vnsNotice(`找到 ${list.length} 个本地模型：${names}`, 7000);
+          } else {
+            wcmpFind.setDesc("没有找到本地 GGML 模型：请先下载 ggml-*.bin 放到 ~/.vns/whisper-cpp/models 或在「GGML 模型路径」手动填写");
+            vnsNotice("没有找到本地 GGML 模型，请手动填写模型路径", 7000);
+          }
+        } catch (e) { vnsNotice(`查找失败：${(e && e.message) || e}`, 8000); }
+        finally { b.setDisabled(false); }
+      }));
     const wcppLang = new Setting(sec("asr")).setName("whisper.cpp 转录语言")
       .setDesc("自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立")
       .addDropdown((d) => {
@@ -1242,7 +1260,7 @@ display() {
         } catch (e) { vnsNotice(`检测失败：${(e && e.message) || e}`, 10000); }
         finally { b.setDisabled(false); }
       }));
-    const wcppRows = [wcppExe, wcppModel, wcppLang, wcppThreads, wcppMetal, wcppHint];
+    const wcppRows = [wcppExe, wcppModel, wcmpFind, wcppLang, wcppThreads, wcppMetal, wcppHint];
 
     const cloudProvider = selectSetting("asr", "云端识别厂商", "cloudAsrProvider",
       "硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间",

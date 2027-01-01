@@ -1,4 +1,4 @@
-<!-- magpie=true · 105 个设置项 -->
+<!-- magpie=true · 106 个设置项 -->
 <div>
   <div class="vns-set-head">
     <div class="vns-set-head-row">
@@ -197,8 +197,9 @@
             </span>
           </summary>
           <div class="vns-set-fold-body" data-sec="asr">
-            <div class="setting-item" name="whisper.cpp 程序路径" desc="例如 C:\Tools\whisper-b5907\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空用 PATH 里的 whisper-cli；也可只填 whisper-cli"><text value="" placeholder="whisper-cli" /></div>
-            <div class="setting-item" name="GGML 模型路径" desc="例如 C:\Models\ggml-small.bin 或 ggml-large-v3.bin；需与 faster-whisper 模型分开指定，不会自动下载"><text value="" placeholder="ggml-small.bin" /></div>
+            <div class="setting-item" name="whisper.cpp 程序路径" desc="例如 C:\Tools\whisper-b5907\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空时自动识别：PATH 里的 whisper-cli、本机 ~/.vns/whisper-cpp 下的 whisper-cli、/usr/local/bin、Homebrew 等；也可只填 whisper-cli"><text value="" placeholder="whisper-cli（留空自动识别）" /></div>
+            <div class="setting-item" name="GGML 模型路径" desc="例如 C:\Models\ggml-small.bin 或 ggml-large-v3.bin；留空时自动检索本机已有模型（~/.vns/whisper-cpp/models、~/Downloads 等），不会自动下载"><text value="" placeholder="ggml-small.bin（留空自动检索）" /></div>
+            <div class="setting-item" name="自动检索本地模型" desc="扫描本机已有的 GGML / whisper.cpp 模型（只读，不联网、不下载），自动选用匹配的模型；也可点下方「检测 whisper.cpp」验证"></div>
             <div class="setting-item" name="whisper.cpp 转录语言" desc="自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立"><dropdown value="" /></div>
             <div class="setting-item" name="whisper.cpp 线程数" desc="1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU"><text value="0" placeholder="0" /></div>
             <div class="setting-item" name="Apple Metal 加速（仅 Apple Silicon）" desc="macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper"><toggle value="false" /></div>
@@ -338,7 +339,7 @@
   </div>
 </div>
 
-<!-- magpie=false · 106 个设置项 -->
+<!-- magpie=false · 107 个设置项 -->
 <div>
   <div class="vns-set-head">
     <div class="vns-set-head-row">
@@ -537,8 +538,9 @@
             </span>
           </summary>
           <div class="vns-set-fold-body" data-sec="asr">
-            <div class="setting-item" name="whisper.cpp 程序路径" desc="例如 C:\Tools\whisper-b5907\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空用 PATH 里的 whisper-cli；也可只填 whisper-cli"><text value="" placeholder="whisper-cli" /></div>
-            <div class="setting-item" name="GGML 模型路径" desc="例如 C:\Models\ggml-small.bin 或 ggml-large-v3.bin；需与 faster-whisper 模型分开指定，不会自动下载"><text value="" placeholder="ggml-small.bin" /></div>
+            <div class="setting-item" name="whisper.cpp 程序路径" desc="例如 C:\Tools\whisper-b5907\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空时自动识别：PATH 里的 whisper-cli、本机 ~/.vns/whisper-cpp 下的 whisper-cli、/usr/local/bin、Homebrew 等；也可只填 whisper-cli"><text value="" placeholder="whisper-cli（留空自动识别）" /></div>
+            <div class="setting-item" name="GGML 模型路径" desc="例如 C:\Models\ggml-small.bin 或 ggml-large-v3.bin；留空时自动检索本机已有模型（~/.vns/whisper-cpp/models、~/Downloads 等），不会自动下载"><text value="" placeholder="ggml-small.bin（留空自动检索）" /></div>
+            <div class="setting-item" name="自动检索本地模型" desc="扫描本机已有的 GGML / whisper.cpp 模型（只读，不联网、不下载），自动选用匹配的模型；也可点下方「检测 whisper.cpp」验证"></div>
             <div class="setting-item" name="whisper.cpp 转录语言" desc="自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立"><dropdown value="" /></div>
             <div class="setting-item" name="whisper.cpp 线程数" desc="1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU"><text value="0" placeholder="0" /></div>
             <div class="setting-item" name="Apple Metal 加速（仅 Apple Silicon）" desc="macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper"><toggle value="false" /></div>
