@@ -83,6 +83,13 @@ const DEFAULT_SETTINGS = {
   asrProofreadAll: false,   // true = 所有段都送模型校对；默认只校对 Whisper 标记为「拿不准」的段，省 token
   asrProofreadModel: "",
   noteModel: "",
+  // 模型目录 v1：可更新的 models.json 地址；留空 = 仅用插件内置目录。
+  modelCatalogUrl: "https://raw.githubusercontent.com/Flowersea111222/obsidian-video-note-studio/main/models.json",
+  modelCatalogCache: null, // 上次成功拉取的目录（只缓存目录，不含 Key / 正文）
+  // 本地模型目录（可更新）：任务→引擎族→候选权重的推荐与下载元数据；只合并数据，不覆盖用户已选的组合
+  localModelCatalogUrl: "https://raw.githubusercontent.com/Flowersea111222/obsidian-video-note-studio/main/models.local.json",
+  localModelCatalogCache: null, // 上次成功拉取的本地模型目录
+  localModelSelected: {}, // 用户显式选择的本地模型/引擎（{ 任务: 候选id }），目录更新不改这里
   cheapModel: "",     // 省钱模型：分段提炼这类简单活走它（留空 = 和深度笔记同一个模型）
   // 1.10.1：noteMode / autoSummarize / deepNotes / autoTags / asrProofread 五个强制固定项不再放默认表，
   // loadSettings 每次统一置位（老配置里存过的 false 也纠正）；运行时仍可读 this.settings.noteMode 等

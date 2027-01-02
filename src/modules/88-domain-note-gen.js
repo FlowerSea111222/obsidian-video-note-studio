@@ -257,7 +257,7 @@ const VnsNoteGenDomain = {
         const text = await chat(this.settings, [
           { role: "system", content: sys },
           { role: "user", content: `标题：${meta.title}\n\n${chunk}\n\n${askMap}` },
-        ], { model: cheapModel(this.settings, model), maxTokens: 2400, tag: "笔记·分段提炼" });
+        ], { model: cheapModel(this.settings, model), task: "cheap", maxTokens: 2400, tag: "笔记·分段提炼" });
         doneChunks += 1;
         report({ stage: "分段提炼", done: doneChunks, total: chunks.length });
         return text ? `【第 ${i + 1} 段】\n${text.trim()}` : "";

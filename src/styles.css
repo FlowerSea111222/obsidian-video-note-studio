@@ -3239,3 +3239,12 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
   flex: 1 1 180px; min-width: 0; font-size: var(--font-ui-small); color: var(--text-muted);
 }
 .vns-kb-filters select.dropdown { display: block; width: 100%; margin-top: 4px; text-overflow: ellipsis; }
+
+/* 本地模型管理：任务槽位卡片（设置页「转录与环境」折叠块） */
+.vns-local-models-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--vns-fs-smaller); margin-bottom: 6px; }
+.vns-local-task-card { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); padding: 8px 10px; margin: 6px 0; }
+.vns-local-task-title { font-weight: 600; margin-bottom: 2px; }
+.vns-local-task-recommend, .vns-local-task-advice, .vns-local-task-empty { font-size: var(--vns-fs-smaller); color: var(--text-muted); overflow-wrap: anywhere; }
+.vns-local-candidate-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; font-size: var(--vns-fs-small); border-top: 1px solid var(--background-modifier-border); margin-top: 4px; }
+.vns-local-candidate-row span { min-width: 0; overflow-wrap: anywhere; }
+.vns-local-candidate-row button { margin-inline-start: 0; }

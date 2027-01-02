@@ -38,6 +38,18 @@ A draggable native player pane plus an automatic note pipeline: paste a link onc
 
 ![Timestamp panel](docs/screenshots/timestamps.png)
 
+### Local model management (task slots, updatable catalog, compatibility gates)
+
+Local engines are not just one weight file: the engine, weight format and hardware backend have to match. In **Settings → Transcription & Environment → Local model management** the plugin treats on-device capability as task slots:
+
+- **Three task slots**: speech transcription (whisper.cpp / faster-whisper), screen-text OCR (rapidocr / tesseract), and PDF rendering (built-in pdf.js). Each slot lists candidates, the current selection, the recommendation and hardware fit hints; built-in engines cannot be uninstalled and nothing is downloaded automatically.
+- **Updatable catalog**: metadata comes from `models.local.json` in the repository, with a built-in fallback. Clicking "Update local model catalog" performs a network request (10-minute cooldown; failures fall back to the last cache or the built-in copy without blocking the settings page). No weights are downloaded until you explicitly click a download button.
+- **Probe / compatibility gates**: catalog updates only drive recommendations. A new model still needs you to click "Use this model" (only when present locally) or "Download catalog model". Downloads verify sha256 when the catalog supplies it and check the size; a bad file is deleted, and recommendation changes never auto-switch your current engine.
+- **Hardware-adaptive recommendation**: CPU/RAM, CUDA and Apple Silicon Metal are detected, and the catalog's hardware needs and scenario tags produce a "local suggestion" and a "recommended candidate". This only affects ordering and hints, never your selection.
+- **Explicit selection lock**: once you have chosen an engine, typed a model path or clicked "Use this model", catalog updates never overwrite that choice; only a hint is shown when the recommendation differs. A manually typed GGML path always wins. To return to defaults, clear the setting / switch back to faster-whisper, or pick another usable candidate with "Use this model".
+
+Untyped manual GGML paths remain eligible (shown as a manual candidate in the slot); choosing an explicit engine without a model gives a clear "no model selected yet" hint. The catalog carries metadata only, never keys or note contents.
+
 ## Install
 
 **From Obsidian:** Settings → Community Plugins → Browse → search **Video Note Studio** → Install → Enable.

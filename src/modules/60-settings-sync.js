@@ -420,45 +420,77 @@ display() {
         if (allowEmptyLabel) d.addOption("", allowEmptyLabel);
         d.setValue(String(s[key] ?? "")).onChange(async (v) => { s[key] = v; await this.plugin.saveSettings(); });
       });
-    // 模型下拉选择器：列表来自 magpie 网关或直连服务商的 /models，可刷新；不提供手动输入
+    // 模型选择：目录推荐（models.json，可更新）→“自动”；或指定模型（实时 /models 列表，可刷新）。
+    // 显式指定的模型即使不在实时列表里也保留为选项，目录更新或服务商改列表都不会悄悄改用户的选择。
     const modelSetting = (id, name, key, desc) => {
-      const on = !!s.magpieEnabled;
-      const getModels = () => (on ? (this.plugin.magpieModels || []) : (this._llmModels || []));
-      const refresh = () => on
-        ? this.plugin.fetchMagpieModels()
-        : fetchLlmModels(s).then((m) => { this._llmModels = m; return m; });
-      const setting = new Setting(sec(id)).setName(name).setDesc(desc);
-      const select = setting.controlEl.createEl("select", { cls: "dropdown vns-model-select" });
-      const current = s[key] || "";
-      const populate = (models) => {
-        select.empty();
-        const list = Array.from(new Set((models || []).filter((m) => m && typeof m === "string")));
-        // 还没拉到列表时给几个确定的兜底，别让用户面对一个空下拉
-        if (!list.length && !on) {
-          for (const m of ["deepseek-chat", "deepseek-reasoner"]) if (!list.includes(m)) list.push(m);
-        }
-        if (current && !list.includes(current)) list.unshift(current);
-        select.createEl("option", { value: "", text: "（默认 / 不指定）" });
-        if (!list.length) select.createEl("option", { value: "", text: "（点「刷新」拉取模型列表）" });
-        for (const m of list) {
-          const opt = select.createEl("option", { value: m, text: m });
-          if (m === current) opt.selected = true;
-        }
+      const task = Object.keys(MODEL_SETTING_KEY).find((t) => MODEL_SETTING_KEY[t] === key) || "chat";
+      const service = () => catalogModelService(s);
+      const getModels = () => {
+        if (service() === "magpie") return Array.isArray(this.plugin.magpieModels) ? this.plugin.magpieModels : [];
+        return Array.isArray(this._llmModels) ? this._llmModels : [];
       };
-      populate(getModels());
+      const refresh = async () => {
+        const live = await this.plugin.refreshLiveModels({ fetchLlmModels, fetchMagpieModels: this.plugin.fetchMagpieModels.bind(this.plugin) });
+        return live;
+      };
+      const setting = new Setting(sec(id)).setName(name).setDesc(desc || "");
+      const select = setting.controlEl.createEl("select", { cls: "dropdown vns-model-select" });
+      const status = setting.descEl.createDiv({ cls: "vns-model-catalog-status" });
+      const populate = () => {
+        select.empty();
+        const svc = service();
+        const current = String(s[key] ?? "").trim();
+        const live = getModels();
+        const box = (this.plugin.modelCatalog && this.plugin.modelCatalog[svc]) || {};
+        const recommended = catalogPick(this.plugin.modelCatalog, svc, task);
+        select.createEl("option", { value: MODEL_AUTO_VALUE, text: recommended ? `自动（推荐：${recommended}）` : "自动（按任务从目录推荐）" });
+        if (!current && svc === "deepseek" && task === "chat") select.createEl("option", { value: "", text: "（默认 / 不指定）" });
+        const options = catalogLiveOptions(this.plugin.modelCatalog, svc, live).filter(([v]) => v !== MODEL_AUTO_VALUE);
+        for (const [v, label] of options) {
+          const opt = select.createEl("option", { value: v, text: label === v ? v : `${label} · ${v}` });
+          if (v === current) opt.selected = true;
+        }
+        const known = options.some(([v]) => v === current);
+        if (current && current !== MODEL_AUTO_VALUE && !known) {
+          const opt = select.createEl("option", { value: current, text: `${current}（已保存，未被当前列表确认）` });
+          opt.selected = true;
+        }
+        if (svc === "deepseek" && !live.length && (task === "chat" || task === "note")) {
+          const fallback = task === "chat" ? ["deepseek-chat", "deepseek-reasoner"] : ["deepseek-chat"];
+          for (const id of fallback) {
+            if (options.some(([v]) => v === id)) continue;
+            const opt = select.createEl("option", { value: id, text: id + "（未校验）" });
+            if (id === current) opt.selected = true;
+          }
+        }
+        if (current && current !== MODEL_AUTO_VALUE && live.length && !live.includes(current)) {
+          const opt = select.createEl("option", { value: current, text: `${current}（已保存，当前列表不含此模型）` });
+          opt.selected = true;
+        }
+        if (current === "" && (svc !== "deepseek" || task !== "chat")) select.value = MODEL_AUTO_VALUE;
+        const picked = resolveEffectiveModel(s, key, task, this.plugin.modelCatalog, live);
+        const unavailable = (current && current !== MODEL_AUTO_VALUE) ? (live.length ? !live.includes(current) : null) : null;
+        status.setText(`当前生效：${picked || "未选择"} · 目录 ${this.plugin.modelCatalog.updatedAt || "内置"} · ${live.length ? `实时可用 ${live.length}` : "尚未拉取实时列表"} ${unavailable === true ? "· 已保存的模型不在当前可用列表" : unavailable === null && current ? "· 未验证可用性" : ""}`);
+        status.toggleClass("is-warn", unavailable === true);
+      };
+      populate();
       select.addEventListener("change", async () => {
-        s[key] = select.value || "";
+        s[key] = select.value === MODEL_AUTO_VALUE ? MODEL_AUTO_VALUE : (select.value || "");
         await this.plugin.saveSettings();
+        populate();
       });
-      setting.addButton((b) => b.setButtonText("刷新").onClick(async () => {
-        b.setDisabled(true);
-        b.setButtonText("拉取中…");
+      setting.addButton((b) => b.setButtonText("刷新可用模型").onClick(async () => {
+        b.setDisabled(true); b.setButtonText("拉取中…");
+        // 顺带更新云端模型目录（失败沿用缓存/内置，不阻塞可用列表）
+        // 顺带更新云端模型目录（失败沿用缓存/内置，不阻塞可用列表）
+        if (typeof this.plugin.refreshModelCatalog === "function") { try { await this.plugin.refreshModelCatalog(); } catch (e) { /* ignore */ } }
         try {
           const models = await refresh();
-          populate(models);
+          this.plugin.modelCatalog = (this.plugin.modelCatalog && typeof this.plugin.modelCatalog === "object") ? Object.assign({}, this.plugin.modelCatalog) : MODEL_CATALOG_BUILTIN;
+          populate();
           vnsNotice(`拉到 ${models.length} 个模型`);
         } catch (e) { vnsNotice(`拉取失败：${(e && e.message) || e}`, 8000); }
-        finally { b.setDisabled(false); b.setButtonText("刷新"); }
+        finally { b.setDisabled(false); b.setButtonText("刷新可用模型"); }
       }));
       return setting;
     };
@@ -1187,15 +1219,96 @@ display() {
             } finally { b.setDisabled(false); }
           }));
       },
-      // 模型路由行：magpie 地址
-      llm: (fold) => {
-        new Setting(fold).setName("magpie 地址")
-          .setDesc("magpie 的 OpenAI 兼容入口")
-          .addText((t) => t.setValue(s.magpieBaseUrl || "http://127.0.0.1:3425/v1")
-            .onChange(async (v) => { s.magpieBaseUrl = v.trim(); await this.plugin.saveSettings(); }));
-      },
     };
     renderEnvPanel(this.plugin, asrGroup, foldContent);
+
+    // 本地模型管理：把本机引擎与权重当作任务槽位来管理；目录推荐只是提示，永远不会改用户显式选过的组合。
+    sub("asr", "本地模型管理", "按任务查看本机可用的引擎与模型；目录推荐仅作提示，显式选择不会被目录更新覆盖。下载与切换都需要你点击确认，不会在后台自动换成新模型。", { fold: true });
+    const localState = { data: { tasks: [], catalog: {} }, busy: false, downloading: {} };
+    const localDesc = new Setting(sec("asr")).setName("本地模型清单").setDesc("正在探测本机的引擎、模型与硬件…");
+    // descEl 是说明文字容器；真实 Obsidian 下把清单渲染在同一行的 controlEl 里，避免挤进描述行
+    const resourceCell = localDesc.controlEl || localDesc.descEl;
+    const makeLocalButton = (parent, text, cls, fn) => {
+      const el = parent.createEl("button", { cls: cls || "", text });
+      if (typeof el.addEventListener === "function") el.addEventListener("click", async () => { if (localState.busy) return; localState.busy = true; try { await fn(); } finally { localState.busy = false; } });
+      return el;
+    };
+    const explicitModelForTask = !!String(s.whisperCppModel || "").trim();
+    let paintLocal = function () {
+      const d = localState.data || { tasks: [], catalog: {} };
+      try { resourceCell.empty(); } catch (e) { return; }
+      const cat = d.catalog || {};
+      const intro = resourceCell.createDiv({ cls: "vns-local-models-head" });
+      intro.createSpan({ text: "模型目录：" + (cat.updatedAt || "内置") + " · " + (cat.source === "remote" ? "已更新" : (cat.source === "cache" ? "上次缓存" : "内置副本")) + (d.hardware ? " · " + d.hardware : "") + (d.error ? " · " + d.error : "") });
+      const refreshBtn = makeLocalButton(intro, "更新本地模型目录", "mod-cta", async function () {
+        refreshBtn.disabled = true;
+        let notice = "";
+        try { const r = await this.plugin.refreshLocalModels(true); notice = r && r.ok ? "目录已更新" : "目录未更新：" + ((r && r.error) || "使用缓存/内置副本"); }
+        catch (e) { notice = "目录更新失败：" + ((e && e.message) || e); }
+        localState.data = await populateLocal(false);
+        if (notice) localState.data.error = notice;
+        paintLocal();
+        vnsNotice(notice, 6000);
+      });
+      for (const task of (d.tasks || [])) {
+        const card = resourceCell.createDiv({ cls: "vns-local-task-card" });
+        card.dataset.task = task.id;
+        card.createDiv({ cls: "vns-local-task-title", text: "任务：" + task.label });
+        const recLine = card.createDiv({ cls: "vns-local-task-recommend" });
+        recLine.createSpan({ text: "推荐：" + (task.recommended || "（目录里暂无已验证的候选）") });
+        if (task.current) recLine.createSpan({ text: " · 当前：" + task.current + (task.locked ? "（已显式选择，固定保持）" : "") });
+        if (task.notice) recLine.createSpan({ text: " · " + task.notice });
+        for (const cand of (task.candidates || [])) {
+          const row = card.createDiv({ cls: "vns-local-candidate-row" }); row.dataset.candidate = cand.id;
+          row.createSpan({ text: (cand.label || cand.name || cand.id) + " · " + (cand.status || "?") + (cand.selected ? "（当前）" : "") + (cand.recommended ? " · 推荐" : "") });
+          if (cand.manual) row.createSpan({ text: "（手动路径，不受目录推荐影响）" });
+          if (cand.selected && cand.family === "whisper.cpp" && !explicitModelForTask && cand.usable && typeof selfPlugin.whisperCppStatus === "function") {
+          const verify = makeLocalButton(row, "验证可用", "", async function () {
+            verify.disabled = true;
+            let res = { ok: false, detail: "验证失败" };
+            try { res = await selfPlugin.whisperCppStatus(); } catch (e) { res = { ok: false, detail: (e && e.message) || String(e) }; }
+            verify.disabled = false;
+            localState.data = await populateLocal(false); if (!res.ok) localState.data.error = res.detail || "验证失败";
+            paintLocal();
+            vnsNotice(res.detail || (res.ok ? "whisper.cpp 已就绪" : "验证失败"), res.ok ? 5000 : 10000);
+          });
+        }
+        if (cand.canInstall && !cand.installed) {
+            const ib = makeLocalButton(row, "下载目录模型", "", async function () {
+              ib.disabled = true;
+              let r;
+              try { r = await selfPlugin.downloadLocalModel(cand.id); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
+              localState.data = await populateLocal(false);
+              if (r && !r.ok && r.error) localState.data.error = "下载未完成：" + r.error;
+              paintLocal();
+              if (r && r.ok) { localState.data = await populateLocal(true); localState.busy = false; paintLocal(); }
+              if (r && r.ok && r.path) vnsNotice("已下载到 " + r.path + "；点「使用此模型」或到上方 GGML 模型路径填写即可启用（不会自动切换）", 10000);
+              else vnsNotice("下载未完成：" + ((r && r.error) || "未知原因"), 8000);
+            });
+          }
+          if (!cand.selected && !cand.manual && cand.family === "whisper.cpp" && cand.usable) {
+            const use = makeLocalButton(row, "使用此模型", "", async function () {
+              let r;
+              try { r = await selfPlugin.selectLocalModel(cand.id); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
+              localState.data = await populateLocal(false);
+              if (r && !r.ok && r.error) localState.data.error = "切换失败：" + r.error;
+              paintLocal();
+              vnsNotice(r && r.ok ? "已切换到 " + (cand.label || cand.id) : "切换失败：" + ((r && r.error) || "未知原因"), 6000);
+            });
+          }
+        }
+        if (!task.candidates || !task.candidates.length) card.createDiv({ cls: "vns-local-task-empty", text: "还没有发现可用候选。可先安装引擎/模型，或点上方更新目录后重试。" });
+        if (task.advice) card.createDiv({ cls: "vns-local-task-advice", text: "本机建议：" + task.advice });
+      }
+      if (typeof markSettingRows === "function") markSettingRows();
+    };
+    const selfPlugin = this.plugin;
+    const populateLocal = async function (force) {
+      try { return await selfPlugin.collectLocalModels({ force: !!force }); } catch (e) { return { tasks: [], catalog: {}, error: (e && e.message) || String(e) }; }
+    };
+    ctx.mount = null;
+    paintLocal();
+    Promise.resolve().then(async () => { localState.data = await populateLocal(false); paintLocal(); });
     // ---------- 云端语音识别（issue #14）：默认走本地 Whisper；选云端后才上传音频到第三方 ----------
     sub("asr", "云端语音识别", "选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。");
     const engineSetting = new Setting(sec("asr")).setName("语音识别引擎")
@@ -1209,15 +1322,20 @@ display() {
           }
           s.cloudAsrEngine = v === "cloud" ? "cloud" : "local";
           s.localWhisperEngine = v === "whisper.cpp" ? "whisper.cpp" : "faster-whisper";
+          if (!s.localModelSelected || typeof s.localModelSelected !== "object") s.localModelSelected = {};
+          if (v === "whisper.cpp") s.localModelSelected.transcribe = "whisper.cpp"; else delete s.localModelSelected.transcribe;
           await this.plugin.saveSettings();
           paintCloud();
         });
       });
     // whisper.cpp 独立配置（邮件建议）：默认折叠，选择 whisper.cpp 本地引擎时展开四行（程序、GGML、语言、Metal）
     const wcppSub = sub("asr", "whisper.cpp 本地转录", "选择「whisper.cpp」后显示；全部在本机转写，不上传音频。默认引擎仍是 faster-whisper。", { fold: true });
-    const wcppExe = text("asr", "whisper.cpp 程序路径", "whisperCppExe", "例如 C:\\Tools\\whisper-b5907\\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空时自动识别：PATH 里的 whisper-cli、本机 ~/.vns/whisper-cpp 下的 whisper-cli、/usr/local/bin、Homebrew 等；也可只填 whisper-cli", "whisper-cli（留空自动识别）");
-    const wcppModel = text("asr", "GGML 模型路径", "whisperCppModel", "例如 C:\\Models\\ggml-small.bin 或 ggml-large-v3.bin；留空时自动检索本机已有模型（~/.vns/whisper-cpp/models、~/Downloads 等），不会自动下载", "ggml-small.bin（留空自动检索）");
-    const wcmpFind = new Setting(sec("asr")).setName("自动检索本地模型")
+    const wcppBox = wcppSub.createDiv({ cls: "vns-wc-grid" });
+    wcppBox.dataset.sec = "wcpp";
+    ctx.mount = wcppBox; // 通过 setter 改 display 闭包里的挂载点（原型方法不能直接写局部 mount）
+    const wcppExe = text("wcpp", "whisper.cpp 程序路径", "whisperCppExe", "例如 C:\\Tools\\whisper-b5907\\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空时自动识别：PATH 里的 whisper-cli、本机 ~/.vns/whisper-cpp 下的 whisper-cli、/usr/local/bin、Homebrew 等；也可只填 whisper-cli", "whisper-cli（留空自动识别）");
+    const wcppModel = text("wcpp", "GGML 模型路径", "whisperCppModel", "例如 C:\\Models\\ggml-small.bin 或 ggml-large-v3.bin；留空时自动检索本机已有模型（~/.vns/whisper-cpp/models、~/Downloads 等），不会自动下载", "ggml-small.bin（留空自动检索）");
+    const wcmpFind = new Setting(sec("wcpp")).setName("自动检索本地模型")
       .setDesc("扫描本机已有的 GGML / whisper.cpp 模型（只读，不联网、不下载），自动选用匹配的模型；也可点下方「检测 whisper.cpp」验证")
       .addButton((b) => b.setButtonText("查找本机模型").onClick(async () => {
         b.setDisabled(true);
@@ -1237,22 +1355,22 @@ display() {
         } catch (e) { vnsNotice(`查找失败：${(e && e.message) || e}`, 8000); }
         finally { b.setDisabled(false); }
       }));
-    const wcppLang = new Setting(sec("asr")).setName("whisper.cpp 转录语言")
+    const wcppLang = new Setting(sec("wcpp")).setName("whisper.cpp 转录语言")
       .setDesc("自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立")
       .addDropdown((d) => {
         for (const [value, label] of WHISPER_CPP_DEFAULT_LANGS) d.addOption(value, label);
         d.setValue(String(s.whisperCppLanguage || ""));
         d.onChange(async (v) => { s.whisperCppLanguage = v || ""; await this.plugin.saveSettings(); });
       });
-    const wcppThreads = new Setting(sec("asr")).setName("whisper.cpp 线程数")
+    const wcppThreads = new Setting(sec("wcpp")).setName("whisper.cpp 线程数")
       .setDesc("1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU")
       .addText((t) => t.setPlaceholder("0").setValue(String(s.whisperCppThreads || 0))
         .onChange((v) => { s.whisperCppThreads = Math.max(0, Math.min(16, Number(v) || 0)); this.scheduleSave(); }));
-    const wcppMetal = new Setting(sec("asr")).setName("Apple Metal 加速（仅 Apple Silicon）")
+    const wcppMetal = new Setting(sec("wcpp")).setName("Apple Metal 加速（仅 Apple Silicon）")
       .setDesc("macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper")
       .addToggle((t) => t.setValue(!!s.whisperCppMetal).onChange(async (v) => { s.whisperCppMetal = !!v; await this.plugin.saveSettings(); }));
-    const wcppHint = new Setting(sec("asr")).setName("whisper.cpp 状态")
-      .setDesc("选好后点「检测 whisper.cpp」；未通过检查时不会开始转录，也不会回退 faster-whisper")
+    const wcppHint = new Setting(sec("wcpp")).setName("whisper.cpp 状态")
+      .setDesc("选好后点「检测 whisper.cpp」；未通过检查时不会开始转录，也不会回退 faster-whisper。想手动指定权重：本折叠块上方的「GGML 模型路径」；手动路径的优先级高于目录推荐")
       .addButton((b) => b.setButtonText("检测 whisper.cpp").onClick(async () => {
         b.setDisabled(true);
         try {
@@ -1263,37 +1381,80 @@ display() {
         finally { b.setDisabled(false); }
       }));
     const wcppRows = [wcppExe, wcppModel, wcmpFind, wcppLang, wcppThreads, wcppMetal, wcppHint];
+    ctx.mount = null; // 回到主「转录与环境」卡片，后续云端识别、校对、OCR 正常摆放
 
-    const cloudProvider = selectSetting("asr", "云端识别厂商", "cloudAsrProvider",
+    const cloudSub = sub("asr", "云端语音识别参数", "选择「云端识别」后显示厂商与密钥；各家 Key 独立加密保存。", { fold: true });
+    const cloudBox = cloudSub.createDiv({ cls: "vns-cloud-grid" });
+    cloudBox.dataset.sec = "cloud";
+    ctx.mount = cloudBox;
+    const cloudProvider = selectSetting("cloud", "云端识别厂商", "cloudAsrProvider",
       "硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间",
       [["siliconflow", "硅基流动"], ["doubao", "豆包语音（录音文件识别极速版）"], ["openai", "OpenAI 兼容（自定义地址）· 暂未实现"]]);
-    const cloudSiliconflowUrl = text("asr", "硅基流动 Base URL", "cloudSiliconflowBaseUrl",
+    const cloudSiliconflowUrl = text("cloud", "硅基流动 Base URL", "cloudSiliconflowBaseUrl",
       "默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里", "https://api.siliconflow.cn/v1");
-    const cloudSiliconflowModel = selectSetting("asr", "硅基流动识别模型", "cloudSiliconflowModel",
-      "推荐 Qwen/Qwen3-ASR-1.7B（整段返回，没有服务端时间时按静音切块并推算时间，不如 Whisper 准）；FunAudioLLM/SenseVoiceSmall 等可选",
-      CLOUD_ASR_SILICONFLOW_MODELS.map((m) => [m, m === CLOUD_ASR_DEFAULTS.siliconflowModel ? m + "（推荐）" : m]));
-    secretSetting("asr", "硅基流动 API Key", "cloudSiliconflowKey",
+    // 云端模型可用列表：只查 /models，不发送音频；目录推荐 →“自动”，或显式指定（已存值永远保留）。
+    const cloudSiliconflowModel = (() => {
+      const row = new Setting(sec("cloud")).setName("硅基流动识别模型").setDesc("默认跟随目录推荐；可点「刷新可用模型」查看当前 Key 实际可用列表。整段模型没有服务端逐句时间时会按静音切块推算时间。");
+      const select = row.controlEl.createEl("select", { cls: "dropdown vns-cloud-model-select" });
+      const status = row.descEl.createDiv({ cls: "vns-model-catalog-status" });
+      const options = () => (CLOUD_LIVE_PROBABLE.includes(s.cloudAsrProvider || "siliconflow") && Array.isArray(this._cloudLiveModels) ? this._cloudLiveModels : []);
+      const paint = () => {
+        const saved = String(s.cloudSiliconflowModel || "").trim();
+        const live = options();
+        const listed = live.length ? live : CLOUD_ASR_SILICONFLOW_MODELS;
+        const rec = CLOUD_ASR_DEFAULTS.siliconflowModel;
+        select.empty();
+        select.createEl("option", { value: "auto", text: "自动（推荐：" + rec + "）" });
+        const seen = new Set();
+        for (const id of listed) { if (!id || seen.has(id)) continue; seen.add(id); const opt = select.createEl("option", { value: id, text: id + (id === rec ? "（推荐）" : "") }); if (id === saved && saved !== "auto") opt.selected = true; }
+        if (saved && saved !== "auto" && !seen.has(saved)) { const opt = select.createEl("option", { value: saved, text: saved + (live.length ? "（已保存，不在当前列表）" : "（已保存）") }); opt.selected = true; }
+        if (!saved || saved === "auto") select.value = "auto";
+        const unverified = live.length ? (saved !== "auto" && !live.includes(saved)) : true;
+        const effective = resolveSiliconflowAsrModel(s, this.plugin.modelCatalog, live);
+        status.setText("当前生效：" + effective + (live.length ? " · 实时可用 " + live.length + " 个" : " · 尚未刷新可用列表") + (unverified ? " · 未校验" : " · 已验证"));
+        status.toggleClass("is-warn", !!unverified);
+      };
+      paint();
+      select.addEventListener("change", async () => { s.cloudSiliconflowModel = select.value === "auto" ? "" : select.value; await this.plugin.saveSettings(); paint(); });
+      row.addButton((b) => b.setButtonText("刷新可用模型").onClick(async () => {
+        b.setDisabled(true); b.setButtonText("拉取中…");
+        try {
+          const base = String(s.cloudSiliconflowBaseUrl || CLOUD_ASR_DEFAULTS.siliconflowBaseUrl).trim();
+          const r = await cloudProbeLiveModels({ provider: "siliconflow", baseUrl: base, key: s.cloudSiliconflowKey || "", request: (url, headers) => requestUrlTimeout({ url, method: "GET", headers, throw: false }, 8000) });
+          if (!r.ok) throw new Error(r.detail);
+          this._cloudLiveModels = r.ids;
+          paint();
+          vnsNotice("拉到 " + r.ids.length + " 个模型");
+        } catch (e) { vnsNotice("拉取失败：" + ((e && e.message) || e), 8000); }
+        finally { b.setDisabled(false); b.setButtonText("刷新可用模型"); }
+      }));
+      return row;
+    })();
+    const cloudSiliconflowKey = secretSetting("cloud", "硅基流动 API Key", "cloudSiliconflowKey",
       "到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key");
-    const cloudDoubaoUrl = text("asr", "豆包语音 Base URL", "cloudDoubaoBaseUrl",
+    const cloudDoubaoUrl = text("cloud", "豆包语音 Base URL", "cloudDoubaoBaseUrl",
       "默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash", "https://openspeech.bytedance.com/api/v3");
-    secretSetting("asr", "豆包语音 API Key", "cloudDoubaoKey",
+    const cloudDoubaoKey = secretSetting("cloud", "豆包语音 API Key", "cloudDoubaoKey",
       "火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存");
-    const cloudOpenaiUrl = text("asr", "OpenAI 兼容 Base URL（暂未实现）", "cloudOpenaiBaseUrl",
+    const cloudOpenaiUrl = text("cloud", "OpenAI 兼容 Base URL（暂未实现）", "cloudOpenaiBaseUrl",
       "仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音", "");
-    const cloudHint = new Setting(sec("asr")).setName("云端识别说明")
+    const cloudHint = new Setting(sec("cloud")).setName("云端识别说明")
       .setDesc("云端识别失败会直接报出原因，不会悄悄改跑本地 Whisper；切回「本地 Whisper」即恢复本机转录。");
+    ctx.mount = null;
     const cloudRows = [cloudProvider, cloudSiliconflowUrl, cloudSiliconflowModel, cloudDoubaoUrl, cloudOpenaiUrl, cloudHint];
+    const cloudRowStates = { provider: cloudProvider, url: cloudSiliconflowUrl, model: cloudSiliconflowModel, doubaoUrl: cloudDoubaoUrl, openaiUrl: cloudOpenaiUrl, hint: cloudHint };
     const paintCloud = () => {
       const cloud = s.cloudAsrEngine === "cloud";
       const wcpp = !cloud && s.localWhisperEngine === "whisper.cpp";
       const p = s.cloudAsrProvider || "siliconflow";
+      // whisper.cpp 整块收在自己的 <details> 里：不随表单重绘乱显隐，用户可随时展开；只在切到 whisper.cpp 时自动展开
       if (wcppSub && wcppSub.foldEl) { try { wcppSub.foldEl.open = wcpp; } catch (e) { /* ignore */ } }
-      for (const st of wcppRows) { try { rowEl(st).toggleClass("is-off", !wcpp); } catch (e) { /* ignore */ } }
-      try { rowEl(wcppMetal).toggleClass("is-off", !(wcpp && whisperCppMetalSupported(process.platform, process.arch))); } catch (e) { /* ignore */ }
-      for (const st of cloudRows) { try { rowEl(st).toggleClass("is-off", !cloud); } catch (e) { /* ignore */ } }
-      for (const st of [cloudSiliconflowUrl, cloudSiliconflowModel]) { try { rowEl(st).toggleClass("is-off", !(cloud && p === "siliconflow")); } catch (e) { /* ignore */ } }
-      try { rowEl(cloudDoubaoUrl).toggleClass("is-off", !(cloud && p === "doubao")); } catch (e) { /* ignore */ }
-      try { rowEl(cloudOpenaiUrl).toggleClass("is-off", !(cloud && p === "openai")); } catch (e) { /* ignore */ }
+      try { rowEl(wcppMetal).toggleClass("is-off", !whisperCppMetalSupported(process.platform, process.arch)); } catch (e) { /* ignore */ }
+      if (cloudSub && cloudSub.foldEl) { try { cloudSub.foldEl.open = cloud; } catch (e) { /* ignore */ } }
+      for (const st of Object.values(cloudRowStates)) { try { rowEl(st).toggleClass("is-off", false); } catch (e) { /* ignore */ } }
+      for (const st of [cloudSiliconflowUrl, cloudSiliconflowModel]) { try { rowEl(st).toggleClass("is-off", !(p === "siliconflow")); } catch (e) { /* ignore */ } }
+      try { rowEl(cloudDoubaoUrl).toggleClass("is-off", !(p === "doubao")); } catch (e) { /* ignore */ }
+      try { rowEl(cloudOpenaiUrl).toggleClass("is-off", !(p === "openai")); } catch (e) { /* ignore */ }
       try {
         if (!cloud) cloudHint.setDesc("云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。");
         else if (p === "openai") cloudHint.setDesc("OpenAI 兼容（自定义地址）只预留了入口，暂未实现，不会向该地址发出请求。请选本地 Whisper、硅基流动或豆包语音。");
@@ -1425,7 +1586,7 @@ display() {
         finally { b.setDisabled(false); }
       }));
     new Setting(sec("api")).setName("Whisper 模型")
-      .setDesc("越大越准也越慢；有 GPU 再上 large-v3")
+      .setDesc("越大越准也越慢；有 GPU 再上 large-v3。这里是 faster-whisper 的模型；whisper.cpp 的配置在「转录与环境 → 本地模型管理」。你选择的模型不会被模型目录更新改掉")
       .addDropdown((d) => { for (const [v, l] of WHISPER_MODELS) d.addOption(v, l); d.setValue(String(s.asrModel || "small")); d.onChange(async (v) => { s.asrModel = v; await this.plugin.saveSettings(); }); });
 
     // 一个「测试连接」：按当前路由（magpie / 直连）发一条最短消息，不再分两条各测一遍

@@ -506,6 +506,10 @@ class VideoNoteStudio extends Plugin {
     this.settings.netdiskNative = true;
     this._coverIndex = null;
     this.loadCoverIndex().catch(() => {});
+    // 模型目录：内置副本 + 上次成功拉取的缓存；网络失败不阻塞设置页。
+    this._rawData = (raw && typeof raw === "object") ? raw : null;
+    if (this._rawData && this._rawData.modelCatalogCache && !this.settings.modelCatalogCache) this.settings.modelCatalogCache = this._rawData.modelCatalogCache;
+    this.modelCatalog = this.loadModelCatalog();
     await this.applyBiliCookies();
     await this.syncDouyinCookiesFromSession();
     if (needSave) await this.saveSettings().catch((e) => swallow("保存设置", e));
@@ -914,6 +918,7 @@ const SUBSYS_TOOLS = {
   CLOUD_ASR_RETRIES, CLOUD_ASR_CONCURRENCY, CLOUD_ASR_SILICONFLOW_CHUNK_SEC, CLOUD_ASR_SILICONFLOW_MAX_SEC, CLOUD_ASR_DOUBAO_MAX_SEC, CLOUD_ASR_DOUBAO_CHUNK_SEC, CLOUD_ASR_MAX_BODY_BYTES, CLOUD_DOUBAO_OK, CLOUD_DOUBAO_SILENT, CLOUD_DOUBAO_FLASH_MODEL,
   cloudAsrError, cloudAsrErrorText, cloudAsrHttpError, cloudAsrMessageOf, cloudAsrTidyText, cloudAsrParseSilences, cloudAsrSiliconflowBody, cloudAsrParseSiliconflow, cloudAsrDoubaoBody, cloudAsrDoubaoUrl, cloudAsrDoubaoHeaders, cloudAsrParseDoubao, cloudAsrNetworkError, cloudAsrPlanChunks, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit,
   // whisper.cpp 本地引擎（邮件建议）：mixin 注入纯函数配置/解析器
+  modelCatalogLib, catalogMerge, catalogModelService, resolveEffectiveModel, catalogPick, catalogLiveOptions, catalogUsableModels, MODEL_CATALOG_BUILTIN, MODEL_SETTING_KEY, MODEL_TASKS, resolveSiliconflowAsrModel,
   whisperCppEngine, WHISPER_CPP_ENGINE, WHISPER_CPP_DEFAULT_EXE, WHISPER_CPP_DEFAULT_LANGS, whisperCppExe, whisperCppModel, whisperCppLang, whisperCppMetalSupported, whisperCppMetalWanted, whisperCppModelLooksValid, whisperCppFindLocalModels, whisperCppResolveExePath, whisperCppNormalizeResponse, whisperCppParseJson,
   externalProcessEnv,
   resolveExecutableBin,
@@ -929,7 +934,7 @@ const SUBSYS_TOOLS = {
   writeTmpJson, rewriteHlsPlaylist, setElStyle,
   playerShortcutAction, createPlayerKeys, holdPlayRate, playerHoldSeekOn, playerHoldFactor, PLAYER_HOLD_TICK_MS,
   playerMouseAction, createMouseClickRecognizer,
-};
+  LOCAL_MODEL_CATALOG_BUILTIN, localCatalogMerge, localCatalogTask, localModelHardwareLabel, localModelRecommend, localModelExplicit, localModelUpdateNotice, localModelSafeDownload, localModelValidDownload, localModelIntegrity, LOCAL_RESOURCE_EXTS};
 Object.assign(VideoNoteStudio.prototype,
   VnsKbDomain, VnsImportDomain, VnsBiliDomain, VnsDouyinDomain, VnsModelDomain,
   VnsEnvDomain, VnsProbeDomain, VnsDouyinFavDomain, VnsFavCacheDomain, VnsJobDomain,

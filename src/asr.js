@@ -22,6 +22,8 @@ const OCR_PROBE = [
 
 module.exports = function build(h) {
   const {
+ 
+    CLOUD_ASR_DEFAULTS, resolveSiliconflowAsrModel,
     runProcess, runProcessBinary, externalProcessEnv, resolveExecutableBin, mapLimit, chat,
     cleanSubtitleLine, dedupeSubtitleRows, transcriptLooksBad, pickRelevantTranscript,
     frameHash, frameHashDistance, brightMaskXor, fmtTime, slug,
@@ -355,7 +357,10 @@ module.exports = function build(h) {
     // 云端识别（issue #14）：放在本地之前判断。选了云端但 Key 没填 → 只给指引，不发请求、也不改跑本地；
     // 云端失败 → 明确报错后直接返回 []，绝不悄悄回退到本地 Whisper。
     {
-      const cfg = cloudAsrConfig(this.settings);
+      const baseCfg = cloudAsrConfig(this.settings);
+      // SiliconFlow 模型名可来自目录/实时列表；不依赖 asr mixin 注入时也可用。
+      const silModel = baseCfg.provider === "siliconflow" ? (resolveSiliconflowAsrModel ? resolveSiliconflowAsrModel(this.settings, this.modelCatalog, this._cloudLiveModels) : (String(this.settings.cloudSiliconflowModel || "").trim() || CLOUD_ASR_DEFAULTS.siliconflowModel)) : baseCfg.model;
+      const cfg = Object.assign({}, baseCfg, { model: silModel || baseCfg.model });
       if (cfg.engine === "cloud") {
         const unavailable = cloudAsrUnavailableMessage(this.settings);
         if (unavailable) {

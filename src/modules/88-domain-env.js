@@ -438,26 +438,6 @@ const VnsEnvDomain = {
     }
     push("pdfjs", "PDF 引擎（pdfjs.pack）", pdfOk, pdfDetail, { desc: "PDF 阅读器要用（必需）" });
 
-    // 7) 模型 API / magpie
-    const llmOk = this.hasLlm();
-    push("llm", this.settings.magpieEnabled ? "模型路由（magpie 网关）" : "模型 API", llmOk,
-      this.settings.magpieEnabled
-        ? (this.settings.magpieBaseUrl || "http://127.0.0.1:3425/v1")
-        : (this.settings.llmApiKey ? `已配置 ${this.settings.llmModel || ""}` : "未配置：摘要/翻译/深度笔记/AI 习惯分析不可用"),
-      { desc: "摘要 / 翻译 / 深度笔记 / AI 分析用", action: "llm" });
-
-    // 8) 登录态（抖音/B站 只影响收藏夹）
-    const biliOk = !!(this.settings.biliCookies && this.settings.biliCookies.SESSDATA);
-    const douyinOk = this.hasDouyinLogin();
-    let ytLoginOk = false;
-    let ttLoginOk = false;
-    try { ytLoginOk = await this.isWebPlatformLoggedIn("youtube"); } catch (e) { /* ignore */ }
-    try { ttLoginOk = await this.isWebPlatformLoggedIn("tiktok"); } catch (e) { /* ignore */ }
-    push("accounts", "账号登录（B站 / 抖音 / YouTube / TikTok）", biliOk || douyinOk || ytLoginOk || ttLoginOk,
-      `B站：${biliOk ? ((this.settings.biliUser && this.settings.biliUser.uname) || "已登录") : "未登录"} ｜ 抖音：${douyinOk ? "已登录" : "未登录"}`
-      + ` ｜ YouTube：${ytLoginOk ? "已登录" : "未登录"} ｜ TikTok：${ttLoginOk ? "已登录" : "未登录"}（只影响「我的收藏」与平台字幕）`,
-      { desc: "登录后才能同步收藏夹", optional: true, action: "accounts" });
-
     // 探测失败（rows 为空）不写缓存：下次打开还能重试，不会一分钟内一直显示「检测失败」
     if (rows.length) this._envStatusCache = { at: Date.now(), rows };
     return rows;

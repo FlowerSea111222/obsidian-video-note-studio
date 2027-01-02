@@ -10,7 +10,7 @@ function sliceClass(name) { return sliceClassOf(src, name); }
 const clsSrc = sliceClass("VnsSettingTab");
 if (!clsSrc) { console.error("VnsSettingTab 未找到"); process.exit(1); }
 
-function makeEl(tag) {
+function makeEl(tag, parent) {
   const el = {
     tagName: tag,
     children: [],
@@ -24,7 +24,7 @@ function makeEl(tag) {
     removeClass() { return this; },
     toggleClass() { return this; },
     // 记下 cls / parentElement / attrs：断言「哪一行落在哪个展开区」要靠它们
-    createEl(t, o) { const c = makeEl(t); if (o) { if (o.text) c.text = o.text; if (o.cls) c.cls = String(o.cls); } c.parentElement = this; this.children.push(c); return c; },
+    createEl(t, o) { const c = makeEl(t, this); if (o) { if (o.text) c.text = o.text; if (o.cls) c.cls = String(o.cls); } c.parentElement = this; this.children.push(c); return c; },
     createDiv(o) { return this.createEl("div", o); },
     createSpan(o) { return this.createEl("span", o); },
     appendChild(c) { this.children.push(c); return c; },
@@ -36,6 +36,7 @@ function makeEl(tag) {
     querySelectorAll: () => [],
     scrollTop: 0,
   };
+  if (parent) el.parentElement = parent;
   return el;
 }
 
@@ -116,6 +117,7 @@ const pluginBase = {
   fetchMagpieModels: async () => ["auto/deepseek-v4.1-flash"],
   openFavSync: () => {},
   magpieModels: ["auto/deepseek-v4.1-flash"],
+  collectLocalModels: async () => ({ tasks: [], catalog: {}, hardware: "" }),
   hasBiliLogin: () => false,
   hasLlm: () => true,
 };
@@ -141,7 +143,8 @@ function promptTpl(name) {
 const factory = new Function(
   "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "containerElStub", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "document", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
   "setVnsTooltip", "setElStyle", "openExternalSafe", "CLOUD_ASR_SILICONFLOW_MODELS", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText", "WHISPER_CPP_DEFAULT_LANGS", "whisperCppMetalSupported",
-  `${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
+  "cloudProbeLiveModels", "CLOUD_LIVE_PROBABLE", "requestUrlTimeout", "catalogPick", "catalogLiveOptions", "catalogModelService", "resolveEffectiveModel", "MODEL_SETTING_KEY", "MODEL_AUTO_VALUE", "MODEL_CATALOG_BUILTIN", "resolveSiliconflowAsrModel",
+  `var mount = null;\n${clsSrc}\n;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
 var renderEnvPanel = renderEnvPanel;
 var PDFJS_NPM_TARBALL = "pdfjs-dist/-/pdfjs-dist-6.5.438.tgz";
@@ -155,11 +158,21 @@ const getSafeStorage = () => null;
 // 诊断日志 stub：设置页只需要 recent/CAP/dump/clear 四个接口
 const vnsLogStub = { CAP: 200, recent: () => [], dump: () => "", clear: () => {}, push: () => {} };
 const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl, undefined, setIcon, getSafeStorage, WHISPER_MODELS, WHISPER_DEVICES, WHISPER_LANGS, ((plugin, host, foldContent) => {
-    const card = host.createDiv({ cls: "vns-env" });
+    const card = host.createDiv({ cls: "vns-env" }, require("../src/lib/model-catalog.js").resolveSiliconflowAsrModel);
     host.createDiv({ cls: "vns-env-status", text: "stub 检测中…" });
     if (foldContent) for (const build of Object.values(foldContent)) build(card);
   }), vnsLogStub, renderDocStub, shortcutHelpers.PLAYER_SHORTCUT_ACTIONS, shortcutHelpers.playerShortcutText, shortcutHelpers.playerShortcutLabel, shortcutHelpers.playerShortcutWithCode, shortcutHelpers.playerShortcutClear, shortcutHelpers.playerMouseText, shortcutHelpers.playerMouseWithGesture, shortcutHelpers.playerMouseClear, shortcutHelpers.createMouseClickRecognizer, shortcutHelpers.PLAYER_MOUSE_DBL_MS,
-  (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); }, (el, prop, value) => { if (el && el.style) el.style[prop] = value; }, (u) => { openedExternal.push(String(u)); return true; }, require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText, require("../src/lib/whisper-cpp.js").WHISPER_CPP_DEFAULT_LANGS, require("../src/lib/whisper-cpp.js").whisperCppMetalSupported);
+  (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); }, (el, prop, value) => { if (el && el.style) el.style[prop] = value; }, (u) => { openedExternal.push(String(u)); return true; }, require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText, require("../src/lib/whisper-cpp.js").WHISPER_CPP_DEFAULT_LANGS, require("../src/lib/whisper-cpp.js").whisperCppMetalSupported, require("../src/lib/cloud-live-models.js").cloudProbeLiveModels,
+  require("../src/lib/cloud-live-models.js").CLOUD_LIVE_PROBABLE,
+  async () => ({ status: 500, text: "" }),
+  require("../src/lib/model-catalog.js").catalogPick,
+  require("../src/lib/model-catalog.js").catalogLiveOptions,
+  require("../src/lib/model-catalog.js").catalogModelService,
+  require("../src/lib/model-catalog.js").resolveEffectiveModel,
+  require("../src/lib/model-catalog.js").MODEL_SETTING_KEY,
+  require("../src/lib/model-catalog.js").MODEL_AUTO_VALUE,
+  require("../src/lib/model-catalog.js").MODEL_CATALOG_BUILTIN,
+  require("../src/lib/model-catalog.js").resolveSiliconflowAsrModel);
 
 
 /** 用给定开关渲染一次设置页，返回 tab 与本次渲染中创建的全部 Setting 行（供结构断言 / 视觉快照复用） */

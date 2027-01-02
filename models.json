@@ -1,0 +1,21 @@
+// 模型目录 v1：设置页与运行期共用的数据。更新这份 JSON = 上新模型，不用发插件版本。
+// 字段：note 服务商说明；tasks 支持的设置任务；models[].recommended 是该任务下「自动」挑选的候选顺序。
+{
+  "schema": 1,
+  "updatedAt": "2027-01-02",
+  "deepseek": {
+    "note": "DeepSeek 直连",
+    "tasks": ["chat", "note", "fallback", "cheap", "proofread"],
+    "models": [
+      { "id": "deepseek-chat", "label": "DeepSeek Chat", "recommended": ["chat", "cheap", "proofread", "note"] },
+      { "id": "deepseek-reasoner", "label": "DeepSeek Reasoner", "recommended": ["note", "chat"] }
+    ]
+  },
+  "magpie": {
+    "note": "magpie 路由",
+    "tasks": ["chat", "note", "fallback", "cheap", "proofread"],
+    "models": [
+      { "id": "auto/deepseek-v4.1-flash", "label": "DeepSeek V4.1 Flash（路由自动）", "recommended": ["chat", "note", "cheap", "proofread", "fallback"] }
+    ]
+  }
+}

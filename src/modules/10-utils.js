@@ -331,9 +331,9 @@ function renderEnvPanel(plugin, host, foldContent) {
       if (!row.ok && row.detail) main.createDiv({ cls: "vns-env-guide", text: row.detail });
       const acts = el.createDiv({ cls: "vns-env-actions" });
       // 蓝框位：安装状态徽标（已安装 / 未安装 / 下载失败）；版本号等细节收进悬停提示。
-      // 语义不同的行用配套说法：模型=已下载、账号=已登录、模型路由=已配置
-      const okText = { model: "已下载", accounts: "已登录", llm: "已配置" }[row.id] || "已安装";
-      const noText = { model: "未下载", accounts: "未登录", llm: "未配置" }[row.id] || "未安装";
+      // 语义不同的行用配套说法：模型=已下载
+      const okText = { model: "已下载" }[row.id] || "已安装";
+      const noText = { model: "未下载" }[row.id] || "未安装";
       const chip = acts.createSpan({
         cls: failed ? "vns-env-chip is-bad" : (row.ok ? "vns-env-chip is-ok" : "vns-env-chip"),
         text: failed ? "下载失败" : (row.ok ? okText : noText),
@@ -348,12 +348,6 @@ function renderEnvPanel(plugin, host, foldContent) {
           finally { b.disabled = false; }
         };
       };
-      if (row.id === "llm" && !row.ok) {
-        mkAct("配置模型", true, async () => {
-          const ok = await plugin.ensureModel();
-          if (ok) await rerender(true);
-        });
-      }
       if (row.id === "model" && !row.ok) {
         mkAct("下载模型", true, async () => {
           new VoiceModelSetupModal(plugin.app, plugin, { onDone: () => rerender(true) }).open();
@@ -395,18 +389,7 @@ function renderEnvPanel(plugin, host, foldContent) {
           await rerender(true);
         });
       }
-      if (row.id === "llm" && !row.ok) mkAct("去配置", true, () => plugin.openSettingsTo("api"));
       if (row.id === "python" && !row.ok) mkAct("填 Python 路径", false, () => plugin.openSettingsTo("asr"));
-      if (row.id === "accounts") {
-        const biliOn = typeof plugin.hasBiliLogin === "function" ? !!plugin.hasBiliLogin() : false;
-        const dyOn = typeof plugin.hasDouyinLogin === "function" ? !!plugin.hasDouyinLogin() : false;
-        if (!biliOn) mkAct("B站登录", true, () => { try { plugin.openSettingsTo("play"); } catch (e) { /* ignore */ } });
-        if (!dyOn) mkAct("抖音登录", true, async () => {
-          const r = await plugin.probeDouyinCookies("https://www.douyin.com/user/self?from_tab_name=main", { relogin: false });
-          if (r && r.ok) await rerender(true);
-          else vnsNotice("还没登录成功：在登录窗口里完成扫码登录后再试", 5000);
-        });
-      }
     }
     const missingPdf = rows.filter((r) => r.id === "pdfjs" && !r.ok).length;
     const missingSoft = rows.filter((r) => r.id !== "pdfjs" && !r.ok && !r.optional).length;
@@ -548,9 +531,12 @@ async function chat(settings, messages, opts = {}) {
   const base = useMagpie
     ? (settings.magpieBaseUrl || "http://127.0.0.1:3425/v1")
     : settings.llmBaseUrl;
-  const model = useMagpie
-    ? (opts.model || settings.magpieModel || "auto/deepseek-v4.1-flash")
-    : (opts.model || settings.llmModel);
+  const task = opts.task || "chat";
+  const catalogService = useMagpie ? "magpie" : "deepseek";
+  const pickCatalog = (settings.modelCatalog && typeof settings.modelCatalog === "object" && !Array.isArray(settings.modelCatalog)) ? settings.modelCatalog : MODEL_CATALOG_BUILTIN;
+  const raw = useMagpie ? String(opts.model || settings.magpieModel || "").trim() : String(opts.model || settings[MODEL_SETTING_KEY[task] || "llmModel"] || "").trim();
+  const auto = !raw || raw === MODEL_AUTO_VALUE;
+  const model = auto ? (catalogPick(pickCatalog, catalogService, task) || raw || (useMagpie ? "auto/deepseek-v4.1-flash" : settings.llmModel)) : raw;
   const headers = { "Content-Type": "application/json" };
   if (!useMagpie && settings.llmApiKey) headers.Authorization = `Bearer ${settings.llmApiKey}`;
 

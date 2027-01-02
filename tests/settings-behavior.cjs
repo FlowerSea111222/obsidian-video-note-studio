@@ -228,6 +228,7 @@ const getSafeStorage = () => (safeAvailable ? {
 
 const factory = new Function(
 "PluginSettingTab", "Setting", "Notice", "chat", "VoiceModelSetupModal", "makeEl", "setIcon", "getSafeStorage", "WHISPER_MODELS", "WHISPER_DEVICES", "WHISPER_LANGS", "renderEnvPanel", "vnsLog", "vnsNotice", "document", "setVnsTooltip", "setElStyle", "CLOUD_ASR_SILICONFLOW_MODELS", "WHISPER_CPP_DEFAULT_LANGS", "whisperCppMetalSupported", "CLOUD_ASR_DEFAULTS", "cloudAsrConfig", "cloudAsrShouldUse", "cloudAsrReady", "cloudAsrProviderLabel", "cloudAsrGuide", "cloudAsrErrorText", "PLAYER_SHORTCUT_ACTIONS", "playerShortcutText", "playerShortcutLabel", "playerShortcutWithCode", "playerShortcutClear", "playerMouseText", "playerMouseWithGesture", "playerMouseClear", "createMouseClickRecognizer", "PLAYER_MOUSE_DBL_MS",
+  "cloudProbeLiveModels", "CLOUD_LIVE_PROBABLE", "requestUrlTimeout", "catalogPick", "catalogLiveOptions", "catalogModelService", "resolveEffectiveModel", "MODEL_SETTING_KEY", "MODEL_AUTO_VALUE", "MODEL_CATALOG_BUILTIN", "resolveSiliconflowAsrModel", "catalogNormalizeLivePayload", "modelCatalogLib", "cloudLiveModelsLib",
   `${clsSrc}
 ;var DEFAULT_PROMPT_DEEP_TS = ${JSON.stringify(promptTpl("deep-video"))};var DEFAULT_PROMPT_DEEP_ARTICLE = ${JSON.stringify(promptTpl("deep-article"))};
 ;var WHISPER_MODELS = WHISPER_MODELS;var WHISPER_DEVICES = WHISPER_DEVICES;var WHISPER_LANGS = WHISPER_LANGS;
@@ -246,7 +247,7 @@ const Tab = factory(
   WHISPER_MODELS,
   WHISPER_DEVICES,
   WHISPER_LANGS,
-  (plugin, host, foldContent) => { host.createDiv({ cls: "vns-env" }); if (foldContent) for (const b of Object.values(foldContent)) b(host); },
+  (plugin, host, foldContent) => { host.createDiv({ cls: "vns-env" }, require("../src/lib/model-catalog.js").resolveSiliconflowAsrModel); if (foldContent) for (const b of Object.values(foldContent)) b(host); },
   { dump: () => "", clear() {} },
   vnsNotice,
   keyCaptureDoc,
@@ -263,7 +264,22 @@ const Tab = factory(
   shortcutHelpers.playerMouseClear,
   shortcutHelpers.createMouseClickRecognizer,
   shortcutHelpers.PLAYER_MOUSE_DBL_MS
-);;
+,
+  require("../src/lib/cloud-live-models.js").cloudProbeLiveModels,
+  require("../src/lib/cloud-live-models.js").CLOUD_LIVE_PROBABLE,
+  async () => ({ status: 500, text: "" }),
+  require("../src/lib/model-catalog.js").catalogPick,
+  require("../src/lib/model-catalog.js").catalogLiveOptions,
+  require("../src/lib/model-catalog.js").catalogModelService,
+  require("../src/lib/model-catalog.js").resolveEffectiveModel,
+  require("../src/lib/model-catalog.js").MODEL_SETTING_KEY,
+  require("../src/lib/model-catalog.js").MODEL_AUTO_VALUE,
+  require("../src/lib/model-catalog.js").MODEL_CATALOG_BUILTIN,
+  require("../src/lib/model-catalog.js").catalogNormalizeLivePayload,
+  require("../src/lib/model-catalog.js"),
+  require("../src/lib/cloud-live-models.js")
+,
+  require("../src/lib/model-catalog.js").resolveSiliconflowAsrModel);;
 
 function freshTab() {
   settingsSeen.length = 0;
@@ -790,6 +806,100 @@ it("支持与反馈：GitHub 点 Star 按键存在，点击调用外部浏览器
   star.onclick();
   assert.strictEqual(h.openedExternal.length, 1, "点击应打开一次外部浏览器");
   assert.ok(/^https:\/\/github\.com\/[^/]+\/obsidian-video-note-studio$/.test(h.openedExternal[0]), `仓库地址应指向 obsidian-video-note-studio，实际：${h.openedExternal[0]}`);
+});
+
+/* ---------------- 模型目录 v1（按任务推荐 / 显式选择不覆盖 / 可用列表刷新） ---------------- */
+it("模型目录 v1：按任务挑目录推荐，显式选择永远优先；实时列表没有推荐时不盲改", () => {
+  const mc = require("../src/lib/model-catalog.js");
+  const cat = mc.catalogMerge(mc.MODEL_CATALOG_BUILTIN, { updatedAt: "2099-01-01", deepseek: { models: [
+    { id: "future-note", recommended: ["note"] }, { id: "future-chat", recommended: ["chat"] }, { id: "future-cheap", recommended: ["cheap"] },
+  ] } });
+  assert.strictEqual(mc.catalogPick(cat, "deepseek", "note"), "future-note");
+  assert.strictEqual(mc.catalogPick(cat, "deepseek", "chat"), "future-chat");
+  assert.strictEqual(mc.catalogPick(cat, "deepseek", "cheap"), "future-cheap");
+  assert.strictEqual(mc.catalogPick(cat, "magpie", "chat"), "auto/deepseek-v4.1-flash");
+  assert.strictEqual(mc.resolveEffectiveModel({ llmModel: "auto" }, "llmModel", "chat", cat, ["future-chat", "other"]), "future-chat");
+  assert.strictEqual(mc.resolveEffectiveModel({ noteModel: "my-lock", llmModel: "auto" }, "noteModel", "note", cat, []), "my-lock");
+  assert.strictEqual(mc.resolveEffectiveModel({ noteModel: "auto", llmModel: "auto" }, "noteModel", "note", cat, ["only-chat"]), "deepseek-chat", "当前实时列表不含推荐时回退到当前主模型，不盲改");
+  assert.deepStrictEqual(mc.catalogLiveOptions(cat, "deepseek", ["future-chat", "x-unknown"]).map((x) => x[0]), ["future-chat", "x-unknown"]);
+  assert.deepStrictEqual(mc.catalogNormalizeLivePayload({ data: [{ id: "b" }, "a", { name: "b" }] }), ["a", "b"]);
+});
+
+itAsync("云端模型探测：只查 /models + Bearer；错误细节不带 Key；豆包不探测", async () => {
+  const cl = require("../src/lib/cloud-live-models.js");
+  let seen = null;
+  const ok = await cl.cloudProbeLiveModels({ provider: "siliconflow", baseUrl: "https://api.example/v1/", key: "sk-test", request: async (url, headers) => { seen = { url, headers }; return { status: 200, json: { data: [{ id: "B" }, { id: "A" }, "B"] } }; } });
+  assert.strictEqual(seen.url, "https://api.example/v1/models");
+  assert.strictEqual(seen.headers.Authorization, "Bearer sk-test");
+  assert.deepStrictEqual(ok.ids, ["A", "B"]);
+  const bad = await cl.cloudProbeLiveModels({ provider: "siliconflow", baseUrl: "https://api.example/v1", key: "secret", request: async () => ({ status: 401, text: "unauthorized secret" }) });
+  assert.strictEqual(bad.ok, false);
+  assert.ok(!/secret/.test(bad.detail));
+  const db = await cl.cloudProbeLiveModels({ provider: "doubao", baseUrl: "x", key: "k", request: async () => { throw new Error("should not be called"); } });
+  assert.strictEqual(db.ok, false);
+});
+
+it("模型目录 v1：加载目录合并缓存但绝不改用户已选模型、不动密钥", () => {
+  const mc = require("../src/lib/model-catalog.js");
+  const cached = { schema: 1, updatedAt: "2027-01-01", deepseek: { models: [{ id: "cached-old", recommended: ["chat"] }] } };
+  const merged = mc.catalogMerge(mc.MODEL_CATALOG_BUILTIN, cached);
+  assert.ok(merged.deepseek.models.some((m) => m.id === "cached-old"), "缓存目录应覆盖内置条目");
+  assert.strictEqual(mc.catalogPick(merged, "deepseek", "chat"), "cached-old");
+  const settings = { llmModel: "my-locked-model", llmApiKey: "keep-key" };
+  mc.resolveEffectiveModel(settings, "llmModel", "chat", merged, []);
+  assert.strictEqual(settings.llmModel, "my-locked-model", "纯函数不得修改用户显式选择的模型");
+  assert.strictEqual(settings.llmApiKey, "keep-key", "密钥原样不动");
+});
+
+itAsync("本地模型管理：设置页显示任务槽位卡与推荐提示（显式选择锁定提示）", async () => {
+  const savedFn = pluginBase.collectLocalModels;
+  pluginBase.collectLocalModels = async () => ({
+    catalog: { updatedAt: "2027-02-01", name: "本地模型目录", source: "cache" },
+    hardware: "CPU（兼容模式）",
+    tasks: [{ id: "transcribe", label: "语音转录（本地 ASR）", recommended: "ggml-large-v3（更准）", recommendedId: "ggml-large-v3.bin", current: "ggml-small（默认）", currentId: "ggml-small.bin", locked: true, notice: "目录推荐有新候选：ggml-large-v3（仅提示，需到设置里确认切换）", candidates: [{ id: "ggml-large-v3.bin", label: "ggml-large-v3", family: "whisper.cpp", status: "未安装（可点下载）", canInstall: true, installed: false, usable: false }, { id: "ggml-small.bin", label: "ggml-small", family: "whisper.cpp", status: "已安装，可切换", canInstall: false, installed: true, usable: true, selected: true }] }],
+  });
+  try {
+    const tab = freshTab();
+    tab.display();
+    await new Promise((r) => setTimeout(r, 15));
+    const desc = byName("本地模型清单");
+    assert.ok(desc, "本地模型清单说明行应渲染");
+    const textNodes = []; const walk = (n) => { if (!n || typeof n !== "object") return; if (typeof n.text === "string" && n.text) textNodes.push(n.text); for (const c of (n.children || [])) walk(c); };
+    walk(desc.descEl);
+    const textAll = []; const walkAll = (n) => { if (!n || typeof n !== "object") return; if (typeof n === "string" && n) textAll.push(n); if (typeof n.text === "string" && n.text) textAll.push(n.text); for (const c of (n.children || [])) walkAll(c); };
+    walkAll(desc.controlEl); walkAll(desc.descEl);
+    const containerText = textAll.join("|") + "|" + JSON.stringify(Object.keys(desc));
+    assert.ok(containerText.includes("ggml-small"), "设置页应列出本地模型候选（含当前模型名）");
+    assert.ok(containerText.includes("已显式选择"), "显式选择应显示锁定提示");
+  } finally { pluginBase.collectLocalModels = savedFn; }
+});
+
+itAsync("本地模型目录刷新：网络成功更新缓存；失败沿用缓存/内置且不覆盖用户显式选择", async () => {
+  const h = require("./harness.cjs"); const base = h.loadPlugin().internals.DEFAULT_SETTINGS;
+  let mode = "ok";
+  const p2 = h.loadPlugin({ requestUrl: async () => (mode === "ok" ? { status: 200, text: JSON.stringify({ schema: 1, updatedAt: "2027-03-01", tasks: [{ id: "transcribe", label: "语音转录", families: [{ id: "whisper.cpp", label: "whisper.cpp", models: [{ id: "ggml-large-v3.bin", label: "ggml-large-v3", family: "whisper.cpp", hardware: ["cpu", "cuda", "metal"], bestFor: ["quality"] }] }] }] }) } : { status: 500, text: "" }) });
+  const inst = p2.makeInstance({ magpieEnabled: false });
+  inst.settings = Object.assign({}, base, { magpieEnabled: false, localWhisperEngine: "whisper.cpp", whisperCppModel: "C:/models/ggml-small.bin" });
+  inst._rawData = {};
+  const r = await inst.refreshLocalModels(true);
+  assert.strictEqual(r.ok, true, "网络成功应更新目录");
+  assert.ok(inst._rawData.localModelCatalogCache, "应写入本地模型目录缓存");
+  assert.strictEqual(inst.settings.whisperCppModel, "C:/models/ggml-small.bin", "目录更新不得修改用户显式选择的模型");
+  mode = "fail";
+  const r2 = await inst.refreshLocalModels(true);
+  assert.strictEqual(r2.ok, false, "网络失败应报告 ok=false");
+  assert.ok(r2.source === "cache" || r2.source === "builtin", "失败应回退缓存或内置目录");
+  assert.strictEqual(inst.settings.whisperCppModel, "C:/models/ggml-small.bin", "失败同样不得改用户选择");
+});
+
+it("目录完整性：sha256 与大小校验（纯函数）", () => {
+  const lm = require("../src/lib/local-model-catalog.js");
+  assert.strictEqual(lm.localModelValidDownload({ url: "https://example.com/a.bin", sizeBytes: 1024 * 1024 * 10, sha256: "a".repeat(64) }), "");
+  assert.ok(lm.localModelValidDownload({ url: "https://example.com/a.bin", sha256: "abc" }) !== "", "短 sha 应被拒");
+  assert.ok(lm.localModelValidDownload({ url: "ftp://example.com/a.bin" }) !== "", "只允许 http(s)");
+  assert.strictEqual(lm.localModelIntegrity({ sha256: "b".repeat(64) }, { sha256: "b".repeat(64), size: 1 }), "");
+  assert.ok(lm.localModelIntegrity({ sha256: "b".repeat(64) }, { sha256: "c".repeat(64), size: 1 }) !== "", "sha 不一致应报错");
+  assert.ok(lm.localModelIntegrity({ sizeBytes: 10 }, { size: 9 }) !== "", "大小不一致应报错");
 });
 
 /* ---------------- 跑异步 ---------------- */

@@ -1,0 +1,327 @@
+{
+  "schema": 1,
+  "updatedAt": "2027-01-02",
+  "name": "Video Note Studio 本地模型目录",
+  "notes": "仅元数据（候选、硬件建议、下载地址与校验和）；下载由用户点击后执行，新候选不会自动切换。",
+  "tasks": [
+    {
+      "id": "transcribe",
+      "label": "语音转录（本地 ASR）",
+      "description": "",
+      "families": [
+        {
+          "id": "whisper.cpp",
+          "label": "whisper.cpp",
+          "description": "",
+          "statusOnly": false,
+          "models": [
+            {
+              "id": "ggml-large-v3.bin",
+              "family": "whisper.cpp",
+              "label": "ggml-large-v3（最准，约 3 GB）",
+              "localFile": "~/.vns/whisper-cpp/models/ggml-large-v3.bin",
+              "sizeMB": 2956,
+              "license": "MIT",
+              "languages": [
+                "manual:en",
+                "manual:zh"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda",
+                "metal"
+              ],
+              "bestFor": [
+                "quality"
+              ],
+              "deprecated": false,
+              "download": {
+                "url": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
+                "sizeBytes": 3095033483,
+                "sha256": ""
+              }
+            },
+            {
+              "id": "ggml-medium.bin",
+              "family": "whisper.cpp",
+              "label": "ggml-medium（较准，约 1.5 GB）",
+              "localFile": "~/.vns/whisper-cpp/models/ggml-medium.bin",
+              "sizeMB": 1463,
+              "license": "MIT",
+              "languages": [
+                "manual:en",
+                "manual:zh"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda",
+                "metal"
+              ],
+              "bestFor": [
+                "quality"
+              ],
+              "deprecated": false,
+              "download": {
+                "url": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
+                "sizeBytes": 1533771717,
+                "sha256": ""
+              }
+            },
+            {
+              "id": "ggml-small.bin",
+              "family": "whisper.cpp",
+              "label": "ggml-small（默认，约 487 MB）",
+              "localFile": "~/.vns/whisper-cpp/models/ggml-small.bin",
+              "sizeMB": 466,
+              "license": "MIT",
+              "languages": [
+                "manual:en",
+                "manual:zh"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda",
+                "metal"
+              ],
+              "bestFor": [
+                "balanced"
+              ],
+              "deprecated": false,
+              "download": {
+                "url": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+                "sizeBytes": 487601967,
+                "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+              }
+            },
+            {
+              "id": "ggml-base.bin",
+              "family": "whisper.cpp",
+              "label": "ggml-base（约 142 MB）",
+              "localFile": "~/.vns/whisper-cpp/models/ggml-base.bin",
+              "sizeMB": 138,
+              "license": "MIT",
+              "languages": [
+                "manual:en",
+                "manual:zh"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda",
+                "metal"
+              ],
+              "bestFor": [
+                "speed"
+              ],
+              "deprecated": false,
+              "download": {
+                "url": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+                "sizeBytes": 147951465,
+                "sha256": ""
+              }
+            },
+            {
+              "id": "ggml-tiny.bin",
+              "family": "whisper.cpp",
+              "label": "ggml-tiny（最快，约 75 MB，准确率低）",
+              "localFile": "~/.vns/whisper-cpp/models/ggml-tiny.bin",
+              "sizeMB": 72,
+              "license": "MIT",
+              "languages": [
+                "manual:en",
+                "manual:zh"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda",
+                "metal"
+              ],
+              "bestFor": [
+                "speed"
+              ],
+              "deprecated": true,
+              "download": {
+                "url": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+                "sizeBytes": 77691713,
+                "sha256": ""
+              }
+            }
+          ]
+        },
+        {
+          "id": "faster-whisper",
+          "label": "faster-whisper",
+          "description": "",
+          "statusOnly": false,
+          "models": [
+            {
+              "id": "large-v3",
+              "family": "faster-whisper",
+              "label": "faster-whisper large-v3（最准，约 3 GB）",
+              "sizeMB": 2956,
+              "license": "MIT",
+              "languages": [
+                "manual:zh",
+                "manual:en"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda"
+              ],
+              "bestFor": [
+                "quality"
+              ],
+              "deprecated": false,
+              "pip": "faster-whisper"
+            },
+            {
+              "id": "medium",
+              "family": "faster-whisper",
+              "label": "faster-whisper medium（约 1.5 GB）",
+              "sizeMB": 1463,
+              "license": "MIT",
+              "languages": [
+                "manual:zh",
+                "manual:en"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda"
+              ],
+              "bestFor": [
+                "quality"
+              ],
+              "deprecated": false
+            },
+            {
+              "id": "small",
+              "family": "faster-whisper",
+              "label": "faster-whisper small（默认，约 487 MB）",
+              "sizeMB": 466,
+              "license": "MIT",
+              "languages": [
+                "manual:zh",
+                "manual:en"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda"
+              ],
+              "bestFor": [
+                "balanced"
+              ],
+              "deprecated": false
+            },
+            {
+              "id": "base",
+              "family": "faster-whisper",
+              "label": "faster-whisper base（约 142 MB）",
+              "sizeMB": 138,
+              "license": "MIT",
+              "languages": [
+                "manual:zh",
+                "manual:en"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda"
+              ],
+              "bestFor": [
+                "speed"
+              ],
+              "deprecated": false
+            },
+            {
+              "id": "tiny",
+              "family": "faster-whisper",
+              "label": "faster-whisper tiny（最快，约 75 MB）",
+              "sizeMB": 72,
+              "license": "MIT",
+              "languages": [
+                "manual:zh",
+                "manual:en"
+              ],
+              "hardware": [
+                "cpu",
+                "cuda"
+              ],
+              "bestFor": [
+                "speed"
+              ],
+              "deprecated": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ocr",
+      "label": "画面文字（本地 OCR，可选扩展）",
+      "description": "",
+      "families": [
+        {
+          "id": "rapidocr",
+          "label": "RapidOCR",
+          "description": "",
+          "statusOnly": false,
+          "models": [
+            {
+              "id": "rapidocr",
+              "family": "rapidocr",
+              "label": "RapidOCR 本地模型",
+              "license": "Apache-2.0",
+              "languages": [
+                "manual:zh",
+                "manual:en"
+              ],
+              "hardware": [
+                "cpu"
+              ],
+              "bestFor": [
+                "balanced"
+              ],
+              "deprecated": false,
+              "statusOnly": true
+            }
+          ]
+        },
+        {
+          "id": "tesseract",
+          "label": "Tesseract",
+          "description": "",
+          "statusOnly": false,
+          "models": []
+        }
+      ]
+    },
+    {
+      "id": "pdf",
+      "label": "PDF 文档阅读（本地渲染，内置）",
+      "description": "",
+      "families": [
+        {
+          "id": "pdfjs",
+          "label": "PDF.js",
+          "description": "",
+          "statusOnly": false,
+          "models": [
+            {
+              "id": "pdfjs",
+              "family": "pdfjs",
+              "label": "内置 PDF.js 渲染引擎",
+              "license": "Apache-2.0",
+              "languages": [],
+              "hardware": [
+                "cpu"
+              ],
+              "bestFor": [
+                "balanced"
+              ],
+              "deprecated": false,
+              "statusOnly": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

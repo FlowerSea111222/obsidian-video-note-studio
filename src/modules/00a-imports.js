@@ -106,4 +106,17 @@ const {
   cloudAsrTidyText, cloudAsrNormalizeSegments, cloudAsrParseSiliconflow, cloudAsrParseDoubao, cloudAsrClassifyDoubaoCode,
   cloudAsrPlanChunks, cloudAsrParseSilences, cloudAsrSplitSentences, cloudAsrDistributeText, cloudAsrShiftSegments, cloudAsrMapLimit,
 } = cloudAsrLib;
+const cloudLiveLib = require("./lib/cloud-live-models.js");
+const { CLOUD_LIVE_PROBABLE, cloudLiveModels, cloudProbeLiveModels } = cloudLiveLib;
+const localCatalogLib = require("./lib/local-model-catalog.js");
+const {
+  LOCAL_MODEL_CATALOG_BUILTIN, localCatalogMerge, localCatalogTask, localModelHardwareLabel, localModelRecommend,
+  localModelExplicit, localModelUpdateNotice, localModelLanguageHint, localModelHardwareFromProbes, localModelSafeDownload, localModelValidDownload, localModelIntegrity,
+  LOCAL_RESOURCE_EXTS,
+} = localCatalogLib;
+const modelCatalogLib = require("./lib/model-catalog.js");
+const {
+  MODEL_TASKS, MODEL_TASK_LABELS, MODEL_SETTING_KEY, MODEL_AUTO_VALUE, MODEL_CATALOG_BUILTIN,
+  catalogPick, catalogMerge, catalogUsableModels, catalogNormalizeLivePayload, catalogLiveOptions, resolveEffectiveModel, catalogModelService, resolveSiliconflowAsrModel,
+} = modelCatalogLib;
 /** 往系统临时目录写诊断 JSON（原实现里这段模板重复了 20 多次） */
