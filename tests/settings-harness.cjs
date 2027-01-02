@@ -117,7 +117,7 @@ const pluginBase = {
   fetchMagpieModels: async () => ["auto/deepseek-v4.1-flash"],
   openFavSync: () => {},
   magpieModels: ["auto/deepseek-v4.1-flash"],
-  collectLocalModels: async () => ({ tasks: [], catalog: {}, hardware: "" }),
+  collectLocalModels: async () => ({ catalog: { updatedAt: "2027-02-01", name: "本地模型目录", source: "cache" }, hardware: "CPU（兼容模式）", tasks: [{ id: "transcribe", label: "语音转录（本地 ASR）", recommended: "ggml-large-v3（更准）", recommendedId: "ggml-large-v3.bin", current: "ggml-small（默认）", currentId: "ggml-small.bin", locked: true, notice: "目录推荐有新候选：ggml-large-v3（仅提示，需到设置里确认切换）", candidates: [{ id: "ggml-large-v3.bin", label: "ggml-large-v3", family: "whisper.cpp", status: "未安装（可点下载）", canInstall: true, installed: false, usable: false }, { id: "ggml-small.bin", label: "ggml-small", family: "whisper.cpp", status: "已安装，可切换", canInstall: false, installed: true, usable: true, selected: true }] }] }),
   hasBiliLogin: () => false,
   hasLlm: () => true,
 };
@@ -158,9 +158,7 @@ const getSafeStorage = () => null;
 // 诊断日志 stub：设置页只需要 recent/CAP/dump/clear 四个接口
 const vnsLogStub = { CAP: 200, recent: () => [], dump: () => "", clear: () => {}, push: () => {} };
 const Tab = factory(PluginSettingTab, Setting, Notice, chat, VoiceModelSetupModal, makeEl, undefined, setIcon, getSafeStorage, WHISPER_MODELS, WHISPER_DEVICES, WHISPER_LANGS, ((plugin, host, foldContent) => {
-    const card = host.createDiv({ cls: "vns-env" }, require("../src/lib/model-catalog.js").resolveSiliconflowAsrModel);
     host.createDiv({ cls: "vns-env-status", text: "stub 检测中…" });
-    if (foldContent) for (const build of Object.values(foldContent)) build(card);
   }), vnsLogStub, renderDocStub, shortcutHelpers.PLAYER_SHORTCUT_ACTIONS, shortcutHelpers.playerShortcutText, shortcutHelpers.playerShortcutLabel, shortcutHelpers.playerShortcutWithCode, shortcutHelpers.playerShortcutClear, shortcutHelpers.playerMouseText, shortcutHelpers.playerMouseWithGesture, shortcutHelpers.playerMouseClear, shortcutHelpers.createMouseClickRecognizer, shortcutHelpers.PLAYER_MOUSE_DBL_MS,
   (el, text) => { if (el && el.setAttribute) el.setAttribute("title", String(text == null ? "" : text)); }, (el, prop, value) => { if (el && el.style) el.style[prop] = value; }, (u) => { openedExternal.push(String(u)); return true; }, require("../src/lib/cloud-asr.js").CLOUD_ASR_SILICONFLOW_MODELS, require("../src/lib/cloud-asr.js").CLOUD_ASR_DEFAULTS, require("../src/lib/cloud-asr.js").cloudAsrConfig, require("../src/lib/cloud-asr.js").cloudAsrShouldUse, require("../src/lib/cloud-asr.js").cloudAsrReady, require("../src/lib/cloud-asr.js").cloudAsrProviderLabel, require("../src/lib/cloud-asr.js").cloudAsrGuide, require("../src/lib/cloud-asr.js").cloudAsrErrorText, require("../src/lib/whisper-cpp.js").WHISPER_CPP_DEFAULT_LANGS, require("../src/lib/whisper-cpp.js").whisperCppMetalSupported, require("../src/lib/cloud-live-models.js").cloudProbeLiveModels,
   require("../src/lib/cloud-live-models.js").CLOUD_LIVE_PROBABLE,
@@ -184,4 +182,15 @@ function renderSettingsTab(magpie) {
   tab.display();
   return { tab, settingsSeen: settingsSeen.slice() };
 }
-module.exports = { renderSettingsTab, openedExternal, src, clsSrc };
+
+/** 等待异步 task 探测完成后收集文本（异步卡片渲染）。 */
+async function renderSettingsReady(magpie) {
+  settings.magpieEnabled = !!magpie;
+  settingsSeen.length = 0;
+  const tab = new Tab({ vault: {} }, plugin);
+  tab.containerEl = makeEl("div");
+  tab.display();
+  await new Promise((r) => setTimeout(r, 25));
+  return { tab, settingsSeen: settingsSeen.slice() };
+}
+module.exports = { renderSettingsTab, renderSettingsReady, openedExternal, src, clsSrc };

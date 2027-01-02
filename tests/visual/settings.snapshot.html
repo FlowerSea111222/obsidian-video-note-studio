@@ -1,4 +1,4 @@
-<!-- magpie=true · 106 个设置项 -->
+<!-- magpie=true · 86 个设置项 -->
 <div>
   <div class="vns-set-head">
     <div class="vns-set-head-row">
@@ -160,86 +160,52 @@
         </h3>
       </div>
       <div class="vns-set-group" data-sec="asr">
-        <div class="setting-item" name="语音识别引擎" desc="本地可选用 faster-whisper 或 whisper.cpp；云端识别更快但需要自备 API Key，并会把音频上传到第三方"><dropdown value="local" /></div>
         <div class="setting-item" name="读画面最多几帧" desc="按画面变化抽帧，6–60；越多覆盖越全、越慢"><text value="" placeholder="24" /></div>
         <div class="setting-item" name="字幕转写抽帧间隔（秒）" desc="画面里烧着字幕时每多少秒抽一帧（0.6–4，默认 1.2）；越小覆盖越全、越慢"><text value="1.2" placeholder="1.2" /></div>
         <div class="setting-item" name="测试本地转录"></div>
         <div class="setting-item" name="首次使用引导"></div>
         <details class="vns-set-fold">
           <summary class="vns-set-fold-toggle">
-            <span>环境体检与安装
+            <span>本地模型与环境
             </span>
           </summary>
           <div class="vns-set-fold-body" data-sec="asr">
-            <div class="vns-env">
-              <div class="setting-item" name="yt-dlp 路径" desc="留空则使用 PATH 里的 yt-dlp（不会关闭转录）"><text value="yt-dlp" placeholder="yt-dlp" /></div>
-              <div class="setting-item" name="优先字幕语言" desc="逗号分隔，按顺序尝试"><text value="" placeholder="zh-Hans,zh-CN,zh,en" /></div>
-              <div class="setting-item" name="没有字幕时自动转录" desc="需本机 Python + faster-whisper；选云端识别时只检查下方云端 Key，本地模型不用装"><toggle value="true" /></div>
-              <div class="setting-item" name="转录语言" desc="留空自动检测"><dropdown value="" /></div>
-              <div class="setting-item" name="Whisper 设备" desc="Apple Silicon 可选 Apple Metal，NVIDIA 可选 CUDA。Apple Metal 转录失败时自动回退 CPU"><dropdown value="auto" /></div>
-              <div class="setting-item" name="Metal 高速转录" desc="选择 Apple Metal 后生效。每批处理 4 段，按逐词时间和停顿分句。失败时依次使用普通 Metal 和 CPU。"><toggle value="false" /></div>
-              <div class="setting-item" name="语音识别热词／术语表" desc="用顿号分隔，提高专名准确率"><textarea value="" /></div>
-              <div class="setting-item" name="转录后按术语表纠错" desc="本地替换错别字，不花 token"><toggle value="true" /></div>
-              <div class="setting-item" name="Python 路径" desc="运行转录脚本的 Python"><text value="python" placeholder="python" /></div>
-              <div class="setting-item" name="模型存放目录" desc="留空＝~/.vns/models"><text value="" placeholder="" /></div>
-              <div class="setting-item" name="PDF 引擎包地址" desc="留空时依次用插件内置 → 此地址 → npm"><text value="https://registry.npmmirror.com/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz" placeholder="" /></div>
+            <div class="vns-local-models-intro">按任务选择本地引擎与模型；目录推荐仅作提示，不会覆盖你的显式选择。下载、切换、安装与上传都需要你点击确认。
             </div>
-            <div class="vns-env-status">stub 检测中…
-            </div>
-          </div>
-        </details>
-        <details class="vns-set-fold">
-          <summary class="vns-set-fold-toggle">
-            <span>本地模型管理
-            </span>
-          </summary>
-          <div class="vns-set-fold-body" data-sec="asr">
-            <div class="setting-item" name="本地模型清单" desc="正在探测本机的引擎、模型与硬件…"></div>
-            <div class="vns-local-models-intro">按任务查看本机可用的引擎与模型。目录推荐仅作提示，不会覆盖你的显式选择；下载与切换都需要你点击确认，不会在后台自动换成新模型。
+            <div class="vls-host vns-task-host">
+              <div class="vls-host">
+                <div class="vls-top">
+                  <div class="vls-top-text">
+                    <span class="vls-meta">内置 · 内置副本
+                    </span>
+                    <div class="vls-dir-note">仅元数据；目录推荐不会覆盖显式选择
+                    </div>
+                  </div>
+                  <button class="vls-btn vls-btn-refresh">更新目录
+                  </button>
+                </div>
+                <div class="vls-list vns-task-list">
+                  <div class="vls-empty">正在探测本机的引擎、模型与硬件…
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </details>
         <div class="vns-set-group-desc">选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。
         </div>
-        <details class="vns-set-fold">
-          <summary class="vns-set-fold-toggle">
-            <span>whisper.cpp 本地转录
-            </span>
-          </summary>
-          <div class="vns-set-fold-body" data-sec="asr">
-            <div class="vns-set-group-desc">选择「whisper.cpp」后显示；全部在本机转写，不上传音频。默认引擎仍是 faster-whisper。
-            </div>
-            <div class="vns-wc-grid" data-sec="wcpp">
-              <div class="setting-item" name="whisper.cpp 程序路径" desc="例如 C:\Tools\whisper-b5907\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空时自动识别：PATH 里的 whisper-cli、本机 ~/.vns/whisper-cpp 下的 whisper-cli、/usr/local/bin、Homebrew 等；也可只填 whisper-cli"><text value="" placeholder="whisper-cli（留空自动识别）" /></div>
-              <div class="setting-item" name="GGML 模型路径" desc="例如 C:\Models\ggml-small.bin 或 ggml-large-v3.bin；留空时自动检索本机已有模型（~/.vns/whisper-cpp/models、~/Downloads 等），不会自动下载"><text value="" placeholder="ggml-small.bin（留空自动检索）" /></div>
-              <div class="setting-item" name="自动检索本地模型" desc="扫描本机已有的 GGML / whisper.cpp 模型（只读，不联网、不下载），自动选用匹配的模型；也可点下方「检测 whisper.cpp」验证"></div>
-              <div class="setting-item" name="whisper.cpp 转录语言" desc="自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立"><dropdown value="" /></div>
-              <div class="setting-item" name="whisper.cpp 线程数" desc="1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU"><text value="0" placeholder="0" /></div>
-              <div class="setting-item" name="Apple Metal 加速（仅 Apple Silicon）" desc="macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper"><toggle value="false" /></div>
-              <div class="setting-item" name="whisper.cpp 状态" desc="选好后点「检测 whisper.cpp」；未通过检查时不会开始转录，也不会回退 faster-whisper。想手动指定权重：本折叠块上方的「GGML 模型路径」；手动路径的优先级高于目录推荐"></div>
-            </div>
-          </div>
-        </details>
-        <details class="vns-set-fold">
-          <summary class="vns-set-fold-toggle">
-            <span>云端语音识别参数
-            </span>
-          </summary>
-          <div class="vns-set-fold-body" data-sec="asr">
-            <div class="vns-set-group-desc">选择「云端识别」后显示厂商与密钥；各家 Key 独立加密保存。
-            </div>
-            <div class="vns-cloud-grid" data-sec="cloud">
-              <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
-              <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
-              <div class="setting-item" name="硅基流动识别模型" desc="默认跟随目录推荐；可点「刷新可用模型」查看当前 Key 实际可用列表。整段模型没有服务端逐句时间时会按静音切块推算时间。"></div>
-              <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
-              <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
-              <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
-              <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
-              <div class="setting-item" name="云端识别说明" desc="云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。"></div>
-            </div>
-          </div>
-        </details>
+        <div class="vns-set-group-desc">选择「云端识别」后显示厂商与密钥；各家 Key 独立加密保存。
+        </div>
+        <div class="vns-cloud-grid" data-sec="cloud">
+          <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
+          <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
+          <div class="setting-item" name="硅基流动识别模型" desc="默认跟随目录推荐；可点「刷新可用模型」查看当前 Key 实际可用列表。整段模型没有服务端逐句时间时会按静音切块推算时间。"></div>
+          <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
+          <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
+          <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
+          <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
+          <div class="setting-item" name="云端识别说明" desc="云端识别失败会直接报出原因，不会悄悄改跑本地 Whisper；切回「本地 Whisper」即恢复本机转录。"></div>
+        </div>
         <details class="vns-set-fold">
           <summary class="vns-set-fold-toggle">
             <span>校对细节
@@ -363,7 +329,7 @@
   </div>
 </div>
 
-<!-- magpie=false · 107 个设置项 -->
+<!-- magpie=false · 87 个设置项 -->
 <div>
   <div class="vns-set-head">
     <div class="vns-set-head-row">
@@ -525,86 +491,52 @@
         </h3>
       </div>
       <div class="vns-set-group" data-sec="asr">
-        <div class="setting-item" name="语音识别引擎" desc="本地可选用 faster-whisper 或 whisper.cpp；云端识别更快但需要自备 API Key，并会把音频上传到第三方"><dropdown value="local" /></div>
         <div class="setting-item" name="读画面最多几帧" desc="按画面变化抽帧，6–60；越多覆盖越全、越慢"><text value="" placeholder="24" /></div>
         <div class="setting-item" name="字幕转写抽帧间隔（秒）" desc="画面里烧着字幕时每多少秒抽一帧（0.6–4，默认 1.2）；越小覆盖越全、越慢"><text value="1.2" placeholder="1.2" /></div>
         <div class="setting-item" name="测试本地转录"></div>
         <div class="setting-item" name="首次使用引导"></div>
         <details class="vns-set-fold">
           <summary class="vns-set-fold-toggle">
-            <span>环境体检与安装
+            <span>本地模型与环境
             </span>
           </summary>
           <div class="vns-set-fold-body" data-sec="asr">
-            <div class="vns-env">
-              <div class="setting-item" name="yt-dlp 路径" desc="留空则使用 PATH 里的 yt-dlp（不会关闭转录）"><text value="yt-dlp" placeholder="yt-dlp" /></div>
-              <div class="setting-item" name="优先字幕语言" desc="逗号分隔，按顺序尝试"><text value="" placeholder="zh-Hans,zh-CN,zh,en" /></div>
-              <div class="setting-item" name="没有字幕时自动转录" desc="需本机 Python + faster-whisper；选云端识别时只检查下方云端 Key，本地模型不用装"><toggle value="true" /></div>
-              <div class="setting-item" name="转录语言" desc="留空自动检测"><dropdown value="" /></div>
-              <div class="setting-item" name="Whisper 设备" desc="Apple Silicon 可选 Apple Metal，NVIDIA 可选 CUDA。Apple Metal 转录失败时自动回退 CPU"><dropdown value="auto" /></div>
-              <div class="setting-item" name="Metal 高速转录" desc="选择 Apple Metal 后生效。每批处理 4 段，按逐词时间和停顿分句。失败时依次使用普通 Metal 和 CPU。"><toggle value="false" /></div>
-              <div class="setting-item" name="语音识别热词／术语表" desc="用顿号分隔，提高专名准确率"><textarea value="" /></div>
-              <div class="setting-item" name="转录后按术语表纠错" desc="本地替换错别字，不花 token"><toggle value="true" /></div>
-              <div class="setting-item" name="Python 路径" desc="运行转录脚本的 Python"><text value="python" placeholder="python" /></div>
-              <div class="setting-item" name="模型存放目录" desc="留空＝~/.vns/models"><text value="" placeholder="" /></div>
-              <div class="setting-item" name="PDF 引擎包地址" desc="留空时依次用插件内置 → 此地址 → npm"><text value="https://registry.npmmirror.com/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz" placeholder="" /></div>
+            <div class="vns-local-models-intro">按任务选择本地引擎与模型；目录推荐仅作提示，不会覆盖你的显式选择。下载、切换、安装与上传都需要你点击确认。
             </div>
-            <div class="vns-env-status">stub 检测中…
-            </div>
-          </div>
-        </details>
-        <details class="vns-set-fold">
-          <summary class="vns-set-fold-toggle">
-            <span>本地模型管理
-            </span>
-          </summary>
-          <div class="vns-set-fold-body" data-sec="asr">
-            <div class="setting-item" name="本地模型清单" desc="正在探测本机的引擎、模型与硬件…"></div>
-            <div class="vns-local-models-intro">按任务查看本机可用的引擎与模型。目录推荐仅作提示，不会覆盖你的显式选择；下载与切换都需要你点击确认，不会在后台自动换成新模型。
+            <div class="vls-host vns-task-host">
+              <div class="vls-host">
+                <div class="vls-top">
+                  <div class="vls-top-text">
+                    <span class="vls-meta">内置 · 内置副本
+                    </span>
+                    <div class="vls-dir-note">仅元数据；目录推荐不会覆盖显式选择
+                    </div>
+                  </div>
+                  <button class="vls-btn vls-btn-refresh">更新目录
+                  </button>
+                </div>
+                <div class="vls-list vns-task-list">
+                  <div class="vls-empty">正在探测本机的引擎、模型与硬件…
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </details>
         <div class="vns-set-group-desc">选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。
         </div>
-        <details class="vns-set-fold">
-          <summary class="vns-set-fold-toggle">
-            <span>whisper.cpp 本地转录
-            </span>
-          </summary>
-          <div class="vns-set-fold-body" data-sec="asr">
-            <div class="vns-set-group-desc">选择「whisper.cpp」后显示；全部在本机转写，不上传音频。默认引擎仍是 faster-whisper。
-            </div>
-            <div class="vns-wc-grid" data-sec="wcpp">
-              <div class="setting-item" name="whisper.cpp 程序路径" desc="例如 C:\Tools\whisper-b5907\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空时自动识别：PATH 里的 whisper-cli、本机 ~/.vns/whisper-cpp 下的 whisper-cli、/usr/local/bin、Homebrew 等；也可只填 whisper-cli"><text value="" placeholder="whisper-cli（留空自动识别）" /></div>
-              <div class="setting-item" name="GGML 模型路径" desc="例如 C:\Models\ggml-small.bin 或 ggml-large-v3.bin；留空时自动检索本机已有模型（~/.vns/whisper-cpp/models、~/Downloads 等），不会自动下载"><text value="" placeholder="ggml-small.bin（留空自动检索）" /></div>
-              <div class="setting-item" name="自动检索本地模型" desc="扫描本机已有的 GGML / whisper.cpp 模型（只读，不联网、不下载），自动选用匹配的模型；也可点下方「检测 whisper.cpp」验证"></div>
-              <div class="setting-item" name="whisper.cpp 转录语言" desc="自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立"><dropdown value="" /></div>
-              <div class="setting-item" name="whisper.cpp 线程数" desc="1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU"><text value="0" placeholder="0" /></div>
-              <div class="setting-item" name="Apple Metal 加速（仅 Apple Silicon）" desc="macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper"><toggle value="false" /></div>
-              <div class="setting-item" name="whisper.cpp 状态" desc="选好后点「检测 whisper.cpp」；未通过检查时不会开始转录，也不会回退 faster-whisper。想手动指定权重：本折叠块上方的「GGML 模型路径」；手动路径的优先级高于目录推荐"></div>
-            </div>
-          </div>
-        </details>
-        <details class="vns-set-fold">
-          <summary class="vns-set-fold-toggle">
-            <span>云端语音识别参数
-            </span>
-          </summary>
-          <div class="vns-set-fold-body" data-sec="asr">
-            <div class="vns-set-group-desc">选择「云端识别」后显示厂商与密钥；各家 Key 独立加密保存。
-            </div>
-            <div class="vns-cloud-grid" data-sec="cloud">
-              <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
-              <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
-              <div class="setting-item" name="硅基流动识别模型" desc="默认跟随目录推荐；可点「刷新可用模型」查看当前 Key 实际可用列表。整段模型没有服务端逐句时间时会按静音切块推算时间。"></div>
-              <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
-              <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
-              <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
-              <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
-              <div class="setting-item" name="云端识别说明" desc="云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。"></div>
-            </div>
-          </div>
-        </details>
+        <div class="vns-set-group-desc">选择「云端识别」后显示厂商与密钥；各家 Key 独立加密保存。
+        </div>
+        <div class="vns-cloud-grid" data-sec="cloud">
+          <div class="setting-item" name="云端识别厂商" desc="硅基流动：OpenAI 兼容接口，推荐 Qwen3-ASR；豆包语音：录音文件识别极速版，服务端返回逐句时间"><dropdown value="" /></div>
+          <div class="setting-item" name="硅基流动 Base URL" desc="默认官方地址 https://api.siliconflow.cn/v1；使用其它 OpenAI 兼容中转时改这里"><text value="" placeholder="https://api.siliconflow.cn/v1" /></div>
+          <div class="setting-item" name="硅基流动识别模型" desc="默认跟随目录推荐；可点「刷新可用模型」查看当前 Key 实际可用列表。整段模型没有服务端逐句时间时会按静音切块推算时间。"></div>
+          <div class="setting-item" name="硅基流动 API Key" desc="到 https://cloud.siliconflow.cn/account/ak 创建；独立保存，不会覆盖模型（LLM）的 API Key"></div>
+          <div class="setting-item" name="豆包语音 Base URL" desc="默认 https://openspeech.bytedance.com/api/v3；请求会发到 {Base URL}/auc/bigmodel/recognize/flash"><text value="" placeholder="https://openspeech.bytedance.com/api/v3" /></div>
+          <div class="setting-item" name="豆包语音 API Key" desc="火山引擎控制台开通「录音文件识别极速版」后获得的 API Key（是控制台账单 UUID，不是 AK/SK）；独立保存"></div>
+          <div class="setting-item" name="OpenAI 兼容 Base URL（暂未实现）" desc="仅预留入口：选这个厂商时不会发出任何请求，请改用本地 Whisper、硅基流动或豆包语音"><text value="" placeholder="" /></div>
+          <div class="setting-item" name="云端识别说明" desc="云端识别失败会直接报出原因，不会悄悄改跑本地 Whisper；切回「本地 Whisper」即恢复本机转录。"></div>
+        </div>
         <details class="vns-set-fold">
           <summary class="vns-set-fold-toggle">
             <span>校对细节

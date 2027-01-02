@@ -2767,12 +2767,13 @@ button.vns-fav-icon-btn svg { width: 16px; height: 16px; }
 /* ==================== 30. 环境体检行折叠展开 ==================== */
 .vns-env-row { flex-wrap: wrap; }
 .vns-env-fold-btn {
-  display: inline-flex; align-items: center;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; width: 18px; height: 18px;
   cursor: pointer; color: var(--text-muted); margin-left: 6px;
   border-radius: var(--vns-radius-s);
 }
 .vns-env-fold-btn svg {
-  width: 14px; height: 14px;
+  width: 14px; height: 14px; display: block;
   transition: transform var(--vns-speed) var(--vns-ease);
 }
 .vns-env-fold-btn:hover { color: var(--text-normal); }
@@ -3249,7 +3250,7 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vls-hw { font-size: var(--font-ui-smaller); color: var(--text-muted); }
 .vls-dir-note { flex-basis: 100%; font-size: var(--font-ui-smaller); color: var(--text-faint); }
 .vls-dir-note.is-error { color: var(--text-error); }
-.vls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--size-4-3); align-items: start; }
+.vls-grid { display: flex; flex-direction: column; gap: var(--size-4-3); align-items: stretch; }
 .vls-card { min-width: 0; background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); padding: var(--size-4-3) var(--size-4-4); display: flex; flex-direction: column; gap: var(--size-4-2); }
 .vls-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--size-4-2); }
 .vls-card-title { font-size: var(--font-ui-medium); font-weight: 600; color: var(--text-normal); line-height: 1.3; overflow-wrap: anywhere; }
@@ -3278,3 +3279,82 @@ button.vns-fav-icon-btn.is-accent span { font-size: 0.82em; margin-left: 4px; }
 .vls-btn.vls-btn-primary { background: var(--interactive-accent); color: var(--text-on-accent); }
 .vls-btn.vls-btn-primary:hover { background: var(--interactive-accent-hover); }
 .vls-btn.vls-btn-refresh { flex: none; align-self: center; }
+
+/* 本地模型管理：单列堆叠列表（vls-item 替代并列卡片） */
+.vls-list { display: flex; flex-direction: column; gap: 0; }
+.vls-item { min-width: 0; padding: var(--size-4-3) 0; border-top: 1px solid var(--background-modifier-border); display: flex; flex-direction: column; gap: var(--size-4-2); }
+.vls-item:first-child { border-top: none; padding-top: var(--size-4-1); }
+.vls-item-head { display: flex; align-items: center; justify-content: space-between; gap: var(--size-4-2); flex-wrap: wrap; }
+.vls-item-titlewrap { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.vls-item-icon { display: inline-flex; flex: none; color: var(--text-muted); }
+.vls-item-title { font-size: var(--font-ui-small); font-weight: 600; color: var(--text-normal); line-height: 1.35; overflow-wrap: anywhere; }
+.vls-item .vls-facts { padding-left: 8px; }
+.vls-item .vls-cands { margin-top: 2px; }
+.vls-item .vls-cand { border-left: 2px solid transparent; border-radius: 0; padding-left: var(--size-4-2); }
+.vls-item .vls-cand.is-selected { border-left-color: var(--text-accent); }
+
+
+/* 折叠区内文字与卡片边缘保持留白（避免标题/状态/说明贴边） */
+.vns-settings .vns-set-group details.vns-set-fold > .vns-set-fold-body { padding-left: 16px; padding-right: 16px; }
+.vns-settings .vns-set-fold-body .vns-local-models-heading { padding-left: 0; padding-right: 0; }
+.vns-settings .vns-set-fold-body .vns-local-models-intro { padding-left: 0; padding-right: 0; }
+.vns-settings .vns-set-fold-body .vns-env-host .vns-env { padding-left: 0; padding-right: 0; }
+
+/* 本地模型与环境：垂直整理（标题 / 任务列表 / 环境体检依次向下，不并列） */
+.vns-set-fold-body .vns-local-models-heading {
+  margin: var(--size-4-4) 0 var(--size-4-1);
+  padding-top: var(--size-4-2);
+  border-top: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-medium);
+  font-weight: 600;
+  color: var(--text-normal);
+  line-height: 1.35;
+}
+.vns-set-fold-body .vns-local-models-heading:first-of-type { margin-top: var(--size-4-2); padding-top: 0; border-top: none; }
+.vns-set-fold-body .vns-local-models-intro { margin: 0 0 var(--size-4-2); }
+.vns-set-fold-body .vls-host { display: flex; flex-direction: column; gap: var(--size-4-2); }
+.vls-top { flex-direction: column; align-items: stretch; gap: var(--size-4-1); }
+.vls-top-text { flex: 0 1 auto; }
+.vls-dir-note { flex: 0 1 auto; }
+.vls-btn.vls-btn-refresh { align-self: flex-start; }
+.vls-item .vls-facts { padding-left: 0; }
+.vls-item .vls-cands { padding-top: var(--size-4-2); }
+.vls-item .vls-cand { flex-direction: row; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--size-4-2); }
+.vls-item .vls-cand-info { flex: 1 1 170px; }
+.vls-item .vls-cand > .vls-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--size-4-1); margin-left: auto; padding-left: 0; flex: 0 1 auto; }
+.vns-env-host .vns-env { margin: 0; }
+.vns-env-row { align-items: flex-start; }
+.vns-env-actions { flex-direction: column; align-items: flex-end; gap: var(--size-4-1); }
+
+/* 本地模型与环境：图标与文字的对齐（同一中线、固定槽位、长文本正常换行） */
+.vns-set-fold-body .vls-item-titlewrap { align-items: center; gap: var(--size-4-2); flex: 1 1 auto; min-width: 0; }
+.vns-set-fold-body .vls-item-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; color: var(--text-muted); }
+.vns-set-fold-body .vls-item-icon svg { width: 16px; height: 16px; display: block; }
+.vns-set-fold-body .vls-item-title { display: block; min-width: 0; flex: 1 1 auto; margin: 0; }
+.vls-item-head { align-items: flex-start; }
+.vls-lock { display: inline-flex; align-items: center; line-height: 1.4; min-height: 0; align-self: flex-start; }
+.vls-item .vls-facts { gap: var(--size-4-1); }
+.vls-fact { align-items: flex-start; gap: var(--size-4-2); }
+.vls-fact .vls-k { width: 2.2em; line-height: 1.45; flex: none; }
+.vls-fact .vls-v { min-width: 0; flex: 1 1 auto; }
+.vls-cands { margin-top: var(--size-4-1); }
+.vls-cand-name { align-items: center; row-gap: var(--size-4-1); }
+.vls-tag { display: inline-flex; align-items: center; height: 18px; line-height: 1; padding: 0 var(--size-4-1); box-sizing: border-box; }
+.vls-item .vls-actions { align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--size-4-1); padding-left: 0; }
+.vls-actions button.vls-btn { display: inline-flex; align-items: center; justify-content: center; height: 24px; padding: 0 8px; line-height: 1; }
+.vns-env-row { align-items: flex-start; gap: var(--size-4-2); padding: 8px 12px; }
+.vns-env-dot { margin-top: 2px; flex-shrink: 0; align-self: flex-start; line-height: 1; }
+.vns-env-main { display: flex; flex-direction: column; gap: var(--size-4-1); }
+.vns-env-name { line-height: 1.45; }
+.vns-env-detail { line-height: 1.55; }
+.vns-env-guide { line-height: 1.55; margin-top: var(--size-4-1); }
+.vns-env-actions { padding-top: 0; align-self: flex-start; }
+.vns-env-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; line-height: 1; box-sizing: border-box; }
+.vns-env-actions button { display: inline-flex; align-items: center; justify-content: center; }
+/* 分区标题图标与文字的基线对齐（等同固定 20px 槽位） */
+.vns-set-section-icon { justify-content: center; flex: 0 0 auto; width: 20px; height: 20px; }
+.vns-set-section-icon svg { display: block; width: 18px; height: 18px; }
+.vns-set-section-head h3 { line-height: 1.45; }
+/* 环境依赖列表并入转录任务卡 */
+.vns-task-env { margin-top: var(--size-4-2); }
+.vns-task-env-title { font-size: var(--font-ui-smaller); color: var(--text-muted); margin-bottom: var(--size-4-1); }

@@ -1148,285 +1148,53 @@ display() {
 
   _buildAsrSection(ctx) {
     const { s, sub, sec, toggle, text, selectSetting, secretSetting, hideWhen, rowEl, markSettingRows } = ctx;
-    // ---------- ③ 转录与环境 ----------
-    // 体检面板是排障用的：默认收起，页面短一截；首次安装 / 转录报错时点开即可
-    const asrGroup = sub("asr", "环境体检与安装", "", { fold: true });
+    // 本地模型与环境：唯一折叠区。每个任务（语音转录 / 画面文字 / PDF）一张卡，引擎、模型、状态、操作都收在卡内。
+    const asrGroup = sub("asr", "本地模型与环境", "", { fold: true });
     if (this._jumpOpenAsr && asrGroup && asrGroup.foldEl) { try { asrGroup.foldEl.open = true; } catch (e) { /* ignore */ } }
-    // 体检面板内联回设置页：每行体检项可折叠展开，展开就地构建相关设置项
-    const foldContent = {
-      // yt-dlp 行：路径 + 优先字幕语言
-      ytdlp: (fold) => {
-        new Setting(fold).setName("yt-dlp 路径")
-          .setDesc("留空则使用 PATH 里的 yt-dlp（不会关闭转录）")
-          .addText((t) => t.setPlaceholder("yt-dlp").setValue(s.ytDlpPath || "")
-            .onChange(async (v) => { s.ytDlpPath = v.trim(); await this.plugin.saveSettings(); }));
-        new Setting(fold).setName("优先字幕语言")
-          .setDesc("逗号分隔，按顺序尝试")
-          .addText((t) => t.setPlaceholder("zh-Hans,zh-CN,zh,en").setValue(s.subsLangs || "")
-            .onChange(async (v) => { s.subsLangs = v.trim(); await this.plugin.saveSettings(); }));
-      },
-      // faster-whisper 行：转录开关 + 转录语言 + 设备 + 热词
-      "faster-whisper": (fold) => {
-        new Setting(fold).setName("没有字幕时自动转录")
-          .setDesc("需本机 Python + faster-whisper；选云端识别时只检查下方云端 Key，本地模型不用装")
-          .addToggle((t) => t.setValue(s.asrEnabled !== false)
-            .onChange(async (v) => { s.asrEnabled = v; await this.plugin.saveSettings(); }));
-        new Setting(fold).setName("转录语言")
-          .setDesc("留空自动检测")
-          .addDropdown((d) => { for (const [v, l] of WHISPER_LANGS) d.addOption(v, l); d.setValue(String(s.asrLanguage || "")); d.onChange(async (v) => { s.asrLanguage = v; await this.plugin.saveSettings(); }); });
-        new Setting(fold).setName("Whisper 设备")
-          .setDesc("Apple Silicon 可选 Apple Metal，NVIDIA 可选 CUDA。Apple Metal 转录失败时自动回退 CPU")
-          .addDropdown((d) => { for (const [v, l] of WHISPER_DEVICES) d.addOption(v, l); d.setValue(String(s.asrDevice || "auto")); d.onChange(async (v) => { s.asrDevice = v; await this.plugin.saveSettings(); }); });
-        new Setting(fold).setName("Metal 高速转录")
-          .setDesc("选择 Apple Metal 后生效。每批处理 4 段，按逐词时间和停顿分句。失败时依次使用普通 Metal 和 CPU。")
-          .addToggle((t) => t.setValue(!!s.asrFast)
-            .onChange(async (v) => { s.asrFast = v; await this.plugin.saveSettings(); }));
-        new Setting(fold).setName("语音识别热词／术语表")
-          .setDesc("用顿号分隔，提高专名准确率")
-          .addTextArea((t) => { t.inputEl.rows = 2; t.inputEl.addClass("vns-prompt-area"); t.setValue(String(s.asrGlossary || "").replace(/\s*\n+\s*/g, "、")); t.onChange(async (v) => { s.asrGlossary = v; await this.plugin.saveSettings(); }); });
-        new Setting(fold).setName("转录后按术语表纠错")
-          .setDesc("本地替换错别字，不花 token")
-          .addToggle((t) => t.setValue(s.termFix !== false).onChange(async (v) => { s.termFix = v; await this.plugin.saveSettings(); }));
-      },
-      // Python 行：解释器路径
-      python: (fold) => {
-        new Setting(fold).setName("Python 路径")
-          .setDesc("运行转录脚本的 Python")
-          .addText((t) => t.setPlaceholder("python").setValue(s.pythonPath || "")
-            .onChange(async (v) => { s.pythonPath = v.trim(); await this.plugin.saveSettings(); }));
-      },
-      // 模型存放目录（Whisper 模型选择已移到「模型 API」分区）
-      model: (fold) => {
-        new Setting(fold).setName("模型存放目录")
-          .setDesc("留空＝~/.vns/models")
-          .addText((t) => t.setPlaceholder("").setValue(s.modelDir || "")
-            .onChange(async (v) => { s.modelDir = v.trim(); await this.plugin.saveSettings(); }));
-      },
-      // PDF 行：引擎包地址
-      pdfjs: (fold) => {
-        new Setting(fold).setName("PDF 引擎包地址")
-          .setDesc("留空时依次用插件内置 → 此地址 → npm")
-          .addText((t) => t
-            .setValue(s.pdfPackUrl || ("https://registry.npmmirror.com/" + PDFJS_NPM_TARBALL))
-            .onChange(async (v) => { s.pdfPackUrl = v.trim(); await this.plugin.saveSettings(); }))
-          .addButton((b) => b.setButtonText("现在下载").onClick(async () => {
-            b.setDisabled(true);
-            try {
-              await this.plugin.ensurePdfjsFiles();
-              vnsNotice("PDF 引擎已就绪", 4000);
-            } catch (e) {
-              vnsNotice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
-            } finally { b.setDisabled(false); }
-          }));
-      },
-    };
-    renderEnvPanel(this.plugin, asrGroup, foldContent);
-
-    // 本地模型管理：把本机引擎与权重当作任务槽位来管理；目录推荐只是提示，永远不会改用户显式选过的组合。
-    const localWrap = sub("asr", "本地模型管理", "", { fold: true });
-    // 说明文字放在折叠体内（sub 的 desc 会被画在 body 之前、折叠区外）
-    localWrap.createDiv({ cls: "vns-local-models-intro", text: "按任务查看本机可用的引擎与模型。目录推荐仅作提示，不会覆盖你的显式选择；下载与切换都需要你点击确认，不会在后台自动换成新模型。" });
-    const localState = { data: { tasks: [], catalog: {} }, busy: false, downloading: {} };
-    const localDesc = new Setting(sec("asr")).setName("本地模型清单").setDesc("正在探测本机的引擎、模型与硬件…");
-    // descEl 是说明文字容器；真实 Obsidian 下把清单渲染在同一行的 controlEl 里，避免挤进描述行
-    const resourceCell = localDesc.controlEl || localDesc.descEl;
     const selfPlugin = this.plugin;
+    const localState = { data: { tasks: [], catalog: {} }, busy: false, downloading: {} };
+    asrGroup.createDiv({ cls: "vns-local-models-intro", text: "按任务选择本地引擎与模型；目录推荐仅作提示，不会覆盖你的显式选择。下载、切换、安装与上传都需要你点击确认。" });
+    const cardHost = asrGroup.createDiv({ cls: "vls-host vns-task-host" });
+    const envHost = asrGroup.createDiv({ cls: "vns-env-host" });
+    const populateLocal = async function (force) {
+      try { return await selfPlugin.collectLocalModels({ force: !!force }); }
+      catch (e) { return { tasks: [], catalog: {}, error: (e && e.message) || String(e) }; }
+    };
     const makeLocalButton = (parent, text, cls, fn) => {
       const el = parent.createEl("button", { cls: cls || "", text });
-      if (typeof el.addEventListener === "function") el.addEventListener("click", async () => { if (localState.busy) return; localState.busy = true; try { await fn(); } finally { localState.busy = false; } });
+      el.addEventListener("click", async () => {
+        if (localState.busy) return;
+        localState.busy = true;
+        try { await fn(); } finally { localState.busy = false; }
+      });
       return el;
     };
     const explicitModelForTask = !!String(s.whisperCppModel || "").trim();
-    let paintLocal = function () {
-      const d = localState.data || { tasks: [], catalog: {} };
-      try { resourceCell.empty(); } catch (e) { return; }
-      const cat = d.catalog || {};
-      const root = resourceCell.createDiv({ cls: "vls" });
-
-      // ---- 顶部状态条：目录新鲜度 + 硬件 + 更新按钮 ----
-      const top = root.createDiv({ cls: "vls-top" });
-      const topText = top.createDiv({ cls: "vls-top-text" });
-      const meta = (cat.updatedAt || "内置") + " · " + (cat.source === "remote" ? "已更新" : (cat.source === "cache" ? "上次缓存" : "内置副本"));
-      topText.createSpan({ cls: "vls-meta", text: meta });
-      if (d.hardware) topText.createSpan({ cls: "vls-hw", text: d.hardware });
-      topText.createDiv({ cls: "vls-dir-note" + (d.error ? " is-error" : ""), text: d.error || "仅元数据；目录推荐不会覆盖显式选择" });
-      const refreshBtn = makeLocalButton(top, "更新目录", "vls-btn vls-btn-refresh", async function () {
-        refreshBtn.disabled = true; refreshBtn.setText("更新中…");
-        let notice = "";
-        try { const r = await selfPlugin.refreshLocalModels(true); notice = r && r.ok ? "目录已更新" : "目录未更新：" + ((r && r.error) || "使用缓存/内置副本"); }
-        catch (e) { notice = "目录更新失败：" + ((e && e.message) || e); }
-        localState.data = await populateLocal(false);
-        if (notice) localState.data.error = notice;
-        paintLocal();
-        vnsNotice(notice, 6000);
-      });
-
-      // ---- 任务槽位卡片 ----
-      const wrap = root.createDiv({ cls: "vls-grid" });
-      for (const task of (d.tasks || [])) {
-        const card = wrap.createDiv({ cls: "vls-card" });
-        card.dataset.task = task.id;
-        const head = card.createDiv({ cls: "vls-card-head" });
-        const titleWrap = head.createDiv({ cls: "vls-card-titlewrap" });
-        titleWrap.setAttr("style", "display:flex;align-items:center;gap:6px;min-width:0;");
-        const tIcon = titleWrap.createSpan({ cls: "vls-card-icon" });
-        const tIconName = task.id === "transcribe" ? "audio-lines" : (task.id === "ocr" ? "scan-text" : "file-text");
-        try { if (typeof setIcon === "function") setIcon(tIcon, tIconName); } catch (e) { /* 图标缺失不影响排版 */ }
-        tIcon.setAttr("aria-hidden", "true");
-        titleWrap.createDiv({ cls: "vls-card-title", text: task.label || task.id });
-        if (task.locked) {
-          const badge = head.createDiv({ cls: "vls-lock is-locked", text: "已显式选择 · 固定保持" });
-          badge.setAttr("aria-label", "已显式选择，目录更新不会覆盖");
-        } else {
-          head.createDiv({ cls: "vls-lock", text: "自动" });
-        }
-
-        const facts = card.createDiv({ cls: "vls-facts" });
-        const recRow = facts.createDiv({ cls: "vls-fact" });
-        recRow.createSpan({ cls: "vls-k", text: "推荐" });
-        recRow.createSpan({ cls: "vls-v", text: task.recommended || "暂无已验证候选" });
-        const curRow = facts.createDiv({ cls: "vls-fact" });
-        curRow.createSpan({ cls: "vls-k", text: "当前" });
-        curRow.createSpan({ cls: "vls-v" + (task.current ? "" : " is-empty"), text: task.current || (task.locked ? "尚未选定可用模型" : "跟随自动推荐") });
-        if (task.advice) card.createDiv({ cls: "vls-advice", text: "本机建议：" + task.advice });
-        if (task.notice) card.createDiv({ cls: "vls-notice", text: task.notice });
-
-        const cands = card.createDiv({ cls: "vls-cands" });
-        const list = task.candidates || [];
-        if (!list.length) cands.createDiv({ cls: "vls-empty", text: "还没有发现候选。可先安装引擎/模型，或点「更新目录」后重试。" });
-        for (const cand of list) {
-          const row = cands.createDiv({ cls: "vls-cand" + (cand.selected ? " is-selected" : "") + (cand.recommended && !cand.selected ? " is-rec" : "") });
-          row.dataset.candidate = cand.id;
-          const info = row.createDiv({ cls: "vls-cand-info" });
-          const nameLine = info.createDiv({ cls: "vls-cand-name" });
-          nameLine.createSpan({ text: cand.label || cand.name || cand.id });
-          if (cand.selected) nameLine.createSpan({ cls: "vls-tag is-current", text: "当前" });
-          if (cand.recommended && !cand.selected) nameLine.createSpan({ cls: "vls-tag is-rec", text: "推荐" });
-          if (cand.manual) nameLine.createSpan({ cls: "vls-tag", text: "手动路径" });
-          info.createDiv({ cls: "vls-cand-status", text: (cand.status || "?") });
-
-          const acts = row.createDiv({ cls: "vls-actions" });
-          if (cand.selected && cand.family === "whisper.cpp" && !explicitModelForTask && cand.usable && typeof selfPlugin.whisperCppStatus === "function") {
-            const verify = makeLocalButton(acts, "验证可用", "vls-btn", async function () {
-              verify.disabled = true; verify.setText("验证中…");
-              let res = { ok: false, detail: "验证失败" };
-              try { res = await selfPlugin.whisperCppStatus(); } catch (e) { res = { ok: false, detail: (e && e.message) || String(e) }; }
-              verify.disabled = false; verify.setText("验证可用");
-              localState.data = await populateLocal(false); if (!res.ok) localState.data.error = res.detail || "验证失败";
-              paintLocal();
-              vnsNotice(res.detail || (res.ok ? "whisper.cpp 已就绪" : "验证失败"), res.ok ? 5000 : 10000);
-            });
-          }
-          if (cand.canInstall && !cand.installed) {
-            const ib = makeLocalButton(acts, "下载", "vls-btn vls-btn-primary", async function () {
-              ib.disabled = true; ib.setText("下载中…");
-              let r;
-              try { r = await selfPlugin.downloadLocalModel(cand.id); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
-              localState.data = await populateLocal(false);
-              if (r && !r.ok && r.error) localState.data.error = "下载未完成：" + r.error;
-              paintLocal();
-              if (r && r.ok) { localState.data = await populateLocal(true); localState.busy = false; paintLocal(); }
-              if (r && r.ok && r.path) vnsNotice("已下载到 " + r.path + "；点「使用此模型」或到上方 GGML 模型路径填写即可启用（不会自动切换）", 10000);
-              else vnsNotice("下载未完成：" + ((r && r.error) || "未知原因"), 8000);
-            });
-          }
-          if (!cand.selected && !cand.manual && cand.family === "whisper.cpp" && cand.usable) {
-            const use = makeLocalButton(acts, "使用此模型", "vls-btn", async function () {
-              use.disabled = true; use.setText("切换中…");
-              let r;
-              try { r = await selfPlugin.selectLocalModel(cand.id); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
-              localState.data = await populateLocal(false);
-              if (r && !r.ok && r.error) localState.data.error = "切换失败：" + r.error;
-              paintLocal();
-              vnsNotice(r && r.ok ? "已切换到 " + (cand.label || cand.id) : "切换失败：" + ((r && r.error) || "未知原因"), 6000);
-            });
-          }
-          if (cand.manual) info.createDiv({ cls: "vls-cand-hint", text: "手动路径，优先级最高" });
-        }
-      }
+    const engineValue = () => (s.cloudAsrEngine === "cloud" ? "cloud" : (String(s.localWhisperEngine || "") === "whisper.cpp" ? "whisper.cpp" : "local"));
+    const setEngine = async (v) => {
+      s.cloudAsrEngine = v === "cloud" ? "cloud" : "local";
+      s.localWhisperEngine = v === "whisper.cpp" ? "whisper.cpp" : "faster-whisper";
+      if (!s.localModelSelected || typeof s.localModelSelected !== "object") s.localModelSelected = {};
+      if (v === "whisper.cpp") s.localModelSelected.transcribe = "whisper.cpp"; else delete s.localModelSelected.transcribe;
+      await selfPlugin.saveSettings();
+      ctx.mount = null;
+      paintLocal();
+      paintCloud();
     };
-    const populateLocal = async function (force) {
-      try { return await selfPlugin.collectLocalModels({ force: !!force }); } catch (e) { return { tasks: [], catalog: {}, error: (e && e.message) || String(e) }; }
+    // 任务卡内的高级设置：按需展开，不额外占页面
+    const addAdvanced = (card, label, build) => {
+      const fold = card.createEl("details", { cls: "vns-task-adv" });
+      fold.createEl("summary", { text: label });
+      const body = fold.createDiv({ cls: "vns-task-adv-body" });
+      let built = false;
+      fold.addEventListener("toggle", () => { if (fold.open && !built) { built = true; build(body); } });
+      return fold;
     };
-    ctx.mount = null;
-    paintLocal();
-    Promise.resolve().then(async () => { localState.data = await populateLocal(false); paintLocal(); });
     // ---------- 云端语音识别（issue #14）：默认走本地 Whisper；选云端后才上传音频到第三方 ----------
     sub("asr", "云端语音识别", "选云端后音频会上传到你配置的第三方语音服务；默认仍用本地 Whisper。各家 Key 独立加密保存，不影响其它 API Key。");
-    const engineSetting = new Setting(sec("asr")).setName("语音识别引擎")
-      .setDesc("本地可选用 faster-whisper 或 whisper.cpp；云端识别更快但需要自备 API Key，并会把音频上传到第三方")
-      .addDropdown((d) => {
-        for (const [value, label] of [["local", "本地 Whisper · faster-whisper（默认）"], ["whisper.cpp", "本地 Whisper · whisper.cpp"], ["cloud", "云端识别（上传音频到第三方）"]]) d.addOption(value, label);
-        d.setValue(s.cloudAsrEngine === "cloud" ? "cloud" : (s.localWhisperEngine === "whisper.cpp" ? "whisper.cpp" : "local")).onChange(async (v) => {
-          if (v === "cloud" && s.cloudAsrConsent !== true) {
-            const ok = await this.plugin.confirmCloudAsrUpload();
-            if (!ok) { try { d.setValue(s.localWhisperEngine === "whisper.cpp" ? "whisper.cpp" : "local"); } catch (e) { /* ignore */ } paintCloud(); return; }
-          }
-          s.cloudAsrEngine = v === "cloud" ? "cloud" : "local";
-          s.localWhisperEngine = v === "whisper.cpp" ? "whisper.cpp" : "faster-whisper";
-          if (!s.localModelSelected || typeof s.localModelSelected !== "object") s.localModelSelected = {};
-          if (v === "whisper.cpp") s.localModelSelected.transcribe = "whisper.cpp"; else delete s.localModelSelected.transcribe;
-          await this.plugin.saveSettings();
-          paintCloud();
-        });
-      });
-    // whisper.cpp 独立配置（邮件建议）：默认折叠，选择 whisper.cpp 本地引擎时展开四行（程序、GGML、语言、Metal）
-    const wcppSub = sub("asr", "whisper.cpp 本地转录", "选择「whisper.cpp」后显示；全部在本机转写，不上传音频。默认引擎仍是 faster-whisper。", { fold: true });
-    const wcppBox = wcppSub.createDiv({ cls: "vns-wc-grid" });
-    wcppBox.dataset.sec = "wcpp";
-    ctx.mount = wcppBox; // 通过 setter 改 display 闭包里的挂载点（原型方法不能直接写局部 mount）
-    const wcppExe = text("wcpp", "whisper.cpp 程序路径", "whisperCppExe", "例如 C:\\Tools\\whisper-b5907\\whisper-cli.exe 或 /usr/local/bin/whisper-cli；留空时自动识别：PATH 里的 whisper-cli、本机 ~/.vns/whisper-cpp 下的 whisper-cli、/usr/local/bin、Homebrew 等；也可只填 whisper-cli", "whisper-cli（留空自动识别）");
-    const wcppModel = text("wcpp", "GGML 模型路径", "whisperCppModel", "例如 C:\\Models\\ggml-small.bin 或 ggml-large-v3.bin；留空时自动检索本机已有模型（~/.vns/whisper-cpp/models、~/Downloads 等），不会自动下载", "ggml-small.bin（留空自动检索）");
-    const wcmpFind = new Setting(sec("wcpp")).setName("自动检索本地模型")
-      .setDesc("扫描本机已有的 GGML / whisper.cpp 模型（只读，不联网、不下载），自动选用匹配的模型；也可点下方「检测 whisper.cpp」验证")
-      .addButton((b) => b.setButtonText("查找本机模型").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const list = await this.plugin.whisperCppAutoDetectModels({ force: true });
-          const foundExe = typeof this.plugin.whisperCppFindExes === "function" ? this.plugin.whisperCppFindExes() : [];
-          if (foundExe && foundExe.length && !String(s.whisperCppExe || "").trim()) { s.whisperCppExeAuto = foundExe[0]; try { await this.plugin.saveSettings(); } catch (e) { /* ignore */ } }
-          const picked = String(s.whisperCppModelAuto || "");
-          if (list && list.length) {
-            const names = list.slice(0, 4).map((x) => String(x).replace(/^.*[\\/]/, "")).join("、");
-            wcmpFind.setDesc(`找到 ${list.length} 个本地模型：${names}${list.length > 4 ? " 等" : ""}；当前自动选用 ${picked.replace(/^.*[\\/]/, "")}`);
-            vnsNotice(`找到 ${list.length} 个本地模型：${names}`, 7000);
-          } else {
-            wcmpFind.setDesc("没有找到本地 GGML 模型：请先下载 ggml-*.bin 放到 ~/.vns/whisper-cpp/models 或在「GGML 模型路径」手动填写");
-            vnsNotice("没有找到本地 GGML 模型，请手动填写模型路径", 7000);
-          }
-        } catch (e) { vnsNotice(`查找失败：${(e && e.message) || e}`, 8000); }
-        finally { b.setDisabled(false); }
-      }));
-    const wcppLang = new Setting(sec("wcpp")).setName("whisper.cpp 转录语言")
-      .setDesc("自动检测（-l auto）| 中文（-l zh）| 英文（-l en）等；与 faster-whisper 的语言设置相互独立")
-      .addDropdown((d) => {
-        for (const [value, label] of WHISPER_CPP_DEFAULT_LANGS) d.addOption(value, label);
-        d.setValue(String(s.whisperCppLanguage || ""));
-        d.onChange(async (v) => { s.whisperCppLanguage = v || ""; await this.plugin.saveSettings(); });
-      });
-    const wcppThreads = new Setting(sec("wcpp")).setName("whisper.cpp 线程数")
-      .setDesc("1–16；0 = 自动（whisper-cli 默认 / 处理器数量），线程越多越快但更占 CPU")
-      .addText((t) => t.setPlaceholder("0").setValue(String(s.whisperCppThreads || 0))
-        .onChange((v) => { s.whisperCppThreads = Math.max(0, Math.min(16, Number(v) || 0)); this.scheduleSave(); }));
-    const wcppMetal = new Setting(sec("wcpp")).setName("Apple Metal 加速（仅 Apple Silicon）")
-      .setDesc("macOS Apple Silicon 且使用官方 Metal 构建时开启；其它平台忽略。失败不会回退 faster-whisper")
-      .addToggle((t) => t.setValue(!!s.whisperCppMetal).onChange(async (v) => { s.whisperCppMetal = !!v; await this.plugin.saveSettings(); }));
-    const wcppHint = new Setting(sec("wcpp")).setName("whisper.cpp 状态")
-      .setDesc("选好后点「检测 whisper.cpp」；未通过检查时不会开始转录，也不会回退 faster-whisper。想手动指定权重：本折叠块上方的「GGML 模型路径」；手动路径的优先级高于目录推荐")
-      .addButton((b) => b.setButtonText("检测 whisper.cpp").onClick(async () => {
-        b.setDisabled(true);
-        try {
-          const res = await this.plugin.whisperCppStatus();
-          wcppHint.setDesc(res.detail || (res.ok ? "whisper.cpp 已就绪" : "whisper.cpp 检查失败"));
-          vnsNotice(res.detail || "whisper.cpp 已就绪", res.ok ? 5000 : 12000);
-        } catch (e) { vnsNotice(`检测失败：${(e && e.message) || e}`, 10000); }
-        finally { b.setDisabled(false); }
-      }));
-    const wcppRows = [wcppExe, wcppModel, wcmpFind, wcppLang, wcppThreads, wcppMetal, wcppHint];
-    ctx.mount = null; // 回到主「转录与环境」卡片，后续云端识别、校对、OCR 正常摆放
-
-    const cloudSub = sub("asr", "云端语音识别参数", "选择「云端识别」后显示厂商与密钥；各家 Key 独立加密保存。", { fold: true });
-    const cloudBox = cloudSub.createDiv({ cls: "vns-cloud-grid" });
+        const cloudPara = sub("asr", "云端语音识别参数", "选择「云端识别」后显示厂商与密钥；各家 Key 独立加密保存。");
+    // 云端参数按需显示，不再单独折叠成一整块（主引擎选择已在「本地模型与环境」）
+    const cloudBox = cloudPara.createDiv({ cls: "vns-cloud-grid" });
     cloudBox.dataset.sec = "cloud";
     ctx.mount = cloudBox;
     const cloudProvider = selectSetting("cloud", "云端识别厂商", "cloudAsrProvider",
@@ -1489,14 +1257,11 @@ display() {
       const cloud = s.cloudAsrEngine === "cloud";
       const wcpp = !cloud && s.localWhisperEngine === "whisper.cpp";
       const p = s.cloudAsrProvider || "siliconflow";
-      // whisper.cpp 整块收在自己的 <details> 里：不随表单重绘乱显隐，用户可随时展开；只在切到 whisper.cpp 时自动展开
-      if (wcppSub && wcppSub.foldEl) { try { wcppSub.foldEl.open = wcpp; } catch (e) { /* ignore */ } }
-      try { rowEl(wcppMetal).toggleClass("is-off", !whisperCppMetalSupported(process.platform, process.arch)); } catch (e) { /* ignore */ }
-      if (cloudSub && cloudSub.foldEl) { try { cloudSub.foldEl.open = cloud; } catch (e) { /* ignore */ } }
       for (const st of Object.values(cloudRowStates)) { try { rowEl(st).toggleClass("is-off", false); } catch (e) { /* ignore */ } }
-      for (const st of [cloudSiliconflowUrl, cloudSiliconflowModel]) { try { rowEl(st).toggleClass("is-off", !(p === "siliconflow")); } catch (e) { /* ignore */ } }
-      try { rowEl(cloudDoubaoUrl).toggleClass("is-off", !(p === "doubao")); } catch (e) { /* ignore */ }
-      try { rowEl(cloudOpenaiUrl).toggleClass("is-off", !(p === "openai")); } catch (e) { /* ignore */ }
+      const off = !cloud;
+      for (const st of [cloudSiliconflowUrl, cloudSiliconflowModel]) { try { rowEl(st).toggleClass("is-off", off || !(p === "siliconflow")); } catch (e) { /* ignore */ } }
+      try { rowEl(cloudDoubaoUrl).toggleClass("is-off", off || !(p === "doubao")); } catch (e) { /* ignore */ }
+      try { rowEl(cloudOpenaiUrl).toggleClass("is-off", off || !(p === "openai")); } catch (e) { /* ignore */ }
       try {
         if (!cloud) cloudHint.setDesc("云端识别默认关闭，当前使用本地 Whisper。切到「云端识别」并填好对应厂商的 API Key 后才会把音频上传到第三方；失败会直接报错，不会悄悄改跑本地。");
         else if (p === "openai") cloudHint.setDesc("OpenAI 兼容（自定义地址）只预留了入口，暂未实现，不会向该地址发出请求。请选本地 Whisper、硅基流动或豆包语音。");
@@ -1504,7 +1269,270 @@ display() {
       } catch (e) { /* ignore */ }
       markSettingRows();
     };
-    paintCloud();
+    const foldContent = {
+      // yt-dlp 行：路径 + 优先字幕语言
+      ytdlp: (fold) => {
+        new Setting(fold).setName("yt-dlp 路径")
+          .setDesc("留空则使用 PATH 里的 yt-dlp（不会关闭转录）")
+          .addText((t) => t.setPlaceholder("yt-dlp").setValue(s.ytDlpPath || "")
+            .onChange(async (v) => { s.ytDlpPath = v.trim(); await this.plugin.saveSettings(); }));
+        new Setting(fold).setName("优先字幕语言")
+          .setDesc("逗号分隔，按顺序尝试")
+          .addText((t) => t.setPlaceholder("zh-Hans,zh-CN,zh,en").setValue(s.subsLangs || "")
+            .onChange(async (v) => { s.subsLangs = v.trim(); await this.plugin.saveSettings(); }));
+      },
+      // faster-whisper 行：转录开关 + 转录语言 + 设备 + 热词
+      python: (fold) => {
+        new Setting(fold).setName("Python 路径")
+          .setDesc("运行转录脚本的 Python")
+          .addText((t) => t.setPlaceholder("python").setValue(s.pythonPath || "")
+            .onChange(async (v) => { s.pythonPath = v.trim(); await this.plugin.saveSettings(); }));
+      },
+      // 模型存放目录（Whisper 模型选择已移到「模型 API」分区）
+      model: (fold) => {
+        new Setting(fold).setName("模型存放目录")
+          .setDesc("留空＝~/.vns/models")
+          .addText((t) => t.setPlaceholder("").setValue(s.modelDir || "")
+            .onChange(async (v) => { s.modelDir = v.trim(); await this.plugin.saveSettings(); }));
+      },
+      // PDF 行：引擎包地址
+      pdfjs: (fold) => {
+        new Setting(fold).setName("PDF 引擎包地址")
+          .setDesc("留空时依次用插件内置 → 此地址 → npm")
+          .addText((t) => t
+            .setValue(s.pdfPackUrl || ("https://registry.npmmirror.com/" + PDFJS_NPM_TARBALL))
+            .onChange(async (v) => { s.pdfPackUrl = v.trim(); await this.plugin.saveSettings(); }))
+          .addButton((b) => b.setButtonText("现在下载").onClick(async () => {
+            b.setDisabled(true);
+            try {
+              await this.plugin.ensurePdfjsFiles();
+              vnsNotice("PDF 引擎已就绪", 4000);
+            } catch (e) {
+              vnsNotice(`PDF 引擎获取失败：${(e && e.message) || e}`, 12000);
+            } finally { b.setDisabled(false); }
+          }));
+      },
+    };
+    const renderFast = (host) => {
+      new Setting(host).setName("没有字幕时自动转录")
+        .setDesc("需本机 Python + faster-whisper；选云端识别时只检查下方云端 Key，本地模型不用装")
+        .addToggle((t) => t.setValue(s.asrEnabled !== false)
+          .onChange(async (v) => { s.asrEnabled = v; await selfPlugin.saveSettings(); }));
+      new Setting(host).setName("转录语言")
+        .setDesc("留空自动检测")
+        .addDropdown((d) => { for (const [v, l] of WHISPER_LANGS) d.addOption(v, l); d.setValue(String(s.asrLanguage || "")); d.onChange(async (v) => { s.asrLanguage = v; await selfPlugin.saveSettings(); }); });
+      new Setting(host).setName("Whisper 设备")
+        .setDesc("Apple Silicon 可选 Apple Metal，NVIDIA 可选 CUDA。Apple Metal 转录失败时自动回退 CPU")
+        .addDropdown((d) => { for (const [v, l] of WHISPER_DEVICES) d.addOption(v, l); d.setValue(String(s.asrDevice || "auto")); d.onChange(async (v) => { s.asrDevice = v; await selfPlugin.saveSettings(); }); });
+      new Setting(host).setName("Metal 高速转录")
+        .setDesc("选择 Apple Metal 后生效。每批处理 4 段，按逐词时间和停顿分句。失败时依次使用普通 Metal 和 CPU。")
+        .addToggle((t) => t.setValue(!!s.asrFast)
+          .onChange(async (v) => { s.asrFast = v; await selfPlugin.saveSettings(); }));
+      new Setting(host).setName("语音识别热词／术语表")
+        .setDesc("用顿号分隔，提高专名准确率")
+        .addTextArea((t) => { t.inputEl.rows = 2; t.inputEl.addClass("vns-prompt-area"); t.setValue(String(s.asrGlossary || "").replace(/\s*\n+\s*/g, "、")); t.onChange(async (v) => { s.asrGlossary = v; await selfPlugin.saveSettings(); }); });
+      new Setting(host).setName("转录后按术语表纠错")
+        .setDesc("本地替换错别字，不花 token")
+        .addToggle((t) => t.setValue(s.termFix !== false).onChange(async (v) => { s.termFix = v; await selfPlugin.saveSettings(); }));
+    };
+    // 单任务卡渲染：引擎/模型/状态/操作全部在一张卡里
+    const renderTaskCard = (host, task, d) => {
+      const card = host.createDiv({ cls: "vls-item vns-task-card" });
+      card.dataset.task = task.id;
+      const head = card.createDiv({ cls: "vls-item-head" });
+      const titleWrap = head.createDiv({ cls: "vls-item-titlewrap" });
+      const tIcon = titleWrap.createSpan({ cls: "vls-item-icon" });
+      const tIconName = task.id === "transcribe" ? "audio-lines" : (task.id === "ocr" ? "scan-text" : "file-text");
+      if (typeof setIcon === "function") { try { setIcon(tIcon, tIconName); } catch (e) { /* ignore */ } }
+      tIcon.setAttr("aria-hidden", "true");
+      titleWrap.createDiv({ cls: "vls-item-title", text: task.label || task.id });
+      if (task.locked) {
+        head.createDiv({ cls: "vls-lock is-locked", text: "已显式选择 · 固定保持" }).setAttr("aria-label", "已显式选择，目录更新不会覆盖");
+      }
+      if (task.id === "transcribe") {
+        const ev = engineValue();
+        const isCloud = ev === "cloud";
+        const envBox = card.createDiv({ cls: "vns-task-env" });
+        envBox.createDiv({ cls: "vns-task-env-title", text: "环境与依赖（点击查看或重新检测）" });
+        renderEnvPanel(this.plugin, envBox, foldContent);
+        const engineRow = new Setting(card).setName("识别引擎").setDesc("默认使用本地 Whisper；选云端识别后音频会上传到第三方。");
+        engineRow.addDropdown((drop) => {
+          for (const [v, l] of [["local", "本地 Whisper · faster-whisper（默认）"], ["whisper.cpp", "本地 Whisper · whisper.cpp"], ["cloud", "云端识别（上传音频到第三方）"]]) drop.addOption(v, l);
+          drop.setValue(ev);
+          drop.onChange(async (v) => {
+            if (v === "cloud" && s.cloudAsrConsent !== true) {
+              const ok = await selfPlugin.confirmCloudAsrUpload();
+              if (!ok) { try { drop.setValue(s.localWhisperEngine === "whisper.cpp" ? "whisper.cpp" : "local"); } catch (e) { /* ignore */ } return; }
+            }
+            await setEngine(v);
+          });
+        });
+        if (isCloud) {
+          card.createDiv({ cls: "vns-task-inline-note", text: "云端识别：在下方「云端语音识别参数」填写厂商与 API Key。云端失败会直接报错，不会回退到本地。" });
+          return;
+        }
+        if (ev === "local") {
+          const facts = card.createDiv({ cls: "vls-facts" });
+          facts.createDiv({ cls: "vls-fact" }).createSpan({ cls: "vls-v", text: "当前模型：" + (task.current || (task.locked ? "尚未选定可用模型" : "跟随自动推荐")) });
+          if (task.locked) facts.createDiv({ cls: "vls-advice", text: "显式选择固定保持；目录推荐不会自动替换。" });
+          addAdvanced(card, "高级设置（转录选项与本地路径）", (body) => {
+            renderFast(body);
+            new Setting(body).setName("Python 路径").setDesc("运行转录脚本的 Python；留空使用 PATH 里的 python").addText((t) => t.setPlaceholder("python").setValue(s.pythonPath || "").onChange(async (v) => { s.pythonPath = v.trim(); await selfPlugin.saveSettings(); }));
+            new Setting(body).setName("模型存放目录").setDesc("faster-whisper 模型存放位置；留空＝~/.vns/models").addText((t) => t.setPlaceholder("~/.vns/models").setValue(s.modelDir || "").onChange(async (v) => { s.modelDir = v.trim(); await selfPlugin.saveSettings(); }));
+            new Setting(body).setName("yt-dlp 路径").setDesc("留空使用 PATH 里的 yt-dlp（不会关闭转录）").addText((t) => t.setPlaceholder("yt-dlp").setValue(s.ytDlpPath || "").onChange(async (v) => { s.ytDlpPath = v.trim(); await selfPlugin.saveSettings(); }));
+            new Setting(body).setName("优先字幕语言").setDesc("逗号分隔，按顺序尝试").addText((t) => t.setPlaceholder("zh-Hans,zh-CN,zh,en").setValue(s.subsLangs || "").onChange(async (v) => { s.subsLangs = v.trim(); await selfPlugin.saveSettings(); }));
+          });
+          if (typeof selfPlugin.installAsrDeps === "function") {
+            const deps = card.createDiv({ cls: "vls-advice", text: "需要本机 Python 与 faster-whisper；可在下方环境体检中查看并安装。" });
+            void deps;
+          }
+          return;
+        }
+        // whisper.cpp：候选模型、下载、使用、验证都在本卡内
+        if (task.current) {
+          const curRow = card.createDiv({ cls: "vls-fact" });
+          curRow.createSpan({ cls: "vls-k", text: "当前" });
+          curRow.createSpan({ cls: "vls-v", text: task.current });
+        }
+        if (task.advice) card.createDiv({ cls: "vls-advice", text: "本机建议：" + task.advice });
+        if (task.notice) card.createDiv({ cls: "vls-notice", text: task.notice });
+        const cands = card.createDiv({ cls: "vls-cands" });
+        const list = (task.candidates || []).filter((c) => !(explicitModelForTask && !c.selected));
+        if (!list.length) cands.createDiv({ cls: "vls-empty", text: "还没有发现候选。可先安装引擎/模型，或点「更新目录」后重试。" });
+        for (const cand of list) {
+          const row = cands.createDiv({ cls: "vls-cand" + (cand.selected ? " is-selected" : "") + (cand.recommended && !cand.selected ? " is-rec" : "") });
+          row.dataset.candidate = cand.id;
+          const info = row.createDiv({ cls: "vls-cand-info" });
+          const nameEl = info.createDiv({ cls: "vls-cand-name", text: cand.label || cand.name || cand.id });
+          if (cand.selected) nameEl.createSpan({ cls: "vls-tag is-current", text: "当前" });
+          if (cand.recommended && !cand.selected) nameEl.createSpan({ cls: "vls-tag is-rec", text: "推荐" });
+          if (cand.manual) nameEl.createSpan({ cls: "vls-tag", text: "手动路径" });
+          info.createDiv({ cls: "vls-cand-status", text: (cand.status || "?") });
+          const acts = row.createDiv({ cls: "vls-actions" });
+          if (cand.selected && cand.family === "whisper.cpp" && !explicitModelForTask && cand.usable && typeof selfPlugin.whisperCppStatus === "function") {
+            const verify = makeLocalButton(acts, "验证可用", "vls-btn", async function () {
+              verify.disabled = true; verify.setText("验证中…");
+              let res;
+              try { res = await selfPlugin.whisperCppStatus(); } catch (e) { res = { ok: false, detail: (e && e.message) || String(e) }; }
+              if (!res || typeof res !== "object") res = { ok: false, detail: "验证失败" };
+              verify.disabled = false; verify.setText("验证可用");
+              localState.data = await populateLocal(false);
+              if (!res.ok) localState.data.error = res.detail || "验证失败";
+              paintLocal(false);
+              vnsNotice(res.detail || (res.ok ? "whisper.cpp 已就绪" : "验证失败"), res.ok ? 5000 : 10000);
+            });
+          }
+          if (cand.canInstall && !cand.installed) {
+            const ib = makeLocalButton(acts, "下载", "vls-btn vls-btn-primary", async function () {
+              ib.disabled = true; ib.setText("下载中…");
+              let r;
+              try { r = await selfPlugin.downloadLocalModel(cand.id); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
+              localState.data = await populateLocal(false);
+              if (r && !r.ok && r.error) localState.data.error = "下载未完成：" + r.error;
+              paintLocal(false);
+              if (r && r.ok) { localState.data = await populateLocal(true); localState.busy = false; paintLocal(false); }
+              if (r && r.ok && r.path) vnsNotice("已下载到 " + r.path + "；点「使用此模型」即可启用（不会自动切换）", 10000);
+              else vnsNotice("下载未完成：" + ((r && r.error) || "未知原因"), 8000);
+            });
+          }
+          if (!cand.selected && !cand.manual && cand.family === "whisper.cpp" && cand.usable) {
+            const use = makeLocalButton(acts, "使用此模型", "vls-btn", async function () {
+              use.disabled = true; use.setText("切换中…");
+              let r;
+              try { r = await selfPlugin.selectLocalModel(cand.id); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
+              localState.data = await populateLocal(false);
+              if (r && !r.ok && r.error) localState.data.error = "切换失败：" + r.error;
+              paintLocal(false);
+              vnsNotice(r && r.ok ? "已切换到 " + (cand.label || cand.id) : "切换失败：" + ((r && r.error) || "未知原因"), 6000);
+            });
+          }
+          if (cand.manual) info.createDiv({ cls: "vls-cand-hint", text: "手动路径，优先级最高" });
+        }
+        addAdvanced(card, "高级设置（转录选项 · whisper.cpp 路径与检测）", (body) => {
+          renderFast(body);
+          new Setting(body).setName("whisper.cpp 程序路径").setDesc("留空自动识别：~/.vns/whisper-cpp / PATH / Homebrew；也可只填 whisper-cli").addText((t) => t.setPlaceholder("whisper-cli（留空自动识别）").setValue(s.whisperCppExe || "").onChange(async (v) => { s.whisperCppExe = v.trim(); await selfPlugin.saveSettings(); }));
+          new Setting(body).setName("GGML 模型路径").setDesc("例如 C:\\Models\\ggml-small.bin；手动路径优先于目录推荐。留空则使用卡片内候选模型。").addText((t) => t.setPlaceholder("留空自动检索").setValue(s.whisperCppModel || "").onChange(async (v) => { s.whisperCppModel = v.trim(); await selfPlugin.saveSettings(); paintLocal(false); }));
+          new Setting(body).setName("自动检索本地模型").setDesc("只读扫描本机已有 GGML 权重；不联网、不下载").addButton((b) => b.setButtonText("查找本机模型").onClick(async () => {
+            b.setDisabled(true);
+            try {
+              await selfPlugin.whisperCppAutoDetectModels({ force: true });
+              const found = typeof selfPlugin.whisperCppFindModels === "function" ? (selfPlugin.whisperCppFindModels() || []) : [];
+              if (found.length) vnsNotice("找到 " + found.length + " 个本地模型：" + found.slice(0, 4).map((p) => String(p).replace(/^.*[\\/]/, "")).join("、"), 7000);
+              else vnsNotice("没有找到本地 GGML 模型，请手动填写模型路径", 8000);
+              paintLocal(false);
+            } catch (e) { vnsNotice("查找失败：" + ((e && e.message) || e), 8000); }
+            finally { b.setDisabled(false); }
+          }));
+          new Setting(body).setName("转录语言").setDesc("whisper.cpp 语言；留空自动检测").addDropdown((d2) => { for (const [v, l] of WHISPER_CPP_DEFAULT_LANGS) d2.addOption(v, l); d2.setValue(String(s.whisperCppLanguage || "")); d2.onChange(async (v) => { s.whisperCppLanguage = v; await selfPlugin.saveSettings(); }); });
+          new Setting(body).setName("线程数").setDesc("0 = 自动；1–16 手动指定").addText((t) => t.setPlaceholder("0").setValue(String(s.whisperCppThreads || 0)).onChange(async (v) => { s.whisperCppThreads = Math.max(0, Math.min(16, Number(v) || 0)); await selfPlugin.saveSettings(); }));
+          new Setting(body).setName("Apple Metal 加速").setDesc("仅 Apple Silicon 可用；失败会明确报错，不会改用 faster-whisper").addToggle((t) => t.setValue(!!s.whisperCppMetal).onChange(async (v) => { s.whisperCppMetal = v; await selfPlugin.saveSettings(); }));
+          new Setting(body).setName("Python 路径").setDesc("运行转录脚本的 Python；留空使用 PATH 里的 python").addText((t) => t.setPlaceholder("python").setValue(s.pythonPath || "").onChange(async (v) => { s.pythonPath = v.trim(); await selfPlugin.saveSettings(); }));
+          new Setting(body).setName("模型存放目录").setDesc("faster-whisper 模型存放位置；留空＝~/.vns/models").addText((t) => t.setPlaceholder("~/.vns/models").setValue(s.modelDir || "").onChange(async (v) => { s.modelDir = v.trim(); await selfPlugin.saveSettings(); }));
+          new Setting(body).setName("yt-dlp 路径").setDesc("留空使用 PATH 里的 yt-dlp（不会关闭转录）").addText((t) => t.setPlaceholder("yt-dlp").setValue(s.ytDlpPath || "").onChange(async (v) => { s.ytDlpPath = v.trim(); await selfPlugin.saveSettings(); }));
+          new Setting(body).setName("优先字幕语言").setDesc("逗号分隔，按顺序尝试").addText((t) => t.setPlaceholder("zh-Hans,zh-CN,zh,en").setValue(s.subsLangs || "").onChange(async (v) => { s.subsLangs = v.trim(); await selfPlugin.saveSettings(); }));
+          const statusLine = body.createDiv({ cls: "vns-task-status-line", text: "点「检测 whisper.cpp」验证程序与模型" });
+          new Setting(body).setName("检查程序与模型").setDesc("未通过检查时不会开始转录，也不会回退 faster-whisper").addButton((b) => b.setButtonText("检测 whisper.cpp").onClick(async () => {
+            b.setDisabled(true);
+            try {
+              const res = await selfPlugin.whisperCppStatus();
+              const msg = (res && (res.detail || (res.ok ? "whisper.cpp 已就绪" : "whisper.cpp 检查失败"))) || "whisper.cpp 检查失败";
+              statusLine.setText(msg);
+              statusLine.toggleClass("is-ok", !!(res && res.ok));
+              statusLine.toggleClass("is-error", !(res && res.ok));
+              vnsNotice(msg, res && res.ok ? 5000 : 12000);
+            } catch (e) { statusLine.setText("检测失败：" + ((e && e.message) || e)); vnsNotice("检测失败：" + ((e && e.message) || e), 10000); }
+            finally { b.setDisabled(false); }
+          }));
+        });
+        return;
+      }
+      // 其他任务（画面文字 / PDF）：模型状态 + 操作都收在同一张卡
+      const facts = card.createDiv({ cls: "vls-facts" });
+      facts.createDiv({ cls: "vls-fact" }).createSpan({ cls: "vls-v", text: "当前：" + (task.current || (task.locked ? "尚未选定可用模型" : "跟随自动推荐")) });
+      if (task.advice) card.createDiv({ cls: "vls-advice", text: "本机建议：" + task.advice });
+      if (task.notice) card.createDiv({ cls: "vls-notice", text: task.notice });
+      const cands = card.createDiv({ cls: "vls-cands" });
+      const list = task.candidates || [];
+      if (!list.length) cands.createDiv({ cls: "vls-empty", text: "还没有发现候选，可点「更新目录」后重试。" });
+      for (const cand of list) {
+        const row = cands.createDiv({ cls: "vls-cand" + (cand.selected ? " is-selected" : "") });
+        row.dataset.candidate = cand.id;
+        const info = row.createDiv({ cls: "vls-cand-info" });
+        info.createDiv({ cls: "vls-cand-name", text: cand.label || cand.name || cand.id });
+        info.createDiv({ cls: "vls-cand-status", text: cand.status || "?" });
+      }
+    };
+    let paintLocal = function (refreshStatus) {
+      const d = localState.data || { tasks: [], catalog: {} };
+      try { cardHost.empty(); } catch (e) { return; }
+      void refreshStatus;
+      const root = cardHost.createDiv({ cls: "vls-host" });
+      const cat = d.catalog || {};
+      const top = root.createDiv({ cls: "vls-top" });
+      const topText = top.createDiv({ cls: "vls-top-text" });
+      const meta = (cat.updatedAt || "内置") + " · " + (cat.source === "remote" ? "已更新" : (cat.source === "cache" ? "上次缓存" : "内置副本"));
+      topText.createSpan({ cls: "vls-meta", text: meta });
+      if (d.hardware) topText.createSpan({ cls: "vls-hw", text: d.hardware });
+      topText.createDiv({ cls: "vls-dir-note" + (d.error ? " is-error" : ""), text: d.error || "仅元数据；目录推荐不会覆盖显式选择" });
+      const refreshBtn = makeLocalButton(top, "更新目录", "vls-btn vls-btn-refresh", async function () {
+        refreshBtn.disabled = true; refreshBtn.setText("更新中…");
+        let notice = "";
+        try { const r = await selfPlugin.refreshLocalModels(true); notice = r && r.ok ? "目录已更新" : "目录未更新：" + ((r && r.error) || "使用缓存/内置副本"); }
+        catch (e) { notice = "目录更新失败：" + ((e && e.message) || e); }
+        localState.data = await populateLocal(false);
+        if (notice) localState.data.error = notice;
+        paintLocal(false);
+        vnsNotice(notice, 6000);
+      });
+      const wrap = root.createDiv({ cls: "vls-list vns-task-list" });
+      const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+      for (const task of tasks) renderTaskCard(wrap, task, d);
+      if (!tasks.length) wrap.createDiv({ cls: "vls-empty", text: d.error || "正在探测本机的引擎、模型与硬件…" });
+    };
+    // 首次渲染 + 延迟探测；每张卡内的高级设置由用户点击后展开。
+    ctx.mount = null;
+    paintLocal(false);
+    Promise.resolve().then(async () => { localState.data = await populateLocal(false); paintLocal(false); });
     sub("asr", "转录后校对", "");
     sub("asr", "校对细节", "", { fold: true });
     toggle("asr", "校对全部段落", "asrProofreadAll",

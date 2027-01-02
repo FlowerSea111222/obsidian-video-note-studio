@@ -862,13 +862,10 @@ itAsync("本地模型管理：设置页显示任务槽位卡与推荐提示（�
     const tab = freshTab();
     tab.display();
     await new Promise((r) => setTimeout(r, 15));
-    const desc = byName("本地模型清单");
-    assert.ok(desc, "本地模型清单说明行应渲染");
-    const textNodes = []; const walk = (n) => { if (!n || typeof n !== "object") return; if (typeof n.text === "string" && n.text) textNodes.push(n.text); for (const c of (n.children || [])) walk(c); };
-    walk(desc.descEl);
     const textAll = []; const walkAll = (n) => { if (!n || typeof n !== "object") return; if (typeof n === "string" && n) textAll.push(n); if (typeof n.text === "string" && n.text) textAll.push(n.text); for (const c of (n.children || [])) walkAll(c); };
-    walkAll(desc.controlEl); walkAll(desc.descEl);
-    const containerText = textAll.join("|") + "|" + JSON.stringify(Object.keys(desc));
+    walkAll(tab.containerEl);
+    const containerText = textAll.join("|");
+    assert.ok(containerText.includes("本地模型与环境"), "合并后的「本地模型与环境」折叠区标题应渲染");
     assert.ok(containerText.includes("ggml-small"), "设置页应列出本地模型候选（含当前模型名）");
     assert.ok(containerText.includes("已显式选择"), "显式选择应显示锁定提示");
   } finally { pluginBase.collectLocalModels = savedFn; }
@@ -900,6 +897,24 @@ it("目录完整性：sha256 与大小校验（纯函数）", () => {
   assert.strictEqual(lm.localModelIntegrity({ sha256: "b".repeat(64) }, { sha256: "b".repeat(64), size: 1 }), "");
   assert.ok(lm.localModelIntegrity({ sha256: "b".repeat(64) }, { sha256: "c".repeat(64), size: 1 }) !== "", "sha 不一致应报错");
   assert.ok(lm.localModelIntegrity({ sizeBytes: 10 }, { size: 9 }) !== "", "大小不一致应报错");
+});
+
+itAsync("设置页：按任务卡合并——单折叠区、卡内引擎、无重复下载/修复按钮", async () => {
+  const { tab, settingsSeen } = await require("./settings-harness.cjs").renderSettingsReady(false);
+  const engineRows = settingsSeen.filter((s) => s.name === "识别引擎" || s.name === "语音识别引擎");
+  assert.strictEqual(engineRows.length, 1, "任务卡内识别引擎下拉应只出现一处");
+  assert.strictEqual(engineRows[0].name, "识别引擎", "识别引擎放在语音转录任务卡内");
+  const txt2 = (function collect() { let out = ""; const walk = (n) => { if (!n) return; if (typeof n.text === "string") out += n.text + "|"; for (const c of (n.children || [])) walk(c); }; walk(tab.containerEl); return out; })();
+  assert.ok(txt2.includes("本地模型与环境"), "应渲染「本地模型与环境」折叠区");
+  assert.ok(!txt2.includes("环境体检与安装"), "旧独立折叠区不应再出现");
+  assert.ok(!txt2.includes("本地模型管理"), "旧独立本地模型管理标题不应出现");
+  const srcEnv = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "src", "modules", "10-utils.js"), "utf8");
+  const i = srcEnv.indexOf("function renderEnvPanel");
+  const envFn = i >= 0 ? srcEnv.slice(i, srcEnv.indexOf("async function fetchLlmModels", i)) : "";
+  assert.ok(envFn.length > 0, "renderEnvPanel 应存在");
+  assert.ok(!envFn.includes("mkdirSync") && !envFn.includes("downloadLocalModel"), "体检面板不应提供下载按钮");
+  assert.ok(!envFn.includes("VoiceModelSetupModal"), "体检面板不应再打开 faster-whisper 下载向导");
+  assert.ok(!envFn.includes("repairPdfjs"), "体检面板不应重复修复 PDF 引擎");
 });
 
 /* ---------------- 跑异步 ---------------- */

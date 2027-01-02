@@ -266,13 +266,9 @@ function secretToPlain(field, value) {
 
 function renderEnvPanel(plugin, host, foldContent) {
   const card = host.createDiv({ cls: "vns-env" });
-  // 「可选增强」说明段已删（用户要求）：行内状态文字已经足够，弹窗里的引导文案仍在
   const listEl = card.createDiv({ cls: "vns-env-list" });
   const statusEl = card.createDiv({ cls: "vns-env-status", text: "检测中…" });
-  // 本次窗口会话内的失败记录：装坏了的行显示「下载失败」，重新检测成功后自然消失
   const failState = {};
-  // 折叠区构建器：row.id → 在折叠容器里 new Setting 的函数（由调用方传入）
-
   const rerender = async (force) => {
     statusEl.setText(force ? "重新检测中…（会短暂起子进程）" : "检测中…");
     let rows = [];
@@ -286,16 +282,14 @@ function renderEnvPanel(plugin, host, foldContent) {
     for (const row of rows) {
       const failed = !!failState[row.id];
       const cls = failed ? "is-bad" : (row.ok ? "is-ok" : (row.optional ? "is-warn" : "is-bad"));
-      const el = listEl.createDiv({ cls: `vns-env-row ${cls}` });
+      const el = listEl.createDiv({ cls: "vns-env-row " + cls });
       el.createSpan({ cls: "vns-env-dot" });
       const main = el.createDiv({ cls: "vns-env-main" });
       const nameEl = main.createDiv({ cls: "vns-env-name" });
       nameEl.createSpan({ text: row.name });
-      // 名称后的折叠箭头（与名称同行）：展开 = 把相关设置项移进来；再点收起
       const buildFold = foldContent && foldContent[row.id];
       let foldEl = null, foldBuilt = false;
       if (buildFold) {
-        // 折叠开关：span + role=button + tabIndex（键盘可达），展开状态同步给读屏
         const chev = nameEl.createSpan({ cls: "vns-env-fold-btn" });
         chev.setAttribute("role", "button");
         chev.tabIndex = 0;
@@ -307,7 +301,7 @@ function renderEnvPanel(plugin, host, foldContent) {
         setElStyle(foldEl, "display", "none");
         el.insertAdjacentElement("afterend", foldEl);
         const toggleFold = () => {
-          if (!foldBuilt) { buildFold(foldEl); foldBuilt = true; }   // 首次展开就地构建相关设置项
+          if (!foldBuilt) { buildFold(foldEl); foldBuilt = true; }
           const open = foldEl.classList.toggle("is-open");
           setElStyle(foldEl, "display", open ? "" : "none");
           el.toggleClass("is-open", open);
@@ -316,96 +310,47 @@ function renderEnvPanel(plugin, host, foldContent) {
         };
         chev.onclick = toggleFold;
         chev.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleFold(); } };
-        // 点名称文字也能展开 / 收起（与点箭头同一个开关）
         try {
           setElStyle(main, "cursor", "pointer");
           main.addEventListener("click", (ev) => {
-            try { if (ev && ev.target && ev.target.closest && ev.target.closest(".vns-env-fold-btn")) return; } catch (e) { /* ignore */ }
-            try { if (ev && ev.target && ev.target.closest && ev.target.closest("button")) return; } catch (e) { /* ignore */ }
+            try { if (ev && ev.target && ev.target.closest && (ev.target.closest(".vns-env-fold-btn") || ev.target.closest("button"))) return; } catch (e) { /* ignore */ }
             toggleFold();
           });
         } catch (e) { /* ignore */ }
       }
-      // 红框位：解释这行是干嘛的小字；没装好时下面再补一行具体的指引/原因
       main.createDiv({ cls: "vns-env-detail", text: row.desc || "" });
       if (!row.ok && row.detail) main.createDiv({ cls: "vns-env-guide", text: row.detail });
       const acts = el.createDiv({ cls: "vns-env-actions" });
-      // 蓝框位：安装状态徽标（已安装 / 未安装 / 下载失败）；版本号等细节收进悬停提示。
-      // 语义不同的行用配套说法：模型=已下载
-      const okText = { model: "已下载" }[row.id] || "已安装";
-      const noText = { model: "未下载" }[row.id] || "未安装";
       const chip = acts.createSpan({
         cls: failed ? "vns-env-chip is-bad" : (row.ok ? "vns-env-chip is-ok" : "vns-env-chip"),
-        text: failed ? "下载失败" : (row.ok ? okText : noText),
+        text: failed ? "下载失败" : (row.ok ? "已就绪" : "未安装"),
       });
       if (row.detail) setVnsTooltip(chip, row.detail);
-      const mkAct = (label, cta, fn) => {
-        const b = acts.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
-        b.onclick = async () => {
-          b.disabled = true;
-          try { await fn(); }
-          catch (e) { failState[row.id] = true; await rerender(true); vnsNotice(`操作失败：${(e && e.message) || e}`, 12000); }
-          finally { b.disabled = false; }
+      if (row.id === "model" || row.id === "pdfjs" || row.id === "whisper.cpp") {
+        // 引擎 / 模型 / 权重由「本地模型管理」任务卡统一管理，体检行只保留状态与展开配置
+      } else {
+        const mkAct = (label, cta, fn) => {
+          const b = acts.createEl("button", { cls: cta ? "mod-cta" : "", text: label });
+          b.onclick = async () => {
+            b.disabled = true;
+            try { await fn(); }
+            catch (e) { failState[row.id] = true; await rerender(true); vnsNotice("操作失败：" + ((e && e.message) || e), 12000); }
+            finally { b.disabled = false; }
+          };
         };
-      };
-      if (row.id === "model" && !row.ok) {
-        mkAct("下载模型", true, async () => {
-          new VoiceModelSetupModal(plugin.app, plugin, { onDone: () => rerender(true) }).open();
-        });
+        if ((row.id === "faster-whisper" || row.id === "opencc") && !row.ok) mkAct("安装依赖", true, async () => { await plugin.installAsrDeps(false); plugin._asrDepsCheck = null; await rerender(true); });
+        if (row.id === "ytdlp" && (!row.ok || failed)) mkAct("尝试安装", true, async () => { await plugin.installAsrDeps(false, { ytDlpOnly: true }); await rerender(true); });
+        if (row.id === "localocr" && (!row.ok || failed)) mkAct("安装", true, async () => { await plugin.installOcrDeps(); plugin._localOcrOk = undefined; await rerender(true); });
+        if (row.id === "python" && !row.ok) mkAct("填 Python 路径", false, () => plugin.openSettingsTo("asr"));
       }
-      if ((row.id === "faster-whisper" || row.id === "opencc") && !row.ok) {
-        mkAct("安装依赖", true, async () => {
-          const n = vnsNotice("正在安装 faster-whisper + opencc…（1–3 分钟）", 0);
-          try {
-            await plugin.installAsrDeps(false);
-            plugin._asrDepsCheck = null;
-          } finally { try { n.hide(); } catch (e) { /* ignore */ } }
-          await rerender(true);
-        });
-      }
-      if (row.id === "ytdlp" && (!row.ok || failed)) {
-        mkAct("尝试安装", true, async () => {
-          const n = vnsNotice("正在用 pip 安装/更新 yt-dlp…（约 1 分钟）", 0);
-          try {
-            const out = await plugin.installAsrDeps(false, { ytDlpOnly: true });
-            if (out) vnsNotice(String(out).slice(-300), 9000);
-          } finally { try { n.hide(); } catch (e) { /* ignore */ } }
-          await rerender(true);
-        });
-      }
-      if (row.id === "pdfjs" && (!row.ok || failed)) {
-        mkAct("修复引擎", true, async () => {
-          await plugin.repairPdfjs();
-          await rerender(true);
-        });
-      }
-      if (row.id === "localocr" && (!row.ok || failed)) {
-        mkAct("安装", true, async () => {
-        const n = vnsNotice("正在安装本地 OCR（rapidocr）…（约 1–2 分钟）", 0);
-          try {
-            await plugin.installOcrDeps();
-            plugin._localOcrOk = undefined;
-          } finally { try { n.hide(); } catch (e) { /* ignore */ } }
-          await rerender(true);
-        });
-      }
-      if (row.id === "python" && !row.ok) mkAct("填 Python 路径", false, () => plugin.openSettingsTo("asr"));
     }
-    const missingPdf = rows.filter((r) => r.id === "pdfjs" && !r.ok).length;
-    const missingSoft = rows.filter((r) => r.id !== "pdfjs" && !r.ok && !r.optional).length;
-    statusEl.setText(missingPdf
-      ? "检测完成：PDF 引擎尚未就绪（其余缺的多为可选增强）"
-      : (missingSoft
-        ? `检测完成：播放 / 笔记 / PDF 核心就绪；还有 ${missingSoft} 项转录 / OCR 增强未安装`
-        : "检测完成：播放 / 笔记 / PDF 核心组件都就位"));
+    const missingSoft = rows.filter((r) => (r.id === "ytdlp" || r.id === "faster-whisper" || r.id === "opencc" || r.id === "python" || r.id === "localocr") && !r.ok && !r.optional).length;
+    statusEl.setText(missingSoft ? "检测完成：播放 / 笔记 / PDF 核心就绪；还有 " + missingSoft + " 项转录 / OCR 增强未安装" : "检测完成：播放 / 笔记 / PDF 核心组件都就位");
   };
-
   const btn = card.createEl("button", { text: "重新检测" });
   btn.onclick = async () => {
     btn.disabled = true;
     btn.textContent = "检测中…";
-    // 把所有探测缓存都清掉再探：以前只清 _asrDepsCheck，用户自己装完 rapidocr 点「重新检测」
-    // 仍然显示未安装，只能重启 Obsidian。
     plugin._asrDepsCheck = null;
     plugin._localOcrOk = undefined;
     plugin._localOcrOkAt = 0;
@@ -413,8 +358,6 @@ function renderEnvPanel(plugin, host, foldContent) {
     plugin._envStatusCache = null;
     try { await rerender(true); } finally { btn.disabled = false; btn.textContent = "重新检测"; }
   };
-  // 这个面板只在小窗口里用（用户是主动点开的），直接开探；设置页不再内联它
-  Promise.resolve().then(() => rerender()).catch(() => {});
   return { rerender, statusEl };
 }
 
