@@ -1223,11 +1223,14 @@ display() {
     renderEnvPanel(this.plugin, asrGroup, foldContent);
 
     // 本地模型管理：把本机引擎与权重当作任务槽位来管理；目录推荐只是提示，永远不会改用户显式选过的组合。
-    sub("asr", "本地模型管理", "按任务查看本机可用的引擎与模型；目录推荐仅作提示，显式选择不会被目录更新覆盖。下载与切换都需要你点击确认，不会在后台自动换成新模型。", { fold: true });
+    const localWrap = sub("asr", "本地模型管理", "", { fold: true });
+    // 说明文字放在折叠体内（sub 的 desc 会被画在 body 之前、折叠区外）
+    localWrap.createDiv({ cls: "vns-local-models-intro", text: "按任务查看本机可用的引擎与模型。目录推荐仅作提示，不会覆盖你的显式选择；下载与切换都需要你点击确认，不会在后台自动换成新模型。" });
     const localState = { data: { tasks: [], catalog: {} }, busy: false, downloading: {} };
     const localDesc = new Setting(sec("asr")).setName("本地模型清单").setDesc("正在探测本机的引擎、模型与硬件…");
     // descEl 是说明文字容器；真实 Obsidian 下把清单渲染在同一行的 controlEl 里，避免挤进描述行
     const resourceCell = localDesc.controlEl || localDesc.descEl;
+    const selfPlugin = this.plugin;
     const makeLocalButton = (parent, text, cls, fn) => {
       const el = parent.createEl("button", { cls: cls || "", text });
       if (typeof el.addEventListener === "function") el.addEventListener("click", async () => { if (localState.busy) return; localState.busy = true; try { await fn(); } finally { localState.busy = false; } });
@@ -1238,44 +1241,85 @@ display() {
       const d = localState.data || { tasks: [], catalog: {} };
       try { resourceCell.empty(); } catch (e) { return; }
       const cat = d.catalog || {};
-      const intro = resourceCell.createDiv({ cls: "vns-local-models-head" });
-      intro.createSpan({ text: "模型目录：" + (cat.updatedAt || "内置") + " · " + (cat.source === "remote" ? "已更新" : (cat.source === "cache" ? "上次缓存" : "内置副本")) + (d.hardware ? " · " + d.hardware : "") + (d.error ? " · " + d.error : "") });
-      const refreshBtn = makeLocalButton(intro, "更新本地模型目录", "mod-cta", async function () {
-        refreshBtn.disabled = true;
+      const root = resourceCell.createDiv({ cls: "vls" });
+
+      // ---- 顶部状态条：目录新鲜度 + 硬件 + 更新按钮 ----
+      const top = root.createDiv({ cls: "vls-top" });
+      const topText = top.createDiv({ cls: "vls-top-text" });
+      const meta = (cat.updatedAt || "内置") + " · " + (cat.source === "remote" ? "已更新" : (cat.source === "cache" ? "上次缓存" : "内置副本"));
+      topText.createSpan({ cls: "vls-meta", text: meta });
+      if (d.hardware) topText.createSpan({ cls: "vls-hw", text: d.hardware });
+      topText.createDiv({ cls: "vls-dir-note" + (d.error ? " is-error" : ""), text: d.error || "仅元数据；目录推荐不会覆盖显式选择" });
+      const refreshBtn = makeLocalButton(top, "更新目录", "vls-btn vls-btn-refresh", async function () {
+        refreshBtn.disabled = true; refreshBtn.setText("更新中…");
         let notice = "";
-        try { const r = await this.plugin.refreshLocalModels(true); notice = r && r.ok ? "目录已更新" : "目录未更新：" + ((r && r.error) || "使用缓存/内置副本"); }
+        try { const r = await selfPlugin.refreshLocalModels(true); notice = r && r.ok ? "目录已更新" : "目录未更新：" + ((r && r.error) || "使用缓存/内置副本"); }
         catch (e) { notice = "目录更新失败：" + ((e && e.message) || e); }
         localState.data = await populateLocal(false);
         if (notice) localState.data.error = notice;
         paintLocal();
         vnsNotice(notice, 6000);
       });
+
+      // ---- 任务槽位卡片 ----
+      const wrap = root.createDiv({ cls: "vls-grid" });
       for (const task of (d.tasks || [])) {
-        const card = resourceCell.createDiv({ cls: "vns-local-task-card" });
+        const card = wrap.createDiv({ cls: "vls-card" });
         card.dataset.task = task.id;
-        card.createDiv({ cls: "vns-local-task-title", text: "任务：" + task.label });
-        const recLine = card.createDiv({ cls: "vns-local-task-recommend" });
-        recLine.createSpan({ text: "推荐：" + (task.recommended || "（目录里暂无已验证的候选）") });
-        if (task.current) recLine.createSpan({ text: " · 当前：" + task.current + (task.locked ? "（已显式选择，固定保持）" : "") });
-        if (task.notice) recLine.createSpan({ text: " · " + task.notice });
-        for (const cand of (task.candidates || [])) {
-          const row = card.createDiv({ cls: "vns-local-candidate-row" }); row.dataset.candidate = cand.id;
-          row.createSpan({ text: (cand.label || cand.name || cand.id) + " · " + (cand.status || "?") + (cand.selected ? "（当前）" : "") + (cand.recommended ? " · 推荐" : "") });
-          if (cand.manual) row.createSpan({ text: "（手动路径，不受目录推荐影响）" });
-          if (cand.selected && cand.family === "whisper.cpp" && !explicitModelForTask && cand.usable && typeof selfPlugin.whisperCppStatus === "function") {
-          const verify = makeLocalButton(row, "验证可用", "", async function () {
-            verify.disabled = true;
-            let res = { ok: false, detail: "验证失败" };
-            try { res = await selfPlugin.whisperCppStatus(); } catch (e) { res = { ok: false, detail: (e && e.message) || String(e) }; }
-            verify.disabled = false;
-            localState.data = await populateLocal(false); if (!res.ok) localState.data.error = res.detail || "验证失败";
-            paintLocal();
-            vnsNotice(res.detail || (res.ok ? "whisper.cpp 已就绪" : "验证失败"), res.ok ? 5000 : 10000);
-          });
+        const head = card.createDiv({ cls: "vls-card-head" });
+        const titleWrap = head.createDiv({ cls: "vls-card-titlewrap" });
+        titleWrap.setAttr("style", "display:flex;align-items:center;gap:6px;min-width:0;");
+        const tIcon = titleWrap.createSpan({ cls: "vls-card-icon" });
+        const tIconName = task.id === "transcribe" ? "audio-lines" : (task.id === "ocr" ? "scan-text" : "file-text");
+        try { if (typeof setIcon === "function") setIcon(tIcon, tIconName); } catch (e) { /* 图标缺失不影响排版 */ }
+        tIcon.setAttr("aria-hidden", "true");
+        titleWrap.createDiv({ cls: "vls-card-title", text: task.label || task.id });
+        if (task.locked) {
+          const badge = head.createDiv({ cls: "vls-lock is-locked", text: "已显式选择 · 固定保持" });
+          badge.setAttr("aria-label", "已显式选择，目录更新不会覆盖");
+        } else {
+          head.createDiv({ cls: "vls-lock", text: "自动" });
         }
-        if (cand.canInstall && !cand.installed) {
-            const ib = makeLocalButton(row, "下载目录模型", "", async function () {
-              ib.disabled = true;
+
+        const facts = card.createDiv({ cls: "vls-facts" });
+        const recRow = facts.createDiv({ cls: "vls-fact" });
+        recRow.createSpan({ cls: "vls-k", text: "推荐" });
+        recRow.createSpan({ cls: "vls-v", text: task.recommended || "暂无已验证候选" });
+        const curRow = facts.createDiv({ cls: "vls-fact" });
+        curRow.createSpan({ cls: "vls-k", text: "当前" });
+        curRow.createSpan({ cls: "vls-v" + (task.current ? "" : " is-empty"), text: task.current || (task.locked ? "尚未选定可用模型" : "跟随自动推荐") });
+        if (task.advice) card.createDiv({ cls: "vls-advice", text: "本机建议：" + task.advice });
+        if (task.notice) card.createDiv({ cls: "vls-notice", text: task.notice });
+
+        const cands = card.createDiv({ cls: "vls-cands" });
+        const list = task.candidates || [];
+        if (!list.length) cands.createDiv({ cls: "vls-empty", text: "还没有发现候选。可先安装引擎/模型，或点「更新目录」后重试。" });
+        for (const cand of list) {
+          const row = cands.createDiv({ cls: "vls-cand" + (cand.selected ? " is-selected" : "") + (cand.recommended && !cand.selected ? " is-rec" : "") });
+          row.dataset.candidate = cand.id;
+          const info = row.createDiv({ cls: "vls-cand-info" });
+          const nameLine = info.createDiv({ cls: "vls-cand-name" });
+          nameLine.createSpan({ text: cand.label || cand.name || cand.id });
+          if (cand.selected) nameLine.createSpan({ cls: "vls-tag is-current", text: "当前" });
+          if (cand.recommended && !cand.selected) nameLine.createSpan({ cls: "vls-tag is-rec", text: "推荐" });
+          if (cand.manual) nameLine.createSpan({ cls: "vls-tag", text: "手动路径" });
+          info.createDiv({ cls: "vls-cand-status", text: (cand.status || "?") });
+
+          const acts = row.createDiv({ cls: "vls-actions" });
+          if (cand.selected && cand.family === "whisper.cpp" && !explicitModelForTask && cand.usable && typeof selfPlugin.whisperCppStatus === "function") {
+            const verify = makeLocalButton(acts, "验证可用", "vls-btn", async function () {
+              verify.disabled = true; verify.setText("验证中…");
+              let res = { ok: false, detail: "验证失败" };
+              try { res = await selfPlugin.whisperCppStatus(); } catch (e) { res = { ok: false, detail: (e && e.message) || String(e) }; }
+              verify.disabled = false; verify.setText("验证可用");
+              localState.data = await populateLocal(false); if (!res.ok) localState.data.error = res.detail || "验证失败";
+              paintLocal();
+              vnsNotice(res.detail || (res.ok ? "whisper.cpp 已就绪" : "验证失败"), res.ok ? 5000 : 10000);
+            });
+          }
+          if (cand.canInstall && !cand.installed) {
+            const ib = makeLocalButton(acts, "下载", "vls-btn vls-btn-primary", async function () {
+              ib.disabled = true; ib.setText("下载中…");
               let r;
               try { r = await selfPlugin.downloadLocalModel(cand.id); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
               localState.data = await populateLocal(false);
@@ -1287,7 +1331,8 @@ display() {
             });
           }
           if (!cand.selected && !cand.manual && cand.family === "whisper.cpp" && cand.usable) {
-            const use = makeLocalButton(row, "使用此模型", "", async function () {
+            const use = makeLocalButton(acts, "使用此模型", "vls-btn", async function () {
+              use.disabled = true; use.setText("切换中…");
               let r;
               try { r = await selfPlugin.selectLocalModel(cand.id); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
               localState.data = await populateLocal(false);
@@ -1296,13 +1341,10 @@ display() {
               vnsNotice(r && r.ok ? "已切换到 " + (cand.label || cand.id) : "切换失败：" + ((r && r.error) || "未知原因"), 6000);
             });
           }
+          if (cand.manual) info.createDiv({ cls: "vls-cand-hint", text: "手动路径，优先级最高" });
         }
-        if (!task.candidates || !task.candidates.length) card.createDiv({ cls: "vns-local-task-empty", text: "还没有发现可用候选。可先安装引擎/模型，或点上方更新目录后重试。" });
-        if (task.advice) card.createDiv({ cls: "vns-local-task-advice", text: "本机建议：" + task.advice });
       }
-      if (typeof markSettingRows === "function") markSettingRows();
     };
-    const selfPlugin = this.plugin;
     const populateLocal = async function (force) {
       try { return await selfPlugin.collectLocalModels({ force: !!force }); } catch (e) { return { tasks: [], catalog: {}, error: (e && e.message) || String(e) }; }
     };

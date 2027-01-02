@@ -304,8 +304,8 @@ MIT
 | 事实 | 数值 |
 |---|---|
 | 版本 | `1.13.13` |
-| 必需分发文件 | 4341 KB（`main.js` 904 KB + `styles.css` 92 KB + `pdfjs.pack` 3.27 MB） |
-| 含可选文件的完整分发 | 4.52 MB（另含 `hls.light.min.js`） |
+| 必需分发文件 | 4346 KB（`main.js` 905 KB + `styles.css` 95 KB + `pdfjs.pack` 3.27 MB） |
+| 含可选文件的完整分发 | 4.53 MB（另含 `hls.light.min.js`） |
 | 设置项 | 127 个 |
 | 命令面板条目 | 39 条 |
 | 测试套件 | 20 个（契约 / 行为 / 冒烟 / 抽帧 / proxy / 渲染 / 加载 / 构建） |

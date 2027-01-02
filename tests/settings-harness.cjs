@@ -26,7 +26,7 @@ function makeEl(tag, parent) {
     // 记下 cls / parentElement / attrs：断言「哪一行落在哪个展开区」要靠它们
     createEl(t, o) { const c = makeEl(t, this); if (o) { if (o.text) c.text = o.text; if (o.cls) c.cls = String(o.cls); } c.parentElement = this; this.children.push(c); return c; },
     createDiv(o) { return this.createEl("div", o); },
-    createSpan(o) { return this.createEl("span", o); },
+    createSpan(o) { const s = this.createEl("span", o); const attrs = (o && o.attr) || (o && o.attrs) || null; if (attrs) { s.attrs = Object.assign(s.attrs || {}, attrs); s.attributes = Object.assign(s.attributes || {}, attrs); } return s; },
     appendChild(c) { this.children.push(c); return c; },
     addEventListener() {},
     removeEventListener() {},
